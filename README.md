@@ -1,53 +1,52 @@
 # WebLibrary
 
-**WebLibrary** is a local-first PDF bookshelf extension for Microsoft Edge and Google Chrome. It does **not** replace or inject into the browser's native PDF viewer.
+**WebLibrary** is an opt-in PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
 
-## Explicit enrollment only
+## Two entry points
 
-**Opening a PDF never adds it to your bookshelf.** WebLibrary watches only documents you deliberately add using an extension action. After enrollment it records last opened time, approximate foreground reading time, and how often you return. Removing a book stops tracking; opening it again does not re-add it.
+The toolbar popup and full-page interface use two tabs:
 
-WebLibrary supports two sources:
+- **添加记录** (Add Record): add the currently opened PDF, a different opened PDF, or paste an online PDF URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while an untracked PDF is active, that PDF is immediately enrolled in the new category.
+- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, and Delete Record.
 
-| Source | How to add | Continue reading |
-| --- | --- | --- |
-| **Online PDF** (`https://` / `http://`) | Open `example.com/book.pdf`, click WebLibrary → **添加当前 PDF**; or paste an online PDF URL in the bookshelf | Open the saved PDF URL in the browser's built-in viewer |
-| **Local PDF** (`file://`) | Enable the extension's **Allow access to file URLs**, open the local PDF in the browser, click WebLibrary → **添加当前 PDF** | Open the same local file URL using the built-in viewer |
+The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
-You can pick the destination shelf when adding from the toolbar; each book belongs to exactly one shelf. The bookshelf supports shelf creation, search, source filtering, moving books, and removing records.
+**Opening a PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
-## Install (unpacked)
+## Install as an unpacked extension
 
-1. In Edge / Chrome, open `edge://extensions` or `chrome://extensions`, then enable **Developer mode**.
-2. Choose **Load unpacked** and select this repository root (it contains `manifest.json`).
-3. **For local PDF files**, enable **Allow access to file URLs** for WebLibrary in extension details.
-4. In Edge, enable its built-in **Open PDFs to last viewed location when you reopen files** setting.
-5. Open a PDF in the **default browser viewer**, click the WebLibrary toolbar icon, choose a shelf, and click **添加当前 PDF**.
-6. Open the bookshelf to see **online** and **local** PDFs, or paste a direct online PDF URL in the bookshelf to add explicitly.
+1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.
+2. Point to the checkout folder that contains `manifest.json`.
+3. To add a local PDF, enable **Allow access to file URLs** for WebLibrary under extension details.
+4. Open a local or online PDF using the built-in browser reader, click WebLibrary, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
+5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
 
-## Data/privacy
+In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary simply reopens the saved original URL, letting Edge restore its position. No debugger or replacement viewer is involved.
 
-- Only user-enrolled PDF URLs are stored and tracked.
-- Stored fields: original URL, title, source type, shelf, enrollment date, last visited date, approximate reading time, open count.
-- All metadata is stored locally via `chrome.storage.local`. There is **no backend, login, or file upload**. PDF bytes are never copied or parsed.
-- The prototype's **previous auto-collected records** are discarded on migration to explicit enrollment; add any desired PDF again using the new action.
-- Local URLs can contain private file paths; online links may contain sensitive query parameters. They are kept in the local browser profile.
-- Removing a record does not delete or modify the original file. Reopening it does not re-enroll it.
+## PDF first-page thumbnails
 
-## Design constraints
+When an explicitly enrolled PDF is added, WebLibrary tries to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
-- **Edge** restores the PDF's last viewed position; WebLibrary does not retrieve page numbers or precise scroll offsets. Chrome's resume behavior must be validated separately.
-- An explicit toolbar enrollment currently requires a `.pdf` pathname. An online URL without `.pdf` can be added manually in the bookshelf, but the current prototype does not verify its MIME type.
-- Browser file URL permissions are required for local PDFs and may be controlled by browser policy. A file moved/renamed to another path may not reopen via its saved URL.
-- Reading time is estimated from periodic checks while the browser window and registered PDF tab are active; it is not exact.
-- Data is profile-local, not synced between devices.
+- For online PDFs, Edge/Chrome may ask for permission to read that site's PDF URL. Declining **does not prevent adding the record**.
+- For local PDFs, the extension's **file URL access** setting is necessary.
+- The PDF is temporarily read for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself.
+- Huge PDFs (over 40 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry with permission.
+- Online PDF URLs without a `.pdf` suffix can be added manually, but the extension does not guarantee that they actually return PDF contents.
+
+## Local-only privacy
+
+All records are user-selected. Metadata stays in `chrome.storage.local` (including the original URL/file path). Cover JPEGs are stored locally in IndexedDB. The extension does not upload file contents, inspect untracked PDFs, or connect to any cloud backend.
+
+The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
 ## Development
 
-Requires Node.js 22 or newer:
+Node.js 22+:
 
 ```bash
+npm ci
 npm run check
 npm test
 ```
 
-See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). This is a prototype and still needs a real-browser Edge smoke test.
+See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI verification in real Edge/Chrome is still necessary before publishing.

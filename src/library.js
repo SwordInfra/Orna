@@ -1,117 +1,271 @@
-const state = { shelfId: 'all', source: 'all', query: '', shelves: [], books: [] };
-const els = {
-  nav: document.querySelector('#shelf-list'),
-  books: document.querySelector('#books'),
-  heading: document.querySelector('#heading'),
-  summary: document.querySelector('#summary'),
-  search: document.querySelector('#search'),
-  source: document.querySelector('#source-filter'),
-  form: document.querySelector('#create-shelf-form'),
-  shelfName: document.querySelector('#new-shelf-name'),
-  onlineForm: document.querySelector('#online-form'),
-  onlineUrl: document.querySelector('#online-url'),
-  status: document.querySelector('#status')
+import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
+import { createCategoryPicker } from './categories.mjs';
+import {
+  canRenderCover, coverObjectUrl, ensureCover,
+  removeCover, requestCoverPermission
+} from './covers.mjs';
+
+const $ = selector => document.querySelector(selector);
+const state = {
+  view: 'records', category: 'all', source: 'all', search: '',
+  categories: [], records: [], knownPdfTabs: []
 };
-function element(tag, attrs = {}, value = '') {
-  const node = document.createElement(tag);
-  for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val);
-  if (value) node.textContent = value;
-  return node;
+const urls = new Set();
+const categoryPickers = [];
+let generationQueue = Promise.resolve();
+let renderToken = 0;
+const addPicker = createCategoryPicker($('#add-category-picker'), {
+  getCategories: () => [{ id: 'reading', name: '未分类' }],
+  createCategory: name => command('create-category', { name })
+});
+
+function text(tag, className, content) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  element.textContent = content;
+  return element;
 }
+function date(time) { return new Date(time).toLocaleDateString('zh-CN'); }
 function duration(seconds = 0) {
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+  const mins = Math.floor(seconds / 60);
+  return mins >= 60 ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分钟` : `${mins} 分钟`;
 }
-async function command(type, payload = {}) {
-  const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...payload });
+async function command(type, params = {}) {
+  const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
   if (!response?.ok) throw new Error(response?.error || '操作失败');
   return response;
 }
+function show(view) {
+  state.view = view;
+  document.querySelectorAll('.top-tab').forEach(button => {
+    const active = button.dataset.view === view;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  $('#view-add').hidden = view !== 'add';
+  $('#view-records').hidden = view !== 'records';
+  if (view === 'add') findOpenedPdfs().catch(console.error);
+}
+document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+$('#new-record').addEventListener('click', () => show('add'));
+
 async function load() {
   const data = await chrome.storage.local.get(['books', 'shelves']);
-  state.books = Array.isArray(data.books) ? data.books.filter(b => b.tracked === true) : [];
-  state.shelves = Array.isArray(data.shelves) ? data.shelves : [];
+  state.records = (data.books || []).filter(book => book.tracked === true);
+  state.categories = data.shelves || [{ id: 'reading', name: '未分类' }];
+  addPicker.refresh(state.categories);
   render();
 }
-function render() {
-  const shelves = [{ id: 'all', name: '全部书籍' }, ...state.shelves];
-  els.nav.replaceChildren();
-  for (const shelf of shelves) {
-    const button = element('button', { type: 'button', class: `shelf-item ${state.shelfId === shelf.id ? 'selected' : ''}` }, shelf.name);
-    button.addEventListener('click', () => { state.shelfId = shelf.id; render(); });
-    els.nav.append(button);
-  }
-  els.heading.textContent = shelves.find(s => s.id === state.shelfId)?.name || '全部书籍';
-  const query = state.query.trim().toLocaleLowerCase();
-  const books = state.books.filter(b =>
-    (state.shelfId === 'all' || b.shelfId === state.shelfId) &&
-    (state.source === 'all' || b.type === state.source) &&
-    (!query || `${b.title} ${b.url}`.toLocaleLowerCase().includes(query))
-  ).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-  const local = state.books.filter(b => b.type === 'local').length;
-  const online = state.books.filter(b => b.type === 'online').length;
-  els.summary.textContent = `${books.length} 本 · ${local} 本地 / ${online} 在线 · 阅读约 ${duration(books.reduce((sum, b) => sum + (b.readSeconds || 0), 0))}`;
-  els.books.replaceChildren();
-  if (!books.length) {
-    els.books.append(element('p', { class: 'empty-state' }, '暂无匹配书籍。先打开 PDF，点击扩展图标并主动添加到书架。'));
+async function findOpenedPdfs() {
+  const tabs = await chrome.tabs.query({});
+  const enrolled = new Set(state.records.map(record => record.url));
+  state.knownPdfTabs = tabs.filter(tab => normalizePdfUrl(tab.url) && !enrolled.has(normalizePdfUrl(tab.url)));
+  const target = $('#opened-pdfs');
+  target.replaceChildren();
+  if (!state.knownPdfTabs.length) {
+    target.append(text('p', 'empty', '尚未找到未添加的 PDF 标签页。你也可以从浏览器的 PDF 标签中点击插件图标添加。'));
     return;
   }
-  for (const book of books) {
-    const card = element('article', { class: 'book-card' });
-    card.append(element('div', { class: 'cover', 'aria-hidden': 'true' }, 'PDF'));
-    const info = element('div', { class: 'book-info' });
-    info.append(element('span', { class: 'source-chip' }, book.type === 'local' ? '本地 PDF' : '在线 PDF'));
-    info.append(element('h3', { title: book.title }, book.title));
-    info.append(element('p', { class: 'muted' }, `最近阅读 ${new Date(book.lastOpenedAt).toLocaleString()}`));
-    info.append(element('p', { class: 'muted' }, `约 ${duration(book.readSeconds)} · 打开 ${book.openCount || 0} 次`));
-    const select = element('select', { 'aria-label': `设置 ${book.title} 所属书架` });
-    for (const shelf of state.shelves) {
-      const option = element('option', { value: shelf.id }, shelf.name);
-      option.selected = shelf.id === book.shelfId;
-      select.append(option);
-    }
-    select.addEventListener('change', async () => {
-      try { await command('move-book', { bookId: book.id, shelfId: select.value }); }
-      catch (error) { els.status.textContent = error.message; await load(); }
-    });
-    info.append(select);
-    const actions = element('div', { class: 'book-actions' });
-    const resume = element('button', { class: 'primary', type: 'button' }, '继续阅读');
-    resume.addEventListener('click', async () => {
-      try { await chrome.tabs.create({ url: book.url }); }
-      catch (error) { els.status.textContent = `无法打开文件：${error.message}`; }
-    });
-    const remove = element('button', { class: 'text-button', type: 'button' }, '移出书架');
-    remove.addEventListener('click', async () => {
-      if (!confirm(`移除「${book.title}」的阅读记录？不会删除原始 PDF 文件。`)) return;
-      try { await command('remove-book', { bookId: book.id }); await load(); }
-      catch (error) { els.status.textContent = error.message; }
-    });
-    actions.append(resume, remove);
-    info.append(actions);
-    card.append(info);
-    els.books.append(card);
+  for (const tab of state.knownPdfTabs) {
+    const row = text('div', 'open-pdf-row', '');
+    const icon = text('span', 'source-icon', 'PDF');
+    const info = text('div', 'open-pdf-info', '');
+    info.append(text('strong', '', deriveBookTitle(tab, tab.url)), text('small', '', tab.url.startsWith('file:') ? '本地 PDF' : '在线 PDF'));
+    const action = text('button', 'primary small-button', '添加');
+    action.addEventListener('click', () => enroll('enroll-current', { tabId: tab.id }, tab.url, action));
+    row.append(icon, info, action);
+    target.append(row);
   }
 }
-els.search.addEventListener('input', () => { state.query = els.search.value; render(); });
-els.source.addEventListener('change', () => { state.source = els.source.value; render(); });
-els.form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const name = els.shelfName.value.trim();
-  if (!name) return;
-  try { await command('create-shelf', { name }); els.shelfName.value = ''; await load(); }
-  catch (error) { els.status.textContent = error.message; }
-});
-els.onlineForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  els.status.textContent = '正在添加…';
+async function enroll(type, details, url, button) {
+  if (button) button.disabled = true;
+  $('#add-status').textContent = '正在添加记录…';
+  // Request origin access in the original click gesture, before awaiting other calls.
+  let permission;
+  try { permission = requestCoverPermission(url); }
+  catch { permission = Promise.resolve(false); }
   try {
-    const result = await command('enroll-online', { url: els.onlineUrl.value, shelfId: state.shelfId === 'all' ? undefined : state.shelfId });
-    els.status.textContent = result.added ? '在线 PDF 已加入书架。' : '这本 PDF 已在书架中。';
-    els.onlineUrl.value = '';
+    const result = await command(type, { ...details, shelfId: addPicker.value });
+    const allowed = await permission.catch(() => false);
+    $('#add-status').textContent = result.added ? '记录已添加到「我的记录」' : '这份 PDF 已存在';
     await load();
-  } catch (error) { els.status.textContent = error.message; }
+    if (allowed) {
+      try {
+        $('#add-status').textContent = '记录已添加，正在生成第一页封面…';
+        await ensureCover(result.book);
+        $('#add-status').textContent = '添加成功，封面已生成';
+      } catch {
+        $('#add-status').textContent = '已添加。封面暂不可用，可在「我的记录」重试。';
+      }
+    }
+    show('records');
+    render();
+  } catch (error) { $('#add-status').textContent = error.message; }
+  finally { if (button) button.disabled = false; }
+}
+$('#online-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const url = $('#online-url').value.trim();
+  enroll('enroll-online', { url }, url, $('#online-form button'));
 });
+$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); render(); });
+$('#source-filter').addEventListener('change', () => { state.source = $('#source-filter').value; render(); });
+
+function renderFilters() {
+  const container = $('#category-filters');
+  container.replaceChildren();
+  const all = [{ id: 'all', name: '全部类别' }, ...state.categories];
+  if (!all.some(cat => cat.id === state.category)) state.category = 'all';
+  for (const category of all) {
+    const count = state.records.filter(book => category.id === 'all' || book.shelfId === category.id).length;
+    const button = text('button', 'filter-chip' + (category.id === state.category ? ' active' : ''), `${category.name} · ${count}`);
+    button.type = 'button';
+    button.addEventListener('click', () => { state.category = category.id; render(); });
+    container.append(button);
+  }
+}
+function render() {
+  renderToken++;
+  for (const picker of categoryPickers) picker.destroy();
+  categoryPickers.length = 0;
+  for (const url of urls) URL.revokeObjectURL(url);
+  urls.clear();
+  renderFilters();
+  const source = state.source;
+  const search = state.search;
+  const filtered = state.records.filter(book =>
+    (state.category === 'all' || book.shelfId === state.category) &&
+    (source === 'all' || book.type === source) &&
+    (!search || `${book.title} ${book.url}`.toLocaleLowerCase().includes(search))
+  );
+  $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => b.type === 'local').length} 本地 / ${state.records.filter(b => b.type === 'online').length} 在线`;
+  const area = $('#records');
+  area.replaceChildren();
+  if (!filtered.length) {
+    area.append(text('div', 'empty-state', '这里还没有记录。点击「添加记录」添加 PDF 后开始跟踪。'));
+    return;
+  }
+  const groups = state.categories.filter(category => filtered.some(book => book.shelfId === category.id));
+  // A non-existing category is grouped into Uncategorized to preserve access.
+  const unfiled = filtered.filter(book => !state.categories.some(category => category.id === book.shelfId));
+  if (unfiled.length) groups.push({ id: '__missing', name: '未分类' });
+  for (const category of groups) {
+    const books = filtered.filter(book => category.id === '__missing'
+      ? !state.categories.some(cat => cat.id === book.shelfId)
+      : book.shelfId === category.id).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+    const section = text('section', 'record-group', '');
+    const heading = text('div', 'group-header', '');
+    heading.append(text('h2', '', category.name), text('span', 'muted', `${books.length} 条`));
+    section.append(heading);
+    const rows = text('div', 'record-rows', '');
+    for (const book of books) rows.append(recordRow(book));
+    section.append(rows);
+    area.append(section);
+  }
+}
+function recordRow(book) {
+  const row = text('article', 'record-row', '');
+  const preview = text('div', 'record-cover', 'PDF');
+  renderCover(book, preview);
+  const description = text('div', 'record-description', '');
+  description.append(text('strong', 'record-title', book.title));
+  const origin = text('div', 'source-meta', '');
+  origin.append(text('span', 'source-tag', book.type === 'local' ? '本地' : '在线'));
+  const file = text('span', 'file-origin', book.url);
+  file.title = book.url;
+  origin.append(file);
+  description.append(origin);
+  const meta = text('div', 'record-meta', '');
+  meta.append(text('span', '', `最近阅读 ${date(book.lastOpenedAt)}`));
+  meta.append(text('span', '', `阅读约 ${duration(book.readSeconds)}`));
+  meta.append(text('span', '', `打开 ${book.openCount} 次`));
+  description.append(meta);
+  const right = text('div', 'record-controls', '');
+  const categoryMount = text('div', 'inline-category', '');
+  const picker = createCategoryPicker(categoryMount, {
+    getCategories: () => state.categories,
+    createCategory: async name => {
+      const result = await command('create-category', { name });
+      if (!state.categories.some(cat => cat.id === result.category.id)) state.categories.push(result.category);
+      return result;
+    },
+    onSelect: async shelfId => {
+      if (shelfId === book.shelfId) return;
+      try { await command('move-book', { bookId: book.id, shelfId }); }
+      catch (error) { $('#records-status').textContent = error.message; }
+    }
+  });
+  picker.select(book.shelfId);
+  categoryPickers.push(picker);
+  right.append(categoryMount);
+  const actions = text('div', 'row-actions', '');
+  const open = text('button', 'primary small-button', '继续阅读');
+  open.type = 'button';
+  open.addEventListener('click', async () => {
+    try { await chrome.tabs.create({ url: book.url }); }
+    catch (error) { $('#records-status').textContent = '无法打开文件：' + error.message; }
+  });
+  const remove = text('button', 'quiet-button', '删除记录');
+  remove.type = 'button';
+  remove.addEventListener('click', async () => {
+    if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原 PDF 文件。`)) return;
+    try {
+      await command('remove-book', { bookId: book.id });
+      await removeCover(book.id);
+      await load();
+    } catch (error) { $('#records-status').textContent = error.message; }
+  });
+  actions.append(open, remove);
+  right.append(actions);
+  row.append(preview, description, right);
+  return row;
+}
+function renderCover(book, target) {
+  const token = renderToken;
+  const showBlob = blobUrl => {
+    if (!blobUrl || !target.isConnected || token !== renderToken) {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    urls.add(blobUrl);
+    const img = document.createElement('img');
+    img.src = blobUrl;
+    img.alt = 'PDF 第一页封面';
+    target.replaceChildren(img);
+  };
+  const fallback = () => {
+    if (!target.isConnected || token !== renderToken) return;
+    const button = text('button', 'retry-cover', '生成封面');
+    button.title = '生成第一页缩略图（可能需要网站访问授权）';
+    button.addEventListener('click', () => {
+      const permission = requestCoverPermission(book.url).catch(() => false);
+      button.disabled = true;
+      button.textContent = '生成中';
+      permission.then(allowed => {
+        if (!allowed) throw new Error('未获得读取授权');
+        return ensureCover(book);
+      }).then(() => coverObjectUrl(book)).then(showBlob).catch(error => {
+        button.disabled = false;
+        button.textContent = '重试封面';
+        $('#records-status').textContent = error.message;
+      });
+    });
+    target.append(button);
+  };
+  coverObjectUrl(book).then(blobUrl => {
+    if (blobUrl) return showBlob(blobUrl);
+    fallback();
+    // Generate quietly only when the user has already granted access.
+    generationQueue = generationQueue.catch(() => {}).then(async () => {
+      if (token !== renderToken || !target.isConnected) return;
+      if (!await canRenderCover(book.url)) return;
+      try {
+        await ensureCover(book);
+        showBlob(await coverObjectUrl(book));
+      } catch { /* retry stays available */ }
+    });
+  }).catch(() => fallback());
+}
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves)) load().catch(console.error);
 });

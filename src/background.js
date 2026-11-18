@@ -24,7 +24,9 @@ async function init() {
     updates.books = existing.books.filter(b => b.tracked === true);
   }
   if (!Array.isArray(existing.shelves) || !existing.shelves.length) {
-    updates.shelves = [{ id: DEFAULT_SHELF, name: 'Reading' }];
+    updates.shelves = [{ id: DEFAULT_SHELF, name: '未分类' }];
+  } else if (existing.shelves.some(s => s.id === DEFAULT_SHELF && s.name === 'Reading')) {
+    updates.shelves = existing.shelves.map(s => s.id === DEFAULT_SHELF && s.name === 'Reading' ? { ...s, name: '未分类' } : s);
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
@@ -66,19 +68,19 @@ async function handleAction(message) {
     }
     case 'move-book': {
       const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
-      if (!shelves.some(s => s.id === message.shelfId)) throw new Error('书架不存在。');
+      if (!shelves.some(s => s.id === message.shelfId)) throw new Error('类别不存在。');
       if (!books.some(b => b.id === message.bookId)) throw new Error('书籍不存在。');
       await chrome.storage.local.set({ books: books.map(b => b.id === message.bookId ? { ...b, shelfId: message.shelfId } : b) });
       return { moved: true };
     }
-    case 'create-shelf': {
+    case 'create-category': {
       const name = (message.name || '').trim();
-      if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的书架名称。');
+      if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的类别名称。');
       const { shelves = [] } = await chrome.storage.local.get('shelves');
-      if (shelves.some(s => s.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('书架名称已存在。');
+      if (shelves.some(s => s.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('类别名称已存在。');
       const shelf = { id: crypto.randomUUID(), name };
       await chrome.storage.local.set({ shelves: [...shelves, shelf] });
-      return { shelf };
+      return { category: shelf };
     }
     default:
       throw new Error('未知操作。');
