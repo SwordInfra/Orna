@@ -8,7 +8,7 @@ import { getDocument, GlobalWorkerOptions } from '../vendor/pdf.mjs';
 GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.mjs');
 const DATABASE = 'weblibrary-covers';
 const STORE = 'covers';
-const MAX_BYTES = 40 * 1024 * 1024;
+const MAX_BYTES = 96 * 1024 * 1024;
 const SCALE_MAX = { width: 126, height: 170 };
 
 function openDatabase() {
@@ -25,10 +25,14 @@ async function txStore(mode, apply) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const operation = apply(tx.objectStore(STORE));
-    operation.onsuccess = () => resolve(operation.result);
+    // Never report success on request.onsuccess: the write transaction may
+    // still be uncommitted when UI immediately tries to reload the cover.
+    let result;
+    operation.onsuccess = () => { result = operation.result; };
     operation.onerror = () => reject(operation.error);
-    tx.onerror = () => reject(tx.error);
-    tx.oncomplete = () => db.close();
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
+    tx.oncomplete = () => { db.close(); resolve(result); };
   });
 }
 
@@ -64,7 +68,7 @@ async function readPdfData(url) {
     const response = await fetch(url, {
       method: 'GET',
       signal: controller.signal,
-      credentials: 'omit',
+      credentials: 'include',
       redirect: 'follow'
     });
     if (!response.ok) throw new Error('文件读取失败 (' + response.status + ')');
@@ -101,13 +105,17 @@ function canvasJpeg(canvas) {
   });
 }
 const jobs = new Map();
-export async function ensureCover(book) {
+export async function ensureCover(book, { permissionChecked = false } = {}) {
   if (!book?.tracked || !book.id) throw new Error('只支持已添加的记录');
   if (jobs.has(book.id)) return jobs.get(book.id);
   const job = (async () => {
     const saved = await getCoverBlob(book.id);
     if (saved) return saved;
-    if (!await canRenderCover(book.url)) throw new Error('尚未授权读取 PDF 以生成封面');
+    // Offscreen documents have chrome.runtime only, so the service worker
+    // validates the required site/file permission BEFORE dispatching work.
+    if (!permissionChecked && !await canRenderCover(book.url)) {
+      throw new Error('未授权读取 PDF；请点击「生成封面」授权访问。');
+    }
     const data = await readPdfData(book.url);
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
     const task = getDocument({ data, isEvalSupported: false, useSystemFonts: true });

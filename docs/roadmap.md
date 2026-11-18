@@ -19,6 +19,8 @@
 - [x] Group record rows by category, add local/online indicators and management controls.
 - [x] Bundle PDF.js for opt-in first-page JPEG thumbnails, with local IndexedDB cache.
 - [x] Keep cover failures from blocking enrollment and reading.
+- [x] Move auto-cover generation into a background offscreen document to survive popup closure, and expose cover errors / retries.
+- [x] Declare local file host access for cover reads, and retry generation after website permission is granted.
 - [ ] Verify real Edge installation, local-file cover generation, online origin permission prompts, and native resume.
 - [ ] Test GUI edge cases, file URL settings and accessibility.
 

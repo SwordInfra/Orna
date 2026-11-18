@@ -6,6 +6,78 @@ import {
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
+const coverJobs = new Map();
+let offscreenOpening = null;
+let coverQueue = Promise.resolve();
+
+// Only render covers for the user's explicitly saved PDFs. The offscreen
+// renderer runs independently of the extension popup's short lifetime.
+async function mayReadPdf(url) {
+  if (url.startsWith('file:')) return chrome.extension.isAllowedFileSchemeAccess();
+  const parsed = new URL(url);
+  return chrome.permissions.contains({ origins: [parsed.protocol + '//' + parsed.hostname + '/*'] });
+}
+
+async function openCoverRenderer() {
+  if (await chrome.offscreen.hasDocument()) return;
+  if (!offscreenOpening) {
+    offscreenOpening = chrome.offscreen.createDocument({
+      url: 'src/offscreen.html',
+      reasons: ['BLOBS', 'WORKERS'],
+      justification: 'Render the first page of explicitly saved PDFs into locally cached cover JPEGs'
+    }).finally(() => { offscreenOpening = null; });
+  }
+  return offscreenOpening;
+}
+
+async function setCoverStatus(bookId, status) {
+  const { coverStatuses = {} } = await chrome.storage.local.get('coverStatuses');
+  await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: status } });
+}
+
+function scheduleCover(book, { force = false } = {}) {
+  if (!book?.tracked) return Promise.resolve();
+  if (coverJobs.has(book.id)) return coverJobs.get(book.id);
+  const job = coverQueue.catch(() => {}).then(async () => {
+    // Removed records must not be downloaded or rendered.
+    const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+    if (!books.some(saved => saved.id === book.id && saved.tracked === true)) return;
+    if (!force && coverStatuses[book.id]?.state === 'ready') return;
+    if (!await mayReadPdf(book.url)) {
+      await setCoverStatus(book.id, { state: 'permission-required' });
+      return;
+    }
+    await setCoverStatus(book.id, { state: 'rendering' });
+    try {
+      await openCoverRenderer();
+      const result = await chrome.runtime.sendMessage({
+        namespace: 'weblibrary-offscreen',
+        type: 'render-cover',
+        book
+      });
+      if (!result?.ok) throw new Error(result?.error || '第一页封面渲染失败');
+      await setCoverStatus(book.id, { state: 'ready' });
+    } catch (error) {
+      await setCoverStatus(book.id, {
+        state: 'error',
+        error: error?.message || '封面生成失败',
+        at: Date.now()
+      });
+    }
+  }).finally(() => coverJobs.delete(book.id));
+  coverJobs.set(book.id, job);
+  coverQueue = job.catch(() => {});
+  return job;
+}
+
+chrome.permissions.onAdded.addListener(() => {
+  // If the user granted a site permission when adding a PDF, retry
+  // previously enrolled records without depending on the popup remaining open.
+  chrome.storage.local.get('books').then(({ books = [] }) => {
+    for (const book of books) if (book.tracked) scheduleCover(book).catch(console.error);
+  }).catch(console.error);
+});
+
 let queue = Promise.resolve();
 function serialWrite(fn) {
   const result = queue.then(fn);
@@ -63,9 +135,21 @@ async function handleAction(message) {
       return addBook({ url, title: message.title, allowSuffixlessOnline: true }, message.shelfId);
     }
     case 'remove-book': {
-      const { books = [] } = await chrome.storage.local.get('books');
-      await chrome.storage.local.set({ books: books.filter(b => b.id !== message.bookId) });
+      const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+      const nextStatuses = { ...coverStatuses };
+      delete nextStatuses[message.bookId];
+      await chrome.storage.local.set({
+        books: books.filter(b => b.id !== message.bookId),
+        coverStatuses: nextStatuses
+      });
       return { removed: true };
+    }
+    case 'generate-cover': {
+      const { books = [] } = await chrome.storage.local.get('books');
+      const book = books.find(item => item.id === message.bookId && item.tracked === true);
+      if (!book) throw new Error('记录不存在。');
+      scheduleCover(book, { force: true }).catch(console.error);
+      return { queued: true };
     }
     case 'move-book': {
       const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
@@ -143,7 +227,10 @@ async function addBook(input, shelfId) {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   serialWrite(() => handleAction(message))
-    .then(result => sendResponse({ ok: true, ...result }))
+    .then(result => {
+      sendResponse({ ok: true, ...result });
+      if (result.book) scheduleCover(result.book).catch(console.error);
+    })
     .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));
   return true;
 });

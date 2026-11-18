@@ -168,3 +168,7 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
   .page-intro h1 { font-size: 24px; }
   .record-meta { gap: 7px; }
 }
+
+.cover-hint { font-size: 9px; color: #6788b3; text-align: center; }
+.cover-info { display: block; font-size: 11px; color: var(--muted); margin-top: 7px; }
+.cover-error { color: #a45a62; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

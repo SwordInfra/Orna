@@ -1,18 +1,18 @@
 import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
-  canRenderCover, coverObjectUrl, ensureCover,
+  canRenderCover, coverObjectUrl,
   removeCover, requestCoverPermission
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
 const state = {
   view: 'records', category: 'all', source: 'all', search: '',
-  categories: [], records: [], knownPdfTabs: []
+  categories: [], records: [], knownPdfTabs: [], coverStatuses: {}
 };
 const urls = new Set();
 const categoryPickers = [];
-let generationQueue = Promise.resolve();
+const coverAttempts = new Set();
 let renderToken = 0;
 const addPicker = createCategoryPicker($('#add-category-picker'), {
   getCategories: () => [{ id: 'reading', name: '未分类' }],
@@ -60,9 +60,10 @@ const sourcePicker = createOptionPicker($('#source-filter'), {
 });
 
 async function load() {
-  const data = await chrome.storage.local.get(['books', 'shelves']);
+  const data = await chrome.storage.local.get(['books', 'shelves', 'coverStatuses']);
   state.records = (data.books || []).filter(book => book.tracked === true);
   state.categories = data.shelves || [{ id: 'reading', name: '未分类' }];
+  state.coverStatuses = data.coverStatuses || {};
   addPicker.refresh(state.categories);
   render();
 }
@@ -90,26 +91,23 @@ async function findOpenedPdfs() {
 async function enroll(type, details, url, button) {
   if (button) button.disabled = true;
   $('#add-status').textContent = '正在添加记录…';
-  // Request origin access in the original click gesture, before awaiting other calls.
+  // Enroll first, then request optional PDF source access in the same gesture.
+  const enrollment = command(type, { ...details, shelfId: addPicker.value });
   let permission;
   try { permission = requestCoverPermission(url); }
   catch { permission = Promise.resolve(false); }
   try {
-    const result = await command(type, { ...details, shelfId: addPicker.value });
+    const result = await enrollment;
     const allowed = await permission.catch(() => false);
     $('#add-status').textContent = result.added ? '记录已添加到「我的记录」' : '这份 PDF 已存在';
-    await load();
     if (allowed) {
-      try {
-        $('#add-status').textContent = '记录已添加，正在生成第一页封面…';
-        await ensureCover(result.book);
-        $('#add-status').textContent = '添加成功，封面已生成';
-      } catch {
-        $('#add-status').textContent = '已添加。封面暂不可用，可在「我的记录」重试。';
-      }
+      await command('generate-cover', { bookId: result.book.id });
+      $('#add-status').textContent = '已添加，封面正在后台生成…';
+    } else {
+      $('#add-status').textContent = '已添加，封面可在「我的记录」中授权生成';
     }
+    await load();
     show('records');
-    render();
   } catch (error) { $('#add-status').textContent = error.message; }
   finally { if (button) button.disabled = false; }
 }
@@ -190,6 +188,14 @@ function recordRow(book) {
   meta.append(text('span', '', `阅读约 ${duration(book.readSeconds)}`));
   meta.append(text('span', '', `打开 ${book.openCount} 次`));
   description.append(meta);
+  const status = state.coverStatuses[book.id];
+  if (status?.state === 'permission-required') {
+    description.append(text('small', 'cover-info', '封面尚未授权，点击左侧「授权生成」'));
+  } else if (status?.state === 'error') {
+    const reason = text('small', 'cover-info cover-error', '封面失败：' + (status.error || '请重试'));
+    reason.title = status.error || '封面生成失败';
+    description.append(reason);
+  }
   const right = text('div', 'record-controls', '');
   const categoryMount = text('div', 'inline-category', '');
   const picker = createCategoryPicker(categoryMount, {
@@ -232,8 +238,10 @@ function recordRow(book) {
 }
 function renderCover(book, target) {
   const token = renderToken;
+  const status = state.coverStatuses[book.id];
+  const isCurrent = () => target.isConnected && token === renderToken;
   const showBlob = blobUrl => {
-    if (!blobUrl || !target.isConnected || token !== renderToken) {
+    if (!blobUrl || !isCurrent()) {
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       return;
     }
@@ -244,39 +252,45 @@ function renderCover(book, target) {
     target.replaceChildren(img);
   };
   const fallback = () => {
-    if (!target.isConnected || token !== renderToken) return;
-    const button = text('button', 'retry-cover', '生成封面');
-    button.title = '生成第一页缩略图（可能需要网站访问授权）';
+    if (!isCurrent()) return;
+    if (status?.state === 'rendering') {
+      target.append(text('span', 'cover-hint', '生成中…'));
+      return;
+    }
+    const button = text('button', 'retry-cover',
+      status?.state === 'permission-required' ? '授权生成'
+      : status?.state === 'error' ? '重试封面' : '生成封面');
+    button.title = status?.error || '生成 PDF 第一页封面，可能需要来源网站的访问授权';
     button.addEventListener('click', () => {
+      // Must begin in this genuine user click gesture.
       const permission = requestCoverPermission(book.url).catch(() => false);
       button.disabled = true;
-      button.textContent = '生成中';
+      button.textContent = '生成中…';
       permission.then(allowed => {
-        if (!allowed) throw new Error('未获得读取授权');
-        return ensureCover(book);
-      }).then(() => coverObjectUrl(book)).then(showBlob).catch(error => {
+        if (!allowed) throw new Error('未授权读取 PDF，记录仍可正常使用');
+        return command('generate-cover', { bookId: book.id });
+      }).catch(error => {
         button.disabled = false;
         button.textContent = '重试封面';
         $('#records-status').textContent = error.message;
       });
     });
     target.append(button);
+    // Older enrolled items may have never had a cover job scheduled.
+    // Once the user has already granted access, generate them automatically.
+    if ((!status || status.state === 'ready') && !coverAttempts.has(book.id)) {
+      coverAttempts.add(book.id);
+      canRenderCover(book.url).then(allowed => {
+        if (allowed) return command('generate-cover', { bookId: book.id });
+      }).catch(console.warn);
+    }
   };
   coverObjectUrl(book).then(blobUrl => {
-    if (blobUrl) return showBlob(blobUrl);
-    fallback();
-    // Generate quietly only when the user has already granted access.
-    generationQueue = generationQueue.catch(() => {}).then(async () => {
-      if (token !== renderToken || !target.isConnected) return;
-      if (!await canRenderCover(book.url)) return;
-      try {
-        await ensureCover(book);
-        showBlob(await coverObjectUrl(book));
-      } catch { /* retry stays available */ }
-    });
+    if (blobUrl) showBlob(blobUrl);
+    else fallback();
   }).catch(() => fallback());
 }
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.books || changes.shelves)) load().catch(console.error);
+  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(console.error);

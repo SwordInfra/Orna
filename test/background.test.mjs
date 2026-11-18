@@ -17,6 +17,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   ], shelves: [{ id: 'reading', name: 'Reading' }] };
   const session = {};
   const storageWrites = [];
+  const renderedCovers = [];
+  let offscreenOpened = false;
+  let onlinePermission = false;
+  let coverFailure = null;
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
     const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || {});
@@ -36,13 +40,43 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       get: async id => { assert.equal(id, 101); return currentTab; },
       query: async () => [currentTab]
     },
-    runtime: { onMessage: event() },
+    runtime: {
+      onMessage: event(),
+      sendMessage: async message => {
+        if (message.namespace === 'weblibrary-offscreen' && message.type === 'render-cover') {
+          renderedCovers.push(message.book);
+          return coverFailure ? { ok: false, error: coverFailure } : { ok: true };
+        }
+        throw new Error('Unexpected extension runtime message');
+      }
+    },
+    permissions: {
+      onAdded: event(),
+      contains: async () => onlinePermission
+    },
+    extension: { isAllowedFileSchemeAccess: async () => true },
+    offscreen: {
+      hasDocument: async () => offscreenOpened,
+      createDocument: async details => {
+        assert.equal(details.url, 'src/offscreen.html');
+        assert.ok(details.reasons.includes('BLOBS'));
+        offscreenOpened = true;
+      }
+    },
     windows: { getLastFocused: async () => ({ focused: true, id: 1 }) },
     idle: { queryState: async () => 'active' }
   };
 
   await import('../src/background.js?integration=1');
   const pause = () => new Promise(resolve => setTimeout(resolve, 15));
+  const waitForCoverState = async (id, state) => {
+    for (let i = 0; i < 25; i++) {
+      await pause();
+      if (local.coverStatuses?.[id]?.state === state) return;
+    }
+    assert.fail('Expected offscreen cover state: ' + state);
+  };
+  const waitForCover = id => waitForCoverState(id, 'ready');
   await pause();
   assert.deepEqual(local.books, [], 'legacy, silently auto-collected books must be removed');
   assert.equal(local.shelves[0].name, '未分类', 'old default Reading is renamed to Uncategorized');
@@ -62,6 +96,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(local.books.length, 1);
   assert.equal(local.books[0].type, 'local');
   assert.equal(local.books[0].tracked, true);
+  await waitForCover(local.books[0].id);
+  assert.equal(renderedCovers.length, 1, 'an enrolled local PDF is rendered automatically');
+  assert.equal(offscreenOpened, true);
 
   response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.added, false);
@@ -73,6 +110,12 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(response.ok, true);
   assert.equal(local.books.length, 2);
   assert.equal(local.books[1].type, 'online');
+  await pause();
+  assert.equal(local.coverStatuses[local.books[1].id].state, 'permission-required');
+  onlinePermission = true;
+  chrome.permissions.onAdded.emit({ origins: ['https://host.test/*'] });
+  await waitForCover(local.books[1].id);
+  assert.equal(renderedCovers.length, 2, 'permission grant causes queued online cover rendering');
   chrome.tabs.onActivated.emit({ tabId: 101 });
   await pause();
   assert.equal(local.books.length, 2);
@@ -157,4 +200,17 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   response = await action('create-category-and-enroll', { name: '错误类别', tabId: 101 });
   assert.equal(response.ok, false);
   assert.equal(local.shelves.length, preErrorCategories);
+
+  // A failed background render is reported and can be explicitly retried.
+  coverFailure = '测试：PDF 下载被拒绝';
+  currentTab.url = 'file:///Users/test/retry-cover.pdf';
+  response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
+  assert.equal(response.ok, true);
+  await waitForCoverState(response.book.id, 'error');
+  assert.match(local.coverStatuses[response.book.id].error, /下载被拒绝/);
+  coverFailure = null;
+  const retry = await action('generate-cover', { bookId: response.book.id });
+  assert.equal(retry.ok, true);
+  await waitForCoverState(response.book.id, 'ready');
+  assert.equal(local.coverStatuses[response.book.id].error, undefined);
 });

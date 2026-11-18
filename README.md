@@ -25,12 +25,13 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 
 ## PDF first-page thumbnails
 
-When an explicitly enrolled PDF is added, WebLibrary tries to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
+When an explicitly enrolled PDF is added, WebLibrary automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
-- For online PDFs, Edge/Chrome may ask for permission to read that site's PDF URL. Declining **does not prevent adding the record**.
+- For online PDFs, Edge/Chrome may ask for permission to read that site's PDF URL. Declining **does not prevent adding the record**. A cover cannot be generated automatically without this permission; open **我的记录** and click **授权生成** to grant it later.
 - For local PDFs, the extension's **file URL access** setting is necessary.
-- The PDF is temporarily read for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself.
-- Huge PDFs (over 40 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry with permission.
+- The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
+- Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry with permission.
+- Some online sources with login, redirects or restrictive access rules may still fail to generate covers. Failed covers report an error on the record row and can be retried.
 - Online PDF URLs without a `.pdf` suffix can be added manually, but the extension does not guarantee that they actually return PDF contents.
 
 ## Local-only privacy

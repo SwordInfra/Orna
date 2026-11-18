@@ -103,3 +103,13 @@ test('category selector keeps a newly created category selected through refresh'
   picker.destroy();
   delete globalThis.document;
 });
+
+
+test('cover renderer is declared as a separate MV3 offscreen extension document', async () => {
+  const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+  assert.ok(manifest.permissions.includes('offscreen'));
+  assert.ok(manifest.host_permissions.includes('file:///*'));
+  const html = await readFile('src/offscreen.html', 'utf8');
+  assert.ok(html.includes('offscreen.js'));
+  assert.ok(!html.includes('pdf-viewer'), 'must not replace native PDF rendering');
+});
