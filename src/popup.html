@@ -7,16 +7,46 @@
   <title>WebLibrary</title>
 </head>
 <body class="popup">
-  <div class="brand"><span class="logo">W</span><div><strong>WebLibrary</strong><small>你的 PDF 书架</small></div></div>
-  <div class="pane" id="current">正在检查当前标签页…</div>
-  <div id="add-panel" hidden>
-    <label for="shelf-choice">添加到书架</label>
-    <select id="shelf-choice"></select>
-    <button id="add-current" class="primary">＋ 添加当前 PDF</button>
-  </div>
-  <p id="status" role="status" aria-live="polite"></p>
-  <button id="open-library" class="secondary">打开我的书架</button>
-  <p id="file-hint" class="hint" hidden>本地 PDF：请在扩展管理页的 WebLibrary 详情中开启「允许访问文件网址」，再打开本地 PDF 并点击添加。</p>
+  <header class="popup-header">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">W</span><div><strong>WebLibrary</strong><small>PDF RECORDS</small></div></div>
+    <button id="expand" class="icon-button" type="button" aria-label="打开完整管理页面" title="打开完整管理页面">↗</button>
+  </header>
+  <nav class="top-tabs" aria-label="插件功能">
+    <button type="button" class="top-tab active" data-view="add" aria-selected="true">添加记录</button>
+    <button type="button" class="top-tab" data-view="records" aria-selected="false">我的记录</button>
+  </nav>
+  <main>
+    <section id="view-add" class="tab-view">
+      <div id="current-file" class="current-file">
+        <div class="current-file-icon" aria-hidden="true">PDF</div>
+        <div class="current-file-text">
+          <span class="eyebrow">当前浏览的 PDF</span>
+          <strong id="current-title">检查当前页面…</strong>
+          <small id="current-source"></small>
+        </div>
+      </div>
+      <div class="field">
+        <label>类别</label>
+        <div id="add-category-picker"></div>
+      </div>
+      <button id="add-current" class="primary wide" type="button" disabled>添加当前记录</button>
+      <div class="section-divider"><span>或使用链接添加</span></div>
+      <form id="url-form">
+        <div class="field">
+          <label for="online-url">在线 PDF 地址</label>
+          <input id="online-url" type="url" placeholder="https://example.com/document.pdf" required>
+        </div>
+        <button type="submit" class="outline wide">添加在线 PDF</button>
+      </form>
+      <p id="file-hint" class="small-note" hidden>本地 PDF 需要在扩展详情中开启「允许访问文件网址」。</p>
+      <p id="add-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <section id="view-records" class="tab-view" hidden>
+      <div class="list-heading"><strong>我的记录</strong><span id="record-count"></span></div>
+      <div id="recent-records" class="compact-records"></div>
+      <button type="button" id="open-all" class="outline wide">查看及管理全部记录</button>
+    </section>
+  </main>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

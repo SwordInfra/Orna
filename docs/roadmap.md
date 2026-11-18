@@ -1,29 +1,31 @@
 # WebLibrary Roadmap
 
-## M0 — Native reader + opt-in enrollment
+## M0 — Native PDF proof and opt-in prototype
 
-- [x] Verify Edge restores the last viewed location for a local PDF.
-- [x] Confirm the internal current page is not available through documented extension APIs.
-- [x] Create a Manifest V3 prototype with local-only metadata.
-- [x] **Replace auto-discovery/enrollment with a deliberate Add Current PDF action.**
-- [x] Support online and local PDF source labels, plus an explicit online URL entry flow.
-- [x] Ensure opening an untracked/removed PDF cannot create a reading record.
-- [x] Add unit and background event regression tests, wired to CI.
-- [ ] Smoke-test toolbar enrollment for both online and local PDFs in real Edge.
-- [ ] Confirm Edge native resume after reopening books from the shelf.
+- [x] Confirm Edge can restore last viewed PDF location.
+- [x] Verify standard extensions cannot access native PDF viewer's current page.
+- [x] Support online and local PDF manual enrollment.
+- [x] Add categories and reading metadata; ignore untracked PDFs.
+- [x] Add automated metadata / background-event tests.
 
-## M1 — Reliable bookshelf
+## M1 — Records UI and first-page covers
 
-- [ ] MIME detection for online PDFs with extension-less URLs.
-- [ ] Shelf rename/delete and improved record editing.
-- [ ] Export/import metadata and explicit data removal control.
-- [ ] Multi-window, idle-time, and tab-switch timing regression tests.
-- [ ] Storage schema migrations and compatibility tests.
+- [x] Two top tabs: **添加记录** and **我的记录**.
+- [x] Rename UI vocabulary from bookshelf to categories.
+- [x] Custom category selector that creates categories inline and selects them.
+- [x] Auto-add an active untracked PDF when a new category is created in the popup.
+- [x] Group record rows by category, add local/online indicators and management controls.
+- [x] Bundle PDF.js for opt-in first-page JPEG thumbnails, with local IndexedDB cache.
+- [x] Keep cover failures from blocking enrollment and reading.
+- [ ] Verify real Edge installation, local-file cover generation, online origin permission prompts, and native resume.
+- [ ] Test GUI edge cases, file URL settings and accessibility.
 
-## M2 — Distribution
+## M2 — Reliability and polish
 
-- [ ] Accessibility, polish, localization.
-- [ ] Validate Chrome native PDF resume independently.
-- [ ] Edge Add-ons packaging and extension permission review.
+- [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
+- [ ] Category rename/delete, metadata migration and backup.
+- [ ] Full browser regression test suite for online/local workflows.
+- [ ] Potential Recently Browsed filter **within My Records**, if requested.
+- [ ] Chrome resume compatibility and extension store publication.
 
-Out of scope: custom PDF rendering, debugger inspection, automatic progress percentage, cloud backend.
+Out of scope: third-party backend, replacing native PDF renderer, reading-page percentage.

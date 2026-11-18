@@ -1,30 +1,35 @@
 # WebLibrary Architecture
 
-## Core invariants
+## Design invariants
 
-1. Never replace Edge/Chrome's native PDF renderer. Never inject into the built-in PDF extension, attach a debugger, or parse PDF bytes.
-2. **Only explicit user interaction may enroll a PDF.** Merely opening/browsing a PDF must not record it or create reading history.
-3. Once a user removes a book, reopening that PDF must not re-add or track it without another explicit enrollment.
-4. Support both online (HTTP/HTTPS) and local (`file://`) PDFs; distinguish the sources in the bookshelf.
+- **Explicit enrollment**: opening a PDF does not create a record. Only a user-triggered Add action may enroll one.
+- **Native PDF reader**: never inject into or replace Edge/Chrome's PDF reader. Resuming opens the original URL/path; Edge itself restores the position if its setting is enabled.
+- **PDF privacy**: only user-enrolled PDFs are eligible for thumbnail generation. No document bytes are stored or uploaded; page 1 renders into a local-only JPEG thumbnail.
+- **Unified terminology**: the UI calls these organizational units **类别** (categories); older `shelves`/`shelfId` storage fields remain for backwards compatibility.
+- **Two sections**: `添加记录` and `我的记录`. Recently Browsed is deliberately out of scope.
 
-## Implementation
+## Main components
 
-- Manifest V3 background service worker imports the pure URL, enrollment, and visit helpers in `src/core.mjs`.
-- `src/popup.html` displays the current PDF state and offers **Add Current PDF** only when a PDF URL can be recognized. A shelf is chosen at enrollment.
-- `src/library.html` includes an explicitly submitted online PDF URL form and source filters. For local PDFs, users open the local PDF in Edge/Chrome and then use the toolbar add action.
-- The popup and bookshelf send commands through `chrome.runtime.sendMessage`. The service worker serializes **all writes** to `chrome.storage.local` to avoid lost concurrent updates.
-- Browser tab navigation and activation events **only update metadata for tracked, enrolled URLs**; untracked URLs never create a book.
-- A periodic alarm estimates reading time only for a previously enrolled PDF in the focused window when the browser isn't idle. The same tracked PDF must be present in consecutive samples before time is added.
-- **Continue Reading** opens the original URL with `chrome.tabs.create({url})`; the browser's native PDF restoration feature determines the position.
+- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-online`, `create-category`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. Existing books and categories remain compatible.
+- `src/core.mjs`: pure URL normalization, enrollment and counting logic, tested independently.
+- `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
+- `src/popup.html`/`popup.js`: two tabs, deliberate Add Current PDF button, category picker, manual online URL entry, and compact records list.
+- `src/library.html`/`library.js`: two tabs, opened-PDF list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
+- `src/covers.mjs` and `vendor/pdf*.mjs`: optional-authority first-page thumbnail rendering in extension page context; IndexedDB for JPEG blobs. Does not interact with the native viewer.
+- `test/`: unit tests and simulated background lifecycle, UI shell and category-picker tests.
 
-## Legacy migration
+## Permission and failure behavior
 
-The first prototype automatically collected PDF URLs. On upgrade, entries without the explicit `tracked: true` marker are deleted from the metadata store. These automatically collected entries are **not grandfathered in as enrolled**.
+- `tabs`, `storage`, `alarms`, `idle`: required for manual enrollment of current/open tabs and tracking explicitly saved records.
+- `optional_host_permissions`: broad pattern is registered in the manifest, but only the **specific PDF host's origin** is requested, in response to a user gesture, for generating online thumbnails. Declining does not prevent saving an entry.
+- Local PDF thumbnails require **Allow access to file URLs**. Browser and network security policy may still prevent some reads. Generic cover fallback is always available.
+- Content is temporarily processed client-side to generate a JPEG and discarded; title/location metadata is never exported automatically.
+- A 40 MiB read cap and network timeout limit cover generation costs.
+- IndexedDB stores by record ID. Removing a record from the full page deletes its cover; old orphaned covers may be cleaned by a future maintenance task.
 
-## Out of scope and risks
+## Future
 
-- No automatic current page, PDF percentage, precise scroll restore, user accounts, or server.
-- Tab URLs need file URL access in Edge/Chrome settings for local PDFs; a file rename breaks the saved path.
-- Toolbar auto-detection currently matches URL paths ending in `.pdf`; explicit online URL entry can accept extension-less HTTP(S) endpoints without verifying content.
-- Approximate time cannot guarantee perfect accounting for rapid tab switches or browser shutdown.
-- A future storage schema migration and rename/delete shelf handling need separate tests before production release.
+- Recently Browsed filtering inside My Records, not a separate tab
+- Browser smoke tests; thumbnail handling for restricted origins and larger PDFs
+- Category rename/delete; metadata export/import and user preferences
+- Better session accounting; Chrome native resume confirmation

@@ -4,48 +4,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="styles.css">
-  <title>我的书架 · WebLibrary</title>
+  <title>WebLibrary · 我的记录</title>
 </head>
 <body class="library">
-  <header>
-    <div class="brand"><span class="logo">W</span><div><strong>WebLibrary</strong><small>PDF READING SPACE</small></div></div>
-    <span class="subtitle">保留浏览器原生 PDF 阅读器</span>
+  <header class="site-header">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">W</span><div><strong>WebLibrary</strong><small>YOUR READING SPACE</small></div></div>
+    <span class="header-caption">PDF 阅读记录管理</span>
   </header>
-  <main class="layout">
-    <aside>
-      <h2>书架</h2>
-      <nav id="shelf-list" aria-label="书架列表"></nav>
-      <form id="create-shelf-form">
-        <input id="new-shelf-name" maxlength="40" placeholder="新书架名称" aria-label="新书架名称" required>
-        <button type="submit">添加</button>
-      </form>
-      <p class="muted">每本书只属于一个书架。</p>
-    </aside>
-    <section class="books-section">
-      <div class="books-heading">
-        <div><h1 id="heading">全部书籍</h1><p id="summary" class="muted"></p></div>
-        <div class="filters">
+  <main class="library-main">
+    <nav class="top-tabs library-tabs" aria-label="功能">
+      <button class="top-tab" type="button" data-view="add" aria-selected="false">添加记录</button>
+      <button class="top-tab active" type="button" data-view="records" aria-selected="true">我的记录</button>
+    </nav>
+    <section id="view-add" class="tab-view" hidden>
+      <div class="page-intro"><span class="eyebrow">NEW RECORD</span><h1>添加记录</h1><p>只跟踪你选择添加的 PDF，不扫描或自动收录浏览记录。</p></div>
+      <div class="add-layout">
+        <div class="panel">
+          <div class="panel-heading"><h2>已打开的 PDF</h2><span>包含本地和在线文件</span></div>
+          <p class="muted">先在 Edge / Chrome 中打开 PDF，再从下面选择文件并添加。</p>
+          <div id="opened-pdfs" class="opened-list"><p class="empty">正在查找已打开的 PDF…</p></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><h2>添加到类别</h2><span>可以新建类别</span></div>
+          <div id="add-category-picker"></div>
+          <div class="section-divider"><span>或粘贴在线链接</span></div>
+          <form id="online-form">
+            <label for="online-url" class="field-label">在线 PDF 链接</label>
+            <input id="online-url" type="url" placeholder="https://example.com/document.pdf" required>
+            <button type="submit" class="primary wide">添加在线 PDF</button>
+          </form>
+          <p class="muted">添加时会尝试生成 PDF 第一页缩略图。部分网站需要额外授权；不影响正常添加记录。</p>
+          <p id="add-status" class="status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+    <section id="view-records" class="tab-view">
+      <div class="page-intro records-intro">
+        <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1><p id="summary">已添加的 PDF</p></div>
+        <button type="button" id="new-record" class="primary">＋ 添加记录</button>
+      </div>
+      <div class="toolbar">
+        <div id="category-filters" class="category-filters" aria-label="按类别筛选"></div>
+        <div class="toolbar-search">
           <select id="source-filter" aria-label="PDF 来源">
             <option value="all">全部来源</option>
-            <option value="local">本地 PDF</option>
-            <option value="online">在线 PDF</option>
+            <option value="local">本地</option>
+            <option value="online">在线</option>
           </select>
-          <input id="search" type="search" placeholder="搜索书名或文件名" aria-label="搜索书籍">
+          <input id="search" type="search" placeholder="搜索名称或 URL" aria-label="搜索记录">
         </div>
       </div>
-      <div class="enroll-help">
-        <div>
-          <strong>添加本地或在线 PDF</strong>
-          <p class="muted">在 Edge / Chrome 中打开 PDF，然后点击工具栏的 WebLibrary 图标 →「添加当前 PDF」。本地文件须允许扩展访问文件网址。</p>
-        </div>
-        <form id="online-form" class="online-form">
-          <input id="online-url" type="url" required placeholder="或粘贴在线 PDF 地址 (https://…)" aria-label="在线 PDF 地址">
-          <button type="submit" class="primary">添加在线 PDF</button>
-        </form>
-        <p id="status" role="status" aria-live="polite"></p>
-      </div>
-      <div id="books" class="books-grid"></div>
-      <p class="hint privacy">只有你主动添加的 PDF 才会跟踪阅读历史和估算阅读时长。书籍数据仅保存在本地；继续阅读通过 Edge 的原生功能恢复位置，不读取 PDF 内容或页码。</p>
+      <div id="records" class="record-groups"></div>
+      <p id="records-status" class="status" role="status" aria-live="polite"></p>
     </section>
   </main>
   <script type="module" src="library.js"></script>

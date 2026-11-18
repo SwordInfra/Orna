@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "WebLibrary",
-  "version": "0.2.0",
-  "description": "Local-first PDF bookshelf for Edge and Chrome without replacing the native PDF viewer.",
+  "version": "0.3.0",
+  "description": "Opt-in PDF reading records with categories and native Edge/Chrome viewer.",
   "minimum_chrome_version": "120",
   "permissions": [
     "tabs",
@@ -18,5 +18,9 @@
     "default_title": "WebLibrary",
     "default_popup": "src/popup.html"
   },
-  "options_page": "src/library.html"
+  "options_page": "src/library.html",
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
 }

@@ -41,6 +41,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   const pause = () => new Promise(resolve => setTimeout(resolve, 15));
   await pause();
   assert.deepEqual(local.books, [], 'legacy, silently auto-collected books must be removed');
+  assert.equal(local.shelves[0].name, '未分类', 'old default Reading is renamed to Uncategorized');
 
   chrome.tabs.onUpdated.emit(101, { status: 'complete' }, currentTab);
   await pause();
@@ -72,6 +73,13 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await pause();
   assert.equal(local.books.length, 2);
 
+  response = await action('create-category', { name: '工作资料' });
+  assert.equal(response.ok, true);
+  assert.equal(response.category.name, '工作资料');
+  const newId = response.category.id;
+  response = await action('move-book', { bookId, shelfId: newId });
+  assert.equal(response.ok, true);
+  assert.equal(local.books[0].shelfId, newId);
   response = await action('remove-book', { bookId });
   assert.equal(response.ok, true);
   assert.equal(local.books.length, 1);
