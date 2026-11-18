@@ -22,7 +22,8 @@ async function load() {
   activeTab = tab;
   const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
   const url = normalizePdfUrl(tab?.url);
-  const book = books.find(b => b.tracked === true && b.url === url);
+  const knownUrl = normalizePdfUrl(tab?.url, { allowSuffixlessOnline: true });
+  const book = books.find(b => b.tracked === true && b.url === knownUrl);
   const fileAccess = await new Promise(resolve => chrome.extension.isAllowedFileSchemeAccess(resolve));
   document.querySelector('#file-hint').hidden = fileAccess;
 

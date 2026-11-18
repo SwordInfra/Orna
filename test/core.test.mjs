@@ -51,3 +51,14 @@ test('title fallback for local path and online PDF', () => {
   assert.equal(deriveBookTitle({ title: '' }, local), 'My Book');
   assert.equal(deriveBookTitle({ title: '' }, online), 'Guide');
 });
+
+
+test('explicitly added suffixless online PDFs can still be tracked on revisit', () => {
+  const url = 'https://example.org/download?id=42#page=3';
+  const book = enrollBook([], {
+    url, title: 'Download endpoint', allowSuffixlessOnline: true
+  }, 1000, 'reading').book;
+  const next = touchTrackedBook([book], 'https://example.org/download?id=42', 33000);
+  assert.equal(next[0].openCount, 2);
+  assert.equal(addReadingSeconds(next, url, 30)[0].readSeconds, 30);
+});
