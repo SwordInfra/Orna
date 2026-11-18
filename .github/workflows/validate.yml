@@ -10,7 +10,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check manifest JSON and JavaScript syntax
+      - name: Check manifest and scripts
         run: |
-          node -e 'const p=require("./manifest.json"); if(p.manifest_version !== 3) process.exit(1); console.log(p.name, p.version)'
-          for f in src/*.js; do node --check "$f"; done
+          node -e 'const p=require("./manifest.json"); if(p.manifest_version !== 3 || p.background.type !== "module") process.exit(1); console.log(p.name, p.version)'
+          npm run check
+      - name: Run tests
+        run: npm test

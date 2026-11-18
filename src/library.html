@@ -24,12 +24,30 @@
     <section class="books-section">
       <div class="books-heading">
         <div><h1 id="heading">全部书籍</h1><p id="summary" class="muted"></p></div>
-        <input id="search" type="search" placeholder="搜索书名或文件名" aria-label="搜索书籍">
+        <div class="filters">
+          <select id="source-filter" aria-label="PDF 来源">
+            <option value="all">全部来源</option>
+            <option value="local">本地 PDF</option>
+            <option value="online">在线 PDF</option>
+          </select>
+          <input id="search" type="search" placeholder="搜索书名或文件名" aria-label="搜索书籍">
+        </div>
+      </div>
+      <div class="enroll-help">
+        <div>
+          <strong>添加本地或在线 PDF</strong>
+          <p class="muted">在 Edge / Chrome 中打开 PDF，然后点击工具栏的 WebLibrary 图标 →「添加当前 PDF」。本地文件须允许扩展访问文件网址。</p>
+        </div>
+        <form id="online-form" class="online-form">
+          <input id="online-url" type="url" required placeholder="或粘贴在线 PDF 地址 (https://…)" aria-label="在线 PDF 地址">
+          <button type="submit" class="primary">添加在线 PDF</button>
+        </form>
+        <p id="status" role="status" aria-live="polite"></p>
       </div>
       <div id="books" class="books-grid"></div>
-      <p class="hint privacy">数据仅保存在浏览器本地。继续阅读会打开原始 PDF，由 Edge 自行恢复阅读位置；WebLibrary 不读取 PDF 内容或页码。</p>
+      <p class="hint privacy">只有你主动添加的 PDF 才会跟踪阅读历史和估算阅读时长。书籍数据仅保存在本地；继续阅读通过 Edge 的原生功能恢复位置，不读取 PDF 内容或页码。</p>
     </section>
   </main>
-  <script src="library.js"></script>
+  <script type="module" src="library.js"></script>
 </body>
 </html>

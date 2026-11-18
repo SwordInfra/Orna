@@ -1,12 +1,16 @@
-const state = { shelfId: 'all', query: '', shelves: [], books: [] };
+const state = { shelfId: 'all', source: 'all', query: '', shelves: [], books: [] };
 const els = {
   nav: document.querySelector('#shelf-list'),
   books: document.querySelector('#books'),
   heading: document.querySelector('#heading'),
   summary: document.querySelector('#summary'),
   search: document.querySelector('#search'),
+  source: document.querySelector('#source-filter'),
   form: document.querySelector('#create-shelf-form'),
-  shelfName: document.querySelector('#new-shelf-name')
+  shelfName: document.querySelector('#new-shelf-name'),
+  onlineForm: document.querySelector('#online-form'),
+  onlineUrl: document.querySelector('#online-url'),
+  status: document.querySelector('#status')
 };
 function element(tag, attrs = {}, value = '') {
   const node = document.createElement(tag);
@@ -18,9 +22,14 @@ function duration(seconds = 0) {
   const minutes = Math.floor(seconds / 60);
   return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 }
+async function command(type, payload = {}) {
+  const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...payload });
+  if (!response?.ok) throw new Error(response?.error || '操作失败');
+  return response;
+}
 async function load() {
   const data = await chrome.storage.local.get(['books', 'shelves']);
-  state.books = Array.isArray(data.books) ? data.books : [];
+  state.books = Array.isArray(data.books) ? data.books.filter(b => b.tracked === true) : [];
   state.shelves = Array.isArray(data.shelves) ? data.shelves : [];
   render();
 }
@@ -36,18 +45,22 @@ function render() {
   const query = state.query.trim().toLocaleLowerCase();
   const books = state.books.filter(b =>
     (state.shelfId === 'all' || b.shelfId === state.shelfId) &&
+    (state.source === 'all' || b.type === state.source) &&
     (!query || `${b.title} ${b.url}`.toLocaleLowerCase().includes(query))
   ).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-  els.summary.textContent = `${books.length} 本 · 累计约 ${duration(books.reduce((sum, b) => sum + (b.readSeconds || 0), 0))}`;
+  const local = state.books.filter(b => b.type === 'local').length;
+  const online = state.books.filter(b => b.type === 'online').length;
+  els.summary.textContent = `${books.length} 本 · ${local} 本地 / ${online} 在线 · 阅读约 ${duration(books.reduce((sum, b) => sum + (b.readSeconds || 0), 0))}`;
   els.books.replaceChildren();
   if (!books.length) {
-    els.books.append(element('p', { class: 'empty-state' }, '暂无书籍。直接用浏览器打开 PDF，即可自动加入书架。'));
+    els.books.append(element('p', { class: 'empty-state' }, '暂无匹配书籍。先打开 PDF，点击扩展图标并主动添加到书架。'));
     return;
   }
   for (const book of books) {
     const card = element('article', { class: 'book-card' });
     card.append(element('div', { class: 'cover', 'aria-hidden': 'true' }, 'PDF'));
     const info = element('div', { class: 'book-info' });
+    info.append(element('span', { class: 'source-chip' }, book.type === 'local' ? '本地 PDF' : '在线 PDF'));
     info.append(element('h3', { title: book.title }, book.title));
     info.append(element('p', { class: 'muted' }, `最近阅读 ${new Date(book.lastOpenedAt).toLocaleString()}`));
     info.append(element('p', { class: 'muted' }, `约 ${duration(book.readSeconds)} · 打开 ${book.openCount || 0} 次`));
@@ -58,20 +71,21 @@ function render() {
       select.append(option);
     }
     select.addEventListener('change', async () => {
-      const { books: latest = [] } = await chrome.storage.local.get('books');
-      await chrome.storage.local.set({ books: latest.map(b => b.id === book.id ? { ...b, shelfId: select.value } : b) });
-      await load();
+      try { await command('move-book', { bookId: book.id, shelfId: select.value }); }
+      catch (error) { els.status.textContent = error.message; await load(); }
     });
     info.append(select);
     const actions = element('div', { class: 'book-actions' });
     const resume = element('button', { class: 'primary', type: 'button' }, '继续阅读');
-    resume.addEventListener('click', () => chrome.tabs.create({ url: book.url }));
+    resume.addEventListener('click', async () => {
+      try { await chrome.tabs.create({ url: book.url }); }
+      catch (error) { els.status.textContent = `无法打开文件：${error.message}`; }
+    });
     const remove = element('button', { class: 'text-button', type: 'button' }, '移出书架');
     remove.addEventListener('click', async () => {
       if (!confirm(`移除「${book.title}」的阅读记录？不会删除原始 PDF 文件。`)) return;
-      const { books: latest = [] } = await chrome.storage.local.get('books');
-      await chrome.storage.local.set({ books: latest.filter(b => b.id !== book.id) });
-      await load();
+      try { await command('remove-book', { bookId: book.id }); await load(); }
+      catch (error) { els.status.textContent = error.message; }
     });
     actions.append(resume, remove);
     info.append(actions);
@@ -80,17 +94,23 @@ function render() {
   }
 }
 els.search.addEventListener('input', () => { state.query = els.search.value; render(); });
+els.source.addEventListener('change', () => { state.source = els.source.value; render(); });
 els.form.addEventListener('submit', async event => {
   event.preventDefault();
   const name = els.shelfName.value.trim();
   if (!name) return;
-  const { shelves = [] } = await chrome.storage.local.get('shelves');
-  if (shelves.some(s => s.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-    alert('书架名称已存在'); return;
-  }
-  await chrome.storage.local.set({ shelves: [...shelves, { id: crypto.randomUUID(), name }] });
-  els.shelfName.value = '';
-  await load();
+  try { await command('create-shelf', { name }); els.shelfName.value = ''; await load(); }
+  catch (error) { els.status.textContent = error.message; }
+});
+els.onlineForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  els.status.textContent = '正在添加…';
+  try {
+    const result = await command('enroll-online', { url: els.onlineUrl.value, shelfId: state.shelfId === 'all' ? undefined : state.shelfId });
+    els.status.textContent = result.added ? '在线 PDF 已加入书架。' : '这本 PDF 已在书架中。';
+    els.onlineUrl.value = '';
+    await load();
+  } catch (error) { els.status.textContent = error.message; }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves)) load().catch(console.error);

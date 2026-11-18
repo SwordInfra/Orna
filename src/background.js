@@ -1,28 +1,11 @@
-/* WebLibrary: PDF metadata and approximate foreground time. Never reads PDF bytes. */
+/* WebLibrary: opt-in PDF metadata and approximate foreground time.
+   NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
+import {
+  normalizePdfUrl, deriveBookTitle, enrollBook, touchTrackedBook, addReadingSeconds
+} from './core.mjs';
+
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
-
-function pdfUrl(raw) {
-  if (!raw) return null;
-  try {
-    const u = new URL(raw);
-    if (!['file:', 'https:', 'http:'].includes(u.protocol)) return null;
-    if (!decodeURIComponent(u.pathname).toLowerCase().endsWith('.pdf')) return null;
-    u.hash = '';
-    return u.href;
-  } catch { return null; }
-}
-
-function bookTitle(tab, url) {
-  let filename = '';
-  try { filename = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); }
-  catch { /* skip */ }
-  const fallback = filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
-  const title = (tab?.title || '').trim();
-  return title && title.toLowerCase() !== 'pdf' && !/^file:\/\//i.test(title)
-    ? title : fallback;
-}
-
 let queue = Promise.resolve();
 function serialWrite(fn) {
   const result = queue.then(fn);
@@ -33,69 +16,124 @@ function serialWrite(fn) {
 async function init() {
   const existing = await chrome.storage.local.get(['books', 'shelves']);
   const updates = {};
-  if (!Array.isArray(existing.books)) updates.books = [];
-  if (!Array.isArray(existing.shelves)) updates.shelves = [{ id: DEFAULT_SHELF, name: 'Reading' }];
+  if (!Array.isArray(existing.books)) {
+    updates.books = [];
+  } else if (existing.books.some(b => b.tracked !== true)) {
+    // Legacy prototype automatically collected books without an explicit opt-in.
+    // Discard those records rather than silently treating them as user-enrolled.
+    updates.books = existing.books.filter(b => b.tracked === true);
+  }
+  if (!Array.isArray(existing.shelves) || !existing.shelves.length) {
+    updates.shelves = [{ id: DEFAULT_SHELF, name: 'Reading' }];
+  }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
 }
+const ready = init().catch(error => {
+  console.error('WebLibrary initialization failed:', error);
+  throw error;
+});
 
-function recordTab(tab) {
-  const url = pdfUrl(tab?.url || tab?.pendingUrl);
-  if (!url) return Promise.resolve();
-  return serialWrite(async () => {
-    const { books = [] } = await chrome.storage.local.get('books');
-    const now = Date.now();
-    const i = books.findIndex(b => b.url === url);
-    if (i < 0) {
-      books.push({
-        id: crypto.randomUUID(), url, title: bookTitle(tab, url),
-        shelfId: DEFAULT_SHELF, firstOpenedAt: now, lastOpenedAt: now,
-        openCount: 1, readSeconds: 0
-      });
-    } else {
-      const previous = books[i];
-      const newVisit = now - previous.lastOpenedAt > 30000;
-      books[i] = { ...previous, lastOpenedAt: now, openCount: (previous.openCount || 0) + (newVisit ? 1 : 0) };
-    }
-    await chrome.storage.local.set({ books });
-  });
-}
-
-async function scanTabs() {
-  const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) await recordTab(tab);
-}
-
-async function readingTick() {
-  const now = Date.now();
-  const { lastTick } = await chrome.storage.session.get('lastTick');
-  await chrome.storage.session.set({ lastTick: now });
-  if (typeof lastTick !== 'number') return;
-  const seconds = Math.max(0, Math.min(35, (now - lastTick) / 1000));
-  if (seconds < 2 || await chrome.idle.queryState(60) !== 'active') return;
-  const win = await chrome.windows.getLastFocused();
-  if (!win?.focused) return;
-  const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-  const url = pdfUrl(tab?.url);
+async function updateKnownTab(tab) {
+  const url = normalizePdfUrl(tab?.url || tab?.pendingUrl, { allowSuffixlessOnline: true });
   if (!url) return;
   await serialWrite(async () => {
+    await ready;
     const { books = [] } = await chrome.storage.local.get('books');
-    const i = books.findIndex(b => b.url === url);
-    if (i < 0) return;
-    books[i] = { ...books[i], readSeconds: (books[i].readSeconds || 0) + Math.round(seconds) };
-    await chrome.storage.local.set({ books });
+    const next = touchTrackedBook(books, url, Date.now());
+    if (next !== books) await chrome.storage.local.set({ books: next });
   });
 }
 
-chrome.runtime.onInstalled.addListener(() => { init().then(scanTabs).catch(console.error); });
-chrome.runtime.onStartup.addListener(() => { init().then(scanTabs).catch(console.error); });
-chrome.tabs.onUpdated.addListener((_id, changes, tab) => {
-  if (changes.url || changes.status === 'complete') recordTab(tab).catch(console.error);
+async function handleAction(message) {
+  await ready;
+  switch (message.type) {
+    case 'enroll-current': {
+      const tab = await chrome.tabs.get(message.tabId);
+      const url = normalizePdfUrl(tab?.url || tab?.pendingUrl);
+      if (!url) throw new Error('当前标签页不是可识别的 PDF。请先打开在线或本地 PDF，再点击添加。');
+      return addBook({ url, title: deriveBookTitle(tab, url) }, message.shelfId);
+    }
+    case 'enroll-online': {
+      const url = normalizePdfUrl(message.url, { allowSuffixlessOnline: true });
+      if (!url || !/^https?:\/\//i.test(url)) throw new Error('请输入有效的 http(s) PDF 链接。');
+      return addBook({ url, title: message.title, allowSuffixlessOnline: true }, message.shelfId);
+    }
+    case 'remove-book': {
+      const { books = [] } = await chrome.storage.local.get('books');
+      await chrome.storage.local.set({ books: books.filter(b => b.id !== message.bookId) });
+      return { removed: true };
+    }
+    case 'move-book': {
+      const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
+      if (!shelves.some(s => s.id === message.shelfId)) throw new Error('书架不存在。');
+      if (!books.some(b => b.id === message.bookId)) throw new Error('书籍不存在。');
+      await chrome.storage.local.set({ books: books.map(b => b.id === message.bookId ? { ...b, shelfId: message.shelfId } : b) });
+      return { moved: true };
+    }
+    case 'create-shelf': {
+      const name = (message.name || '').trim();
+      if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的书架名称。');
+      const { shelves = [] } = await chrome.storage.local.get('shelves');
+      if (shelves.some(s => s.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('书架名称已存在。');
+      const shelf = { id: crypto.randomUUID(), name };
+      await chrome.storage.local.set({ shelves: [...shelves, shelf] });
+      return { shelf };
+    }
+    default:
+      throw new Error('未知操作。');
+  }
+}
+
+async function addBook(input, shelfId) {
+  const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
+  const targetShelf = shelves.some(s => s.id === shelfId) ? shelfId : DEFAULT_SHELF;
+  const result = enrollBook(books, input, Date.now(), targetShelf);
+  if (result.added || result.books.length !== books.length) {
+    await chrome.storage.local.set({ books: result.books });
+  }
+  return { added: result.added, book: result.book };
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (!message || message.namespace !== 'weblibrary') return false;
+  serialWrite(() => handleAction(message))
+    .then(result => sendResponse({ ok: true, ...result }))
+    .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));
+  return true;
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
+  if (changes.url || changes.status === 'complete') updateKnownTab(tab).catch(console.error);
 });
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  try { await recordTab(await chrome.tabs.get(tabId)); } catch { /* tab closed */ }
+  try { await updateKnownTab(await chrome.tabs.get(tabId)); } catch { /* tab closed */ }
 });
+
+async function readingTick() {
+  await ready;
+  const now = Date.now();
+  const focusedWindow = await chrome.windows.getLastFocused();
+  let url = null;
+  if (focusedWindow?.focused && await chrome.idle.queryState(60) === 'active') {
+    const [tab] = await chrome.tabs.query({ active: true, windowId: focusedWindow.id });
+    url = normalizePdfUrl(tab?.url, { allowSuffixlessOnline: true });
+  }
+  const { books = [] } = await chrome.storage.local.get('books');
+  if (!books.some(book => book.tracked === true && book.url === url)) url = null;
+
+  const { readingSample } = await chrome.storage.session.get('readingSample');
+  await chrome.storage.session.set({ readingSample: { url, time: now } });
+  if (!url || !readingSample || readingSample.url !== url) return;
+  const elapsed = Math.min(35, Math.max(0, (now - readingSample.time) / 1000));
+  if (elapsed < 2) return;
+  await serialWrite(async () => {
+    const { books: latest = [] } = await chrome.storage.local.get('books');
+    const next = addReadingSeconds(latest, url, elapsed);
+    if (next !== latest) await chrome.storage.local.set({ books: next });
+  });
+}
+
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === ALARM_NAME) readingTick().catch(console.error);
 });
-init().catch(console.error);
