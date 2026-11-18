@@ -21,6 +21,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let offscreenOpened = false;
   let onlinePermission = false;
   let coverFailure = null;
+  let initialOffscreenListenerMiss = true;
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
     const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || {});
@@ -44,6 +45,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       onMessage: event(),
       sendMessage: async message => {
         if (message.namespace === 'weblibrary-offscreen' && message.type === 'render-cover') {
+          if (initialOffscreenListenerMiss) {
+            initialOffscreenListenerMiss = false;
+            throw new Error('Could not establish connection. Receiving end does not exist.');
+          }
           renderedCovers.push(message.book);
           return coverFailure ? { ok: false, error: coverFailure } : { ok: true };
         }
@@ -70,7 +75,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await import('../src/background.js?integration=1');
   const pause = () => new Promise(resolve => setTimeout(resolve, 15));
   const waitForCoverState = async (id, state) => {
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 40; i++) {
       await pause();
       if (local.coverStatuses?.[id]?.state === state) return;
     }

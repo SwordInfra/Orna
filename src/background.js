@@ -35,6 +35,33 @@ async function setCoverStatus(bookId, status) {
   await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: status } });
 }
 
+async function renderInOffscreen(book) {
+  // createDocument() may resolve just before the document's module registers
+  // its message listener. Retry that startup race without retrying real PDF
+  // parsing/permission errors.
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        namespace: 'weblibrary-offscreen',
+        type: 'render-cover',
+        book
+      });
+      if (!response) throw new Error('封面渲染进程尚未就绪');
+      if (!response.ok) throw new Error(response.error || '第一页封面渲染失败');
+      return;
+    } catch (error) {
+      lastError = error;
+      const message = error?.message || '';
+      if (!/尚未就绪|Receiving end does not exist|Could not establish connection|message port closed/i.test(message)) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 120));
+    }
+  }
+  throw lastError;
+}
+
 function scheduleCover(book, { force = false } = {}) {
   if (!book?.tracked) return Promise.resolve();
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
@@ -50,12 +77,7 @@ function scheduleCover(book, { force = false } = {}) {
     await setCoverStatus(book.id, { state: 'rendering' });
     try {
       await openCoverRenderer();
-      const result = await chrome.runtime.sendMessage({
-        namespace: 'weblibrary-offscreen',
-        type: 'render-cover',
-        book
-      });
-      if (!result?.ok) throw new Error(result?.error || '第一页封面渲染失败');
+      await renderInOffscreen(book);
       await setCoverStatus(book.id, { state: 'ready' });
     } catch (error) {
       await setCoverStatus(book.id, {
