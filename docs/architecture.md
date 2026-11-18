@@ -15,16 +15,17 @@
 - `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
 - `src/popup.html`/`popup.js`: two tabs, deliberate Add Current PDF button, category picker, manual online URL entry, and compact records list.
 - `src/library.html`/`library.js`: two tabs, opened-PDF list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
-- `src/covers.mjs` and `vendor/pdf*.mjs`: optional-authority first-page thumbnail rendering in extension page context; IndexedDB for JPEG blobs. Does not interact with the native viewer.
+- `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
+- The service worker schedules a cover after explicit enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
 - `test/`: unit tests and simulated background lifecycle, UI shell and category-picker tests.
 
 ## Permission and failure behavior
 
 - `tabs`, `storage`, `alarms`, `idle`: required for manual enrollment of current/open tabs and tracking explicitly saved records.
 - `optional_host_permissions`: broad pattern is registered in the manifest, but only the **specific PDF host's origin** is requested, in response to a user gesture, for generating online thumbnails. Declining does not prevent saving an entry.
-- Local PDF thumbnails require **Allow access to file URLs**. Browser and network security policy may still prevent some reads. Generic cover fallback is always available.
+- Local PDF thumbnails declare the `file:///*` host pattern and require **Allow access to file URLs**. Browser and network security policy may still prevent some reads. Generic cover fallback is always available.
 - Content is temporarily processed client-side to generate a JPEG and discarded; title/location metadata is never exported automatically.
-- A 40 MiB read cap and network timeout limit cover generation costs.
+- A 96 MiB read cap and network timeout limit cover generation costs.
 - IndexedDB stores by record ID. Removing a record from the full page deletes its cover; old orphaned covers may be cleaned by a future maintenance task.
 
 ## Future

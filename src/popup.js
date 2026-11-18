@@ -1,6 +1,6 @@
 import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
-import { coverObjectUrl, ensureCover, requestCoverPermission } from './covers.mjs';
+import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
 const picker = createCategoryPicker($('#add-category-picker'), {
@@ -9,15 +9,20 @@ const picker = createCategoryPicker($('#add-category-picker'), {
     const currentUrl = normalizePdfUrl(activeTab?.url);
     // A new category and the current PDF are committed atomically.
     // Permissions are optional and only used for cover rendering.
+    // Begin enrollment BEFORE asking permission; browser permission prompts
+    // can close action popups, but the background command will still commit.
+    const enrollment = currentUrl
+      ? command('create-category-and-enroll', { name, tabId: activeTab.id })
+      : command('create-category', { name });
     const permission = currentUrl
       ? requestCoverPermission(currentUrl).catch(() => false)
       : Promise.resolve(false);
-    const response = currentUrl
-      ? await command('create-category-and-enroll', { name, tabId: activeTab.id })
-      : await command('create-category', { name });
+    const response = await enrollment;
     if (response.book) {
       message('已新建类别「' + name + '」，当前 PDF 已归入该类别');
-      if (await permission) ensureCover(response.book).catch(() => {});
+      if (await permission) {
+        command('generate-cover', { bookId: response.book.id }).catch(console.warn);
+      }
     } else {
       message('类别「' + name + '」已创建');
     }
@@ -26,6 +31,7 @@ const picker = createCategoryPicker($('#add-category-picker'), {
 });
 let activeTab;
 let records = [];
+let coverStatuses = {};
 const usedCoverUrls = new Set();
 function date(time) { return new Date(time).toLocaleDateString('zh-CN'); }
 function message(value) { $('#add-status').textContent = value; }
@@ -57,7 +63,8 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 async function load() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab;
-  const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
+  const { books = [], shelves = [], coverStatuses: statuses = {} } = await chrome.storage.local.get(['books', 'shelves', 'coverStatuses']);
+  coverStatuses = statuses;
   records = books.filter(book => book.tracked === true);
   picker.refresh(shelves);
   const url = normalizePdfUrl(tab?.url);
@@ -110,7 +117,11 @@ function showRecords() {
     const title = document.createElement('strong');
     title.textContent = book.title;
     const detail = document.createElement('small');
-    detail.textContent = `${book.type === 'local' ? '本地' : '在线'} · ${date(book.lastOpenedAt)}`;
+    const coverStatus = coverStatuses[book.id];
+    const coverLabel = coverStatus?.state === 'rendering' ? ' · 封面生成中'
+      : coverStatus?.state === 'permission-required' ? ' · 封面待授权'
+      : coverStatus?.state === 'error' ? ' · 封面失败' : '';
+    detail.textContent = `${book.type === 'local' ? '本地' : '在线'} · ${date(book.lastOpenedAt)}${coverLabel}`;
     body.append(title, detail);
     const arrow = document.createElement('span');
     arrow.textContent = '↗';
@@ -126,18 +137,25 @@ async function add(type, params, coverUrl) {
   const button = type === 'enroll-current' ? $('#add-current') : $('#url-form button');
   button.disabled = true;
   message('正在添加…');
-  // Permission request must be initiated directly in the user gesture.
-  const permission = coverUrl ? requestCoverPermission(coverUrl).catch(() => false) : Promise.resolve(false);
+  // First start the durable background enrollment. Site permission prompts
+  // can close the popup, so rendering must NOT depend on its survival.
+  const enrollment = command(type, { ...params, shelfId: picker.value });
+  let permission;
   try {
-    const result = await command(type, { ...params, shelfId: picker.value });
-    const permitted = await permission;
+    permission = coverUrl ? requestCoverPermission(coverUrl).catch(() => false) : Promise.resolve(false);
+  } catch {
+    permission = Promise.resolve(false);
+  }
+  try {
+    const result = await enrollment;
     message(result.added ? '记录已添加到「我的记录」' : '这份 PDF 已存在于「我的记录」');
     await load();
+    const permitted = await permission;
     if (permitted && result.book) {
-      message('记录已添加，正在生成封面…');
-      try { await ensureCover(result.book); message('已添加，封面生成成功'); }
-      catch { message('已添加，封面暂不可用，可在「我的记录」重试'); }
-      await load();
+      message('记录已添加，封面正在后台生成');
+      command('generate-cover', { bookId: result.book.id }).catch(console.warn);
+    } else if (result.book) {
+      message('已添加；封面需要网站读取授权，可在「我的记录」中生成');
     }
   } catch (error) { message(error.message); }
   finally { button.disabled = false; }
@@ -153,6 +171,6 @@ $('#url-form').addEventListener('submit', event => {
   add('enroll-online', { url }, url);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.books || changes.shelves)) load().catch(console.error);
+  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(error => { message(error.message); });
