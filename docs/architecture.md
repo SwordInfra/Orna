@@ -10,7 +10,7 @@
 
 ## Main components
 
-- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-online`, `create-category`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. Existing books and categories remain compatible.
+- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race. Existing books and categories remain compatible.
 - `src/core.mjs`: pure URL normalization, enrollment and counting logic, tested independently.
 - `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
 - `src/popup.html`/`popup.js`: two tabs, deliberate Add Current PDF button, category picker, manual online URL entry, and compact records list.

@@ -6,8 +6,8 @@
 
 The toolbar popup and full-page interface use two tabs:
 
-- **添加记录** (Add Record): add the currently opened PDF, a different opened PDF, or paste an online PDF URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while an untracked PDF is active, that PDF is immediately enrolled in the new category.
-- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, and Delete Record.
+- **添加记录** (Add Record): add the currently opened PDF, a different opened PDF, or paste an online PDF URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a PDF is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
+- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, and Delete Record. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
