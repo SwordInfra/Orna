@@ -1,21 +1,30 @@
 # WebLibrary Architecture
 
-## Invariant
+## Core invariants
 
-Never replace Edge/Chrome's native PDF renderer. Do not inject into the built-in PDF extension, connect a debugger, or parse/copy document bytes.
+1. Never replace Edge/Chrome's native PDF renderer. Never inject into the built-in PDF extension, attach a debugger, or parse PDF bytes.
+2. **Only explicit user interaction may enroll a PDF.** Merely opening/browsing a PDF must not record it or create reading history.
+3. Once a user removes a book, reopening that PDF must not re-add or track it without another explicit enrollment.
+4. Support both online (HTTP/HTTPS) and local (`file://`) PDFs; distinguish the sources in the bookshelf.
 
-## Design
+## Implementation
 
-- Manifest V3 background service worker observes `tabs.onUpdated` and `tabs.onActivated`.
-- For each PDF URL, store title, canonical URL (without hash), first/last opened timestamps, open count, assigned shelf, and approximate time in `chrome.storage.local`.
-- A periodic alarm samples the active tab of the focused window, conditional on browser idle state.
-- The library page displays stored metadata and opens a book using `chrome.tabs.create({url})`. The browser controls PDF position restoration.
-- No accounts, backend, sync, third-party scripts, or PDF content storage.
+- Manifest V3 background service worker imports the pure URL, enrollment, and visit helpers in `src/core.mjs`.
+- `src/popup.html` displays the current PDF state and offers **Add Current PDF** only when a PDF URL can be recognized. A shelf is chosen at enrollment.
+- `src/library.html` includes an explicitly submitted online PDF URL form and source filters. For local PDFs, users open the local PDF in Edge/Chrome and then use the toolbar add action.
+- The popup and bookshelf send commands through `chrome.runtime.sendMessage`. The service worker serializes **all writes** to `chrome.storage.local` to avoid lost concurrent updates.
+- Browser tab navigation and activation events **only update metadata for tracked, enrolled URLs**; untracked URLs never create a book.
+- A periodic alarm estimates reading time only for a previously enrolled PDF in the focused window when the browser isn't idle. The same tracked PDF must be present in consecutive samples before time is added.
+- **Continue Reading** opens the original URL with `chrome.tabs.create({url})`; the browser's native PDF restoration feature determines the position.
 
-## Known engineering risks
+## Legacy migration
 
-- PDF endpoints without `.pdf` filenames are missed.
-- Concurrent UI edits and background writes can race; introduce centralized storage mutations and a schema version before production.
-- Extension records can be automatically recreated after removal if the same URL is reopened.
-- Browser sleep and alarm timing mean reading time is necessarily approximate.
-- Edge local PDF discovery requires user-granted file URL access.
+The first prototype automatically collected PDF URLs. On upgrade, entries without the explicit `tracked: true` marker are deleted from the metadata store. These automatically collected entries are **not grandfathered in as enrolled**.
+
+## Out of scope and risks
+
+- No automatic current page, PDF percentage, precise scroll restore, user accounts, or server.
+- Tab URLs need file URL access in Edge/Chrome settings for local PDFs; a file rename breaks the saved path.
+- Toolbar auto-detection currently matches URL paths ending in `.pdf`; explicit online URL entry can accept extension-less HTTP(S) endpoints without verifying content.
+- Approximate time cannot guarantee perfect accounting for rapid tab switches or browser shutdown.
+- A future storage schema migration and rename/delete shelf handling need separate tests before production release.

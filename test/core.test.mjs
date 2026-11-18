@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizePdfUrl, classifyPdfUrl, deriveBookTitle, enrollBook, touchTrackedBook, addReadingSeconds } from '../src/core.mjs';
+
+const online = 'https://example.org/reader/Guide.PDF?download=1#page=4';
+const local = 'file:///Users/demo/Documents/My%20Book.pdf#page=12';
+
+test('normalizes and classifies both online and local PDF URLs without fragments', () => {
+  assert.equal(normalizePdfUrl(online), 'https://example.org/reader/Guide.PDF?download=1');
+  assert.equal(normalizePdfUrl(local), 'file:///Users/demo/Documents/My%20Book.pdf');
+  assert.equal(classifyPdfUrl(local), 'local');
+  assert.equal(classifyPdfUrl(online), 'online');
+  assert.equal(normalizePdfUrl('https://example.org/home'), null);
+  assert.equal(normalizePdfUrl('chrome://settings'), null);
+});
+
+test('does not add an untracked PDF or legacy automatic book on visit', () => {
+  const books = [{ url: normalizePdfUrl(online), readSeconds: 3, openCount: 1 }];
+  assert.deepEqual(touchTrackedBook([], online, 12345), []);
+  assert.deepEqual(touchTrackedBook(books, online, 12345), books);
+  assert.deepEqual(addReadingSeconds(books, online, 30), books);
+});
+
+test('explicit enrollment creates exactly one tracked book for both sources', () => {
+  let books = [];
+  let outcome = enrollBook(books, { url: online, title: 'The Guide' }, 5000, 'reading');
+  assert.equal(outcome.book.type, 'online');
+  assert.equal(outcome.book.tracked, true);
+  assert.equal(outcome.book.title, 'The Guide');
+  assert.equal(outcome.books.length, 1);
+  books = outcome.books;
+  outcome = enrollBook(books, { url: online, title: 'The Guide' }, 6000, 'reading');
+  assert.equal(outcome.added, false);
+  assert.equal(outcome.books.length, 1);
+  outcome = enrollBook(books, { url: local, title: 'Local Book' }, 7000, 'reading');
+  assert.equal(outcome.book.type, 'local');
+  assert.equal(outcome.books.length, 2);
+});
+
+test('tracked only: revisit and reading time are updated after enrollment', () => {
+  const before = enrollBook([], { url: online, title: 'Guide' }, 1000, 'reading').books;
+  const touched = touchTrackedBook(before, online, 40000);
+  assert.equal(touched[0].openCount, 2);
+  assert.equal(touched[0].lastOpenedAt, 40000);
+  const updated = addReadingSeconds(touched, online, 15);
+  assert.equal(updated[0].readSeconds, 15);
+  assert.deepEqual(addReadingSeconds(updated, local, 15), updated);
+});
+
+test('title fallback for local path and online PDF', () => {
+  assert.equal(deriveBookTitle({ title: '' }, local), 'My Book');
+  assert.equal(deriveBookTitle({ title: '' }, online), 'Guide');
+});
+
+
+test('explicitly added suffixless online PDFs can still be tracked on revisit', () => {
+  const url = 'https://example.org/download?id=42#page=3';
+  const book = enrollBook([], {
+    url, title: 'Download endpoint', allowSuffixlessOnline: true
+  }, 1000, 'reading').book;
+  const next = touchTrackedBook([book], 'https://example.org/download?id=42', 33000);
+  assert.equal(next[0].openCount, 2);
+  assert.equal(addReadingSeconds(next, url, 30)[0].readSeconds, 30);
+});

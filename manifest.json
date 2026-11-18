@@ -1,11 +1,19 @@
 {
   "manifest_version": 3,
   "name": "WebLibrary",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first PDF bookshelf for Edge and Chrome without replacing the native PDF viewer.",
   "minimum_chrome_version": "120",
-  "permissions": ["tabs", "storage", "alarms", "idle"],
-  "background": { "service_worker": "src/background.js" },
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms",
+    "idle"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
   "action": {
     "default_title": "WebLibrary",
     "default_popup": "src/popup.html"

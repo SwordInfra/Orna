@@ -1,0 +1,10 @@
+{
+  "name": "weblibrary",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check src/background.js && node --check src/popup.js && node --check src/library.js && node --check src/core.mjs"
+  }
+}

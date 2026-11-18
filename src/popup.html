@@ -9,8 +9,14 @@
 <body class="popup">
   <div class="brand"><span class="logo">W</span><div><strong>WebLibrary</strong><small>你的 PDF 书架</small></div></div>
   <div class="pane" id="current">正在检查当前标签页…</div>
-  <button id="open-library" class="primary">打开我的书架</button>
-  <p id="file-hint" class="hint" hidden>要自动收录本地 PDF，请在扩展详情中开启「允许访问文件网址」。</p>
-  <script src="popup.js"></script>
+  <div id="add-panel" hidden>
+    <label for="shelf-choice">添加到书架</label>
+    <select id="shelf-choice"></select>
+    <button id="add-current" class="primary">＋ 添加当前 PDF</button>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <button id="open-library" class="secondary">打开我的书架</button>
+  <p id="file-hint" class="hint" hidden>本地 PDF：请在扩展管理页的 WebLibrary 详情中开启「允许访问文件网址」，再打开本地 PDF 并点击添加。</p>
+  <script type="module" src="popup.js"></script>
 </body>
 </html>

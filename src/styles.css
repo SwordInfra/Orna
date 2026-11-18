@@ -44,3 +44,18 @@ input, select { border: 1px solid var(--line); background: white; border-radius:
 .empty-state { padding: 60px 20px; text-align: center; color: var(--muted); background: white; border: 1px dashed var(--line); border-radius: 12px; }
 .privacy { margin-top: 32px; }
 @media (max-width: 760px) { .layout { display: block; padding: 18px; } aside { border: 0; padding: 0 0 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); } .books-heading { display: block; } #search { margin-top: 10px; width: 100%; } }
+/* Explicit enrollment and source filtering */
+.secondary { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--accent); padding: 9px 15px; }
+.popup label { display: block; color: var(--muted); font-size: 12px; margin: 8px 0 5px; }
+.popup #shelf-choice { width: 100%; margin-bottom: 10px; }
+.popup #add-panel .primary { width: 100%; }
+.popup #status { min-height: 16px; font-size: 12px; color: var(--accent); }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; }
+.enroll-help { background: white; padding: 17px 20px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 22px; }
+.enroll-help strong { font-size: 15px; }
+.enroll-help p { margin: 7px 0; }
+.online-form { display: flex; gap: 10px; margin-top: 12px; }
+.online-form input { flex: 1; }
+.enroll-help #status { min-height: 16px; color: var(--accent); font-size: 12px; }
+.source-chip { display: inline-block; font-size: 11px; color: #3569ae; background: #e7effb; padding: 2px 7px; border-radius: 6px; margin-bottom: 7px; }
+@media(max-width: 760px) { .online-form { display: grid; } .filters { margin: 12px 0; } }

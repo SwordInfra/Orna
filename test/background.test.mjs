@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+function event() {
+  const listeners = [];
+  return {
+    addListener(fn) { listeners.push(fn); },
+    emit(...args) { for (const fn of listeners) fn(...args); },
+    listeners
+  };
+}
+
+test('visiting PDF does not enroll; user click enrolls; removal never auto-reenrolls', async () => {
+  const local = { books: [
+    // This legacy entry was auto-enrolled by the old prototype and must not be tracked.
+    { id: 'legacy', title: 'Legacy', url: 'https://host.test/old.pdf', lastOpenedAt: 1 }
+  ], shelves: [{ id: 'reading', name: 'Reading' }] };
+  const session = {};
+  const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
+  const get = data => async keys => {
+    const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || {});
+    return Object.fromEntries(names.filter(k => k in data).map(k => [k, data[k]]));
+  };
+  globalThis.chrome = {
+    storage: {
+      local: { get: get(local), set: async patch => Object.assign(local, patch) },
+      session: { get: get(session), set: async patch => Object.assign(session, patch) }
+    },
+    alarms: { onAlarm: event(), create: async () => {} },
+    tabs: {
+      onUpdated: event(), onActivated: event(),
+      get: async id => { assert.equal(id, 101); return currentTab; },
+      query: async () => [currentTab]
+    },
+    runtime: { onMessage: event() },
+    windows: { getLastFocused: async () => ({ focused: true, id: 1 }) },
+    idle: { queryState: async () => 'active' }
+  };
+
+  await import('../src/background.js?integration=1');
+  const pause = () => new Promise(resolve => setTimeout(resolve, 15));
+  await pause();
+  assert.deepEqual(local.books, [], 'legacy, silently auto-collected books must be removed');
+
+  chrome.tabs.onUpdated.emit(101, { status: 'complete' }, currentTab);
+  await pause();
+  assert.equal(local.books.length, 0, 'visiting a PDF cannot create books');
+
+  async function action(type, fields = {}) {
+    return new Promise(resolve => {
+      chrome.runtime.onMessage.emit({ namespace: 'weblibrary', type, ...fields }, {}, resolve);
+    });
+  }
+  let response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
+  assert.equal(response.ok, true);
+  assert.equal(response.added, true);
+  assert.equal(local.books.length, 1);
+  assert.equal(local.books[0].type, 'local');
+  assert.equal(local.books[0].tracked, true);
+
+  response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
+  assert.equal(response.added, false);
+  assert.equal(local.books.length, 1, 'repeated add must not duplicate');
+
+  const bookId = local.books[0].id;
+  currentTab.url = 'https://host.test/download?id=123';
+  response = await action('enroll-online', { url: currentTab.url, title: 'Web PDF' });
+  assert.equal(response.ok, true);
+  assert.equal(local.books.length, 2);
+  assert.equal(local.books[1].type, 'online');
+  chrome.tabs.onActivated.emit({ tabId: 101 });
+  await pause();
+  assert.equal(local.books.length, 2);
+
+  response = await action('remove-book', { bookId });
+  assert.equal(response.ok, true);
+  assert.equal(local.books.length, 1);
+  currentTab.url = 'file:///Users/test/book.pdf';
+  chrome.tabs.onUpdated.emit(101, { status: 'complete' }, currentTab);
+  await pause();
+  assert.equal(local.books.length, 1, 'reopening removed PDF must not re-add it');
+
+  // The background timer must ignore unregistered PDFs, too.
+  const oldTime = Date.now;
+  let clock = 90000;
+  Date.now = () => clock;
+  try {
+    currentTab.url = 'https://host.test/download?id=123';
+    chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
+    await pause();
+    clock += 30000;
+    chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
+    await pause();
+    assert.equal(local.books[0].readSeconds, 30, 'only explicitly enrolled PDF accrues time');
+    currentTab.url = 'https://host.test/untracked.pdf';
+    clock += 30000;
+    chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
+    await pause();
+    clock += 30000;
+    chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
+    await pause();
+    assert.equal(local.books[0].readSeconds, 30, 'untracked PDF must not accrue time');
+  } finally {
+    Date.now = oldTime;
+  }
+
+  currentTab.url = 'https://host.test/untracked.pdf';
+  chrome.tabs.onUpdated.emit(101, { status: 'complete' }, currentTab);
+  await pause();
+  assert.equal(local.books.length, 1, 'untracked online PDF must not be recorded');
+});
