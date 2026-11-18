@@ -15,6 +15,16 @@ test('popup and full UI show exactly two top-level sections', async () => {
   }
 });
 
+test('my records has no redundant add-record button or native source select', async () => {
+  const html = await readFile('src/library.html', 'utf-8');
+  const dom = new JSDOM(html);
+  const page = dom.window.document;
+  assert.equal(page.querySelector('#new-record'), null);
+  assert.equal(page.querySelector('select#source-filter'), null);
+  assert.ok(page.querySelector('#source-filter'));
+  assert.ok([...page.querySelectorAll('.top-tab')].some(t => t.textContent === '添加记录'));
+});
+
 test('category picker creates category inline and auto-selects it', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://extension.test/' });
   globalThis.document = dom.window.document;
@@ -41,6 +51,55 @@ test('category picker creates category inline and auto-selects it', async () => 
   assert.equal(selected, 'c2');
   assert.equal(document.querySelector('.category-trigger').textContent.includes('技术资料'), true);
   assert.equal(document.querySelector('.category-popover').hidden, true);
+  picker.destroy();
+  delete globalThis.document;
+});
+
+
+test('source selector uses same styled dropdown and updates source on click', async () => {
+  const { createOptionPicker } = await import('../src/categories.mjs');
+  const dom = new JSDOM('<div id="source"></div>', { url: 'https://extension.test/' });
+  globalThis.document = dom.window.document;
+  let latest = 'all';
+  const picker = createOptionPicker(document.querySelector('#source'), {
+    options: [
+      { id: 'all', name: '全部来源' },
+      { id: 'local', name: '本地' },
+      { id: 'online', name: '在线' }
+    ],
+    onSelect(value) { latest = value; }
+  });
+  assert.equal(document.querySelector('.category-trigger')?.textContent.includes('全部来源'), true);
+  document.querySelector('.category-trigger').click();
+  [...document.querySelectorAll('.category-option')].find(el => el.textContent === '本地').click();
+  assert.equal(latest, 'local');
+  assert.equal(picker.value, 'local');
+  assert.equal(document.querySelector('.category-popover').hidden, true);
+  picker.destroy();
+  delete globalThis.document;
+});
+
+test('category selector keeps a newly created category selected through refresh', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://extension.test/' });
+  globalThis.document = dom.window.document;
+  let categories = [{ id: 'reading', name: '未分类' }];
+  let savedCategory;
+  const picker = createCategoryPicker(document.querySelector('#root'), {
+    getCategories: () => categories,
+    createCategory: async name => {
+      savedCategory = { id: 'created', name };
+      // Simulate storage.onChanged causing a refresh during create.
+      picker.refresh(categories);
+      categories = [...categories, savedCategory];
+      return { category: savedCategory };
+    }
+  });
+  document.querySelector('.category-trigger').click();
+  document.querySelector('.category-create input').value = '新资料';
+  document.querySelector('.category-create').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  picker.refresh(categories);
+  assert.equal(picker.value, savedCategory.id);
   picker.destroy();
   delete globalThis.document;
 });

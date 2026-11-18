@@ -123,7 +123,10 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .filter-chip:hover { background: var(--blue-pale); }
 .filter-chip.active { border-color: #d2e2f9; color: var(--blue-dark); background: #eaf2ff; }
 .toolbar-search { display: flex; gap: 9px; }
-.toolbar-search select { width: 105px; font-size: 12px; }
+.toolbar-search #source-filter { width: 126px; position: relative; }
+.toolbar-search #source-filter .category-trigger { padding: 9px 10px; font-size: 12px; }
+.toolbar-search #source-filter .category-popover { min-width: 126px; width: 100%; }
+
 .toolbar-search input { width: 205px; font-size: 12px; }
 .record-group { margin-bottom: 28px; }
 .group-header { display: flex; align-items: baseline; gap: 12px; padding: 8px 0 12px; }

@@ -7,29 +7,21 @@ const picker = createCategoryPicker($('#add-category-picker'), {
   getCategories: () => [{ id: 'reading', name: '未分类' }],
   createCategory: async name => {
     const currentUrl = normalizePdfUrl(activeTab?.url);
-    const existing = records.some(book => book.url === currentUrl);
-    // Initiate optional website access in the user's submit gesture.
-    const permission = currentUrl && !existing
+    // A new category and the current PDF are committed atomically.
+    // Permissions are optional and only used for cover rendering.
+    const permission = currentUrl
       ? requestCoverPermission(currentUrl).catch(() => false)
       : Promise.resolve(false);
-    const result = await command('create-category', { name });
-    // When an untracked PDF is open, category creation also adds that PDF.
-    if (currentUrl && !existing) {
-      try {
-        const saved = await command('enroll-current', {
-          tabId: activeTab.id, shelfId: result.category.id
-        });
-        message('已新建类别「' + name + '」，并添加当前 PDF');
-        if (await permission) {
-          ensureCover(saved.book).catch(() => {});
-        }
-      } catch (error) {
-        message('类别已新建，当前 PDF 添加失败：' + error.message);
-      }
+    const response = currentUrl
+      ? await command('create-category-and-enroll', { name, tabId: activeTab.id })
+      : await command('create-category', { name });
+    if (response.book) {
+      message('已新建类别「' + name + '」，当前 PDF 已归入该类别');
+      if (await permission) ensureCover(response.book).catch(() => {});
     } else {
       message('类别「' + name + '」已创建');
     }
-    return result;
+    return response;
   }
 });
 let activeTab;

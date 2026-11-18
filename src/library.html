@@ -41,16 +41,11 @@
     <section id="view-records" class="tab-view">
       <div class="page-intro records-intro">
         <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1><p id="summary">已添加的 PDF</p></div>
-        <button type="button" id="new-record" class="primary">＋ 添加记录</button>
       </div>
       <div class="toolbar">
         <div id="category-filters" class="category-filters" aria-label="按类别筛选"></div>
         <div class="toolbar-search">
-          <select id="source-filter" aria-label="PDF 来源">
-            <option value="all">全部来源</option>
-            <option value="local">本地</option>
-            <option value="online">在线</option>
-          </select>
+          <div id="source-filter" aria-label="PDF 来源筛选"></div>
           <input id="search" type="search" placeholder="搜索名称或 URL" aria-label="搜索记录">
         </div>
       </div>

@@ -9,7 +9,8 @@ const ALARM_NAME = 'reading-tick';
 let queue = Promise.resolve();
 function serialWrite(fn) {
   const result = queue.then(fn);
-  queue = result.catch(console.error);
+  // The caller handles and reports failures; preserve the queue after rejection.
+  queue = result.catch(() => {});
   return result;
 }
 
@@ -74,16 +75,58 @@ async function handleAction(message) {
       return { moved: true };
     }
     case 'create-category': {
-      const name = (message.name || '').trim();
-      if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的类别名称。');
+      const name = validateNewCategoryName(message.name);
       const { shelves = [] } = await chrome.storage.local.get('shelves');
-      if (shelves.some(s => s.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error('类别名称已存在。');
-      const shelf = { id: crypto.randomUUID(), name };
-      await chrome.storage.local.set({ shelves: [...shelves, shelf] });
-      return { category: shelf };
+      assertCategoryUnique(shelves, name);
+      const category = { id: crypto.randomUUID(), name };
+      await chrome.storage.local.set({ shelves: [...shelves, category] });
+      return { category };
+    }
+    case 'create-category-and-enroll': {
+      // Resolve and validate the PDF BEFORE writing either category or record.
+      // These two changes share a single storage.local.set commit.
+      const name = validateNewCategoryName(message.name);
+      let input;
+      if (message.url !== undefined) {
+        const url = normalizePdfUrl(message.url, { allowSuffixlessOnline: true });
+        if (!url) throw new Error('PDF 地址无效，类别和记录均未创建。');
+        input = { url, title: message.title, allowSuffixlessOnline: true };
+      } else {
+        const tab = await chrome.tabs.get(message.tabId);
+        const url = normalizePdfUrl(tab?.url || tab?.pendingUrl);
+        if (!url) throw new Error('当前标签页不是可识别的 PDF，类别和记录均未创建。');
+        input = { url, title: deriveBookTitle(tab, url) };
+      }
+      const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
+      assertCategoryUnique(shelves, name);
+      const category = { id: crypto.randomUUID(), name };
+      const result = enrollBook(books, input, Date.now(), category.id);
+      // Reorganizing a previously enrolled PDF must still put it into
+      // the new category without inserting a duplicate record.
+      const nextBooks = result.added ? result.books
+        : result.books.map(book => book.id === result.book.id
+          ? { ...book, shelfId: category.id }
+          : book);
+      await chrome.storage.local.set({ shelves: [...shelves, category], books: nextBooks });
+      return {
+        category,
+        book: nextBooks.find(book => book.id === result.book.id),
+        added: result.added
+      };
     }
     default:
       throw new Error('未知操作。');
+  }
+}
+
+function validateNewCategoryName(raw) {
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的类别名称。');
+  return name;
+}
+function assertCategoryUnique(categories, name) {
+  if (categories.some(category => category.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    throw new Error('类别名称已存在。');
   }
 }
 

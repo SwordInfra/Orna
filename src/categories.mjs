@@ -105,3 +105,63 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
     destroy() { document.removeEventListener('click', onOutsideClick); root.remove(); }
   };
 }
+
+/** Shared visual language for non-editable filters, such as PDF source. */
+export function createOptionPicker(mount, { options = [], initialValue, onSelect } = {}) {
+  let value = initialValue ?? options[0]?.id;
+  const root = document.createElement('div');
+  root.className = 'category-picker option-picker';
+  const trigger = document.createElement('button');
+  trigger.className = 'category-trigger';
+  trigger.type = 'button';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const label = document.createElement('span');
+  const chevron = document.createElement('span');
+  chevron.className = 'category-chevron';
+  chevron.textContent = '⌄';
+  trigger.append(label, chevron);
+  const panel = document.createElement('div');
+  panel.className = 'category-popover';
+  panel.setAttribute('role', 'listbox');
+  panel.hidden = true;
+  root.append(trigger, panel);
+  mount.replaceChildren(root);
+  function setOpen(open) {
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+  function render() {
+    label.textContent = options.find(o => o.id === value)?.name ?? '选择';
+    panel.replaceChildren();
+    for (const option of options) {
+      const item = document.createElement('button');
+      item.className = 'category-option' + (option.id === value ? ' is-selected' : '');
+      item.type = 'button';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(option.id === value));
+      item.textContent = option.name;
+      item.addEventListener('click', () => {
+        value = option.id;
+        setOpen(false);
+        render();
+        onSelect?.(value);
+      });
+      panel.append(item);
+    }
+  }
+  trigger.addEventListener('click', () => setOpen(panel.hidden));
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { setOpen(false); trigger.focus(); }
+  });
+  const outside = event => {
+    if (root.isConnected && !root.contains(event.target)) setOpen(false);
+  };
+  document.addEventListener('click', outside);
+  render();
+  return {
+    get value() { return value; },
+    select(next) { value = next; render(); },
+    destroy() { document.removeEventListener('click', outside); root.remove(); }
+  };
+}

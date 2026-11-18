@@ -1,5 +1,5 @@
 import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
-import { createCategoryPicker } from './categories.mjs';
+import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   canRenderCover, coverObjectUrl, ensureCover,
   removeCover, requestCoverPermission
@@ -47,7 +47,17 @@ function show(view) {
   if (view === 'add') findOpenedPdfs().catch(console.error);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
-$('#new-record').addEventListener('click', () => show('add'));
+const sourcePicker = createOptionPicker($('#source-filter'), {
+  options: [
+    { id: 'all', name: '全部来源' },
+    { id: 'local', name: '本地' },
+    { id: 'online', name: '在线' }
+  ],
+  onSelect(source) {
+    state.source = source;
+    render();
+  }
+});
 
 async function load() {
   const data = await chrome.storage.local.get(['books', 'shelves']);
@@ -109,7 +119,7 @@ $('#online-form').addEventListener('submit', event => {
   enroll('enroll-online', { url }, url, $('#online-form button'));
 });
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); render(); });
-$('#source-filter').addEventListener('change', () => { state.source = $('#source-filter').value; render(); });
+
 
 function renderFilters() {
   const container = $('#category-filters');

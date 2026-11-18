@@ -16,6 +16,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     { id: 'legacy', title: 'Legacy', url: 'https://host.test/old.pdf', lastOpenedAt: 1 }
   ], shelves: [{ id: 'reading', name: 'Reading' }] };
   const session = {};
+  const storageWrites = [];
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
     const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || {});
@@ -23,7 +24,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   };
   globalThis.chrome = {
     storage: {
-      local: { get: get(local), set: async patch => Object.assign(local, patch) },
+      local: { get: get(local), set: async patch => {
+        storageWrites.push(Object.keys(patch));
+        Object.assign(local, patch);
+      } },
       session: { get: get(session), set: async patch => Object.assign(session, patch) }
     },
     alarms: { onAlarm: event(), create: async () => {} },
@@ -116,4 +120,41 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   chrome.tabs.onUpdated.emit(101, { status: 'complete' }, currentTab);
   await pause();
   assert.equal(local.books.length, 1, 'untracked online PDF must not be recorded');
+
+  // Creating a category while adding an untracked PDF must persist both
+  // changes in one operation, and the record must belong to that category.
+  currentTab.url = 'file:///Users/test/second-book.pdf';
+  response = await action('create-category-and-enroll', { name: '工程文档', tabId: 101 });
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.added, true);
+  assert.equal(local.books.find(b => b.url === currentTab.url)?.shelfId, response.category.id);
+  assert.equal(local.shelves.find(c => c.id === response.category.id)?.name, '工程文档');
+  assert.deepEqual(storageWrites.at(-1).sort(), ['books', 'shelves'],
+    'category and record must be committed in a single storage operation');
+
+  response = await action('create-category-and-enroll', {
+    name: '论文', url: 'https://host.test/paper.pdf'
+  });
+  assert.equal(response.ok, true, response.error);
+  assert.equal(local.books.find(b => b.url === 'https://host.test/paper.pdf')?.shelfId, response.category.id);
+
+  const beforeCount = local.shelves.length;
+  response = await action('create-category-and-enroll', { name: '非法', tabId: 101, url: 'chrome://settings' });
+  assert.equal(response.ok, false);
+  assert.equal(local.shelves.length, beforeCount, 'failed enroll must not leave an empty new category');
+
+  // Existing record: create category and move the record, no duplicate.
+  const enrolledCount = local.books.length;
+  response = await action('create-category-and-enroll', { name: '收藏资料', tabId: 101 });
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.added, false);
+  assert.equal(local.books.length, enrolledCount);
+  assert.equal(local.books.find(b => b.url === currentTab.url)?.shelfId, response.category.id);
+
+  // A valid category name with an invalid tab must not create an orphan.
+  const preErrorCategories = local.shelves.length;
+  currentTab.url = 'chrome://settings';
+  response = await action('create-category-and-enroll', { name: '错误类别', tabId: 101 });
+  assert.equal(response.ok, false);
+  assert.equal(local.shelves.length, preErrorCategories);
 });

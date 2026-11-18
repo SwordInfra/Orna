@@ -13,6 +13,8 @@
 - [x] Two top tabs: **添加记录** and **我的记录**.
 - [x] Rename UI vocabulary from bookshelf to categories.
 - [x] Custom category selector that creates categories inline and selects them.
+- [x] Atomically create a category and enroll or move the current PDF into it.
+- [x] Use a consistent custom dropdown for the My Records source filter; remove redundant in-tab Add Record navigation.
 - [x] Auto-add an active untracked PDF when a new category is created in the popup.
 - [x] Group record rows by category, add local/online indicators and management controls.
 - [x] Bundle PDF.js for opt-in first-page JPEG thumbnails, with local IndexedDB cache.
