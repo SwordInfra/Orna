@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="styles.css">
+  <title>我的书架 · WebLibrary</title>
+</head>
+<body class="library">
+  <header>
+    <div class="brand"><span class="logo">W</span><div><strong>WebLibrary</strong><small>PDF READING SPACE</small></div></div>
+    <span class="subtitle">保留浏览器原生 PDF 阅读器</span>
+  </header>
+  <main class="layout">
+    <aside>
+      <h2>书架</h2>
+      <nav id="shelf-list" aria-label="书架列表"></nav>
+      <form id="create-shelf-form">
+        <input id="new-shelf-name" maxlength="40" placeholder="新书架名称" aria-label="新书架名称" required>
+        <button type="submit">添加</button>
+      </form>
+      <p class="muted">每本书只属于一个书架。</p>
+    </aside>
+    <section class="books-section">
+      <div class="books-heading">
+        <div><h1 id="heading">全部书籍</h1><p id="summary" class="muted"></p></div>
+        <input id="search" type="search" placeholder="搜索书名或文件名" aria-label="搜索书籍">
+      </div>
+      <div id="books" class="books-grid"></div>
+      <p class="hint privacy">数据仅保存在浏览器本地。继续阅读会打开原始 PDF，由 Edge 自行恢复阅读位置；WebLibrary 不读取 PDF 内容或页码。</p>
+    </section>
+  </main>
+  <script src="library.js"></script>
+</body>
+</html>

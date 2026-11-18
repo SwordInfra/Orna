@@ -1,0 +1,16 @@
+name: Validate extension
+on:
+  push:
+  pull_request:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check manifest JSON and JavaScript syntax
+        run: |
+          node -e 'const p=require("./manifest.json"); if(p.manifest_version !== 3) process.exit(1); console.log(p.name, p.version)'
+          for f in src/*.js; do node --check "$f"; done

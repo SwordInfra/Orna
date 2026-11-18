@@ -1,0 +1,46 @@
+:root { color-scheme: light; --paper: #f7faff; --ink: #20324c; --muted: #6c8099; --accent: #3467b8; --line: #dfe8f4; --card: #fff; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand strong { display: block; font-size: 20px; letter-spacing: -.4px; }
+.brand small { display: block; font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+.logo { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent); color: white; font-size: 21px; font-weight: 700; }
+.primary { border: 0; border-radius: 8px; background: var(--accent); color: white; padding: 9px 15px; }
+.primary:hover { background: #265399; }
+.muted, .hint { color: var(--muted); font-size: 12px; }
+.popup { width: 350px; padding: 20px; }
+.popup .pane { padding: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 12px; background: white; min-height: 85px; }
+.popup .pane strong { display: block; font-size: 15px; }
+.popup .pane p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.popup .primary { width: 100%; }
+.library header { display: flex; align-items: center; justify-content: space-between; padding: 24px 36px; border-bottom: 1px solid var(--line); background: white; }
+.subtitle { color: var(--muted); font-size: 12px; }
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 36px; max-width: 1320px; margin: 0 auto; padding: 36px; }
+aside { padding-right: 25px; border-right: 1px solid var(--line); }
+h1 { font-size: 30px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 16px; }
+#shelf-list { display: grid; gap: 6px; }
+.shelf-item { text-align: left; padding: 10px 12px; border: 0; background: transparent; border-radius: 8px; color: var(--ink); }
+.shelf-item.selected { background: #e5efff; color: var(--accent); font-weight: 600; }
+#create-shelf-form { display: flex; margin-top: 20px; gap: 4px; }
+input, select { border: 1px solid var(--line); background: white; border-radius: 8px; padding: 9px 10px; min-width: 0; }
+#create-shelf-form input { width: 140px; }
+#create-shelf-form button { border: 1px solid var(--line); background: white; border-radius: 8px; }
+.books-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 30px; gap: 20px; }
+#search { width: 280px; }
+.books-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 18px; }
+.book-card { display: flex; gap: 16px; min-width: 0; padding: 18px; background: white; border: 1px solid var(--line); border-radius: 13px; }
+.cover { width: 92px; min-width: 92px; height: 134px; display: grid; place-items: center; background: #d8e7fa; border-radius: 6px; color: #42679d; font-weight: 700; letter-spacing: 2px; }
+.book-info { min-width: 0; flex: 1; }
+.book-info h3 { margin: 0 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
+.book-info p { margin: 4px 0; }
+.book-info select { width: 100%; margin: 9px 0; padding: 5px; }
+.book-actions { display: flex; align-items: center; gap: 12px; }
+.text-button { background: none; border: 0; color: var(--muted); padding: 0; }
+.text-button:hover { color: #b33e4d; }
+.empty-state { padding: 60px 20px; text-align: center; color: var(--muted); background: white; border: 1px dashed var(--line); border-radius: 12px; }
+.privacy { margin-top: 32px; }
+@media (max-width: 760px) { .layout { display: block; padding: 18px; } aside { border: 0; padding: 0 0 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); } .books-heading { display: block; } #search { margin-top: 10px; width: 100%; } }
