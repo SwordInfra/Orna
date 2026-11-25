@@ -113,3 +113,16 @@ test('cover renderer is declared as a separate MV3 offscreen extension document'
   assert.ok(html.includes('offscreen.js'));
   assert.ok(!html.includes('pdf-viewer'), 'must not replace native PDF rendering');
 });
+
+test('My Records exposes export and import controls without replacing native PDF resume', async () => {
+  const html = await readFile('src/library.html', 'utf8');
+  const js = await readFile('src/library.js', 'utf8');
+  assert.match(html, /id="export-backup"/);
+  assert.match(html, /id="import-backup"/);
+  assert.match(html, /id="backup-file"/);
+  assert.match(js, /export-backup/);
+  assert.match(js, /import-backup/);
+  assert.match(js, /chrome\.tabs\.create\(\{ url: book\.url \}\)/);
+  const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+  assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
+});

@@ -17,7 +17,9 @@
 - `src/library.html`/`library.js`: two tabs, opened-PDF list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
 - The service worker schedules a cover after explicit enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
-- `test/`: unit tests and simulated background lifecycle, UI shell and category-picker tests.
+- `src/backup.mjs`: portable, versioned JSON export and merge; strict validation before writing, URL-based deduplication, category-ID collision handling, and preservation of newer local reading metadata.
+- `src/library.js`: explicit Export/Import Backup controls inside My Records. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single `chrome.storage.local.set({books, shelves})`.
+- `test/`: unit tests for backups and simulated background lifecycle, UI shell and category-picker tests.
 
 ## Permission and failure behavior
 
@@ -34,3 +36,11 @@
 - Browser smoke tests; thumbnail handling for restricted origins and larger PDFs
 - Category rename/delete; metadata export/import and user preferences
 - Better session accounting; Chrome native resume confirmation
+
+## Safe upgrade and extension identity
+
+Unpacked extension IDs can change when the unpacked source directory is moved; removing a previous installation can also erase extension-specific `chrome.storage.local` and IndexedDB data. This revision deliberately retains the current unpacked extension identity (no new `manifest.key`) and documents **overwrite in the same directory → Reload** as the default safe upgrade path.
+
+For changing installation locations or reinstalling, a user must first export a versioned JSON backup from the existing extension. The backup includes all opted-in PDF metadata, categories, reading statistics and optional progress (but **not** PDF bytes or IndexedDB JPEG covers). Import validates and merges, preserving existing record IDs to keep cached covers. This backup is a user-controlled file; no cloud endpoint or automatic upload is involved.
+
+A stable signed distribution ID and seamless cross-ID migration will need a deliberate separate migration plan; retroactively adding a manifest key here would risk exposing the user to the very data-loss problem this change addresses.

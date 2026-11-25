@@ -27,7 +27,9 @@
 ## M2 — Reliability and polish
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
-- [ ] Category rename/delete, metadata migration and backup.
+- [ ] Category rename/delete and richer metadata migration.
+- [x] Manual, versioned JSON record/category export and non-destructive restore; safe in-place upgrade guidance.
+- [ ] Browser store packaged extension with stable identity, following a safe one-time migration.
 - [ ] Full browser regression test suite for online/local workflows.
 - [ ] Potential Recently Browsed filter **within My Records**, if requested.
 - [ ] Chrome resume compatibility and extension store publication.

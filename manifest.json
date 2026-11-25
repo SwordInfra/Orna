@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WebLibrary",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Opt-in PDF reading records with categories and native Edge/Chrome viewer.",
   "minimum_chrome_version": "120",
   "permissions": [

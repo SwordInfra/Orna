@@ -3,6 +3,7 @@
 import {
   normalizePdfUrl, deriveBookTitle, enrollBook, touchTrackedBook, addReadingSeconds
 } from './core.mjs';
+import { createBackup, mergeBackup } from './backup.mjs';
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
@@ -145,6 +146,21 @@ async function updateKnownTab(tab) {
 async function handleAction(message) {
   await ready;
   switch (message.type) {
+    case 'export-backup': {
+      const existing = await chrome.storage.local.get(['books', 'shelves']);
+      return { backup: createBackup(existing) };
+    }
+    case 'import-backup': {
+      // Validate entire file and build a merge before touching persistent data.
+      const existing = await chrome.storage.local.get(['books', 'shelves']);
+      const merged = mergeBackup(existing, message.backup);
+      await chrome.storage.local.set({ books: merged.books, shelves: merged.shelves });
+      return {
+        addedRecords: merged.addedRecords,
+        existingRecords: merged.existingRecords,
+        addedCategories: merged.addedCategories
+      };
+    }
     case 'enroll-current': {
       const tab = await chrome.tabs.get(message.tabId);
       const url = normalizePdfUrl(tab?.url || tab?.pendingUrl);

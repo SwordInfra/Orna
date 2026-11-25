@@ -1,11 +1,11 @@
 {
   "name": "weblibrary",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/background.js && node --check src/popup.js && node --check src/library.js && node --check src/core.mjs && node --check src/categories.mjs && node --check src/covers.mjs && node --check src/offscreen.js"
+    "check": "node --check src/background.js && node --check src/popup.js && node --check src/library.js && node --check src/core.mjs && node --check src/categories.mjs && node --check src/covers.mjs && node --check src/offscreen.js && node --check src/backup.mjs"
   },
   "devDependencies": {
     "jsdom": "^26.1.0",

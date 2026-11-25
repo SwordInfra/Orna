@@ -218,4 +218,42 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(retry.ok, true);
   await waitForCoverState(response.book.id, 'ready');
   assert.equal(local.coverStatuses[response.book.id].error, undefined);
+
+  // Backups are created from committed storage, and importing is a single
+  // non-destructive write. Both are serialized behind normal mutations.
+  const beforeBackupCount = local.books.length;
+  const exported = await action('export-backup');
+  assert.equal(exported.ok, true);
+  assert.equal(exported.backup.format, 'weblibrary-records');
+  assert.equal(exported.backup.records.length, beforeBackupCount);
+  assert.ok(exported.backup.categories.some(cat => cat.name === '收藏资料'));
+
+  const copy = structuredClone(exported.backup);
+  copy.categories.push({ id: 'new-from-backup', name: 'Imported Category' });
+  copy.records.push({
+    id: 'import-record', url: 'https://example.org/imported.pdf',
+    title: 'Imported Book', tracked: true, type: 'online',
+    shelfId: 'new-from-backup', firstOpenedAt: 1, lastOpenedAt: 100,
+    readSeconds: 999, openCount: 3
+  });
+  const restored = await action('import-backup', { backup: copy });
+  assert.equal(restored.ok, true, restored.error);
+  assert.equal(restored.addedRecords, 1);
+  assert.equal(restored.addedCategories, 1);
+  assert.deepEqual(storageWrites.at(-1).sort(), ['books', 'shelves'],
+    'restore must write records and categories in one storage operation');
+  assert.equal(local.books.length, beforeBackupCount + 1);
+  assert.equal(local.books.find(b => b.id === 'import-record')?.readSeconds, 999);
+  assert.equal(local.books.find(b => b.id === 'import-record')?.shelfId, 'new-from-backup');
+  const repeated = await action('import-backup', { backup: copy });
+  assert.equal(repeated.ok, true);
+  assert.equal(repeated.addedRecords, 0);
+  assert.equal(local.books.length, beforeBackupCount + 1);
+
+  const beforeInvalid = JSON.stringify(local.books);
+  const invalid = await action('import-backup', {
+    backup: { ...copy, schemaVersion: 999 }
+  });
+  assert.equal(invalid.ok, false);
+  assert.equal(JSON.stringify(local.books), beforeInvalid);
 });

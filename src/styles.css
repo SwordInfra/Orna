@@ -172,3 +172,11 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .cover-hint { font-size: 9px; color: #6788b3; text-align: center; }
 .cover-info { display: block; font-size: 11px; color: var(--muted); margin-top: 7px; }
 .cover-error { color: #a45a62; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Quiet, explicit backup controls — protect reading history during upgrades. */
+.record-data-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.record-data-actions .outline { font-size: 12px; padding: 8px 13px; border-radius: 8px; font-weight: 500; }
+.backup-hint { font-size: 11px; color: var(--muted); margin-top: 21px; line-height: 1.8; }
+@media (max-width: 610px) {
+  .records-intro { align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+}
