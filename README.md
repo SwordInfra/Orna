@@ -1,24 +1,24 @@
 # WebLibrary
 
-**WebLibrary** is an opt-in PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
+**WebLibrary** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
 
 ## Two entry points
 
 The toolbar popup and full-page interface use two tabs:
 
-- **添加记录** (Add Record): add the currently opened PDF, a different opened PDF, or paste an online PDF URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a PDF is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
-- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
+- **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
+- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a WEB marker for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
-**Opening a PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
+**Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
 ## Install as an unpacked extension
 
 1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.
 2. Point to the checkout folder that contains `manifest.json`.
 3. To add a local PDF, enable **Allow access to file URLs** for WebLibrary under extension details.
-4. Open a local or online PDF using the built-in browser reader, click WebLibrary, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
+4. Open a webpage or a local/online PDF using the built-in browser reader, click WebLibrary, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
 5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
 
 In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary simply reopens the saved original URL, letting Edge restore its position. No debugger or replacement viewer is involved.
@@ -43,9 +43,18 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 2. 在新位置安装插件，打开「我的记录」→「导入备份」，选择该 JSON 文件。
 3. 插件会合并记录和类别，自动跳过同 URL 的重复书籍，并保留当前已有的记录。请核对导入结果后再处理旧版本。
 
-备份包含在线 URL、本地文件路径、书名、类别、阅读时长、打开次数、日期及可能存在的阅读进度字段；**不包含 PDF 文件本体，也不包含 IndexedDB 中的缩略图**，封面可在新版本重新生成。由于可能包含私密链接和本地路径，**不要把备份上传到公开仓库**。本地 PDF 路径迁移到另一台设备后也未必仍然有效。
+备份包含网页和 PDF 的在线 URL、本地文件路径、书名、类别、阅读时长、打开次数、日期及可能存在的阅读进度字段；**不包含 PDF 文件本体，也不包含 IndexedDB 中的缩略图**，封面可在新版本重新生成。由于可能包含私密链接和本地路径，**不要把备份上传到公开仓库**。本地 PDF 路径迁移到另一台设备后也未必仍然有效。
 
 若旧插件已经卸载，且此前没有任何备份，则不能保证恢复 Edge 已删除的扩展存储数据。
+
+## Webpage bookmarks
+
+- Save any supported HTTP/HTTPS webpage from the toolbar or by pasting its URL. No page access permission or content fetch is required for ordinary web records. The title of an open tab is used automatically; pasted links use the domain/path as a fallback.
+- The same categories, URL deduplication, search, approximate foreground reading time, last visited time and open count work for both webpages and PDFs. Only explicitly saved records are tracked.
+- The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a webpage navigates directly to its saved URL. PDF resume continues to use the native PDF viewer.
+- Webpage URLs retain query parameters and fragments, including hash-based application routes. Distinct web fragments are treated as distinct links; PDF URL fragments are stripped as before.
+- URLs with a .pdf pathname are recognized automatically. If a PDF URL lacks that suffix, explicitly select **当前链接是 PDF** or **作为 PDF 添加**; the extension does not inspect webpage content or perform MIME detection.
+- Legacy PDF records have no kind field and continue to be treated as PDFs. Backup format v2 includes the record kind and accepts existing v1 PDF-only backups. Older versions cannot import v2 backups.
 
 ## PDF first-page thumbnails
 

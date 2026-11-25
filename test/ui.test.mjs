@@ -126,3 +126,19 @@ test('My Records exposes export and import controls without replacing native PDF
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });
+
+
+test('web bookmarks share record navigation and never require PDF cover rendering', async () => {
+  const [popup, library, popupJs, libraryJs] = await Promise.all(
+    ['src/popup.html', 'src/library.html', 'src/popup.js', 'src/library.js'].map(path => readFile(path, 'utf8'))
+  );
+  for (const html of [popup, library]) {
+    assert.ok(html.includes('网页 / PDF 链接'));
+    assert.ok(html.includes('id="link-is-pdf"'));
+  }
+  assert.ok(libraryJs.includes("name: '网页'"));
+  assert.ok(libraryJs.includes("if (!isWeb) renderCover(book, preview)"));
+  assert.ok(libraryJs.includes("isWeb ? '打开网页' : '继续阅读'"));
+  assert.ok(popupJs.includes("descriptor.kind === 'pdf' ? descriptor.url : null"));
+  assert.ok(libraryJs.includes('chrome.tabs.create({ url: book.url })'));
+});

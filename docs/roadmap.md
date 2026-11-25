@@ -26,6 +26,8 @@
 
 ## M2 — Reliability and polish
 
+- [x] HTTP(S) webpage bookmarks alongside native-viewer PDF records, with type filtering and v1/v2 backup compatibility.
+
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
 - [ ] Category rename/delete and richer metadata migration.
 - [x] Manual, versioned JSON record/category export and non-destructive restore; safe in-place upgrade guidance.

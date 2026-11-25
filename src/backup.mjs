@@ -1,10 +1,10 @@
 /* Portable, versioned WebLibrary data snapshots. This module contains no
  * browser APIs, so imports can be validated completely before any write.
  */
-import { normalizePdfUrl, classifyPdfUrl } from './core.mjs';
+import { describeRecordUrl, recordKind, classifyPdfUrl, normalizePdfUrl, normalizeWebUrl } from './core.mjs';
 
 export const BACKUP_FORMAT = 'weblibrary-records';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
 const MAX_RECORDS = 20000;
 const MAX_CATEGORIES = 2000;
@@ -45,11 +45,14 @@ function validateCategory(category) {
     name: string(category.name, '类别名称', 40).trim()
   };
 }
-function validateRecord(book) {
+function validateRecord(book, version = BACKUP_VERSION) {
   assert(book && typeof book === 'object' && !Array.isArray(book), '记录格式无效');
   assert(book.tracked === true, '仅支持主动添加的阅读记录');
-  const url = normalizePdfUrl(book.url, { allowSuffixlessOnline: true });
-  assert(url && url.length <= 4096, 'PDF 地址无效');
+  const kind = book.kind ?? 'pdf';
+  assert(['pdf', 'web'].includes(kind) && (version !== 1 || kind === 'pdf'), '记录类型无效');
+  const descriptor = describeRecordUrl(book.url, kind);
+  const url = descriptor?.url;
+  assert(url && url.length <= 4096, '记录地址无效');
   assert(book.type === classifyPdfUrl(url), 'PDF 来源类型无效');
   const record = {
     id: string(book.id, '记录 ID', 200),
@@ -57,12 +60,14 @@ function validateRecord(book) {
     url,
     title: string(book.title, '记录名称', 1024),
     type: book.type,
+    kind,
     shelfId: string(book.shelfId, '类别 ID', 200),
     firstOpenedAt: nonNegative(book.firstOpenedAt, '首次添加时间'),
     lastOpenedAt: nonNegative(book.lastOpenedAt, '最后阅读时间'),
     readSeconds: nonNegative(book.readSeconds, '阅读时长'),
     openCount: nonNegative(book.openCount, '打开次数')
   };
+  assert(kind === 'pdf' || book.progress === undefined, '网页不支持 PDF 阅读进度');
   const progress = validProgress(book.progress);
   if (progress) record.progress = progress;
   return record;
@@ -70,7 +75,7 @@ function validateRecord(book) {
 export function inspectBackup(raw) {
   assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 WebLibrary 备份');
   assert(raw.format === BACKUP_FORMAT, '这不是 WebLibrary 记录备份文件');
-  assert(raw.schemaVersion === BACKUP_VERSION, '不支持此备份版本');
+  assert([1, BACKUP_VERSION].includes(raw.schemaVersion), '不支持此备份版本');
   assert(Array.isArray(raw.records) && raw.records.length <= MAX_RECORDS, '阅读记录数量不合法');
   assert(Array.isArray(raw.categories) && raw.categories.length <= MAX_CATEGORIES, '类别数量不合法');
   const categoryIds = new Set();
@@ -81,7 +86,7 @@ export function inspectBackup(raw) {
   }
   const recordIds = new Set();
   for (const rawBook of raw.records) {
-    const book = validateRecord(rawBook);
+    const book = validateRecord(rawBook, raw.schemaVersion);
     assert(!recordIds.has(book.id), '备份中存在重复记录 ID');
     recordIds.add(book.id);
   }
@@ -94,7 +99,7 @@ export function createBackup(data, at = new Date().toISOString()) {
     schemaVersion: BACKUP_VERSION,
     exportedAt: at,
     categories: (data.shelves || []).map(validateCategory),
-    records: (data.books || []).filter(book => book.tracked === true).map(validateRecord)
+    records: (data.books || []).filter(book => book.tracked === true).map(book => validateRecord(book))
   };
   inspectBackup(snapshot);
   return snapshot;
@@ -132,18 +137,22 @@ export function mergeBackup(current, incoming) {
     shelves.push(next);
     addedCategories++;
   }
-  const existingUrls = new Map();
   const ids = new Set(books.map(book => book.id));
-  for (let i = 0; i < books.length; i++) {
-    const url = normalizePdfUrl(books[i].url, { allowSuffixlessOnline: true });
-    if (books[i].tracked === true && url) existingUrls.set(url, i);
+  const webUrls = new Map(), pdfUrls = new Map();
+  function indexRecord(book, index) {
+    if (book.tracked !== true) return;
+    const kind = recordKind(book);
+    const url = describeRecordUrl(book.url, kind)?.url;
+    if (url) (kind === 'web' ? webUrls : pdfUrls).set(url, index);
   }
+  books.forEach(indexRecord);
   let addedRecords = 0;
   let existingRecords = 0;
   for (const raw of incoming.records) {
-    const imported = validateRecord(raw);
+    const imported = validateRecord(raw, incoming.schemaVersion);
     imported.shelfId = categoryIdMap.get(imported.shelfId) || 'reading';
-    const index = existingUrls.get(imported.url);
+    const index = webUrls.get(normalizeWebUrl(imported.url))
+      ?? pdfUrls.get(normalizePdfUrl(imported.url, {allowSuffixlessOnline: true}));
     if (index !== undefined) {
       existingRecords++;
       const previous = books[index];
@@ -155,7 +164,7 @@ export function mergeBackup(current, incoming) {
         lastOpenedAt: Math.max(previous.lastOpenedAt, imported.lastOpenedAt),
         readSeconds: Math.max(previous.readSeconds, imported.readSeconds),
         openCount: Math.max(previous.openCount, imported.openCount),
-        ...(imported.progress && (!previous.progress
+        ...(recordKind(previous) === 'pdf' && imported.progress && (!previous.progress
           || imported.progress.updatedAt > previous.progress.updatedAt)
           ? { progress: imported.progress } : {})
       };
@@ -163,7 +172,7 @@ export function mergeBackup(current, incoming) {
     }
     if (ids.has(imported.id)) imported.id = crypto.randomUUID();
     ids.add(imported.id);
-    existingUrls.set(imported.url, books.length);
+    indexRecord(imported, books.length);
     books.push(imported);
     addedRecords++;
   }

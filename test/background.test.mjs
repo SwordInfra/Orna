@@ -219,6 +219,54 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await waitForCoverState(response.book.id, 'ready');
   assert.equal(local.coverStatuses[response.book.id].error, undefined);
 
+  // Ordinary web pages are opt-in bookmarks, never PDF cover jobs.
+  const renderCount = renderedCovers.length;
+  currentTab.url = 'https://example.org/docs?q=1#/intro';
+  currentTab.title = 'Documentation';
+  const beforeWeb = local.books.length;
+  chrome.tabs.onUpdated.emit(101, {status: 'complete'}, currentTab);
+  await pause();
+  assert.equal(local.books.length, beforeWeb);
+  response = await action('create-category-and-enroll', {name: '网页资料', tabId: 101});
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.book.kind, 'web');
+  assert.equal(response.book.title, 'Documentation');
+  assert.equal(response.book.url, currentTab.url);
+  assert.equal(response.book.shelfId, response.category.id);
+  const webId = response.book.id;
+  const duplicate = await action('enroll-link', {url: currentTab.url});
+  assert.equal(duplicate.added, false);
+  assert.equal(duplicate.book.id, webId);
+  await pause();
+  assert.equal(renderedCovers.length, renderCount);
+  assert.equal(local.coverStatuses[webId], undefined);
+  assert.equal((await action('generate-cover', {bookId: webId})).ok, false);
+
+  const webClock = Date.now;
+  let now = 300000;
+  Date.now = () => now;
+  try {
+    chrome.alarms.onAlarm.emit({name: 'reading-tick'});
+    await pause();
+    now += 30000;
+    chrome.alarms.onAlarm.emit({name: 'reading-tick'});
+    await pause();
+    assert.equal(local.books.find(b => b.id === webId).readSeconds, 30);
+    currentTab.url = 'https://example.org/docs?q=1#/other';
+    now += 30000;
+    chrome.alarms.onAlarm.emit({name: 'reading-tick'});
+    await pause();
+    assert.equal(local.books.find(b => b.id === webId).readSeconds, 30);
+  } finally { Date.now = webClock; }
+  response = await action('enroll-link', {url: 'https://example.org/other-page'});
+  assert.equal(response.book.kind, 'web');
+  response = await action('remove-book', {bookId: response.book.id});
+  assert.equal(response.ok, true);
+  currentTab.url = 'https://example.org/other-page';
+  chrome.tabs.onUpdated.emit(101, {status: 'complete'}, currentTab);
+  await pause();
+  assert.ok(!local.books.some(b => b.url === currentTab.url));
+
   // Backups are created from committed storage, and importing is a single
   // non-destructive write. Both are serialized behind normal mutations.
   const beforeBackupCount = local.books.length;

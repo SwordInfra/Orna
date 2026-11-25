@@ -1,4 +1,4 @@
-import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
+import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
 import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
 
@@ -6,21 +6,28 @@ const $ = selector => document.querySelector(selector);
 const picker = createCategoryPicker($('#add-category-picker'), {
   getCategories: () => [{ id: 'reading', name: '未分类' }],
   createCategory: async name => {
-    const currentUrl = normalizePdfUrl(activeTab?.url);
-    // A new category and the current PDF are committed atomically.
+    const typedLink = $('#online-url').value.trim();
+    const descriptor = typedLink
+      ? describeRecordUrl(typedLink, $('#link-is-pdf').checked ? 'pdf' : undefined)
+      : currentDescriptor();
+    if (typedLink && (!descriptor || !/^https?:/.test(descriptor.url))) throw new Error('请输入有效的网页或 PDF 链接');
+    const currentUrl = descriptor?.url;
+    // A new category and the chosen record are committed together.
     // Permissions are optional and only used for cover rendering.
     // Begin enrollment BEFORE asking permission; browser permission prompts
     // can close action popups, but the background command will still commit.
     const enrollment = currentUrl
-      ? command('create-category-and-enroll', { name, tabId: activeTab.id })
+      ? command('create-category-and-enroll', typedLink
+        ? { name, ...descriptor }
+        : { name, tabId: activeTab.id, kind: descriptor.kind })
       : command('create-category', { name });
-    const permission = currentUrl
+    const permission = descriptor?.kind === 'pdf'
       ? requestCoverPermission(currentUrl).catch(() => false)
       : Promise.resolve(false);
     const response = await enrollment;
     if (response.book) {
-      message('已新建类别「' + name + '」，当前 PDF 已归入该类别');
-      if (await permission) {
+      message('已新建类别「' + name + '」，记录已归入该类别');
+      if (recordKind(response.book) === 'pdf' && await permission) {
         command('generate-cover', { bookId: response.book.id }).catch(console.warn);
       }
     } else {
@@ -30,6 +37,9 @@ const picker = createCategoryPicker($('#add-category-picker'), {
   }
 });
 let activeTab;
+function currentDescriptor() {
+  return describeRecordUrl(activeTab?.url, $('#current-is-pdf').checked ? 'pdf' : undefined);
+}
 let records = [];
 let coverStatuses = {};
 const usedCoverUrls = new Set();
@@ -67,17 +77,19 @@ async function load() {
   coverStatuses = statuses;
   records = books.filter(book => book.tracked === true);
   picker.refresh(shelves);
-  const url = normalizePdfUrl(tab?.url);
-  const known = normalizePdfUrl(tab?.url, { allowSuffixlessOnline: true });
-  const existing = records.find(book => book.url === known);
+  const descriptor = currentDescriptor();
+  const existing = findTrackedRecord(records, tab?.url);
+  const display = existing || descriptor;
   const allowed = await chrome.extension.isAllowedFileSchemeAccess();
-  $('#file-hint').hidden = allowed;
-  $('#add-current').disabled = !url || Boolean(existing) || (url.startsWith('file:') && !allowed);
+  $('#file-hint').hidden = allowed || !descriptor?.url.startsWith('file:');
+  $('#current-kind-option').hidden = Boolean(existing) || describeRecordUrl(tab?.url)?.kind !== 'web';
+  $('#add-current').disabled = !descriptor || Boolean(existing) || (descriptor.url.startsWith('file:') && !allowed);
   $('#add-current').textContent = existing ? '已添加到我的记录' : '添加当前记录';
-  $('#current-title').textContent = existing?.title || (url ? deriveBookTitle(tab, url) : '当前页面不是 PDF');
-  $('#current-source').textContent = existing
-    ? '已添加 · ' + (existing.type === 'local' ? '本地文件' : '在线文件')
-    : url ? (url.startsWith('file:') ? '本地文件' : '在线文件') : '你仍然可以使用下方的链接添加';
+  $('#current-title').textContent = existing?.title || (descriptor ? deriveRecordTitle(tab, descriptor) : '当前页面不支持收藏');
+  $('#current-source').textContent = display
+    ? (existing ? '已添加 · ' : '') + recordLabel({ ...display, type: display.url.startsWith('file:') ? 'local' : 'online' })
+    : '你仍然可以使用下方的链接添加';
+  $('.current-file-icon').textContent = display ? (recordKind(display) === 'web' ? 'WEB' : 'PDF') : '—';
   showRecords();
 }
 function coverFor(book, target) {
@@ -100,7 +112,7 @@ function showRecords() {
   if (!books.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = '还没有记录。在「添加记录」中添加一份 PDF 吧。';
+    empty.textContent = '还没有记录。在「添加记录」中收藏网页或 PDF。';
     list.append(empty);
     return;
   }
@@ -111,24 +123,24 @@ function showRecords() {
     row.title = '继续阅读';
     const cover = document.createElement('span');
     cover.className = 'cover-mini';
-    cover.textContent = 'PDF';
+    cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
     const body = document.createElement('span');
     body.className = 'compact-body';
     const title = document.createElement('strong');
     title.textContent = book.title;
     const detail = document.createElement('small');
-    const coverStatus = coverStatuses[book.id];
+    const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
     const coverLabel = coverStatus?.state === 'rendering' ? ' · 封面生成中'
       : coverStatus?.state === 'permission-required' ? ' · 封面待授权'
       : coverStatus?.state === 'error' ? ' · 封面失败' : '';
-    detail.textContent = `${book.type === 'local' ? '本地' : '在线'} · ${date(book.lastOpenedAt)}${coverLabel}`;
+    detail.textContent = `${recordLabel(book)} · ${date(book.lastOpenedAt)}${coverLabel}`;
     body.append(title, detail);
     const arrow = document.createElement('span');
     arrow.textContent = '↗';
     arrow.className = 'arrow-light';
     row.append(cover, body, arrow);
     row.addEventListener('click', () => chrome.tabs.create({ url: book.url }));
-    coverFor(book, cover);
+    if (recordKind(book) === 'pdf') coverFor(book, cover);
     list.append(row);
   }
 }
@@ -148,27 +160,29 @@ async function add(type, params, coverUrl) {
   }
   try {
     const result = await enrollment;
-    message(result.added ? '记录已添加到「我的记录」' : '这份 PDF 已存在于「我的记录」');
+    message(result.added ? '记录已添加到「我的记录」' : '该链接已存在于「我的记录」');
     await load();
     const permitted = await permission;
-    if (permitted && result.book) {
+    if (permitted && result.book && recordKind(result.book) === 'pdf') {
       message('记录已添加，封面正在后台生成');
       command('generate-cover', { bookId: result.book.id }).catch(console.warn);
-    } else if (result.book) {
+    } else if (result.book && recordKind(result.book) === 'pdf' && result.added) {
       message('已添加；封面需要网站读取授权，可在「我的记录」中生成');
     }
   } catch (error) { message(error.message); }
-  finally { button.disabled = false; }
+  finally { if (type === 'enroll-current') await load().catch(console.warn); else button.disabled = false; }
 }
+$('#current-is-pdf').addEventListener('change', () => load().catch(console.error));
 $('#add-current').addEventListener('click', () => {
-  const url = normalizePdfUrl(activeTab?.url);
-  if (!url) return;
-  add('enroll-current', { tabId: activeTab.id }, url);
+  const descriptor = currentDescriptor();
+  if (!descriptor) return;
+  add('enroll-current', { tabId: activeTab.id, kind: descriptor.kind }, descriptor.kind === 'pdf' ? descriptor.url : null);
 });
 $('#url-form').addEventListener('submit', event => {
   event.preventDefault();
-  const url = $('#online-url').value.trim();
-  add('enroll-online', { url }, url);
+  const descriptor = describeRecordUrl($('#online-url').value, $('#link-is-pdf').checked ? 'pdf' : undefined);
+  if (!descriptor || !/^https?:/.test(descriptor.url)) { message('请输入有效的网页或 PDF 链接'); return; }
+  add('enroll-link', descriptor, descriptor.kind === 'pdf' ? descriptor.url : null);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);

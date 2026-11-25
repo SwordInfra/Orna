@@ -106,6 +106,7 @@ function canvasJpeg(canvas) {
 }
 const jobs = new Map();
 export async function ensureCover(book, { permissionChecked = false } = {}) {
+  if (book?.kind === 'web') throw new Error('网页无需生成 PDF 封面');
   if (!book?.tracked || !book.id) throw new Error('只支持已添加的记录');
   if (jobs.has(book.id)) return jobs.get(book.id);
   const job = (async () => {

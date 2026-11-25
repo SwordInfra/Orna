@@ -1,5 +1,5 @@
 /* Pure metadata helpers shared by the background worker and extension pages.
-   A PDF is tracked only if the user explicitly enrolled it. */
+   A record is tracked only if the user explicitly enrolled it. */
 export function normalizePdfUrl(raw, { allowSuffixlessOnline = false } = {}) {
   if (!raw || typeof raw !== 'string') return null;
   try {
@@ -12,6 +12,42 @@ export function normalizePdfUrl(raw, { allowSuffixlessOnline = false } = {}) {
     url.hash = '';
     return url.href;
   } catch { return null; }
+}
+
+// Legacy records without a kind were explicitly enrolled as PDFs.
+export function recordKind(book) {
+  return book.kind === 'web' ? 'web' : 'pdf';
+}
+export function normalizeWebUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    return url.href;
+  } catch { return null; }
+}
+export function describeRecordUrl(raw, kind) {
+  if (kind !== undefined && !['pdf', 'web'].includes(kind)) return null;
+  const pdf = kind === 'web' ? null : normalizePdfUrl(raw, { allowSuffixlessOnline: kind === 'pdf' });
+  if (pdf) return {url: pdf, kind: 'pdf'};
+  if (kind === 'pdf') return null;
+  const web = normalizeWebUrl(raw);
+  return web ? {url: web, kind: 'web'} : null;
+}
+export function findTrackedRecord(books, raw) {
+  const web = normalizeWebUrl(raw);
+  const pdf = normalizePdfUrl(raw, { allowSuffixlessOnline: true });
+  return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)
+    || books.find(b => b.tracked === true && recordKind(b) === 'pdf' && pdf && b.url === pdf);
+}
+export function recordLabel(book) {
+  return recordKind(book) === 'web' ? '网页' : book.type === 'local' ? '本地 PDF' : '在线 PDF';
+}
+export function deriveRecordTitle(tab, descriptor) {
+  if (descriptor.kind === 'pdf') return deriveBookTitle(tab, descriptor.url);
+  const title = (tab?.title || '').trim();
+  const url = new URL(descriptor.url);
+  return title || (url.hostname + (url.pathname === '/' ? '' : url.pathname));
 }
 
 export function classifyPdfUrl(url) {
@@ -29,16 +65,20 @@ export function deriveBookTitle(tab, url) {
 }
 
 export function enrollBook(books, input, now, shelfId) {
-  const url = normalizePdfUrl(input.url, { allowSuffixlessOnline: Boolean(input.allowSuffixlessOnline) });
-  if (!url) throw new Error('请先打开 PDF 文件，或输入有效的在线 PDF 链接。');
+  const descriptor = describeRecordUrl(input.url, input.kind ?? 'pdf');
+  if (!descriptor || (input.kind === undefined && !input.allowSuffixlessOnline && !normalizePdfUrl(input.url))) {
+    throw new Error('请先打开 PDF 或网页，或输入有效的链接。');
+  }
+  const { url, kind } = descriptor;
   const tracked = books.filter(book => book.tracked === true);
-  const existing = tracked.find(book => book.url === url);
+  const existing = findTrackedRecord(tracked, url);
   if (existing) return { books: tracked, book: existing, added: false };
   const book = {
     id: crypto.randomUUID(),
     url,
     type: classifyPdfUrl(url),
-    title: (input.title || '').trim() || deriveBookTitle(null, url),
+    kind,
+    title: (input.title || '').trim() || deriveRecordTitle(null, descriptor),
     tracked: true,
     shelfId,
     firstOpenedAt: now,
@@ -50,8 +90,8 @@ export function enrollBook(books, input, now, shelfId) {
 }
 
 export function touchTrackedBook(books, raw, now) {
-  const url = normalizePdfUrl(raw, { allowSuffixlessOnline: true });
-  const i = books.findIndex(book => book.tracked === true && book.url === url);
+  const match = findTrackedRecord(books, raw);
+  const i = books.indexOf(match);
   if (i < 0) return books;
   const old = books[i];
   const next = {
@@ -63,8 +103,8 @@ export function touchTrackedBook(books, raw, now) {
 }
 
 export function addReadingSeconds(books, raw, seconds) {
-  const url = normalizePdfUrl(raw, { allowSuffixlessOnline: true });
-  const i = books.findIndex(book => book.tracked === true && book.url === url);
+  const match = findTrackedRecord(books, raw);
+  const i = books.indexOf(match);
   if (i < 0 || !Number.isFinite(seconds) || seconds <= 0) return books;
   return books.map((book, index) => index === i
     ? { ...book, readSeconds: (book.readSeconds || 0) + Math.round(seconds) }

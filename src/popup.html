@@ -8,7 +8,7 @@
 </head>
 <body class="popup">
   <header class="popup-header">
-    <div class="brand"><span class="brand-icon" aria-hidden="true">W</span><div><strong>WebLibrary</strong><small>PDF RECORDS</small></div></div>
+    <div class="brand"><span class="brand-icon" aria-hidden="true">W</span><div><strong>WebLibrary</strong><small>READING RECORDS</small></div></div>
     <button id="expand" class="icon-button" type="button" aria-label="打开完整管理页面" title="打开完整管理页面">↗</button>
   </header>
   <nav class="top-tabs" aria-label="插件功能">
@@ -20,11 +20,12 @@
       <div id="current-file" class="current-file">
         <div class="current-file-icon" aria-hidden="true">PDF</div>
         <div class="current-file-text">
-          <span class="eyebrow">当前浏览的 PDF</span>
+          <span class="eyebrow">当前页面</span>
           <strong id="current-title">检查当前页面…</strong>
           <small id="current-source"></small>
         </div>
       </div>
+      <label id="current-kind-option" class="pdf-kind-check" hidden><input id="current-is-pdf" type="checkbox"> 当前链接是 PDF</label>
       <div class="field">
         <label>类别</label>
         <div id="add-category-picker"></div>
@@ -33,10 +34,11 @@
       <div class="section-divider"><span>或使用链接添加</span></div>
       <form id="url-form">
         <div class="field">
-          <label for="online-url">在线 PDF 地址</label>
-          <input id="online-url" type="url" placeholder="https://example.com/document.pdf" required>
+          <label for="online-url">网页 / PDF 链接</label>
+          <input id="online-url" type="url" placeholder="https://example.com/…" required>
         </div>
-        <button type="submit" class="outline wide">添加在线 PDF</button>
+        <label class="pdf-kind-check"><input id="link-is-pdf" type="checkbox"> 作为 PDF 添加（无 .pdf 后缀时）</label>
+        <button type="submit" class="outline wide">添加链接</button>
       </form>
       <p id="file-hint" class="small-note" hidden>本地 PDF 需要在扩展详情中开启「允许访问文件网址」。</p>
       <p id="add-status" class="status" role="status" aria-live="polite"></p>
