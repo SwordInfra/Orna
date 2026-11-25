@@ -1,4 +1,5 @@
 import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
+import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   canRenderCover, coverObjectUrl,
@@ -117,6 +118,61 @@ $('#online-form').addEventListener('submit', event => {
   enroll('enroll-online', { url }, url, $('#online-form button'));
 });
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); render(); });
+
+// Backups are deliberately explicit: never send private PDF paths or links
+// to any server, and never clear existing records during an import.
+$('#export-backup').addEventListener('click', async () => {
+  const button = $('#export-backup');
+  button.disabled = true;
+  $('#records-status').textContent = '正在整理本地阅读记录…';
+  try {
+    const { backup } = await command('export-backup');
+    inspectBackup(backup);
+    const data = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+    const url = URL.createObjectURL(data);
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'WebLibrary-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    } finally {
+      // Keep the blob URL alive until the browser has started the download.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+    $('#records-status').textContent = `备份已生成：${backup.records.length} 条记录、${backup.categories.length} 个类别。请妥善保管下载文件。`;
+  } catch (error) {
+    $('#records-status').textContent = '导出失败：' + error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('#import-backup').addEventListener('click', () => $('#backup-file').click());
+$('#backup-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const button = $('#import-backup');
+  button.disabled = true;
+  try {
+    if (file.size > BACKUP_MAX_BYTES) throw new Error('备份文件超过 10 MB 限制');
+    let backup;
+    try { backup = JSON.parse(await file.text()); }
+    catch { throw new Error('备份 JSON 文件无法解析'); }
+    const details = inspectBackup(backup);
+    if (!confirm(`即将导入 ${details.records} 条阅读记录和 ${details.categories} 个类别。将与当前数据合并，不会删除现有记录。是否继续？`)) return;
+    $('#records-status').textContent = '正在恢复阅读记录…';
+    const result = await command('import-backup', { backup });
+    await load();
+    $('#records-status').textContent = `恢复完成：新增 ${result.addedRecords} 条记录、${result.addedCategories} 个类别；${result.existingRecords} 条已有记录已安全合并。`;
+  } catch (error) {
+    $('#records-status').textContent = '导入失败：' + error.message;
+  } finally {
+    button.disabled = false;
+    event.target.value = '';
+  }
+});
 
 
 function renderFilters() {

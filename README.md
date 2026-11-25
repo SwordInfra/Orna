@@ -7,7 +7,7 @@
 The toolbar popup and full-page interface use two tabs:
 
 - **添加记录** (Add Record): add the currently opened PDF, a different opened PDF, or paste an online PDF URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a PDF is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
-- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, and Delete Record. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
+- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
@@ -22,6 +22,30 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred; there
 5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
 
 In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary simply reopens the saved original URL, letting Edge restore its position. No debugger or replacement viewer is involved.
+
+## 安全升级与备份（重要）
+
+**保留 Edge 原生 PDF 阅读器，不更改已有扩展 ID。** 当前 WebLibrary 属于通过“加载解压缩的扩展”安装的开发版，其本地数据属于该扩展 ID。
+
+### 原位升级，保留全部现有记录
+
+1. 在 Edge 的 `edge://extensions` 中找到 WebLibrary，**不要点击“移除”**。
+2. 找到当前加载 WebLibrary 的源目录（目录内有 `manifest.json`），保存这个目录位置。
+3. 把新版 ZIP 解压到临时目录，将其中的新版文件复制到**原来那个 WebLibrary 目录**，覆盖旧文件（不要移动原目录）。也可以在原目录使用 `git pull`。
+4. 回到 `edge://extensions`，在 WebLibrary 扩展卡片上点击 **“重新加载”（Reload）**。
+5. 打开「我的记录」，确认现有 PDF、类别和阅读时长都还在，然后点击 **“导出备份”**，将 JSON 备份存到安全位置。
+
+只要原扩展 ID 不变、没有卸载，并且未清除该扩展的站点/浏览器数据，`chrome.storage.local` 和缩略图 IndexedDB 都会保留。**换解压目录、移除旧插件再加载新插件可能改变 ID 或删除数据。** 本版本特意没有加入新的 `manifest.key`，因为临时改变 ID 反而会让原有数据不可见。
+
+### 换安装位置 / 重新安装 / 换设备
+
+1. **先在仍能看到旧记录的 WebLibrary 中**进入「我的记录」→「导出备份」，保存下载的 `WebLibrary-backup-YYYY-MM-DD.json`。
+2. 在新位置安装插件，打开「我的记录」→「导入备份」，选择该 JSON 文件。
+3. 插件会合并记录和类别，自动跳过同 URL 的重复书籍，并保留当前已有的记录。请核对导入结果后再处理旧版本。
+
+备份包含在线 URL、本地文件路径、书名、类别、阅读时长、打开次数、日期及可能存在的阅读进度字段；**不包含 PDF 文件本体，也不包含 IndexedDB 中的缩略图**，封面可在新版本重新生成。由于可能包含私密链接和本地路径，**不要把备份上传到公开仓库**。本地 PDF 路径迁移到另一台设备后也未必仍然有效。
+
+若旧插件已经卸载，且此前没有任何备份，则不能保证恢复 Edge 已删除的扩展存储数据。
 
 ## PDF first-page thumbnails
 

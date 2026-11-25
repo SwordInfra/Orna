@@ -1,0 +1,171 @@
+/* Portable, versioned WebLibrary data snapshots. This module contains no
+ * browser APIs, so imports can be validated completely before any write.
+ */
+import { normalizePdfUrl, classifyPdfUrl } from './core.mjs';
+
+export const BACKUP_FORMAT = 'weblibrary-records';
+export const BACKUP_VERSION = 1;
+export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_RECORDS = 20000;
+const MAX_CATEGORIES = 2000;
+
+function assert(condition, error) {
+  if (!condition) throw new Error(error);
+}
+function string(value, label, max = 512) {
+  assert(typeof value === 'string' && value.trim() && value.length <= max, label + '无效');
+  return value;
+}
+function nonNegative(value, label) {
+  assert(Number.isSafeInteger(value) && value >= 0, label + '无效');
+  return value;
+}
+function validProgress(raw) {
+  if (raw === undefined) return undefined;
+  assert(raw && typeof raw === 'object' && !Array.isArray(raw), '阅读进度无效');
+  assert(raw.version === 1, '阅读进度版本不支持');
+  const page = nonNegative(raw.page, '页码');
+  const pageCount = nonNegative(raw.pageCount, '总页数');
+  assert(page >= 1 && page <= pageCount, '阅读进度页码超出范围');
+  assert(typeof raw.offset === 'number' && Number.isFinite(raw.offset)
+    && raw.offset >= 0 && raw.offset <= 1, '页内进度无效');
+  assert(typeof raw.zoom === 'number' && Number.isFinite(raw.zoom)
+    && raw.zoom >= .5 && raw.zoom <= 3, '缩放比例无效');
+  nonNegative(raw.updatedAt, '进度时间');
+  return {
+    version: 1, page, offset: raw.offset, zoom: raw.zoom,
+    pageCount, updatedAt: raw.updatedAt
+  };
+}
+
+function validateCategory(category) {
+  assert(category && typeof category === 'object' && !Array.isArray(category), '类别格式无效');
+  return {
+    id: string(category.id, '类别 ID', 200),
+    name: string(category.name, '类别名称', 40).trim()
+  };
+}
+function validateRecord(book) {
+  assert(book && typeof book === 'object' && !Array.isArray(book), '记录格式无效');
+  assert(book.tracked === true, '仅支持主动添加的阅读记录');
+  const url = normalizePdfUrl(book.url, { allowSuffixlessOnline: true });
+  assert(url && url.length <= 4096, 'PDF 地址无效');
+  assert(book.type === classifyPdfUrl(url), 'PDF 来源类型无效');
+  const record = {
+    id: string(book.id, '记录 ID', 200),
+    tracked: true,
+    url,
+    title: string(book.title, '记录名称', 1024),
+    type: book.type,
+    shelfId: string(book.shelfId, '类别 ID', 200),
+    firstOpenedAt: nonNegative(book.firstOpenedAt, '首次添加时间'),
+    lastOpenedAt: nonNegative(book.lastOpenedAt, '最后阅读时间'),
+    readSeconds: nonNegative(book.readSeconds, '阅读时长'),
+    openCount: nonNegative(book.openCount, '打开次数')
+  };
+  const progress = validProgress(book.progress);
+  if (progress) record.progress = progress;
+  return record;
+}
+export function inspectBackup(raw) {
+  assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 WebLibrary 备份');
+  assert(raw.format === BACKUP_FORMAT, '这不是 WebLibrary 记录备份文件');
+  assert(raw.schemaVersion === BACKUP_VERSION, '不支持此备份版本');
+  assert(Array.isArray(raw.records) && raw.records.length <= MAX_RECORDS, '阅读记录数量不合法');
+  assert(Array.isArray(raw.categories) && raw.categories.length <= MAX_CATEGORIES, '类别数量不合法');
+  const categoryIds = new Set();
+  for (const rawCategory of raw.categories) {
+    const category = validateCategory(rawCategory);
+    assert(!categoryIds.has(category.id), '备份中存在重复类别 ID');
+    categoryIds.add(category.id);
+  }
+  const recordIds = new Set();
+  for (const rawBook of raw.records) {
+    const book = validateRecord(rawBook);
+    assert(!recordIds.has(book.id), '备份中存在重复记录 ID');
+    recordIds.add(book.id);
+  }
+  assert(new TextEncoder().encode(JSON.stringify(raw)).byteLength <= BACKUP_MAX_BYTES, '备份文件过大');
+  return { records: raw.records.length, categories: raw.categories.length };
+}
+export function createBackup(data, at = new Date().toISOString()) {
+  const snapshot = {
+    format: BACKUP_FORMAT,
+    schemaVersion: BACKUP_VERSION,
+    exportedAt: at,
+    categories: (data.shelves || []).map(validateCategory),
+    records: (data.books || []).filter(book => book.tracked === true).map(validateRecord)
+  };
+  inspectBackup(snapshot);
+  return snapshot;
+}
+
+/* Merge never removes existing records; URL matches keep the current record
+ * ID (so existing local cover images retain their associations). */
+export function mergeBackup(current, incoming) {
+  inspectBackup(incoming);
+  const shelves = (current.shelves || []).map(category => ({ ...category }));
+  const books = (current.books || []).map(book => ({ ...book }));
+  const byCategoryId = new Map(shelves.map(cat => [cat.id, cat]));
+  const byCategoryName = new Map(shelves.map(cat => [cat.name.toLocaleLowerCase(), cat]));
+  const categoryIdMap = new Map();
+  let addedCategories = 0;
+  for (const raw of incoming.categories) {
+    const category = validateCategory(raw);
+    const byId = byCategoryId.get(category.id);
+    const existing = byId?.name === category.name
+      ? byId : byCategoryName.get(category.name.toLocaleLowerCase());
+    if (existing) {
+      categoryIdMap.set(category.id, existing.id);
+      continue;
+    }
+    const id = byCategoryId.has(category.id) ? crypto.randomUUID() : category.id;
+    const next = { id, name: category.name };
+    shelves.push(next);
+    byCategoryId.set(id, next);
+    byCategoryName.set(category.name.toLocaleLowerCase(), next);
+    categoryIdMap.set(category.id, id);
+    addedCategories++;
+  }
+  if (!shelves.some(cat => cat.id === 'reading')) {
+    const next = { id: 'reading', name: '未分类' };
+    shelves.push(next);
+    addedCategories++;
+  }
+  const existingUrls = new Map();
+  const ids = new Set(books.map(book => book.id));
+  for (let i = 0; i < books.length; i++) {
+    const url = normalizePdfUrl(books[i].url, { allowSuffixlessOnline: true });
+    if (books[i].tracked === true && url) existingUrls.set(url, i);
+  }
+  let addedRecords = 0;
+  let existingRecords = 0;
+  for (const raw of incoming.records) {
+    const imported = validateRecord(raw);
+    imported.shelfId = categoryIdMap.get(imported.shelfId) || 'reading';
+    const index = existingUrls.get(imported.url);
+    if (index !== undefined) {
+      existingRecords++;
+      const previous = books[index];
+      // Never overwrite user's local title, category, ID or more recent
+      // reading metadata. Reimports are safe and idempotent.
+      books[index] = {
+        ...previous,
+        firstOpenedAt: Math.min(previous.firstOpenedAt, imported.firstOpenedAt),
+        lastOpenedAt: Math.max(previous.lastOpenedAt, imported.lastOpenedAt),
+        readSeconds: Math.max(previous.readSeconds, imported.readSeconds),
+        openCount: Math.max(previous.openCount, imported.openCount),
+        ...(imported.progress && (!previous.progress
+          || imported.progress.updatedAt > previous.progress.updatedAt)
+          ? { progress: imported.progress } : {})
+      };
+      continue;
+    }
+    if (ids.has(imported.id)) imported.id = crypto.randomUUID();
+    ids.add(imported.id);
+    existingUrls.set(imported.url, books.length);
+    books.push(imported);
+    addedRecords++;
+  }
+  return { books, shelves, addedRecords, existingRecords, addedCategories };
+}
