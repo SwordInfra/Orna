@@ -62,3 +62,27 @@ test('explicitly added suffixless online PDFs can still be tracked on revisit', 
   assert.equal(next[0].openCount, 2);
   assert.equal(addReadingSeconds(next, url, 30)[0].readSeconds, 30);
 });
+
+test('web bookmarks preserve query and fragment, title and kind; track only exact saved page', async () => {
+  const { describeRecordUrl, findTrackedRecord, recordKind } = await import('../src/core.mjs');
+  const url = 'https://example.org/docs?q=1#/guide';
+  const input = describeRecordUrl(url);
+  assert.deepEqual(input, { url, kind: 'web' });
+  const { books, book } = enrollBook([], { ...input, title: 'Guide' }, 1000, 'reading');
+  assert.equal(book.kind, 'web');
+  assert.equal(book.type, 'online');
+  assert.equal(book.url, url);
+  assert.equal(findTrackedRecord(books, url).id, book.id);
+  assert.equal(enrollBook(books, input, 2000, 'reading').added, false);
+  assert.equal(findTrackedRecord(books, 'https://example.org/docs?q=1#/other'), undefined);
+  assert.equal(touchTrackedBook(books, url, 40000)[0].openCount, 2);
+  assert.equal(addReadingSeconds(books, url, 20)[0].readSeconds, 20);
+  assert.strictEqual(addReadingSeconds(books, 'https://example.org/docs?q=1#/other', 20), books);
+  assert.equal(recordKind({url: 'https://example.org/download?id=1'}), 'pdf');
+  assert.equal(describeRecordUrl('https://example.org/book.pdf#page=2').kind, 'pdf');
+  assert.equal(describeRecordUrl('https://example.org/download?id=1', 'pdf').kind, 'pdf');
+  assert.equal(describeRecordUrl('file:///tmp/page.html'), null);
+  for (const bad of ['javascript:alert(1)', 'edge://settings', 'https://u:p@example.org/']) {
+    assert.equal(describeRecordUrl(bad), null);
+  }
+});

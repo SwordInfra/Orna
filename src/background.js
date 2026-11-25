@@ -1,7 +1,7 @@
-/* WebLibrary: opt-in PDF metadata and approximate foreground time.
+/* WebLibrary: opt-in reading metadata and approximate foreground time.
    NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
 import {
-  normalizePdfUrl, deriveBookTitle, enrollBook, touchTrackedBook, addReadingSeconds
+  normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
 
@@ -64,7 +64,7 @@ async function renderInOffscreen(book) {
 }
 
 function scheduleCover(book, { force = false } = {}) {
-  if (!book?.tracked) return Promise.resolve();
+  if (!book?.tracked || recordKind(book) !== 'pdf') return Promise.resolve();
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
   const job = coverQueue.catch(() => {}).then(async () => {
     // Removed records must not be downloaded or rendered.
@@ -133,8 +133,8 @@ const ready = init().catch(error => {
 });
 
 async function updateKnownTab(tab) {
-  const url = normalizePdfUrl(tab?.url || tab?.pendingUrl, { allowSuffixlessOnline: true });
-  if (!url) return;
+  const url = tab?.url || tab?.pendingUrl;
+  if (!describeRecordUrl(url)) return;
   await serialWrite(async () => {
     await ready;
     const { books = [] } = await chrome.storage.local.get('books');
@@ -163,9 +163,14 @@ async function handleAction(message) {
     }
     case 'enroll-current': {
       const tab = await chrome.tabs.get(message.tabId);
-      const url = normalizePdfUrl(tab?.url || tab?.pendingUrl);
-      if (!url) throw new Error('当前标签页不是可识别的 PDF。请先打开在线或本地 PDF，再点击添加。');
-      return addBook({ url, title: deriveBookTitle(tab, url) }, message.shelfId);
+      const input = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
+      if (!input) throw new Error('当前标签页不支持收藏，请打开网页或 PDF。');
+      return addBook({ ...input, title: deriveRecordTitle(tab, input) }, message.shelfId);
+    }
+    case 'enroll-link': {
+      const input = describeRecordUrl(message.url, message.kind);
+      if (!input || !/^https?:\/\//i.test(input.url)) throw new Error('请输入有效的 http(s) 链接。');
+      return addBook({ ...input, title: message.title }, message.shelfId);
     }
     case 'enroll-online': {
       const url = normalizePdfUrl(message.url, { allowSuffixlessOnline: true });
@@ -185,7 +190,7 @@ async function handleAction(message) {
     case 'generate-cover': {
       const { books = [] } = await chrome.storage.local.get('books');
       const book = books.find(item => item.id === message.bookId && item.tracked === true);
-      if (!book) throw new Error('记录不存在。');
+      if (!book || recordKind(book) !== 'pdf') throw new Error('只有 PDF 记录支持生成封面。');
       scheduleCover(book, { force: true }).catch(console.error);
       return { queued: true };
     }
@@ -210,14 +215,14 @@ async function handleAction(message) {
       const name = validateNewCategoryName(message.name);
       let input;
       if (message.url !== undefined) {
-        const url = normalizePdfUrl(message.url, { allowSuffixlessOnline: true });
-        if (!url) throw new Error('PDF 地址无效，类别和记录均未创建。');
-        input = { url, title: message.title, allowSuffixlessOnline: true };
+        const descriptor = describeRecordUrl(message.url, message.kind);
+        if (!descriptor) throw new Error('链接无效，类别和记录均未创建。');
+        input = { ...descriptor, title: message.title };
       } else {
         const tab = await chrome.tabs.get(message.tabId);
-        const url = normalizePdfUrl(tab?.url || tab?.pendingUrl);
-        if (!url) throw new Error('当前标签页不是可识别的 PDF，类别和记录均未创建。');
-        input = { url, title: deriveBookTitle(tab, url) };
+        const descriptor = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
+        if (!descriptor) throw new Error('当前标签页不支持收藏，类别和记录均未创建。');
+        input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };
       }
       const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
       assertCategoryUnique(shelves, name);
@@ -287,10 +292,10 @@ async function readingTick() {
   let url = null;
   if (focusedWindow?.focused && await chrome.idle.queryState(60) === 'active') {
     const [tab] = await chrome.tabs.query({ active: true, windowId: focusedWindow.id });
-    url = normalizePdfUrl(tab?.url, { allowSuffixlessOnline: true });
+    url = tab?.url;
   }
   const { books = [] } = await chrome.storage.local.get('books');
-  if (!books.some(book => book.tracked === true && book.url === url)) url = null;
+  url = findTrackedRecord(books, url)?.url ?? null;
 
   const { readingSample } = await chrome.storage.session.get('readingSample');
   await chrome.storage.session.set({ readingSample: { url, time: now } });

@@ -2,7 +2,7 @@
 
 ## Design invariants
 
-- **Explicit enrollment**: opening a PDF does not create a record. Only a user-triggered Add action may enroll one.
+- **Explicit enrollment**: opening a webpage or PDF does not create a record. Only a user-triggered Add action may enroll one.
 - **Native PDF reader**: never inject into or replace Edge/Chrome's PDF reader. Resuming opens the original URL/path; Edge itself restores the position if its setting is enabled.
 - **PDF privacy**: only user-enrolled PDFs are eligible for thumbnail generation. No document bytes are stored or uploaded; page 1 renders into a local-only JPEG thumbnail.
 - **Unified terminology**: the UI calls these organizational units **类别** (categories); older `shelves`/`shelfId` storage fields remain for backwards compatibility.
@@ -10,13 +10,13 @@
 
 ## Main components
 
-- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race. Existing books and categories remain compatible.
+- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-link`, legacy `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race. Existing books and categories remain compatible.
 - `src/core.mjs`: pure URL normalization, enrollment and counting logic, tested independently.
 - `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
-- `src/popup.html`/`popup.js`: two tabs, deliberate Add Current PDF button, category picker, manual online URL entry, and compact records list.
-- `src/library.html`/`library.js`: two tabs, opened-PDF list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
+- `src/popup.html`/`popup.js`: two tabs, deliberate Add Current Record button, category picker, manual online URL entry, and compact records list.
+- `src/library.html`/`library.js`: two tabs, opened-page list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
-- The service worker schedules a cover after explicit enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
+- The service worker schedules a PDF cover after explicit PDF enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
 - `src/backup.mjs`: portable, versioned JSON export and merge; strict validation before writing, URL-based deduplication, category-ID collision handling, and preservation of newer local reading metadata.
 - `src/library.js`: explicit Export/Import Backup controls inside My Records. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single `chrome.storage.local.set({books, shelves})`.
 - `test/`: unit tests for backups and simulated background lifecycle, UI shell and category-picker tests.
@@ -41,6 +41,21 @@
 
 Unpacked extension IDs can change when the unpacked source directory is moved; removing a previous installation can also erase extension-specific `chrome.storage.local` and IndexedDB data. This revision deliberately retains the current unpacked extension identity (no new `manifest.key`) and documents **overwrite in the same directory → Reload** as the default safe upgrade path.
 
-For changing installation locations or reinstalling, a user must first export a versioned JSON backup from the existing extension. The backup includes all opted-in PDF metadata, categories, reading statistics and optional progress (but **not** PDF bytes or IndexedDB JPEG covers). Import validates and merges, preserving existing record IDs to keep cached covers. This backup is a user-controlled file; no cloud endpoint or automatic upload is involved.
+For changing installation locations or reinstalling, a user must first export a versioned JSON backup from the existing extension. The backup includes all opted-in webpage and PDF metadata, categories, reading statistics and optional progress (but **not** PDF bytes or IndexedDB JPEG covers). Import validates and merges, preserving existing record IDs to keep cached covers. This backup is a user-controlled file; no cloud endpoint or automatic upload is involved.
 
 A stable signed distribution ID and seamless cross-ID migration will need a deliberate separate migration plan; retroactively adding a manifest key here would risk exposing the user to the very data-loss problem this change addresses.
+
+## Mixed web/PDF records
+
+Record `kind` distinguishes `web` from `pdf` independently of the existing
+`type` (local/online) field. Missing kind means PDF for legacy records. Existing
+IDs, data keys, category mappings and cover associations stay unchanged on update.
+Only PDF records enter the cover generation and site-permission path; webpage
+records use a local WEB marker and do not fetch website content.
+
+`describeRecordUrl` validates permitted URL schemes, strips PDF fragments only
+and preserves web fragments. `findTrackedRecord` matches exact web URLs first,
+then normalized legacy/PDF URLs. `enroll-link` auto-classifies .pdf paths,
+otherwise defaults to web, with explicit PDF override for suffixless endpoints.
+The backup format is v2 and validates/imports both kinds; v1 PDF-only files
+remain supported.

@@ -1,4 +1,4 @@
-import { normalizePdfUrl, deriveBookTitle } from './core.mjs';
+import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
@@ -50,9 +50,10 @@ function show(view) {
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const sourcePicker = createOptionPicker($('#source-filter'), {
   options: [
-    { id: 'all', name: '全部来源' },
-    { id: 'local', name: '本地' },
-    { id: 'online', name: '在线' }
+    { id: 'all', name: '全部类型' },
+    { id: 'web', name: '网页' },
+    { id: 'local', name: '本地 PDF' },
+    { id: 'online', name: '在线 PDF' }
   ],
   onSelect(source) {
     state.source = source;
@@ -70,21 +71,21 @@ async function load() {
 }
 async function findOpenedPdfs() {
   const tabs = await chrome.tabs.query({});
-  const enrolled = new Set(state.records.map(record => record.url));
-  state.knownPdfTabs = tabs.filter(tab => normalizePdfUrl(tab.url) && !enrolled.has(normalizePdfUrl(tab.url)));
+  state.knownPdfTabs = tabs.filter(tab => describeRecordUrl(tab.url) && !findTrackedRecord(state.records, tab.url));
   const target = $('#opened-pdfs');
   target.replaceChildren();
   if (!state.knownPdfTabs.length) {
-    target.append(text('p', 'empty', '尚未找到未添加的 PDF 标签页。你也可以从浏览器的 PDF 标签中点击插件图标添加。'));
+    target.append(text('p', 'empty', '尚未找到未添加的网页或 PDF。'));
     return;
   }
   for (const tab of state.knownPdfTabs) {
     const row = text('div', 'open-pdf-row', '');
-    const icon = text('span', 'source-icon', 'PDF');
+    const descriptor = describeRecordUrl(tab.url);
+    const icon = text('span', 'source-icon', descriptor.kind === 'web' ? 'WEB' : 'PDF');
     const info = text('div', 'open-pdf-info', '');
-    info.append(text('strong', '', deriveBookTitle(tab, tab.url)), text('small', '', tab.url.startsWith('file:') ? '本地 PDF' : '在线 PDF'));
+    info.append(text('strong', '', deriveRecordTitle(tab, descriptor)), text('small', '', recordLabel({...descriptor, type: tab.url.startsWith('file:') ? 'local' : 'online'})));
     const action = text('button', 'primary small-button', '添加');
-    action.addEventListener('click', () => enroll('enroll-current', { tabId: tab.id }, tab.url, action));
+    action.addEventListener('click', () => enroll('enroll-current', { tabId: tab.id, kind: descriptor.kind }, descriptor.kind === 'pdf' ? descriptor.url : null, action));
     row.append(icon, info, action);
     target.append(row);
   }
@@ -95,16 +96,16 @@ async function enroll(type, details, url, button) {
   // Enroll first, then request optional PDF source access in the same gesture.
   const enrollment = command(type, { ...details, shelfId: addPicker.value });
   let permission;
-  try { permission = requestCoverPermission(url); }
+  try { permission = url ? requestCoverPermission(url) : Promise.resolve(false); }
   catch { permission = Promise.resolve(false); }
   try {
     const result = await enrollment;
     const allowed = await permission.catch(() => false);
-    $('#add-status').textContent = result.added ? '记录已添加到「我的记录」' : '这份 PDF 已存在';
-    if (allowed) {
+    $('#add-status').textContent = result.added ? '记录已添加到「我的记录」' : '该链接已存在';
+    if (allowed && recordKind(result.book) === 'pdf') {
       await command('generate-cover', { bookId: result.book.id });
       $('#add-status').textContent = '已添加，封面正在后台生成…';
-    } else {
+    } else if (recordKind(result.book) === 'pdf' && result.added) {
       $('#add-status').textContent = '已添加，封面可在「我的记录」中授权生成';
     }
     await load();
@@ -114,8 +115,9 @@ async function enroll(type, details, url, button) {
 }
 $('#online-form').addEventListener('submit', event => {
   event.preventDefault();
-  const url = $('#online-url').value.trim();
-  enroll('enroll-online', { url }, url, $('#online-form button'));
+  const descriptor = describeRecordUrl($('#online-url').value, $('#link-is-pdf').checked ? 'pdf' : undefined);
+  if (!descriptor || !/^https?:/.test(descriptor.url)) { $('#add-status').textContent = '请输入有效的网页或 PDF 链接'; return; }
+  enroll('enroll-link', descriptor, descriptor.kind === 'pdf' ? descriptor.url : null, $('#online-form button'));
 });
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); render(); });
 
@@ -199,14 +201,14 @@ function render() {
   const search = state.search;
   const filtered = state.records.filter(book =>
     (state.category === 'all' || book.shelfId === state.category) &&
-    (source === 'all' || book.type === source) &&
+    (source === 'all' || (source === 'web' ? recordKind(book) === 'web' : recordKind(book) === 'pdf' && book.type === source)) &&
     (!search || `${book.title} ${book.url}`.toLocaleLowerCase().includes(search))
   );
-  $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => b.type === 'local').length} 本地 / ${state.records.filter(b => b.type === 'online').length} 在线`;
+  $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => recordKind(b) === 'web').length} 网页 / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'local').length} 本地 PDF / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'online').length} 在线 PDF`;
   const area = $('#records');
   area.replaceChildren();
   if (!filtered.length) {
-    area.append(text('div', 'empty-state', '这里还没有记录。点击「添加记录」添加 PDF 后开始跟踪。'));
+    area.append(text('div', 'empty-state', '这里还没有记录。点击「添加记录」收藏网页或 PDF。'));
     return;
   }
   const groups = state.categories.filter(category => filtered.some(book => book.shelfId === category.id));
@@ -229,12 +231,13 @@ function render() {
 }
 function recordRow(book) {
   const row = text('article', 'record-row', '');
-  const preview = text('div', 'record-cover', 'PDF');
-  renderCover(book, preview);
+  const isWeb = recordKind(book) === 'web';
+  const preview = text('div', 'record-cover' + (isWeb ? ' web-cover' : ''), isWeb ? 'WEB' : 'PDF');
+  if (!isWeb) renderCover(book, preview);
   const description = text('div', 'record-description', '');
   description.append(text('strong', 'record-title', book.title));
   const origin = text('div', 'source-meta', '');
-  origin.append(text('span', 'source-tag', book.type === 'local' ? '本地' : '在线'));
+  origin.append(text('span', 'source-tag', recordLabel(book)));
   const file = text('span', 'file-origin', book.url);
   file.title = book.url;
   origin.append(file);
@@ -244,7 +247,7 @@ function recordRow(book) {
   meta.append(text('span', '', `阅读约 ${duration(book.readSeconds)}`));
   meta.append(text('span', '', `打开 ${book.openCount} 次`));
   description.append(meta);
-  const status = state.coverStatuses[book.id];
+  const status = isWeb ? undefined : state.coverStatuses[book.id];
   if (status?.state === 'permission-required') {
     description.append(text('small', 'cover-info', '封面尚未授权，点击左侧「授权生成」'));
   } else if (status?.state === 'error') {
@@ -271,7 +274,7 @@ function recordRow(book) {
   categoryPickers.push(picker);
   right.append(categoryMount);
   const actions = text('div', 'row-actions', '');
-  const open = text('button', 'primary small-button', '继续阅读');
+  const open = text('button', 'primary small-button', isWeb ? '打开网页' : '继续阅读');
   open.type = 'button';
   open.addEventListener('click', async () => {
     try { await chrome.tabs.create({ url: book.url }); }
@@ -280,10 +283,10 @@ function recordRow(book) {
   const remove = text('button', 'quiet-button', '删除记录');
   remove.type = 'button';
   remove.addEventListener('click', async () => {
-    if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原 PDF 文件。`)) return;
+    if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原网页或 PDF 文件。`)) return;
     try {
       await command('remove-book', { bookId: book.id });
-      await removeCover(book.id);
+      if (!isWeb) await removeCover(book.id);
       await load();
     } catch (error) { $('#records-status').textContent = error.message; }
   });
