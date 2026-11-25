@@ -58,6 +58,11 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 
 ## PDF first-page thumbnails
 
+Version 0.4.1 fixes an offscreen-rendering deadlock: display-mode PDF.js waits for animation frames that a hidden extension document does not receive. Covers now use print intent (render scheduling only; it does **not** print the PDF), and PDF.js cleanup uses the loading task's `destroy()` API. Old stuck/error states are recovered on extension startup; missing cached covers are recovered when opening My Records. Current-renderer failures remain visible with a manual retry action instead of retrying forever. The update preserves the existing extension ID, records and valid cached thumbnails.
+
+The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require their site's read permission.
+
+
 When an explicitly enrolled PDF is added, WebLibrary automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
 - For online PDFs, Edge/Chrome may ask for permission to read that site's PDF URL. Declining **does not prevent adding the record**. A cover cannot be generated automatically without this permission; open **我的记录** and click **授权生成** to grant it later.
@@ -81,6 +86,9 @@ Node.js 22+:
 npm ci
 npm run check
 npm test
+# Optional full-browser integration test (also run in CI)
+npx playwright install --with-deps --no-shell chromium
+npm run test:browser
 ```
 
 See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI verification in real Edge/Chrome is still necessary before publishing.

@@ -54,7 +54,7 @@ export async function canRenderCover(url) {
   return chrome.permissions.contains({ origins: [origin] });
 }
 export function requestCoverPermission(url) {
-  if (url.startsWith('file:')) return Promise.resolve(true);
+  if (url.startsWith('file:')) return chrome.extension.isAllowedFileSchemeAccess();
   const parsed = new URL(url);
   const origin = parsed.protocol + '//' + parsed.hostname + '/*';
   // Call this directly from the user gesture handler, before awaiting another API.
@@ -119,7 +119,14 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
     }
     const data = await readPdfData(book.url);
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
-    const task = getDocument({ data, isEvalSupported: false, useSystemFonts: true });
+    const task = getDocument({
+      data, isEvalSupported: false, useSystemFonts: true,
+      cMapUrl: chrome.runtime.getURL('vendor/cmaps/'),
+      standardFontDataUrl: chrome.runtime.getURL('vendor/standard_fonts/'),
+      wasmUrl: chrome.runtime.getURL('vendor/wasm/'),
+      iccUrl: chrome.runtime.getURL('vendor/iccs/'),
+      useWorkerFetch: false
+    });
     let pdf;
     try {
       pdf = await task.promise;
@@ -136,6 +143,9 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
       context.fillStyle = '#ffffff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({
+        // The hidden offscreen document does not receive animation frames.
+        // PDF.js print intent schedules rendering without requestAnimationFrame.
+        intent: 'print',
         canvasContext: context,
         canvas,
         viewport: page.getViewport({ scale: Math.max(scale, 0.1) * 2 })
@@ -144,8 +154,8 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
       await putCover(book.id, blob);
       return blob;
     } finally {
-      if (pdf) await pdf.destroy();
-      else await task.destroy();
+      // PDF.js 6 owns cleanup on the loading task, not PDFDocumentProxy.
+      await task.destroy().catch(error => console.warn('PDF cleanup failed:', error));
     }
   })();
   jobs.set(book.id, job);

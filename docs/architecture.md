@@ -59,3 +59,11 @@ then normalized legacy/PDF URLs. `enroll-link` auto-classifies .pdf paths,
 otherwise defaults to web, with explicit PDF override for suffixless endpoints.
 The backup format is v2 and validates/imports both kinds; v1 PDF-only files
 remain supported.
+
+## Cover renderer reliability
+
+PDF.js uses animation-frame scheduling for display intent. MV3 offscreen documents are hidden and can indefinitely suspend those frames. Thumbnail rendering therefore uses `intent: 'print'` to schedule rendering without screen refresh. This only renders a canvas and never invokes printing. Cleanup is owned by `PDFDocumentLoadingTask.destroy()`. The engine and bundled font/CMap/ICC/decoder assets are version-matched and loaded locally; WebAssembly is permitted by a restricted extension CSP, not arbitrary JS eval.
+
+Cover states include a renderer version. Startup schedules legacy failures, interrupted jobs and missing statuses; record lists request recovery when the actual IndexedDB cache is absent. A current-version terminal failure requires explicit retry (or a newly granted permission). The single background queue deduplicates jobs and applies a deadline so a hung renderer cannot permanently block subsequent covers. Status updates are serialized with record mutation and cannot recreate deleted-record statuses.
+
+`test/browser-covers.mjs` loads an actual MV3 extension in full Chromium with a temporary profile, authorizes the loopback test origin and local file URL access, renders a text PDF and image-only PDF, verifies cached JPEG pixels, checks My Records images, and restarts the browser to exercise stale-status recovery. CI runs this test in addition to Node tests.

@@ -1,0 +1,168 @@
+// Real Chromium extension test: no mocked extension APIs or PDF.js renderer.
+// Only the localhost fixture origin is preauthorized in the temporary manifest.
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, cp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+function makePdf(scan = false) {
+  const content = scan
+    ? 'q 480 0 0 600 60 90 cm /Im0 Do Q'
+    : '0.15 0.4 0.7 rg 60 160 480 550 re f 1 1 1 rg BT /F1 36 Tf 80 640 Td (WebLibrary cover) Tj ET';
+  const image = 'ff000000ff000000ffffa500>';
+  const resource = scan ? '/XObject << /Im0 5 0 R >>' : '/Font << /F1 5 0 R >>';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ' + resource + ' >> /Contents 4 0 R >>',
+    '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream',
+    scan
+      ? '<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ' + image.length + ' >>\nstream\n' + image + '\nendstream'
+      : '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ];
+  let doc = '%PDF-1.4\n';
+  const offsets = [];
+  for (const [i, object] of objects.entries()) {
+    offsets.push(doc.length);
+    doc += (i + 1) + ' 0 obj\n' + object + '\nendobj\n';
+  }
+  const xref = doc.length;
+  doc += 'xref\n0 6\n0000000000 65535 f \n' + offsets.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  doc += 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  return Buffer.from(doc);
+}
+
+const temp = await mkdtemp(join(tmpdir(), 'weblibrary-cover-browser-'));
+const extension = join(temp, 'extension');
+const profile = join(temp, 'profile');
+const localFile = join(temp, 'scan.pdf');
+const normalPdf = makePdf();
+const scanPdf = makePdf(true);
+const server = createServer((req, res) => {
+  const bytes = req.url.startsWith('/scan') ? scanPdf : normalPdf;
+  res.writeHead(200, {'content-type': 'application/pdf', 'content-length': bytes.length});
+  res.end(bytes);
+});
+let context;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+try {
+  await mkdir(extension);
+  for (const path of ['src', 'vendor', 'manifest.json']) {
+    await cp(join(root, path), join(extension, path), {recursive: true});
+  }
+  const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
+  manifest.host_permissions.push('http://127.0.0.1/*');
+  await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
+  await writeFile(join(extension, 'test.html'), '<!doctype html><title>Extension test</title>');
+  await writeFile(localFile, scanPdf);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  async function launch() {
+    context = await chromium.launchPersistentContext(profile, {
+      channel: 'chromium',
+      ...(process.env.WEBLIBRARY_CHROME ? {executablePath: process.env.WEBLIBRARY_CHROME} : {}),
+      headless: true,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
+    });
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', {timeout: 15000});
+    const id = new URL(worker.url()).host;
+    const page = await context.newPage();
+    await page.goto('chrome-extension://' + id + '/test.html');
+    return {id, page};
+  }
+  let {id, page} = await launch();
+  const send = (type, fields = {}) => page.evaluate(message => chrome.runtime.sendMessage(message), {namespace:'weblibrary', type, ...fields});
+  async function waitReady(bookId) {
+    let status;
+    for (let i = 0; i < 100; i++) {
+      status = await page.evaluate(async id => (await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id], bookId);
+      if (status?.state === 'ready') return;
+      if (status?.state === 'error') break;
+      await sleep(250);
+    }
+    assert.fail('Cover did not reach ready: ' + JSON.stringify(status));
+  }
+  async function verifyCover(bookId) {
+    const result = await page.evaluate(async id => {
+      const {getCoverBlob} = await import('/src/covers.mjs');
+      const blob = await getCoverBlob(id);
+      if (!blob) return null;
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let colored = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (Math.min(pixels[i], pixels[i+1], pixels[i+2]) < 180) colored++;
+      }
+      bitmap.close();
+      return {type: blob.type, bytes: blob.size, width: canvas.width, height: canvas.height, colored};
+    }, bookId);
+    assert.ok(result?.bytes > 100 && result.type === 'image/jpeg');
+    assert.ok(result.width > 100 && result.height > 100 && result.colored > 100, JSON.stringify(result));
+  }
+  const first = await send('enroll-link', {url: origin + '/text.pdf', title: 'Text PDF'});
+  assert.equal(first.ok, true, first.error);
+  await waitReady(first.book.id);
+  await verifyCover(first.book.id);
+  console.log('PASS online PDF: real offscreen renderer, non-blank JPEG and cache');
+
+  // In Chrome's own extension management page grant file URL access as the user can.
+  const settings = await context.newPage();
+  await settings.goto('chrome://extensions/?id=' + id);
+  await settings.evaluate(id => chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, fileAccess: true}), id);
+  await settings.close();
+  await page.waitForFunction(() => chrome.extension.isAllowedFileSchemeAccess());
+  const tab = await context.newPage();
+  await tab.goto(pathToFileURL(localFile).href, {waitUntil: 'commit'});
+  const tabs = await page.evaluate(() => chrome.tabs.query({}));
+  const localTab = tabs.find(t => t.url === pathToFileURL(localFile).href);
+  assert.ok(localTab, 'Local PDF tab not found');
+  const local = await send('enroll-current', {tabId: localTab.id});
+  assert.equal(local.ok, true, local.error);
+  await waitReady(local.book.id);
+  await verifyCover(local.book.id);
+  console.log('PASS local image-only PDF: native viewer remains in its own tab, file access and non-blank JPEG');
+
+  // Seed legacy statuses, then restart the actual persistent extension profile.
+  const legacyIds = ['legacy-stuck', 'legacy-error', 'legacy-cache-missing'];
+  await page.evaluate(async ({origin, legacyIds}) => {
+    const {books, coverStatuses} = await chrome.storage.local.get(['books','coverStatuses']);
+    const records = legacyIds.map((id, index) => ({
+      ...books[0], id, title: id, url: origin + '/old' + index + '.pdf'
+    }));
+    await chrome.storage.local.set({
+      books: [...books, ...records],
+      coverStatuses: {...coverStatuses,
+        [legacyIds[0]]: {state:'rendering'},
+        [legacyIds[1]]: {state:'error', error:'old failure'},
+        [legacyIds[2]]: {state:'ready'}}
+    });
+  }, {origin, legacyIds});
+  await context.close();
+  context = undefined;
+  ({id, page} = await launch());
+  await page.goto('chrome-extension://' + id + '/src/library.html');
+  for (const bookId of legacyIds) {
+    await waitReady(bookId);
+    // A ready-but-missing status is repaired asynchronously by the list.
+    const row = page.locator('.record-row').filter({hasText:bookId});
+    await row.locator('.record-cover img').waitFor({timeout:25000});
+    await verifyCover(bookId);
+    assert.ok(await row.locator('img').evaluate(img => img.complete && img.naturalWidth > 0));
+  }
+  const rows = page.locator('.record-row');
+  assert.equal(await rows.count(), 5);
+  await page.locator('.record-row').filter({hasText:'Text PDF'}).locator('.record-cover img').waitFor();
+  console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
+} finally {
+  await context?.close();
+  await new Promise(resolve => server.close(resolve));
+  await rm(temp, {recursive:true, force:true});
+}
