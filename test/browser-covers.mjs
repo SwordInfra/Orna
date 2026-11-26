@@ -42,7 +42,21 @@ const profile = join(temp, 'profile');
 const localFile = join(temp, 'scan.pdf');
 const normalPdf = makePdf();
 const scanPdf = makePdf(true);
+const heroPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAUAAAADICAIAAAAWZq/8AAACYElEQVR4nO3TQQ0AIBDAsDOEIVzhGA98yJImFbDPZu0DRM33AuCZgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEXyciAALKhrsQAAAAASUVORK5CYII=', 'base64');
+let webRequests = 0;
 const server = createServer((req, res) => {
+  if (req.url.startsWith('/article') || req.url.startsWith('/plain')) {
+    webRequests++;
+    res.writeHead(200, {'content-type':'text/html'});
+    res.end(req.url.startsWith('/article') ? '<title>Article</title><meta property="og:image" content="/hero.png">' : '<title>Plain Article</title>');
+    return;
+  }
+  if (req.url === '/hero.png') {
+    res.writeHead(200, {'content-type':'image/png'});
+    res.end(heroPng);
+    return;
+  }
+  if (req.url === '/favicon.ico') { res.writeHead(404); res.end(); return; }
   const bytes = req.url.startsWith('/scan') ? scanPdf : normalPdf;
   res.writeHead(200, {'content-type': 'application/pdf', 'content-length': bytes.length});
   res.end(bytes);
@@ -130,6 +144,19 @@ try {
   await verifyCover(local.book.id);
   console.log('PASS local image-only PDF: native viewer remains in its own tab, file access and non-blank JPEG');
 
+  const article = await send('enroll-link', {url:origin + '/article', title:'Article with image'});
+  assert.equal(article.ok,true,article.error);
+  await waitReady(article.book.id);
+  await verifyCover(article.book.id);
+  const plain = await send('enroll-link', {url:origin + '/plain', title:'Plain Article'});
+  assert.equal(plain.ok,true,plain.error);
+  await page.waitForFunction(id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'web-fallback'),plain.book.id);
+  const denied = await send('enroll-link', {url:'https://example.invalid/not-authorized',title:'Offline Article'});
+  assert.equal(denied.ok,true,denied.error);
+  await page.waitForFunction(id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'permission-required'),denied.book.id);
+  console.log('PASS web cover: authorized image cached; plain and unauthorized pages fall back');
+  const requestsBeforeRestart = webRequests;
+
   // Seed legacy statuses, then restart the actual persistent extension profile.
   const legacyIds = ['legacy-stuck', 'legacy-error', 'legacy-cache-missing'];
   await page.evaluate(async ({origin, legacyIds}) => {
@@ -138,7 +165,9 @@ try {
       ...books[0], id, title: id, url: origin + '/old' + index + '.pdf'
     }));
     await chrome.storage.local.set({
-      books: [...books, ...records],
+      books: [...books, ...records, {
+        ...books[0], id:'legacy-web', kind:'web', type:'online', title:'Legacy web article', url:origin + '/article-legacy'
+      }],
       coverStatuses: {...coverStatuses,
         [legacyIds[0]]: {state:'rendering'},
         [legacyIds[1]]: {state:'error', error:'old failure'},
@@ -158,7 +187,16 @@ try {
     assert.ok(await row.locator('img').evaluate(img => img.complete && img.naturalWidth > 0));
   }
   const rows = page.locator('.record-row');
-  assert.equal(await rows.count(), 5);
+  assert.equal(await rows.count(), 9);
+  await waitReady('legacy-web');
+  await verifyCover('legacy-web');
+  await page.locator('.record-row').filter({hasText:'Article with image'}).locator('.record-cover img').waitFor();
+  for (const title of ['Plain Article','Offline Article']) {
+    const fallback = page.locator('.record-row').filter({hasText:title}).locator('.web-cover-art');
+    await fallback.waitFor();
+    assert.ok((await fallback.textContent()).includes(title));
+  }
+  assert.equal(webRequests, requestsBeforeRestart + 1, 'only the legacy uncached web record is downloaded on restart');
   await page.locator('.record-row').filter({hasText:'Text PDF'}).locator('.record-cover img').waitFor();
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
 } finally {

@@ -50,7 +50,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
             throw new Error('Could not establish connection. Receiving end does not exist.');
           }
           renderedCovers.push(message.book);
-          return coverFailure ? { ok: false, error: coverFailure } : { ok: true };
+          return coverFailure ? { ok: false, error: coverFailure } : { ok: true, rich: message.book.kind === 'web' };
         }
         throw new Error('Unexpected extension runtime message');
       }
@@ -240,7 +240,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await action('generate-cover', {bookId: recoveredId});
   await waitForCover(recoveredId);
 
-  // Ordinary web pages are opt-in bookmarks, never PDF cover jobs.
+  // Ordinary webpages remain opt-in; permission gates rich covers.
   const renderCount = renderedCovers.length;
   currentTab.url = 'https://example.org/docs?q=1#/intro';
   currentTab.title = 'Documentation';
@@ -248,6 +248,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   chrome.tabs.onUpdated.emit(101, {status: 'complete'}, currentTab);
   await pause();
   assert.equal(local.books.length, beforeWeb);
+  onlinePermission = false;
   response = await action('create-category-and-enroll', {name: '网页资料', tabId: 101});
   assert.equal(response.ok, true, response.error);
   assert.equal(response.book.kind, 'web');
@@ -260,8 +261,13 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(duplicate.book.id, webId);
   await pause();
   assert.equal(renderedCovers.length, renderCount);
-  assert.equal(local.coverStatuses[webId], undefined);
-  assert.equal((await action('generate-cover', {bookId: webId})).ok, false);
+  assert.equal(local.coverStatuses[webId].state, 'permission-required');
+  onlinePermission = true;
+  chrome.permissions.onAdded.emit({origins:['https://example.org/*']});
+  await waitForCover(webId);
+  assert.equal(renderedCovers.filter(b => b.id === webId).length, 1);
+  assert.equal((await action('generate-cover', {bookId: webId})).ok, true);
+  await waitForCover(webId);
 
   const webClock = Date.now;
   let now = 300000;

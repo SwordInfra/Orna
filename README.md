@@ -9,11 +9,15 @@
 The toolbar popup and full-page interface use two tabs:
 
 - **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
-- **我的记录** (My Records): a category-grouped, one-record-per-row list, with a WEB marker for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
+- **我的记录** (My Records): a category-grouped, one-record-per-row list, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
 **Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
+
+## Webpage covers
+
+Webpages immediately receive an offline editorial cover (domain-stable palette, title and domain). Optional source-site permission enables the background renderer to look for Open Graph/Twitter images, then article images, then a site icon. Suitable images are composed into a small locally cached JPEG in the same IndexedDB as PDF covers. Unavailable images, declined permission, private or dynamically rendered pages keep the offline design, without errors or repeated prompts. Only explicitly saved links are processed; requests omit credentials and do not follow redirects. Existing and imported records receive the offline design automatically; previously authorized sources are enriched in the background. The original records and backup format are unchanged.
 
 ## Install as an unpacked extension
 
