@@ -4,6 +4,7 @@ import {
   normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
@@ -32,8 +33,13 @@ async function openCoverRenderer() {
 }
 
 async function setCoverStatus(bookId, status) {
-  const { coverStatuses = {} } = await chrome.storage.local.get('coverStatuses');
-  await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: status } });
+  await serialWrite(async () => {
+    const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+    if (!books.some(book => book.id === bookId && book.tracked && recordKind(book) === 'pdf')) return;
+    const next = { ...status, rendererVersion: COVER_RENDERER_VERSION };
+    if (JSON.stringify(coverStatuses[bookId]) === JSON.stringify(next)) return;
+    await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: next } });
+  });
 }
 
 async function renderInOffscreen(book) {
@@ -71,14 +77,27 @@ function scheduleCover(book, { force = false } = {}) {
     const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
     if (!books.some(saved => saved.id === book.id && saved.tracked === true)) return;
     if (!force && coverStatuses[book.id]?.state === 'ready') return;
-    if (!await mayReadPdf(book.url)) {
-      await setCoverStatus(book.id, { state: 'permission-required' });
-      return;
-    }
-    await setCoverStatus(book.id, { state: 'rendering' });
     try {
+      if (!await mayReadPdf(book.url)) {
+        await setCoverStatus(book.id, { state: 'permission-required' });
+        return;
+      }
+      await setCoverStatus(book.id, { state: 'rendering' });
       await openCoverRenderer();
-      await renderInOffscreen(book);
+      let timer;
+      try {
+        await Promise.race([
+          renderInOffscreen(book),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('封面生成超时')), 45000);
+          })
+        ]);
+      } catch (error) {
+        if (error.message === '封面生成超时') {
+          await chrome.offscreen.closeDocument().catch(() => {});
+        }
+        throw error;
+      } finally { clearTimeout(timer); }
       await setCoverStatus(book.id, { state: 'ready' });
     } catch (error) {
       await setCoverStatus(book.id, {
@@ -131,6 +150,16 @@ const ready = init().catch(error => {
   console.error('WebLibrary initialization failed:', error);
   throw error;
 });
+
+// Reconcile old renderer failures and jobs interrupted by an extension reload.
+ready.then(async () => {
+  const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+  for (const book of books) {
+    if (book.tracked && recordKind(book) === 'pdf' && shouldRecoverCover(coverStatuses[book.id])) {
+      scheduleCover(book).catch(console.error);
+    }
+  }
+}).catch(console.error);
 
 async function updateKnownTab(tab) {
   const url = tab?.url || tab?.pendingUrl;
@@ -187,10 +216,14 @@ async function handleAction(message) {
       });
       return { removed: true };
     }
-    case 'generate-cover': {
-      const { books = [] } = await chrome.storage.local.get('books');
+    case 'generate-cover':
+    case 'recover-cover': {
+      const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
       const book = books.find(item => item.id === message.bookId && item.tracked === true);
       if (!book || recordKind(book) !== 'pdf') throw new Error('只有 PDF 记录支持生成封面。');
+      if (message.type === 'recover-cover' && !shouldRecoverCover(coverStatuses[book.id], { missing: true })) {
+        return { queued: false };
+      }
       scheduleCover(book, { force: true }).catch(console.error);
       return { queued: true };
     }

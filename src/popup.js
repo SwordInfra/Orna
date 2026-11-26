@@ -1,6 +1,7 @@
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
 import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
+import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const picker = createCategoryPicker($('#add-category-picker'), {
@@ -43,6 +44,7 @@ function currentDescriptor() {
 let records = [];
 let coverStatuses = {};
 const usedCoverUrls = new Set();
+const coverAttempts = new Set();
 function date(time) { return new Date(time).toLocaleDateString('zh-CN'); }
 function message(value) { $('#add-status').textContent = value; }
 async function command(type, params = {}) {
@@ -94,7 +96,14 @@ async function load() {
 }
 function coverFor(book, target) {
   coverObjectUrl(book).then(url => {
-    if (!url || !target.isConnected) { if (url) URL.revokeObjectURL(url); return; }
+    if (!target.isConnected) { if (url) URL.revokeObjectURL(url); return; }
+    if (!url) {
+      if (shouldRecoverCover(coverStatuses[book.id], { missing: true }) && !coverAttempts.has(book.id)) {
+        coverAttempts.add(book.id);
+        command('recover-cover', { bookId: book.id }).catch(console.warn);
+      }
+      return;
+    }
     usedCoverUrls.add(url);
     const img = document.createElement('img');
     img.alt = '';

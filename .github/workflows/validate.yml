@@ -19,3 +19,7 @@ jobs:
           npm run check
       - name: Run tests
         run: npm test
+      - name: Install Chromium with extension support
+        run: npx playwright install --with-deps --no-shell chromium
+      - name: Run real extension PDF cover regression
+        run: npm run test:browser

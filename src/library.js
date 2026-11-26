@@ -1,8 +1,9 @@
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
+import { shouldRecoverCover } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
-  canRenderCover, coverObjectUrl,
+  coverObjectUrl,
   removeCover, requestCoverPermission
 } from './covers.mjs';
 
@@ -312,6 +313,10 @@ function renderCover(book, target) {
   };
   const fallback = () => {
     if (!isCurrent()) return;
+    if (shouldRecoverCover(status, { missing: true }) && !coverAttempts.has(book.id)) {
+      coverAttempts.add(book.id);
+      command('recover-cover', { bookId: book.id }).catch(console.warn);
+    }
     if (status?.state === 'rendering') {
       target.append(text('span', 'cover-hint', '生成中…'));
       return;
@@ -335,14 +340,7 @@ function renderCover(book, target) {
       });
     });
     target.append(button);
-    // Older enrolled items may have never had a cover job scheduled.
-    // Once the user has already granted access, generate them automatically.
-    if ((!status || status.state === 'ready') && !coverAttempts.has(book.id)) {
-      coverAttempts.add(book.id);
-      canRenderCover(book.url).then(allowed => {
-        if (allowed) return command('generate-cover', { bookId: book.id });
-      }).catch(console.warn);
-    }
+
   };
   coverObjectUrl(book).then(blobUrl => {
     if (blobUrl) showBlob(blobUrl);

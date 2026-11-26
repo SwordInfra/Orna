@@ -219,6 +219,27 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await waitForCoverState(response.book.id, 'ready');
   assert.equal(local.coverStatuses[response.book.id].error, undefined);
 
+  // Reconcile stale status from a previous renderer or an interrupted worker.
+  const recoveredId = response.book.id;
+  for (const status of [{state:'rendering'}, {state:'error', error:'old renderer'}, {state:'ready'}]) {
+    local.coverStatuses[recoveredId] = status;
+    const before = renderedCovers.length;
+    assert.equal((await action('recover-cover', {bookId: recoveredId})).ok, true);
+    for (let i = 0; i < 40 && renderedCovers.length === before; i++) await pause();
+    await waitForCover(recoveredId);
+    assert.equal(renderedCovers.length, before + 1, 'missing cover must be recovered');
+  }
+  coverFailure = 'new error';
+  await action('generate-cover', {bookId: recoveredId});
+  await waitForCoverState(recoveredId, 'error');
+  const beforeNoRetry = renderedCovers.length;
+  assert.equal((await action('recover-cover', {bookId: recoveredId})).ok, true);
+  await pause();
+  assert.equal(renderedCovers.length, beforeNoRetry, 'new render failures must not retry endlessly');
+  coverFailure = null;
+  await action('generate-cover', {bookId: recoveredId});
+  await waitForCover(recoveredId);
+
   // Ordinary web pages are opt-in bookmarks, never PDF cover jobs.
   const renderCount = renderedCovers.length;
   currentTab.url = 'https://example.org/docs?q=1#/intro';

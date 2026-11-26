@@ -26,6 +26,8 @@
 
 ## M2 — Reliability and polish
 
+- [x] Real Chromium extension cover regression, hidden-document rendering fix and automatic old-job/cache recovery (v0.4.1).
+
 - [x] HTTP(S) webpage bookmarks alongside native-viewer PDF records, with type filtering and v1/v2 backup compatibility.
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
