@@ -142,3 +142,24 @@ test('web bookmarks share record navigation and never require PDF cover renderin
   assert.ok(popupJs.includes("descriptor.kind === 'pdf' ? descriptor.url : null"));
   assert.ok(libraryJs.includes('chrome.tabs.create({ url: book.url })'));
 });
+
+test('consistent WebLibrary artwork across browser toolbar and extension pages', async () => {
+  const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
+  for (const size of [16, 32, 48, 128]) {
+    const path = manifest.icons?.[size];
+    assert.equal(path, 'src/assets/icon-' + size + '.png');
+    const png = await readFile(path);
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    assert.equal(png[25], 6, 'icon has an alpha channel for rounded corners');
+    if (size <= 32) assert.equal(manifest.action.default_icon[size], path);
+  }
+  for (const file of ['src/popup.html', 'src/library.html']) {
+    const dom = new JSDOM(await readFile(file, 'utf8'));
+    const doc = dom.window.document;
+    assert.equal(doc.querySelector('.brand-icon').getAttribute('src'), 'assets/icon-128.png');
+    assert.equal(doc.querySelector('link[rel="icon"]').getAttribute('href'), 'assets/icon-32.png');
+  }
+  assert.equal(manifest.key, undefined, 'branding must not change the extension ID');
+});

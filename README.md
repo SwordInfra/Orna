@@ -1,5 +1,7 @@
 # WebLibrary
 
+<img src="src/assets/icon-128.png" width="64" height="64" alt="WebLibrary logo">
+
 **WebLibrary** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
 
 ## Two entry points
