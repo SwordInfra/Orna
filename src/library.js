@@ -1,5 +1,5 @@
 import { filterReadingRecords } from './reading-status.mjs';
-import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss } from './reading-status-ui.mjs';
+import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
@@ -195,7 +195,8 @@ function renderFilters() {
     container.append(button);
   }
 }
-function render() {
+const render = createMenuSafeRender(document, renderRecords);
+function renderRecords() {
   renderToken++;
   for (const picker of categoryPickers) picker.destroy();
   categoryPickers.length = 0;

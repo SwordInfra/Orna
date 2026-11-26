@@ -1,5 +1,5 @@
 import { filterReadingRecords } from './reading-status.mjs';
-import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss } from './reading-status-ui.mjs';
+import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
@@ -116,7 +116,8 @@ function coverFor(book, target) {
     target.replaceChildren(img);
   }).catch(console.warn);
 }
-function showRecords() {
+const showRecords = createMenuSafeRender(document, renderRecords);
+function renderRecords() {
   renderReadingViews($('#reading-views'), records, readingView, view => {
     readingView = view;
     showRecords();

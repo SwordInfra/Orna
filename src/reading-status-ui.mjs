@@ -57,28 +57,48 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
   });
   details.addEventListener('toggle', () => {
     if (!details.open) return;
-    // Fixed placement escapes the popup's scroll container; flip near its lower edge.
-    const rect = trigger.getBoundingClientRect();
-    const viewport = doc.defaultView;
-    const height = panel.offsetHeight;
-    const width = panel.offsetWidth;
-    panel.style.left = Math.max(4, Math.min(rect.right - width, viewport.innerWidth - width - 4)) + 'px';
-    panel.style.top = Math.max(4, rect.bottom + 5 + height <= viewport.innerHeight - 4
-      ? rect.bottom + 5 : rect.top - height - 5) + 'px';
+    positionReadingMenu(details);
     for (const other of doc.querySelectorAll('.reading-status-menu[open]')) if (other !== details) other.open = false;
   });
   return details;
 }
-// One delegated outside-click handler per extension page, not one per record.
+function positionReadingMenu(details) {
+  if (!details.open || !details.isConnected) return;
+  const trigger = details.querySelector('summary');
+  const panel = details.querySelector('.reading-menu-panel');
+  const viewport = details.ownerDocument.defaultView;
+  const rect = trigger.getBoundingClientRect();
+  const height = panel.offsetHeight;
+  const width = panel.offsetWidth;
+  panel.style.left = Math.max(4, Math.min(rect.right - width, viewport.innerWidth - width - 4)) + 'px';
+  panel.style.top = Math.max(4, Math.min(viewport.innerHeight - height - 4,
+    rect.bottom + 5 + height <= viewport.innerHeight - 4 ? rect.bottom + 5 : rect.top - height - 5)) + 'px';
+}
+// Scroll events may arrive after the trigger is clicked (including automatic
+// scrolling to a record). Reposition rather than closing the user's menu.
 export function installReadingMenuDismiss(doc) {
-  const closeAll = () => {
-    for (const menu of doc.querySelectorAll('.reading-status-menu[open]')) menu.open = false;
+  const reposition = () => {
+    for (const menu of doc.querySelectorAll('.reading-status-menu[open]')) positionReadingMenu(menu);
   };
-  doc.defaultView.addEventListener('resize', closeAll);
-  doc.addEventListener('scroll', closeAll, true);
+  doc.defaultView.addEventListener('resize', reposition);
+  doc.addEventListener('scroll', reposition, true);
   doc.addEventListener('click', event => {
     for (const menu of doc.querySelectorAll('.reading-status-menu[open]')) {
       if (!menu.contains(event.target)) menu.open = false;
     }
   });
+}
+// Storage changes can rebuild every record while a user is choosing an action.
+// Coalesce redraws while a menu is open and apply the latest data on dismissal.
+export function createMenuSafeRender(doc, render) {
+  let pending = false;
+  const flush = () => {
+    if (doc.querySelector('.reading-status-menu[open]')) { pending = true; return; }
+    pending = false;
+    render();
+  };
+  doc.addEventListener('toggle', event => {
+    if (pending && event.target.matches?.('.reading-status-menu') && !event.target.open) flush();
+  }, true);
+  return flush;
 }
