@@ -1,3 +1,4 @@
+import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
@@ -13,7 +14,7 @@ import {
 const $ = selector => document.querySelector(selector);
 installReadingMenuDismiss(document);
 const state = {
-  view: 'records', readingView: 'all', category: 'all', source: 'all', search: '',
+  view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
   categories: [], records: [], knownPdfTabs: [], coverStatuses: {}
 };
 const urls = new Set();
@@ -56,6 +57,7 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 const categoryFilter = createOptionPicker($('#category-filter'), {
   options: [{id:'all', name:'全部类别'}],
   onSelect(category) {
+    if (state.category !== category) state.page = 1;
     state.category = category;
     render();
   }
@@ -68,6 +70,7 @@ const sourcePicker = createOptionPicker($('#source-filter'), {
     { id: 'online', name: '在线 PDF' }
   ],
   onSelect(source) {
+    if (state.source !== source) state.page = 1;
     state.source = source;
     render();
   }
@@ -131,7 +134,7 @@ $('#online-form').addEventListener('submit', event => {
   if (!descriptor || !/^https?:/.test(descriptor.url)) { $('#add-status').textContent = '请输入有效的网页或 PDF 链接'; return; }
   enroll('enroll-link', descriptor, descriptor.url, $('#online-form button'));
 });
-$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); render(); });
+$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; render(); });
 
 // Backups are deliberately explicit: never send private PDF paths or links
 // to any server, and never clear existing records during an import.
@@ -192,6 +195,7 @@ $('#backup-file').addEventListener('change', async event => {
 function renderFilters() {
   const options = [{id:'all', name:'全部类别'}, ...state.categories];
   categoryFilter.refresh(options);
+  if (state.category !== categoryFilter.value) state.page = 1;
   state.category = categoryFilter.value;
 }
 const render = createMenuSafeRender(document, renderRecords);
@@ -203,35 +207,30 @@ function renderRecords() {
   urls.clear();
   renderFilters();
   renderReadingViews($('#reading-views'), state.records, state.readingView, view => {
+    if (state.readingView !== view) state.page = 1;
     state.readingView = view;
     render();
     $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
   });
-  const filtered = filterReadingRecords(state.records, state);
+  const result = paginateRecords(filterReadingRecords(state.records, state), state.page);
+  state.page = result.page;
+  renderPagination($('#pagination'), result, page => {
+    state.page = page;
+    render();
+    $('#reading-views').scrollIntoView({block:'start'});
+    $('#pagination').querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  });
   $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => recordKind(b) === 'web').length} 网页 / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'local').length} 本地 PDF / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'online').length} 在线 PDF`;
   const area = $('#records');
   area.replaceChildren();
-  if (!filtered.length) {
+  if (!result.total) {
     area.append(text('div', 'empty-state', state.records.length ? '没有符合当前筛选条件的记录。' : '这里还没有记录。点击「添加记录」收藏网页或 PDF。'));
     return;
   }
-  const groups = state.categories.filter(category => filtered.some(book => book.shelfId === category.id));
-  // A non-existing category is grouped into Uncategorized to preserve access.
-  const unfiled = filtered.filter(book => !state.categories.some(category => category.id === book.shelfId));
-  if (unfiled.length) groups.push({ id: '__missing', name: '未分类' });
-  for (const category of groups) {
-    const books = filtered.filter(book => category.id === '__missing'
-      ? !state.categories.some(cat => cat.id === book.shelfId)
-      : book.shelfId === category.id).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-    const section = text('section', 'record-group', '');
-    const heading = text('div', 'group-header', '');
-    heading.append(text('h2', '', category.name), text('span', 'muted', `${books.length} 条`));
-    section.append(heading);
-    const rows = text('div', 'record-rows', '');
-    for (const book of books) rows.append(recordRow(book));
-    section.append(rows);
-    area.append(section);
-  }
+  // One list, globally ordered by last reading time, regardless of category.
+  const rows = text('div', 'record-rows', '');
+  for (const book of result.items) rows.append(recordRow(book));
+  area.append(rows);
 }
 function recordRow(book) {
   const row = text('article', 'record-row', '');
