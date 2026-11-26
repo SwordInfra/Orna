@@ -1,3 +1,5 @@
+import { filterReadingRecords } from './reading-status.mjs';
+import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
@@ -9,8 +11,9 @@ import {
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
+installReadingMenuDismiss(document);
 const state = {
-  view: 'records', category: 'all', source: 'all', search: '',
+  view: 'records', readingView: 'all', category: 'all', source: 'all', search: '',
   categories: [], records: [], knownPdfTabs: [], coverStatuses: {}
 };
 const urls = new Set();
@@ -199,18 +202,17 @@ function render() {
   for (const url of urls) URL.revokeObjectURL(url);
   urls.clear();
   renderFilters();
-  const source = state.source;
-  const search = state.search;
-  const filtered = state.records.filter(book =>
-    (state.category === 'all' || book.shelfId === state.category) &&
-    (source === 'all' || (source === 'web' ? recordKind(book) === 'web' : recordKind(book) === 'pdf' && book.type === source)) &&
-    (!search || `${book.title} ${book.url}`.toLocaleLowerCase().includes(search))
-  );
+  renderReadingViews($('#reading-views'), state.records, state.readingView, view => {
+    state.readingView = view;
+    render();
+    $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
+  });
+  const filtered = filterReadingRecords(state.records, state);
   $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => recordKind(b) === 'web').length} 网页 / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'local').length} 本地 PDF / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'online').length} 在线 PDF`;
   const area = $('#records');
   area.replaceChildren();
   if (!filtered.length) {
-    area.append(text('div', 'empty-state', '这里还没有记录。点击「添加记录」收藏网页或 PDF。'));
+    area.append(text('div', 'empty-state', state.records.length ? '没有符合当前筛选条件的记录。' : '这里还没有记录。点击「添加记录」收藏网页或 PDF。'));
     return;
   }
   const groups = state.categories.filter(category => filtered.some(book => book.shelfId === category.id));
@@ -261,6 +263,7 @@ function recordRow(book) {
   origin.append(file);
   description.append(origin);
   const meta = text('div', 'record-meta', '');
+  meta.append(createReadingStatusLabel(document, book));
   meta.append(text('span', '', `最近阅读 ${date(book.lastOpenedAt)}`));
   meta.append(text('span', '', `阅读约 ${duration(book.readSeconds)}`));
   meta.append(text('span', '', `打开 ${book.openCount} 次`));
@@ -298,17 +301,20 @@ function recordRow(book) {
     try { await chrome.tabs.create({ url: book.url }); }
     catch (error) { $('#records-status').textContent = '无法打开文件：' + error.message; }
   });
-  const remove = text('button', 'quiet-button', '删除记录');
-  remove.type = 'button';
-  remove.addEventListener('click', async () => {
-    if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原网页或 PDF 文件。`)) return;
-    try {
-      await command('remove-book', { bookId: book.id });
+  const menu = createReadingStatusMenu(document, book, {
+    onStatus: async status => {
+      await command('set-reading-status', {bookId:book.id, status});
+      await load();
+    },
+    onRemove: async () => {
+      if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原网页或 PDF 文件。`)) return;
+      await command('remove-book', {bookId:book.id});
       await removeCover(book.id);
       await load();
-    } catch (error) { $('#records-status').textContent = error.message; }
+    },
+    onError: error => { $('#records-status').textContent = error.message; }
   });
-  actions.append(open, remove);
+  actions.append(open, menu);
   right.append(actions);
   row.append(preview, description, right);
   return row;

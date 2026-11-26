@@ -15,6 +15,10 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred; there
 
 **Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
+## Reading status and smart views
+
+Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category, type and search filters. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v3 stores the optional state and completion timestamp; v1/v2 backups are accepted and existing explicit local choices win during merges.
+
 ## Webpage covers
 
 Webpages immediately receive an offline editorial cover (domain-stable palette, title and domain). Optional source-site permission enables the background renderer to look for Open Graph/Twitter images, then article images, then a site icon. Suitable images are composed into a small locally cached JPEG in the same IndexedDB as PDF covers. Unavailable images, declined permission, private or dynamically rendered pages keep the offline design, without errors or repeated prompts. Only explicitly saved links are processed; requests omit credentials and do not follow redirects. Existing and imported records receive the offline design automatically; previously authorized sources are enriched in the background. The original records and backup format are unchanged.
@@ -60,7 +64,7 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 - The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a webpage navigates directly to its saved URL. PDF resume continues to use the native PDF viewer.
 - Webpage URLs retain query parameters and fragments, including hash-based application routes. Distinct web fragments are treated as distinct links; PDF URL fragments are stripped as before.
 - URLs with a .pdf pathname are recognized automatically. If a PDF URL lacks that suffix, explicitly select **当前链接是 PDF** or **作为 PDF 添加**; the extension does not inspect webpage content or perform MIME detection.
-- Legacy PDF records have no kind field and continue to be treated as PDFs. Backup format v2 includes the record kind and accepts existing v1 PDF-only backups. Older versions cannot import v2 backups.
+- Legacy PDF records have no kind field and continue to be treated as PDFs. Backup format v3 includes record kind and optional reading status, and accepts existing v1/v2 backups. Older versions cannot import v3 backups.
 
 ## PDF first-page thumbnails
 

@@ -199,6 +199,42 @@ try {
   assert.equal(webRequests, requestsBeforeRestart + 1, 'only the legacy uncached web record is downloaded on restart');
   await page.locator('.record-row').filter({hasText:'Text PDF'}).locator('.record-cover img').waitFor();
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
+  // Exercise the actual full-page and popup status menus and combined filtering.
+  const articleRow = page.locator('.record-row').filter({hasText:'Article with image'});
+  await articleRow.locator('summary').click();
+  await articleRow.locator('[data-reading-status="finished"]').click();
+  await page.waitForFunction(id => chrome.storage.local.get('books').then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
+  await page.locator('[data-reading-view="finished"]').click();
+  await articleRow.waitFor();
+  assert.equal(await rows.count(),1);
+  await page.locator('#search').fill('no matching article');
+  await page.locator('.empty-state').waitFor();
+  assert.equal(await rows.count(),0);
+  await page.locator('#search').fill('');
+  await articleRow.waitFor();
+  await page.locator('#source-filter .category-trigger').click();
+  await page.locator('#source-filter .category-option').filter({hasText:'在线 PDF'}).click();
+  await page.locator('.empty-state').waitFor();
+  assert.equal(await rows.count(),0);
+  await page.locator('#source-filter .category-trigger').click();
+  await page.locator('#source-filter .category-option').filter({hasText:'网页'}).click();
+  await articleRow.waitFor();
+  const popup = await context.newPage();
+  await popup.goto('chrome-extension://' + id + '/src/popup.html');
+  await popup.locator('[data-view="records"]').click();
+  await popup.locator('[data-reading-view="finished"]').click();
+  const popupRow = popup.locator('.compact-record').filter({hasText:'Article with image'});
+  await popupRow.waitFor();
+  await popupRow.locator('summary').click();
+  await popupRow.locator('[data-reading-status="reading"]').click();
+  await popup.locator('.compact-record').waitFor({state:'detached'});
+  await popup.locator('[data-reading-view="reading"]').click();
+  await popupRow.waitFor();
+  assert.equal(await popupRow.locator('.reading-state').textContent(),'阅读中');
+  await popup.close();
+  await page.locator('.empty-state').waitFor();
+  console.log('PASS reading views: status persisted and shared between popup/full page; search and type filters compose');
+
 } finally {
   await context?.close();
   await new Promise(resolve => server.close(resolve));
