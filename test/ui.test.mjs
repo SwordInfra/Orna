@@ -165,3 +165,36 @@ test('consistent WebLibrary artwork across browser toolbar and extension pages',
   }
   assert.equal(manifest.key, undefined, 'branding must not change the extension ID');
 });
+
+
+test('category filter is a dropdown next to source and search, not a chip row', async () => {
+  const doc = new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  assert.ok(doc.querySelector('.reading-views + .toolbar .toolbar-search #category-filter'));
+  assert.ok(doc.querySelector('.toolbar-search #source-filter'));
+  assert.ok(doc.querySelector('.toolbar-search #search'));
+  assert.equal(doc.querySelector('#category-filters'),null);
+  const js = await readFile('src/library.js','utf8');
+  assert.match(js,/createOptionPicker\(\$\('#category-filter'\)/);
+  assert.doesNotMatch(js,/filter-chip/);
+});
+
+test('option picker can refresh dynamic categories and preserve a valid selection', async () => {
+  const {createOptionPicker} = await import('../src/categories.mjs');
+  const doc = new JSDOM('<div id="picker"></div>').window.document;
+  globalThis.document = doc;
+  try {
+    let selected;
+    const picker = createOptionPicker(doc.querySelector('#picker'),{
+      options:[{id:'all',name:'全部类别'},{id:'ai',name:'AI'}],onSelect:id=>selected=id
+    });
+    doc.querySelector('.category-trigger').click();
+    doc.querySelectorAll('.category-option')[1].click();
+    assert.equal(selected,'ai');
+    picker.refresh([{id:'all',name:'全部类别'},{id:'ai',name:'Artificial Intelligence'},{id:'new',name:'新类别'}]);
+    assert.equal(picker.value,'ai');
+    assert.match(doc.querySelector('.category-trigger').textContent,/Artificial Intelligence/);
+    picker.refresh([{id:'all',name:'全部类别'}]);
+    assert.equal(picker.value,'all');
+    picker.destroy();
+  } finally { delete globalThis.document; }
+});

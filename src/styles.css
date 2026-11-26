@@ -117,17 +117,19 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .online-form { margin-top: 10px; }
 #online-form input { margin-bottom: 11px; }
 #view-add .section-divider { margin: 28px 0 23px; }
-.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 28px 0 20px; flex-wrap: wrap; }
-.category-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; flex: 1; }
-.filter-chip { font-size: 12px; padding: 7px 11px; border-radius: 7px; border: 1px solid var(--line); color: #657991; background: white; white-space: nowrap; }
-.filter-chip:hover { background: var(--blue-pale); }
-.filter-chip.active { border-color: #d2e2f9; color: var(--blue-dark); background: #eaf2ff; }
-.toolbar-search { display: flex; gap: 9px; }
-.toolbar-search #source-filter { width: 126px; position: relative; }
-.toolbar-search #source-filter .category-trigger { padding: 9px 10px; font-size: 12px; }
-.toolbar-search #source-filter .category-popover { min-width: 126px; width: 100%; }
-
-.toolbar-search input { width: 205px; font-size: 12px; }
+.toolbar { display:flex; align-items:center; margin:16px 0 20px; }
+.toolbar-search { display:flex; align-items:center; gap:9px; width:100%; flex-wrap:wrap; }
+.toolbar-search #category-filter { width:156px; min-width:0; }
+.toolbar-search #source-filter { width:126px; min-width:0; }
+.toolbar-search .category-trigger { padding:9px 10px; font-size:12px; }
+.toolbar-search .category-trigger > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toolbar-search .category-popover { min-width:100%; max-height:240px; overflow-y:auto; }
+.toolbar-search input { width:205px; margin-left:auto; font-size:12px; }
+@media (max-width:520px) {
+  .toolbar-search #category-filter { flex:1; width:auto; min-width:100px; }
+  .toolbar-search #source-filter { flex:1; width:auto; min-width:95px; }
+  .toolbar-search input { width:100%; flex:1 1 160px; min-width:0; }
+}
 .record-group { margin-bottom: 28px; }
 .group-header { display: flex; align-items: baseline; gap: 12px; padding: 8px 0 12px; }
 .group-header h2 { font-size: 16px; font-weight: 650; margin: 0; }

@@ -201,12 +201,31 @@ try {
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
   // Exercise the actual full-page and popup status menus and combined filtering.
   const articleRow = page.locator('.record-row').filter({hasText:'Article with image'});
+  // Only the status views are chips; the category uses the shared dropdown.
+  assert.equal(await page.locator('#category-filters').count(),0);
+  const category = await send('create-category',{name:'AI'});
+  assert.equal(category.ok,true);
+  assert.equal((await send('move-book',{bookId:article.book.id,shelfId:category.category.id})).ok,true);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await articleRow.waitFor();
+  assert.equal(await rows.count(),1);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===9);
+
   await articleRow.locator('summary').click();
   await articleRow.locator('[data-reading-status="finished"]').click();
   await page.waitForFunction(id => chrome.storage.local.get('books').then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
+  await page.locator('.empty-state').waitFor();
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await articleRow.waitFor();
   await page.locator('#search').fill('no matching article');
   await page.locator('.empty-state').waitFor();
   assert.equal(await rows.count(),0);
