@@ -253,6 +253,52 @@ try {
   await popup.close();
   await page.locator('.empty-state').waitFor();
   console.log('PASS reading views: status persisted and shared between popup/full page; search and type filters compose');
+  // Seed a multi-page mixed-category library, keeping all prior records.
+  await page.evaluate(async ({categoryId}) => {
+    const {books,coverStatuses={}} = await chrome.storage.local.get(['books','coverStatuses']);
+    const base = Date.now()+100000;
+    const seed = Array.from({length:22},(_,i)=>({
+      id:'paging-'+i,kind:'web',type:'online',tracked:true,title:'Paging article '+String(i).padStart(2,'0'),
+      url:'https://example.invalid/paging-'+i,shelfId:i%2?categoryId:'reading',
+      firstOpenedAt:base+i,lastOpenedAt:base+i,readSeconds:i%2?300:0,openCount:1
+    }));
+    for (const b of seed) coverStatuses[b.id]={state:'web-fallback'};
+    await chrome.storage.local.set({books:[...books,...seed],coverStatuses});
+  },{categoryId:category.category.id});
+  await page.locator('[data-reading-view="all"]').click();
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#source-filter .category-trigger').click();
+  await page.locator('#source-filter .category-option').filter({hasText:'全部类型'}).click();
+  await page.locator('#search').fill('Paging article');
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===10 && document.querySelector('.pagination-info')?.textContent.includes('共 22 条'));
+  assert.equal(await page.locator('#records .record-rows').count(),1);
+  assert.equal(await page.locator('.group-header').count(),0);
+  const firstTitles=await rows.locator('.record-title').allTextContents();
+  assert.deepEqual(firstTitles,Array.from({length:10},(_,i)=>'Paging article '+String(21-i).padStart(2,'0')));
+  await page.locator('[data-page-action="next"]').click();
+  assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
+  assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
+  await page.locator('[data-page="3"]').click();
+  assert.equal(await rows.count(),2);
+  await page.evaluate(async () => {
+    const {books}=await chrome.storage.local.get('books');
+    await chrome.storage.local.set({books:books.filter(b=>!['paging-0','paging-1'].includes(b.id))});
+  });
+  await page.waitForFunction(()=>document.querySelector('[aria-current="page"]')?.textContent==='2' && document.querySelectorAll('.record-row').length===10);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  assert.equal(await rows.count(),10);
+  assert.match(await page.locator('.pagination-info').textContent(),/显示 1–10 条，共 10 条/);
+  assert.equal(await page.locator('[data-page-action="next"]').count(),0);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('[data-page-action="next"]').click();
+  await page.locator('#search').fill('Paging article 21');
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
+  assert.match(await page.locator('.pagination-info').textContent(),/显示 1–1 条，共 1 条/);
+  console.log('PASS flat pagination: global sort, mixed categories, 10 per page, filter reset, clamping after removal');
+
 
 } finally {
   await context?.close();

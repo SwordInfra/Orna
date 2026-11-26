@@ -130,10 +130,6 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
   .toolbar-search #source-filter { flex:1; width:auto; min-width:95px; }
   .toolbar-search input { width:100%; flex:1 1 160px; min-width:0; }
 }
-.record-group { margin-bottom: 28px; }
-.group-header { display: flex; align-items: baseline; gap: 12px; padding: 8px 0 12px; }
-.group-header h2 { font-size: 16px; font-weight: 650; margin: 0; }
-.group-header span { font-size: 11px; }
 .record-rows { border: 1px solid var(--line); border-radius: 12px; background: white; overflow: visible; box-shadow: var(--shadow); }
 .record-row { display: grid; grid-template-columns: 77px minmax(160px, 1fr) 208px; gap: 17px; padding: 17px 22px; border-bottom: 1px solid var(--line); align-items: center; min-height: 131px; }
 .record-row:last-child { border-bottom: 0; }
@@ -199,7 +195,21 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .reading-view { border:1px solid var(--line); background:var(--card); color:#657991; border-radius:8px; padding:8px 14px; font-size:12px; font-weight:500; white-space:nowrap; }
 .reading-view:hover { background:var(--blue-pale); }
 .reading-view.active { color:var(--blue-dark); background:var(--blue-pale); border-color:#c8dcf5; font-weight:650; }
-.reading-views + .toolbar { margin-top:16px; }
+/* On the full page, status is a navigation level rather than another filter chip row. */
+.library .reading-views { gap:26px; border-bottom:1px solid var(--line); margin:0; padding:0 0 0; }
+.library .reading-view { position:relative; padding:10px 3px 13px; border:0; border-radius:0; background:transparent; color:#72839b; font-size:14px; font-weight:550; }
+.library .reading-view:hover { color:var(--blue-dark); background:transparent; }
+.library .reading-view.active { color:var(--blue-dark); font-weight:650; }
+.library .reading-view.active::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; border-radius:2px; background:var(--blue); }
+.library .reading-views + .toolbar { margin:24px 0 18px; }
+.record-pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin-top:20px; }
+.pagination-info { color:var(--muted); font-size:12px; }
+.pagination-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.page-button { min-width:33px; height:33px; border:1px solid var(--line); border-radius:7px; background:white; color:#657991; padding:0 10px; font-size:12px; }
+.page-button:hover:not(:disabled) { color:var(--blue-dark); background:var(--blue-pale); }
+.page-button[aria-current="page"] { color:var(--blue-dark); border-color:#c8dcf5; background:var(--blue-pale); font-weight:650; }
+.page-ellipsis { color:var(--muted); padding:0 3px; font-size:12px; }
+@media (max-width:520px) { .library .reading-views { gap:16px; } .library .reading-view { font-size:13px; } }
 .reading-state { display:inline-flex; align-items:center; gap:5px; color:#6d7b8e; font-size:11px; white-space:nowrap; }
 .reading-state::before { content:""; width:6px; height:6px; flex:0 0 6px; border-radius:50%; background:currentColor; }
 .reading-state[data-state="reading"] { color:#5a76a7; }

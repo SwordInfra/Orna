@@ -1,0 +1,61 @@
+export const PAGE_SIZE = 10;
+
+export function paginateRecords(records, requestedPage = 1) {
+  const ordered = [...records].sort((a,b) =>
+    (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
+    (b.firstOpenedAt || 0) - (a.firstOpenedAt || 0) ||
+    String(a.id).localeCompare(String(b.id)));
+  const total = ordered.length;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.max(1, Math.min(totalPages, Number.isFinite(requestedPage) ? Math.trunc(requestedPage) : 1));
+  const offset = (page - 1) * PAGE_SIZE;
+  return {items:ordered.slice(offset,offset+PAGE_SIZE),total,totalPages,page,
+    start:total ? offset+1 : 0,end:Math.min(offset+PAGE_SIZE,total)};
+}
+
+export function renderPagination(root, result, onSelect) {
+  const {total,totalPages,page,start,end} = result;
+  const doc = root.ownerDocument;
+  root.replaceChildren();
+  root.hidden = !total;
+  if (!total) return;
+  const info = doc.createElement('span');
+  info.className = 'pagination-info';
+  info.textContent = `显示 ${start}–${end} 条，共 ${total} 条`;
+  root.append(info);
+  if (totalPages === 1) return;
+  const controls = doc.createElement('div');
+  controls.className = 'pagination-controls';
+  function button(label, target, action) {
+    const node = doc.createElement('button');
+    node.type = 'button';
+    node.className = 'page-button';
+    node.textContent = label;
+    if (action) {
+      node.dataset.pageAction = action;
+      node.disabled = target < 1 || target > totalPages;
+    } else {
+      node.dataset.page = String(target);
+      node.setAttribute('aria-label', '第 ' + target + ' 页');
+      if (target === page) node.setAttribute('aria-current','page');
+    }
+    node.addEventListener('click',()=>{ if (target !== page) onSelect(target); });
+    controls.append(node);
+  }
+  button('上一页',page-1,'prev');
+  const pages = [...new Set([1,totalPages,...Array.from({length:5},(_,i)=>page+i-2).filter(n=>n>=1 && n<=totalPages)])].sort((a,b)=>a-b);
+  let previous = 0;
+  for (const n of pages) {
+    if (n - previous > 1) {
+      const ellipsis = doc.createElement('span');
+      ellipsis.className = 'page-ellipsis';
+      ellipsis.textContent = '…';
+      ellipsis.setAttribute('aria-hidden','true');
+      controls.append(ellipsis);
+    }
+    button(String(n),n);
+    previous = n;
+  }
+  button('下一页',page+1,'next');
+  root.append(controls);
+}

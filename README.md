@@ -9,7 +9,7 @@
 The toolbar popup and full-page interface use two tabs:
 
 - **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
-- **我的记录** (My Records): a category-grouped, one-record-per-row list, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
+- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
@@ -17,7 +17,7 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred; there
 
 ## Reading status and smart views
 
-Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category, type and search filters. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v3 stores the optional state and completion timestamp; v1/v2 backups are accepted and existing explicit local choices win during merges.
+Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category, type and search filters. All matching records share one list (no category sections), sorted by last reading time, with 10 records per page. Changing any filter returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v3 stores the optional state and completion timestamp; v1/v2 backups are accepted and existing explicit local choices win during merges.
 
 ## Webpage covers
 
