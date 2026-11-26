@@ -1,3 +1,4 @@
+import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
 import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
@@ -22,13 +23,13 @@ const picker = createCategoryPicker($('#add-category-picker'), {
         ? { name, ...descriptor }
         : { name, tabId: activeTab.id, kind: descriptor.kind })
       : command('create-category', { name });
-    const permission = descriptor?.kind === 'pdf'
+    const permission = descriptor
       ? requestCoverPermission(currentUrl).catch(() => false)
       : Promise.resolve(false);
     const response = await enrollment;
     if (response.book) {
       message('已新建类别「' + name + '」，记录已归入该类别');
-      if (recordKind(response.book) === 'pdf' && await permission) {
+      if (await permission) {
         command('generate-cover', { bookId: response.book.id }).catch(console.warn);
       }
     } else {
@@ -149,7 +150,8 @@ function showRecords() {
     arrow.className = 'arrow-light';
     row.append(cover, body, arrow);
     row.addEventListener('click', () => chrome.tabs.create({ url: book.url }));
-    if (recordKind(book) === 'pdf') coverFor(book, cover);
+    if (recordKind(book) === 'web') renderWebFallback(book, cover);
+    coverFor(book, cover);
     list.append(row);
   }
 }
@@ -172,8 +174,8 @@ async function add(type, params, coverUrl) {
     message(result.added ? '记录已添加到「我的记录」' : '该链接已存在于「我的记录」');
     await load();
     const permitted = await permission;
-    if (permitted && result.book && recordKind(result.book) === 'pdf') {
-      message('记录已添加，封面正在后台生成');
+    if (permitted && result.book) {
+      if (recordKind(result.book) === 'pdf') message('记录已添加，封面正在后台生成');
       command('generate-cover', { bookId: result.book.id }).catch(console.warn);
     } else if (result.book && recordKind(result.book) === 'pdf' && result.added) {
       message('已添加；封面需要网站读取授权，可在「我的记录」中生成');
@@ -185,13 +187,13 @@ $('#current-is-pdf').addEventListener('change', () => load().catch(console.error
 $('#add-current').addEventListener('click', () => {
   const descriptor = currentDescriptor();
   if (!descriptor) return;
-  add('enroll-current', { tabId: activeTab.id, kind: descriptor.kind }, descriptor.kind === 'pdf' ? descriptor.url : null);
+  add('enroll-current', { tabId: activeTab.id, kind: descriptor.kind }, descriptor.url);
 });
 $('#url-form').addEventListener('submit', event => {
   event.preventDefault();
   const descriptor = describeRecordUrl($('#online-url').value, $('#link-is-pdf').checked ? 'pdf' : undefined);
   if (!descriptor || !/^https?:/.test(descriptor.url)) { message('请输入有效的网页或 PDF 链接'); return; }
-  add('enroll-link', descriptor, descriptor.kind === 'pdf' ? descriptor.url : null);
+  add('enroll-link', descriptor, descriptor.url);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);

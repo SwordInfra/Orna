@@ -42,7 +42,7 @@ export async function getCoverBlob(id) {
 export async function removeCover(id) {
   return txStore('readwrite', store => store.delete(id));
 }
-async function putCover(id, blob) {
+export async function putCover(id, blob) {
   return txStore('readwrite', store => store.put(blob, id));
 }
 export async function canRenderCover(url) {
