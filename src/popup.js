@@ -1,3 +1,5 @@
+import { filterReadingRecords } from './reading-status.mjs';
+import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createCategoryPicker } from './categories.mjs';
@@ -5,6 +7,7 @@ import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
 import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
+installReadingMenuDismiss(document);
 const picker = createCategoryPicker($('#add-category-picker'), {
   getCategories: () => [{ id: 'reading', name: '未分类' }],
   createCategory: async name => {
@@ -43,6 +46,7 @@ function currentDescriptor() {
   return describeRecordUrl(activeTab?.url, $('#current-is-pdf').checked ? 'pdf' : undefined);
 }
 let records = [];
+let readingView = 'all';
 let coverStatuses = {};
 const usedCoverUrls = new Set();
 const coverAttempts = new Set();
@@ -112,8 +116,14 @@ function coverFor(book, target) {
     target.replaceChildren(img);
   }).catch(console.warn);
 }
-function showRecords() {
-  const books = [...records].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+const showRecords = createMenuSafeRender(document, renderRecords);
+function renderRecords() {
+  renderReadingViews($('#reading-views'), records, readingView, view => {
+    readingView = view;
+    showRecords();
+    $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
+  });
+  const books = filterReadingRecords(records, {readingView}).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
   $('#record-count').textContent = books.length + ' 条';
   usedCoverUrls.forEach(url => URL.revokeObjectURL(url));
   usedCoverUrls.clear();
@@ -122,7 +132,7 @@ function showRecords() {
   if (!books.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = '还没有记录。在「添加记录」中收藏网页或 PDF。';
+    empty.textContent = records.length ? '没有符合当前阅读状态的记录。' : '还没有记录。在「添加记录」中收藏网页或 PDF。';
     list.append(empty);
     return;
   }
@@ -144,7 +154,7 @@ function showRecords() {
       : coverStatus?.state === 'permission-required' ? ' · 封面待授权'
       : coverStatus?.state === 'error' ? ' · 封面失败' : '';
     detail.textContent = `${recordLabel(book)} · ${date(book.lastOpenedAt)}${coverLabel}`;
-    body.append(title, detail);
+    body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('span');
     arrow.textContent = '↗';
     arrow.className = 'arrow-light';
@@ -152,7 +162,21 @@ function showRecords() {
     row.addEventListener('click', () => chrome.tabs.create({ url: book.url }));
     if (recordKind(book) === 'web') renderWebFallback(book, cover);
     coverFor(book, cover);
-    list.append(row);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'compact-record';
+    const menu = createReadingStatusMenu(document, book, {
+      onStatus: async status => {
+        await command('set-reading-status', {bookId:book.id, status});
+        await load();
+      },
+      onError: error => {
+        const node = $('#reading-status-error');
+        node.hidden = false;
+        node.textContent = error.message;
+      }
+    });
+    wrapper.append(row, menu);
+    list.append(wrapper);
   }
 }
 

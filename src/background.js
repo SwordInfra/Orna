@@ -1,3 +1,4 @@
+import { updateReadingStatus } from './reading-status.mjs';
 /* WebLibrary: opt-in reading metadata and approximate foreground time.
    NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
 import {
@@ -237,6 +238,12 @@ async function handleAction(message) {
       }
       scheduleCover(book, { force: true }).catch(console.error);
       return { queued: true };
+    }
+    case 'set-reading-status': {
+      const { books = [] } = await chrome.storage.local.get('books');
+      const next = updateReadingStatus(books, message.bookId, message.status, Date.now());
+      if (next !== books) await chrome.storage.local.set({ books: next });
+      return { updated: true };
     }
     case 'move-book': {
       const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);

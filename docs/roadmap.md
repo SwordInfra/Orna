@@ -31,6 +31,7 @@
 - [x] HTTP(S) webpage bookmarks alongside native-viewer PDF records, with type filtering and v1/v2 backup compatibility.
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
+- [x] Reading status and smart views for webpages/PDFs, manual override and backup v3 compatibility.
 - [ ] Category rename/delete and richer metadata migration.
 - [x] Manual, versioned JSON record/category export and non-destructive restore; safe in-place upgrade guidance.
 - [ ] Browser store packaged extension with stable identity, following a safe one-time migration.

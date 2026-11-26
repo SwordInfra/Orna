@@ -269,6 +269,17 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal((await action('generate-cover', {bookId: webId})).ok, true);
   await waitForCover(webId);
 
+  // Manual status changes are serialized and preserve reading history/category.
+  const originalWeb = local.books.find(b => b.id === webId);
+  assert.equal((await action('set-reading-status', {bookId:webId,status:'finished'})).ok,true);
+  const finished = local.books.find(b => b.id === webId);
+  assert.equal(finished.readingStatus,'finished');
+  assert.ok(Number.isSafeInteger(finished.finishedAt));
+  assert.equal(finished.shelfId,originalWeb.shelfId);
+  assert.equal((await action('set-reading-status', {bookId:webId,status:'bogus'})).ok,false);
+  assert.equal((await action('set-reading-status', {bookId:'missing',status:'reading'})).ok,false);
+  assert.equal(local.books.find(b => b.id === webId).readingStatus,'finished');
+
   const webClock = Date.now;
   let now = 300000;
   Date.now = () => now;
@@ -279,11 +290,13 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     chrome.alarms.onAlarm.emit({name: 'reading-tick'});
     await pause();
     assert.equal(local.books.find(b => b.id === webId).readSeconds, 30);
+    assert.equal(local.books.find(b => b.id === webId).readingStatus, 'finished');
     currentTab.url = 'https://example.org/docs?q=1#/other';
     now += 30000;
     chrome.alarms.onAlarm.emit({name: 'reading-tick'});
     await pause();
     assert.equal(local.books.find(b => b.id === webId).readSeconds, 30);
+    assert.equal(local.books.find(b => b.id === webId).readingStatus, 'finished');
   } finally { Date.now = webClock; }
   response = await action('enroll-link', {url: 'https://example.org/other-page'});
   assert.equal(response.book.kind, 'web');
@@ -297,10 +310,13 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   // Backups are created from committed storage, and importing is a single
   // non-destructive write. Both are serialized behind normal mutations.
   const beforeBackupCount = local.books.length;
+  assert.equal((await action('set-reading-status',{bookId:webId,status:'reading'})).ok,true);
+  assert.equal(local.books.find(b => b.id === webId).finishedAt,undefined);
   const exported = await action('export-backup');
   assert.equal(exported.ok, true);
   assert.equal(exported.backup.format, 'weblibrary-records');
   assert.equal(exported.backup.records.length, beforeBackupCount);
+  assert.equal(exported.backup.records.find(b=>b.id===webId).readingStatus,'reading');
   assert.ok(exported.backup.categories.some(cat => cat.name === '收藏资料'));
 
   const copy = structuredClone(exported.backup);

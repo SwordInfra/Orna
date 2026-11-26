@@ -22,7 +22,7 @@ const source = {
 test('backup includes explicitly added PDF records, categories and future progress fields', () => {
   const backup = createBackup(source, '2026-11-25T09:00:00.000Z');
   assert.equal(backup.format, 'weblibrary-records');
-  assert.equal(backup.schemaVersion, 2);
+  assert.equal(backup.schemaVersion, 3);
   assert.equal(backup.records.length, 2);
   assert.equal(backup.categories.length, 2);
   assert.equal(backup.records[0].progress.page, 29);
@@ -99,7 +99,7 @@ test('invalid backup cannot be applied or overwrite current records', () => {
   assert.equal(source.books.length, 3, 'invalid import never mutates existing records');
 });
 
-test('v1 PDF backups stay compatible and v2 round trips web bookmarks with hash intact', () => {
+test('v1 PDF backups stay compatible and v2 remains compatible and v3 round trips web bookmarks with hash intact', () => {
   const old = createBackup(source);
   const legacy = { ...old, schemaVersion: 1, records: old.records.map(({kind, ...r}) => r) };
   const migrated = mergeBackup({books: [], shelves: []}, legacy);
@@ -107,8 +107,8 @@ test('v1 PDF backups stay compatible and v2 round trips web bookmarks with hash 
   const web = {...source.books[1], id: 'web-1', type: 'online', kind: 'web',
     url: 'https://example.org/#/docs', title: 'Web docs'};
   const backup = createBackup({ ...source, books: [...source.books, web] });
-  assert.equal(backup.schemaVersion, 2);
-  const result = mergeBackup({books: [], shelves: []}, backup);
+  assert.equal(backup.schemaVersion, 3);
+  const result = mergeBackup({books: [], shelves: []}, {...backup,schemaVersion:2});
   assert.equal(result.books.find(b => b.id === 'web-1').url, web.url);
   assert.equal(result.books.find(b => b.id === 'web-1').kind, 'web');
   assert.equal(mergeBackup(result, backup).addedRecords, 0);
