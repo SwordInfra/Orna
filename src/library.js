@@ -53,6 +53,13 @@ function show(view) {
   if (view === 'add') findOpenedPdfs().catch(console.error);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+const categoryFilter = createOptionPicker($('#category-filter'), {
+  options: [{id:'all', name:'全部类别'}],
+  onSelect(category) {
+    state.category = category;
+    render();
+  }
+});
 const sourcePicker = createOptionPicker($('#source-filter'), {
   options: [
     { id: 'all', name: '全部类型' },
@@ -183,17 +190,9 @@ $('#backup-file').addEventListener('change', async event => {
 
 
 function renderFilters() {
-  const container = $('#category-filters');
-  container.replaceChildren();
-  const all = [{ id: 'all', name: '全部类别' }, ...state.categories];
-  if (!all.some(cat => cat.id === state.category)) state.category = 'all';
-  for (const category of all) {
-    const count = state.records.filter(book => category.id === 'all' || book.shelfId === category.id).length;
-    const button = text('button', 'filter-chip' + (category.id === state.category ? ' active' : ''), `${category.name} · ${count}`);
-    button.type = 'button';
-    button.addEventListener('click', () => { state.category = category.id; render(); });
-    container.append(button);
-  }
+  const options = [{id:'all', name:'全部类别'}, ...state.categories];
+  categoryFilter.refresh(options);
+  state.category = categoryFilter.value;
 }
 const render = createMenuSafeRender(document, renderRecords);
 function renderRecords() {

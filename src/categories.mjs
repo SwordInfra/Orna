@@ -132,6 +132,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
     trigger.setAttribute('aria-expanded', String(open));
   }
   function render() {
+    if (!options.some(o => o.id === value)) value = options[0]?.id;
     label.textContent = options.find(o => o.id === value)?.name ?? '选择';
     panel.replaceChildren();
     for (const option of options) {
@@ -162,6 +163,11 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   return {
     get value() { return value; },
     select(next) { value = next; render(); },
+    refresh(next) {
+      if (JSON.stringify(next) === JSON.stringify(options)) return;
+      options = next;
+      render();
+    },
     destroy() { document.removeEventListener('click', outside); root.remove(); }
   };
 }
