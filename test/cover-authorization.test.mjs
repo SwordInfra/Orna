@@ -30,7 +30,8 @@ test('About opens explicit global authorization dialog; denial remains optional'
   assert.equal(dialog.querySelector('[data-cover-enable]').textContent,'允许访问');
   assert.equal(dialog.querySelector('[data-cover-skip]').textContent,'暂不授权');
   assert.match(dialog.querySelector('.cover-auth-description').textContent,/所有 HTTP\/HTTPS 网站/);
-  assert.match(dialog.querySelector('.cover-auth-description').textContent,/网页及 PDF/);
+  assert.match(dialog.querySelector('.cover-auth-description').textContent,/网页及 PDF 内容/);
+  assert.doesNotMatch(dialog.querySelector('.cover-auth-description').textContent,/封面/);
   assert.equal(calls.length,0);
   dialog.querySelector('[data-cover-skip]').click();
   assert.equal(dialog.open,false);

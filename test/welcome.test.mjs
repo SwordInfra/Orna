@@ -38,6 +38,9 @@ test('welcome has localized optional actions; requests only after explicit click
     const files=doc.querySelector('#welcome-files');
     assert.equal(doc.querySelector('h1').textContent,'Welcome to WebLibrary');
     assert.equal(files.closest('.welcome-row').querySelector('h2').textContent,'Local file access');
+    assert.match(files.closest('.welcome-row').querySelector('.welcome-copy p').textContent,/read the contents of saved local PDFs/);
+    assert.match(access.closest('.welcome-row').querySelector('.welcome-copy p').textContent,/all HTTP\/HTTPS websites/);
+    for (const button of [access,files]) assert.doesNotMatch(button.closest('.welcome-row').querySelector('.welcome-copy p').textContent,/cover/i);
     assert.equal(requests.length,0);
     assert.equal(access.disabled,false);
     access.click();await new Promise(r=>setTimeout(r,0));
