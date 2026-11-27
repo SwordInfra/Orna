@@ -1,3 +1,4 @@
+import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
 import { installAbout } from './about.mjs';
@@ -13,11 +14,12 @@ import { shouldRecoverCover } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   coverObjectUrl,
-  removeCover, requestCoverPermission
+  removeCover, canRenderCover
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
 installAbout();
+const coverAuthorization = installCoverAuthorization();
 installReadingMenuDismiss(document);
 const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
@@ -162,7 +164,7 @@ async function findOpenedPdfs() {
     const menu=createAddCategoryMenu(document,{
       getCategories:()=>state.categories,
       canOpen:()=>!blocked,
-      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,kind:descriptor.kind,expectedUrl:descriptor.url},descriptor,choice),
+      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,kind:descriptor.kind,expectedUrl:descriptor.url},choice),
       onError:addError
     });
     if(blocked) { menu.querySelector('summary').title='请在扩展详情中开启允许访问文件网址'; meta.textContent=base+' · 需文件访问授权'; }
@@ -181,7 +183,7 @@ const linkMenu=createAddCategoryMenu(document,{
     if(!descriptor) throw new Error('请输入有效的网页或 PDF 链接。');
     $('#online-url').disabled=true;
     $('#link-kind').disabled=true;
-    return enroll('enroll-link',descriptor,descriptor,choice).finally(()=>{
+    return enroll('enroll-link',descriptor,choice).finally(()=>{
       $('#online-url').disabled=false;
       $('#link-kind').disabled=false;
     });
@@ -207,20 +209,15 @@ $('#link-kind').addEventListener('change',()=>{
 $('#online-url').addEventListener('keydown',event=>{
   if(event.key==='Enter') { event.preventDefault(); linkMenu.querySelector('summary').click(); }
 });
-async function enroll(type,details,descriptor,choice) {
+async function enroll(type,details,choice) {
   $('#add-status').textContent='正在添加记录…';
-  // The category selection is the actual user gesture. Commit the record
-  // first; an optional cover permission prompt must not lose the addition.
+  // Enrollment never requests website access. Cover generation is background-only.
   const enrollment=choice.name!==undefined
     ? command('create-category-and-enroll',{...details,name:choice.name})
     : command(type,{...details,shelfId:choice.shelfId});
-  let permission;
-  try { permission=requestCoverPermission(descriptor.url).catch(()=>false); }
-  catch { permission=Promise.resolve(false); }
   const result=await enrollment;
   await load();
   $('#add-status').textContent=result.added?'':'该记录已存在';
-  if(await permission && result.book) command('generate-cover',{bookId:result.book.id}).catch(console.warn);
   return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; render(); });
@@ -457,19 +454,25 @@ function renderCover(book, target) {
       status?.state === 'permission-required' ? '授权生成'
       : status?.state === 'error' ? '重试封面' : '生成封面');
     button.title = status?.error || '生成 PDF 第一页封面，可能需要来源网站的访问授权';
-    button.addEventListener('click', () => {
-      // Must begin in this genuine user click gesture.
-      const permission = requestCoverPermission(book.url).catch(() => false);
+    button.addEventListener('click', async () => {
       button.disabled = true;
-      button.textContent = '生成中…';
-      permission.then(allowed => {
-        if (!allowed) throw new Error('未授权读取 PDF，记录仍可正常使用');
-        return command('generate-cover', { bookId: book.id });
-      }).catch(error => {
-        button.disabled = false;
-        button.textContent = '重试封面';
+      try {
+        if (!await canRenderCover(book.url)) {
+          if (book.url.startsWith('file:')) {
+            $('#records-status').textContent = '请在浏览器扩展详情中开启「允许访问文件网址」。';
+          } else {
+            await coverAuthorization.open();
+          }
+          return;
+        }
+        button.textContent = '生成中…';
+        await command('generate-cover', { bookId: book.id });
+      } catch (error) {
         $('#records-status').textContent = error.message;
-      });
+      } finally {
+        button.disabled = false;
+        if (button.isConnected) button.textContent = '重试封面';
+      }
     });
     target.append(button);
 
@@ -483,3 +486,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(console.error);
+
+coverAuthorization.offerOnce().catch(console.error);

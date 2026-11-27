@@ -1,3 +1,4 @@
+import { installCoverAuthorization } from './cover-authorization.mjs';
 import { installAbout } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
@@ -6,11 +7,12 @@ import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
-import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
+import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 installAbout();
+const coverAuthorization = installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]),{id:NEW_CATEGORY,name:'＋ 新建类别'}];
 const picker = createOptionPicker($('#add-category-picker'), {
@@ -249,13 +251,9 @@ async function add() {
   busy = true;
   message('');
   renderAdd();
-  // Commit first in the user gesture: optional permission prompts can close the popup.
-  const enrollment = command(action.type,action.params);
-  let permission;
-  try { permission = target ? requestCoverPermission(target.url).catch(()=>false) : Promise.resolve(false); }
-  catch { permission = Promise.resolve(false); }
+  // Enrollment never requests website access. Cover generation is background-only.
   try {
-    const result = await enrollment;
+    const result = await command(action.type,action.params);
     if (result.category) {
       const {shelves=[]} = await chrome.storage.local.get('shelves');
       picker.refresh(categoryOptions(shelves));
@@ -264,7 +262,6 @@ async function add() {
     }
     message(result.book ? result.added ? '已添加到我的记录' : result.category ? '已移至新类别' : '该记录已存在' : '类别已创建');
     await load();
-    if (await permission && result.book) command('generate-cover',{bookId:result.book.id}).catch(console.warn);
   } catch (error) { message(error.message); }
   finally { busy = false; renderAdd(); }
 }
@@ -290,3 +287,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(error => { message(error.message); });
+
+coverAuthorization.offerOnce().catch(console.error);

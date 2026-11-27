@@ -24,7 +24,7 @@
 ## Permission and failure behavior
 
 - `tabs`, `storage`, `alarms`, `idle`: required for manual enrollment of current/open tabs and tracking explicitly saved records.
-- `optional_host_permissions`: broad pattern is registered in the manifest, but only the **specific PDF host's origin** is requested, in response to a user gesture, for generating online thumbnails. Declining does not prevent saving an entry.
+- `optional_host_permissions`: HTTP/HTTPS patterns remain optional. A serialized, persistent first-use claim offers the authorization dialog once across popup/library; only an explicit click in that dialog requests both patterns in one browser prompt. No enrollment or background job requests permission. Previously granted site-specific access remains valid, and the worker checks each saved URL before rendering. Declining does not prevent saving an entry. The About dialog allows users to enable access later.
 - Local PDF thumbnails declare the `file:///*` host pattern and require **Allow access to file URLs**. Browser and network security policy may still prevent some reads. Generic cover fallback is always available.
 - Content is temporarily processed client-side to generate a JPEG and discarded; title/location metadata is never exported automatically.
 - A 96 MiB read cap and network timeout limit cover generation costs.
@@ -50,8 +50,7 @@ A stable signed distribution ID and seamless cross-ID migration will need a deli
 Record `kind` distinguishes `web` from `pdf` independently of the existing
 `type` (local/online) field. Missing kind means PDF for legacy records. Existing
 IDs, data keys, category mappings and cover associations stay unchanged on update.
-Only PDF records enter the cover generation and site-permission path; webpage
-records use a local WEB marker and do not fetch website content.
+Webpage and PDF records both use the cover generation and site-permission path. Webpages without authorization use local editorial covers without network access.
 
 `describeRecordUrl` validates permitted URL schemes, strips PDF fragments only
 and preserves web fragments. `findTrackedRecord` matches exact web URLs first,

@@ -35,7 +35,7 @@ Both My Records interfaces provide All / Unread / Reading / Finished views, with
 
 ## Webpage covers
 
-Webpages immediately receive an offline editorial cover (domain-stable palette, title and domain). Optional source-site permission enables the background renderer to look for Open Graph/Twitter images, then article images, then a site icon. Suitable images are composed into a small locally cached JPEG in the same IndexedDB as PDF covers. Unavailable images, declined permission, private or dynamically rendered pages keep the offline design, without errors or repeated prompts. Only explicitly saved links are processed; requests omit credentials and do not follow redirects. Existing and imported records receive the offline design automatically; previously authorized sources are enriched in the background. The original records and backup format are unchanged.
+Webpages immediately receive an offline editorial cover (domain-stable palette, title and domain). Optional website access enables the background renderer to look for Open Graph/Twitter images, then article images, then a site icon. Suitable images are composed into a small locally cached JPEG in the same IndexedDB as PDF covers. Unavailable images, declined permission, private or dynamically rendered pages keep the offline design, without errors or repeated prompts. Only explicitly saved links are processed; requests omit credentials and do not follow redirects. Existing and imported records receive the offline design automatically; previously authorized sources are enriched in the background. The original records and backup format are unchanged.
 
 ## Install as an unpacked extension
 
@@ -84,15 +84,15 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 
 Prototype version 0.4.1 fixed an offscreen-rendering deadlock: display-mode PDF.js waits for animation frames that a hidden extension document does not receive. Covers now use print intent (render scheduling only; it does **not** print the PDF), and PDF.js cleanup uses the loading task's `destroy()` API. Old stuck/error states are recovered on extension startup; missing cached covers are recovered when opening My Records. Current-renderer failures remain visible with a manual retry action instead of retrying forever. The update preserves the existing extension ID, records and valid cached thumbnails.
 
-The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require their site's read permission.
+The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require optional website access.
 
 
 When an explicitly enrolled PDF is added, WebLibrary automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
-- For online PDFs, Edge/Chrome may ask for permission to read that site's PDF URL. Declining **does not prevent adding the record**. A cover cannot be generated automatically without this permission; open **我的记录** and click **授权生成** to grant it later.
+- On first use, WebLibrary offers a single optional authorization for HTTP/HTTPS websites to generate online webpage and PDF covers. Select **授权并启用** to trigger the browser permission prompt, or **暂不启用** to skip. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **关于 WebLibrary → 自动封面** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
 - For local PDFs, the extension's **file URL access** setting is necessary.
 - The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
-- Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry with permission.
+- Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry using already granted permissions.
 - Some online sources with login, redirects or restrictive access rules may still fail to generate covers. Failed covers report an error on the record row and can be retried.
 - Online PDF URLs without a `.pdf` suffix can be added manually, but the extension does not guarantee that they actually return PDF contents.
 
