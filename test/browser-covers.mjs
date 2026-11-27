@@ -191,7 +191,12 @@ try {
     const row = page.locator('.record-row').filter({hasText:bookId});
     await row.locator('.record-cover img').waitFor({timeout:25000});
     await verifyCover(bookId);
-    assert.ok(await row.locator('img').evaluate(img => img.complete && img.naturalWidth > 0));
+    // A visible <img> can still be decoding or be replaced by a storage refresh.
+    await page.waitForFunction(title=>{
+      const row=[...document.querySelectorAll('.record-row')].find(el=>el.textContent.includes(title));
+      const img=row?.querySelector('.record-cover img');
+      return img?.complete && img.naturalWidth>0;
+    },bookId,{timeout:25000});
   }
   const rows = page.locator('.record-row');
   assert.equal(await rows.count(), 9);
@@ -502,12 +507,13 @@ try {
     await scrollPopup.evaluate(()=>{document.querySelector('main').scrollTop=0;});
     const metrics=await scrollPopup.evaluate(()=>{
       const main=document.querySelector('main'),footer=document.querySelector('.popup-footer'),root=document.documentElement;
-      return {rootScroll:root.scrollHeight-root.clientHeight,bodyScroll:document.body.scrollHeight-document.body.clientHeight,
+      return {rootOverflow:getComputedStyle(root).overflowY,rootBar:getComputedStyle(root).scrollbarWidth,bodyScroll:document.body.scrollHeight-document.body.clientHeight,
         mainScroll:main.scrollHeight-main.clientHeight,mainBar:getComputedStyle(main).scrollbarWidth,
         listOverflow:getComputedStyle(document.querySelector('#recent-records')).overflowY,
         footerBottom:footer.getBoundingClientRect().bottom,viewport:innerHeight,mainRect:main.getBoundingClientRect().toJSON()};
     });
-    assert.ok(metrics.rootScroll<=1,JSON.stringify(metrics));
+    assert.equal(metrics.rootOverflow,'hidden');
+    assert.equal(metrics.rootBar,'none');
     assert.ok(metrics.bodyScroll<=1,JSON.stringify(metrics));
     assert.ok(metrics.mainScroll>0,JSON.stringify(metrics));
     assert.equal(metrics.mainBar,'none');
@@ -527,6 +533,84 @@ try {
   await scrollPopup.keyboard.press('Escape');
   await scrollPopup.close();
   console.log('PASS popup scroll: single hidden-scrollbar content area, wheel navigation and pinned header/footer');
+  // Native toolbar popup, not a tab displaying popup.html: the browser
+  // starts auto-sizing the view from 25x25. Regress the real failure mode.
+  const activePage=await context.newPage();
+  await activePage.goto(origin+'/plain-native-popup');
+  await activePage.bringToFront();
+  await page.waitForFunction(async url=>(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.url===url,origin+'/plain-native-popup');
+  const extensionWorker=context.serviceWorkers().find(w=>w.url().includes(id)) || await context.waitForEvent('serviceworker',{timeout:15000});
+  await extensionWorker.evaluate(()=>chrome.action.openPopup());
+  const client=await context.newCDPSession(activePage);
+  let nativeTarget;
+  for(let i=0;i<50&&!nativeTarget;i++){
+    nativeTarget=(await client.send('Target.getTargets')).targetInfos.find(t=>t.url==='chrome-extension://'+id+'/src/popup.html');
+    if(!nativeTarget) await sleep(100);
+  }
+  assert.ok(nativeTarget,'the native action popup should actually open');
+  const {sessionId}=await client.send('Target.attachToTarget',{targetId:nativeTarget.targetId,flatten:false});
+  let seq=0;
+  async function nativeCommand(method,params={}){
+    const requestId=++seq;
+    let listener,timer;
+    try{
+      const response=new Promise((resolve,reject)=>{
+        listener=event=>{
+          if(event.sessionId!==sessionId)return;
+          const msg=JSON.parse(event.message);
+          if(msg.id===requestId){
+            if(msg.error)reject(new Error(JSON.stringify(msg.error)));
+            else resolve(msg.result);
+          }
+        };
+        client.on('Target.receivedMessageFromTarget',listener);
+        timer=setTimeout(()=>reject(new Error('Native popup CDP timeout: '+method)),10000);
+      });
+      await client.send('Target.sendMessageToTarget',{sessionId,message:JSON.stringify({id:requestId,method,params})});
+      return await response;
+    }finally{clearTimeout(timer);client.off('Target.receivedMessageFromTarget',listener);}
+  }
+  async function nativeEval(expression){
+    const response=await nativeCommand('Runtime.evaluate',{expression,returnByValue:true});
+    assert.ok(!response.exceptionDetails,JSON.stringify(response.exceptionDetails));
+    return response.result.value;
+  }
+  async function nativeWait(expression,predicate){
+    let last;
+    for(let i=0;i<100;i++){
+      last=await nativeEval(expression);
+      if(predicate(last))return last;
+      await sleep(100);
+    }
+    assert.fail('Native popup did not settle: '+JSON.stringify(last));
+  }
+  const nativeMetrics=`(()=>{const main=document.querySelector('main'),footer=document.querySelector('footer');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,footerBottom:footer.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
+  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article');
+  assert.ok(initial.footerBottom<=initial.height+2,JSON.stringify(initial));
+  assert.equal(initial.bar,'none');
+  // Use a real mouse event against the visible toolbar popup.
+  async function nativeClick(selector){
+    const point=await nativeEval(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await nativeCommand('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
+    await nativeCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
+  }
+  await nativeClick('[data-view="records"]');
+  const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.footerBottom<=m.height+2);
+  assert.ok(expanded.height<=600&&expanded.footerBottom<=expanded.height+2,JSON.stringify(expanded));
+  const wheelPoint=await nativeEval("(()=>{const r=document.querySelector('main').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await nativeCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:10000});
+  await nativeWait("document.querySelector('main').scrollTop",v=>v>0);
+  await nativeClick('#open-about');
+  await nativeWait("document.querySelector('#about-dialog').open",Boolean);
+  await nativeClick('.about-close');
+  await nativeWait("!document.querySelector('#about-dialog').open",Boolean);
+  await nativeClick('[data-view="add"]');
+  await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
+  await client.send('Target.detachFromTarget',{sessionId});
+  await client.detach();
+  await activePage.close();
+  console.log('PASS native toolbar popup: intrinsic sizing, real mouse clicks and growing records view');
+
 
 
 
