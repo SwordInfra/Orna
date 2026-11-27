@@ -107,7 +107,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
 }
 
 /** Shared visual language for non-editable filters, such as PDF source. */
-export function createOptionPicker(mount, { options = [], initialValue, onSelect } = {}) {
+export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction } = {}) {
   let value = initialValue ?? options[0]?.id;
   const root = document.createElement('div');
   root.className = 'category-picker option-picker';
@@ -123,7 +123,24 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   trigger.append(label, chevron);
   const panel = document.createElement('div');
   panel.className = 'category-popover';
-  panel.setAttribute('role', 'listbox');
+  const choices = footerAction ? document.createElement('div') : panel;
+  choices.setAttribute('role', 'listbox');
+  if (footerAction) {
+    panel.classList.add('has-footer');
+    choices.className = 'category-options';
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'category-footer-action';
+    action.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>';
+    const caption = document.createElement('span');
+    caption.textContent = footerAction.label;
+    action.append(caption);
+    action.addEventListener('click', () => {
+      setOpen(false);
+      footerAction.onClick();
+    });
+    panel.append(choices, action);
+  }
   panel.hidden = true;
   root.append(trigger, panel);
   mount.replaceChildren(root);
@@ -134,21 +151,32 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   function render() {
     if (!options.some(o => o.id === value)) value = options[0]?.id;
     label.textContent = options.find(o => o.id === value)?.name ?? '选择';
-    panel.replaceChildren();
+    choices.replaceChildren();
     for (const option of options) {
       const item = document.createElement('button');
       item.className = 'category-option' + (option.id === value ? ' is-selected' : '');
       item.type = 'button';
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(option.id === value));
-      item.textContent = option.name;
+      const name = document.createElement('span');
+      name.className = 'category-option-name';
+      name.textContent = option.name;
+      item.append(name);
+      if (Number.isInteger(option.count)) {
+        item.classList.add('with-count');
+        const count = document.createElement('span');
+        count.className = 'category-count';
+        count.textContent = option.count;
+        item.append(count);
+        item.setAttribute('aria-label', option.name + '，' + option.count + ' 条记录');
+      }
       item.addEventListener('click', () => {
         value = option.id;
         setOpen(false);
         render();
         onSelect?.(value);
       });
-      panel.append(item);
+      choices.append(item);
     }
   }
   trigger.addEventListener('click', () => setOpen(panel.hidden));

@@ -1,3 +1,4 @@
+import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
 /* WebLibrary: opt-in reading metadata and approximate foreground time.
    NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
@@ -152,6 +153,8 @@ async function init() {
   }
   if (!Array.isArray(existing.shelves) || !existing.shelves.length) {
     updates.shelves = [{ id: DEFAULT_SHELF, name: '未分类' }];
+  } else if (!existing.shelves.some(s => s.id === DEFAULT_SHELF)) {
+    updates.shelves = [{ id: DEFAULT_SHELF, name: '未分类' }, ...existing.shelves];
   } else if (existing.shelves.some(s => s.id === DEFAULT_SHELF && s.name === 'Reading')) {
     updates.shelves = existing.shelves.map(s => s.id === DEFAULT_SHELF && s.name === 'Reading' ? { ...s, name: '未分类' } : s);
   }
@@ -259,8 +262,20 @@ async function handleAction(message) {
       await chrome.storage.local.set({ books: books.map(b => b.id === message.bookId ? { ...b, shelfId: message.shelfId } : b) });
       return { moved: true };
     }
+    case 'rename-category': {
+      const { shelves = [] } = await chrome.storage.local.get('shelves');
+      const next = renameCategory(shelves, message.shelfId, message.name);
+      if (next !== shelves) await chrome.storage.local.set({ shelves: next });
+      return { renamed: true };
+    }
+    case 'delete-category': {
+      const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
+      const next = deleteCategory(shelves, books, message.shelfId);
+      await chrome.storage.local.set({ shelves: next.shelves, books: next.books });
+      return { moved: next.moved };
+    }
     case 'create-category': {
-      const name = validateNewCategoryName(message.name);
+      const name = validateCategoryName(message.name);
       const { shelves = [] } = await chrome.storage.local.get('shelves');
       assertCategoryUnique(shelves, name);
       const category = { id: crypto.randomUUID(), name };
@@ -270,7 +285,7 @@ async function handleAction(message) {
     case 'create-category-and-enroll': {
       // Resolve and validate the PDF BEFORE writing either category or record.
       // These two changes share a single storage.local.set commit.
-      const name = validateNewCategoryName(message.name);
+      const name = validateCategoryName(message.name);
       let input;
       if (message.url !== undefined) {
         const descriptor = describeRecordUrl(message.url, message.kind);
@@ -302,17 +317,6 @@ async function handleAction(message) {
     }
     default:
       throw new Error('未知操作。');
-  }
-}
-
-function validateNewCategoryName(raw) {
-  const name = typeof raw === 'string' ? raw.trim() : '';
-  if (!name || name.length > 40) throw new Error('请输入 1–40 个字符的类别名称。');
-  return name;
-}
-function assertCategoryUnique(categories, name) {
-  if (categories.some(category => category.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-    throw new Error('类别名称已存在。');
   }
 }
 
