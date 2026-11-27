@@ -490,6 +490,44 @@ try {
   assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
   await themePopup.close();
   console.log('PASS purple theme: actual styles in library, popup, reading filters and About');
+  // No nested document scrollbar; real wheel events reach the entire list
+  // at both normal and constrained popup heights, with the footer visible.
+  const scrollPopup=await context.newPage();
+  await scrollPopup.setViewportSize({width:420,height:550});
+  await scrollPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await scrollPopup.locator('[data-view="records"]').click();
+  await scrollPopup.waitForFunction(()=>document.querySelectorAll('.compact-record').length>=5);
+  for(const height of [550,360]){
+    await scrollPopup.setViewportSize({width:420,height});
+    await scrollPopup.evaluate(()=>{document.querySelector('main').scrollTop=0;});
+    const metrics=await scrollPopup.evaluate(()=>{
+      const main=document.querySelector('main'),footer=document.querySelector('.popup-footer'),root=document.documentElement;
+      return {rootScroll:root.scrollHeight-root.clientHeight,bodyScroll:document.body.scrollHeight-document.body.clientHeight,
+        mainScroll:main.scrollHeight-main.clientHeight,mainBar:getComputedStyle(main).scrollbarWidth,
+        listOverflow:getComputedStyle(document.querySelector('#recent-records')).overflowY,
+        footerBottom:footer.getBoundingClientRect().bottom,viewport:innerHeight,mainRect:main.getBoundingClientRect().toJSON()};
+    });
+    assert.ok(metrics.rootScroll<=1,JSON.stringify(metrics));
+    assert.ok(metrics.bodyScroll<=1,JSON.stringify(metrics));
+    assert.ok(metrics.mainScroll>0,JSON.stringify(metrics));
+    assert.equal(metrics.mainBar,'none');
+    assert.equal(metrics.listOverflow,'visible');
+    assert.ok(metrics.footerBottom<=metrics.viewport+1,JSON.stringify(metrics));
+    await scrollPopup.mouse.move(210,metrics.mainRect.top+Math.min(100,metrics.mainRect.height/2));
+    await scrollPopup.mouse.wheel(0,10000);
+    await scrollPopup.waitForFunction(()=>{const main=document.querySelector('main');return main.scrollTop>=main.scrollHeight-main.clientHeight-2;});
+    assert.equal(await scrollPopup.evaluate(()=>window.scrollY),0);
+    assert.ok(await scrollPopup.locator('#open-all').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('main').getBoundingClientRect().bottom+1));
+    await scrollPopup.mouse.wheel(0,-10000);
+    await scrollPopup.waitForFunction(()=>document.querySelector('main').scrollTop===0);
+  }
+  await scrollPopup.locator('[data-view="add"]').click();
+  await scrollPopup.locator('#open-about').click();
+  assert.ok(await scrollPopup.locator('#about-dialog').isVisible());
+  await scrollPopup.keyboard.press('Escape');
+  await scrollPopup.close();
+  console.log('PASS popup scroll: single hidden-scrollbar content area, wheel navigation and pinned header/footer');
+
 
 
 
