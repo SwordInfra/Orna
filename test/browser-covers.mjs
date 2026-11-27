@@ -90,6 +90,25 @@ try {
     return {id, page};
   }
   let {id, page} = await launch();
+  // First use offers the opt-in dialog without requesting any permissions.
+  const intro=await context.newPage();
+  await intro.goto('chrome-extension://'+id+'/src/library.html');
+  const auth=intro.locator('#cover-authorization-dialog');
+  await auth.waitFor({state:'visible'});
+  assert.equal(await intro.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
+  await auth.locator('[data-cover-skip]').click();
+  await intro.waitForFunction(()=>chrome.storage.local.get('coverAuthorizationIntroSeen').then(s=>s.coverAuthorizationIntroSeen===true));
+  await intro.reload();
+  await intro.locator('#records').waitFor();
+  await intro.locator('#open-about').click();
+  assert.equal(await auth.isVisible(),false);
+  await intro.locator('[data-cover-authorization]').click();
+  await auth.waitFor({state:'visible'});
+  assert.ok(await auth.locator('[data-cover-enable]').isVisible());
+  await auth.locator('[data-cover-skip]').click();
+  await intro.close();
+  console.log('PASS first-use cover authorization: optional, remembered, accessible from About');
+
   const send = (type, fields = {}) => page.evaluate(message => chrome.runtime.sendMessage(message), {namespace:'weblibrary', type, ...fields});
   async function waitReady(bookId) {
     let status;
@@ -606,7 +625,7 @@ try {
   await activePage.bringToFront();
   await page.waitForFunction(async url=>(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.url===url,origin+'/plain-native-popup');
   const extensionWorker=context.serviceWorkers().find(w=>w.url().includes(id)) || await context.waitForEvent('serviceworker',{timeout:15000});
-  await extensionWorker.evaluate(()=>chrome.action.openPopup());
+  await extensionWorker.evaluate(async()=>{await chrome.storage.local.remove('coverAuthorizationIntroSeen'); await chrome.action.openPopup();});
   const client=await context.newCDPSession(activePage);
   let nativeTarget;
   for(let i=0;i<50&&!nativeTarget;i++){
@@ -651,7 +670,7 @@ try {
     assert.fail('Native popup did not settle: '+JSON.stringify(last));
   }
   const nativeMetrics=`(()=>{const main=document.querySelector('main'),footer=document.querySelector('footer');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,footerBottom:footer.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
-  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article');
+  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article'&&m.footerBottom<=m.height+2);
   assert.ok(initial.footerBottom<=initial.height+2,JSON.stringify(initial));
   assert.equal(initial.bar,'none');
   // Use a real mouse event against the visible toolbar popup.
@@ -660,6 +679,9 @@ try {
     await nativeCommand('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await nativeCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   }
+  await nativeWait("document.querySelector('#cover-authorization-dialog').open",Boolean);
+  await nativeClick('[data-cover-skip]');
+  await nativeWait("!document.querySelector('#cover-authorization-dialog').open",Boolean);
   await nativeClick('[data-view="records"]');
   const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.footerBottom<=m.height+2);
   assert.ok(expanded.height<=600&&expanded.footerBottom<=expanded.height+2,JSON.stringify(expanded));
@@ -676,6 +698,39 @@ try {
   await client.detach();
   await activePage.close();
   console.log('PASS native toolbar popup: intrinsic sizing, real mouse clicks and growing records view');
+  // Saving from either interface, on an ungranted origin, is still a real
+  // local mutation. No browser permission request should be triggered.
+  const noAccess=await context.newPage();
+  await noAccess.goto('chrome-extension://'+id+'/src/popup.html');
+  await noAccess.locator('#add-mode-toggle').click();
+  const ungrantedUrl='https://example.invalid/no-permission-web';
+  await noAccess.locator('#online-url').fill(ungrantedUrl);
+  await noAccess.locator('#link-kind').selectOption('web');
+  await noAccess.locator('#add-current').click();
+  await noAccess.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await noAccess.waitForFunction(url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
+    const b=s.books.find(b=>b.url===url);
+    return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
+  }),ungrantedUrl);
+  assert.equal(await noAccess.locator('#cover-authorization-dialog').isVisible(),false);
+  assert.equal(await noAccess.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
+  await noAccess.close();
+  await page.locator('[data-view="add"]').click();
+  await page.locator('[data-add-method="link"]').click();
+  const ungrantedPdf='https://example.invalid/no-permission.pdf';
+  await page.locator('#online-url').fill(ungrantedPdf);
+  await page.locator('#link-kind').selectOption('pdf');
+  await page.locator('#link-add-menu summary').click();
+  await page.locator('#link-add-menu [data-category-id="reading"]').click();
+  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  await page.waitForFunction(url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
+    const b=s.books.find(b=>b.url===url);
+    return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
+  }),ungrantedPdf);
+  assert.equal(await page.locator('#cover-authorization-dialog').isVisible(),false);
+  assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
+  console.log('PASS no permission prompts during ungranted popup and library enrollment');
+
 
 
 

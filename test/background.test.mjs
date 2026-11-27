@@ -95,6 +95,11 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       chrome.runtime.onMessage.emit({ namespace: 'weblibrary', type, ...fields }, {}, resolve);
     });
   }
+  const intro=await action('claim-cover-intro');
+  assert.equal(intro.ok,true);
+  assert.equal(intro.show,true);
+  assert.equal((await action('claim-cover-intro')).show,false);
+  assert.equal(local.coverAuthorizationIntroSeen,true);
   let response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   assert.equal(response.added, true);

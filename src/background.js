@@ -1,3 +1,4 @@
+import { claimCoverIntro } from './cover-authorization.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
 /* WebLibrary: opt-in reading metadata and approximate foreground time.
@@ -121,7 +122,7 @@ function scheduleCover(book, { force = false } = {}) {
 }
 
 chrome.permissions.onAdded.addListener(() => {
-  // If the user granted a site permission when adding a record, retry
+  // When the user explicitly enables optional website access, retry
   // previously enrolled records without depending on the popup remaining open.
   chrome.storage.local.get('books').then(({ books = [] }) => {
     for (const book of books) {
@@ -190,6 +191,8 @@ async function updateKnownTab(tab) {
 async function handleAction(message) {
   await ready;
   switch (message.type) {
+    case 'claim-cover-intro':
+      return { show: await claimCoverIntro() };
     case 'export-backup': {
       const existing = await chrome.storage.local.get(['books', 'shelves']);
       return { backup: createBackup(existing) };

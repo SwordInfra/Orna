@@ -53,14 +53,6 @@ export async function canRenderCover(url) {
   const origin = parsed.protocol + '//' + parsed.hostname + '/*';
   return chrome.permissions.contains({ origins: [origin] });
 }
-export function requestCoverPermission(url) {
-  if (url.startsWith('file:')) return chrome.extension.isAllowedFileSchemeAccess();
-  const parsed = new URL(url);
-  const origin = parsed.protocol + '//' + parsed.hostname + '/*';
-  // Call this directly from the user gesture handler, before awaiting another API.
-  return chrome.permissions.request({ origins: [origin] });
-}
-
 async function readPdfData(url) {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), 20000);
@@ -115,7 +107,7 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
     // Offscreen documents have chrome.runtime only, so the service worker
     // validates the required site/file permission BEFORE dispatching work.
     if (!permissionChecked && !await canRenderCover(book.url)) {
-      throw new Error('未授权读取 PDF；请点击「生成封面」授权访问。');
+      throw new Error('未授权读取 PDF；请在「关于」中启用自动封面，或开启本地文件访问权限。');
     }
     const data = await readPdfData(book.url);
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
