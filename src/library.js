@@ -506,5 +506,3 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(console.error);
-
-coverAuthorization.offerOnce().catch(console.error);

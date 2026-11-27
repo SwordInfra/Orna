@@ -17,6 +17,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   ], shelves: [{ id: 'reading', name: 'Reading' }] };
   const session = {};
   const storageWrites = [];
+  const openedTabs = [];
   const renderedCovers = [];
   let offscreenOpened = false;
   let onlinePermission = false;
@@ -38,11 +39,13 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     alarms: { onAlarm: event(), create: async () => {} },
     tabs: {
       onUpdated: event(), onActivated: event(),
+      create: async details => openedTabs.push(details),
       get: async id => { assert.equal(id, 101); return currentTab; },
       query: async () => [currentTab]
     },
     runtime: {
-      onMessage: event(),
+      onMessage: event(), onInstalled: event(),
+      getURL: path => "chrome-extension://test/"+path,
       sendMessage: async message => {
         if (message.namespace === 'weblibrary-offscreen' && message.type === 'render-cover') {
           if (initialOffscreenListenerMiss) {
@@ -95,11 +98,14 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       chrome.runtime.onMessage.emit({ namespace: 'weblibrary', type, ...fields }, {}, resolve);
     });
   }
-  const intro=await action('claim-cover-intro');
-  assert.equal(intro.ok,true);
-  assert.equal(intro.show,true);
-  assert.equal((await action('claim-cover-intro')).show,false);
-  assert.equal(local.coverAuthorizationIntroSeen,true);
+  const beforeWelcome=structuredClone(local);
+  chrome.runtime.onInstalled.emit({reason:'install'});
+  chrome.runtime.onInstalled.emit({reason:'install'});
+  chrome.runtime.onInstalled.emit({reason:'update'});
+  chrome.runtime.onInstalled.emit({reason:'chrome_update'});
+  await pause();
+  assert.deepEqual(openedTabs,[{url:'chrome-extension://test/src/welcome.html'}]);
+  assert.deepEqual(local,{...beforeWelcome,welcomeIntroduced:true});
   let response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   assert.equal(response.added, true);
