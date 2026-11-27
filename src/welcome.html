@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="assets/icon-32.png" type="image/png">
+  <title>欢迎使用 WebLibrary</title>
+</head>
+<body class="welcome">
+  <main class="welcome-main">
+    <header class="welcome-brand">
+      <img src="assets/icon-128.png" width="76" height="76" alt="">
+      <h1>欢迎使用 WebLibrary</h1>
+      <p>你的私人阅读空间</p>
+    </header>
+    <section class="welcome-card" aria-label="使用引导">
+      <div class="welcome-row">
+        <span class="welcome-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4zM12 7v6M9 10h6"/></svg></span>
+        <div class="welcome-copy"><h2>收藏与管理</h2><p>点击浏览器工具栏中的 WebLibrary，即可收藏网页和 PDF，管理阅读记录。</p></div>
+      </div>
+      <div class="welcome-row">
+        <span class="welcome-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></span>
+        <div class="welcome-copy"><h2>内容访问权限</h2><p>可选授权所有 HTTP/HTTPS 网站访问权限，仅用于读取已收藏内容并生成封面。</p><p id="welcome-access-status" class="welcome-status" role="status" hidden></p></div>
+        <button id="welcome-access" class="outline welcome-action" type="button" disabled>授权</button>
+      </div>
+      <div class="welcome-row">
+        <span class="welcome-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg></span>
+        <div class="welcome-copy"><h2>本地 PDF 访问</h2><p>在扩展设置中开启「允许访问文件网址」，即可读取本地 PDF 生成封面。设置后可从工具栏继续使用。</p><p id="welcome-files-status" class="welcome-status" role="status" hidden></p></div>
+        <button id="welcome-files" class="outline welcome-action" type="button" disabled>去设置</button>
+      </div>
+    </section>
+    <a id="welcome-start" class="primary welcome-start" href="library.html">开始使用</a>
+    <p class="welcome-note">无需注册 · 数据仅保存在本地</p>
+    <a class="welcome-privacy" href="privacy.html" target="_blank" rel="noopener">隐私政策</a>
+  </main>
+  <script type="module" src="welcome-page.mjs"></script>
+</body>
+</html>

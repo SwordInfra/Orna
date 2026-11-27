@@ -479,3 +479,33 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .library .category-popover > .category-create, .library .category-popover > .category-footer-action { flex-shrink:0; }
 .library .reading-menu-panel { z-index:80; }
 .export-error { position:fixed; z-index:100; top:16px; right:24px; max-width:min(380px,calc(100% - 48px)); padding:12px 16px; border:1px solid var(--line); border-radius:9px; color:var(--danger); background:var(--card); box-shadow:var(--small-shadow); font-size:13px; overflow-wrap:anywhere; }
+
+/* First-install guide, using the same palette and actual product icon. */
+.welcome { min-height:100dvh; display:grid; place-items:center; }
+.welcome-main { width:min(100%,520px); padding:40px 22px; text-align:center; }
+.welcome-brand { margin-bottom:28px; }
+.welcome-brand img { display:block; margin:0 auto 18px; }
+.welcome-brand h1 { font-size:27px; font-weight:650; letter-spacing:-.55px; margin:0 0 5px; }
+.welcome-brand p { margin:0; font-size:14px; color:var(--muted); }
+.welcome-card { text-align:left; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:4px 20px; box-shadow:var(--shadow); }
+.welcome-row { display:flex; gap:13px; align-items:flex-start; padding:21px 0; border-bottom:1px solid var(--line); }
+.welcome-row:last-child { border-bottom:0; }
+.welcome-icon { display:grid; place-items:center; background:var(--accent-pale); color:var(--accent); border-radius:9px; width:38px; height:38px; flex:0 0 38px; }
+.welcome-icon svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
+.welcome-copy { flex:1; min-width:0; }
+.welcome-copy h2 { font-size:14px; margin:0 0 5px; }
+.welcome-copy p { color:var(--muted); font-size:12px; line-height:1.65; margin:0; }
+.welcome-copy .welcome-status { color:var(--accent-dark); margin-top:5px; }
+.welcome-action { flex-shrink:0; font-size:12px; padding:6px 10px; margin-top:3px; }
+#welcome-access { background:var(--accent-pale); border-color:var(--accent-border); }
+.welcome-action:disabled { opacity:.75; cursor:default; }
+.welcome-start { display:block; margin-top:22px; text-decoration:none; padding:12px 16px; }
+.welcome-start:hover { background:var(--accent-dark); }
+.welcome-start:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.welcome-note { font-size:12px; color:var(--muted); margin:18px 0 4px; }
+.welcome-privacy { color:var(--accent-dark); font-size:12px; text-decoration:none; }
+.welcome-privacy:hover { text-decoration:underline; }
+@media (max-width:380px) {
+  .welcome-row { flex-wrap:wrap; }
+  .welcome-action { margin-left:51px; }
+}

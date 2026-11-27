@@ -1,4 +1,4 @@
-import { claimCoverIntro } from './cover-authorization.mjs';
+import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
 /* WebLibrary: opt-in reading metadata and approximate foreground time.
@@ -191,8 +191,6 @@ async function updateKnownTab(tab) {
 async function handleAction(message) {
   await ready;
   switch (message.type) {
-    case 'claim-cover-intro':
-      return { show: await claimCoverIntro() };
     case 'export-backup': {
       const existing = await chrome.storage.local.get(['books', 'shelves']);
       return { backup: createBackup(existing) };
@@ -332,6 +330,10 @@ async function addBook(input, shelfId) {
   }
   return { added: result.added, book: result.book };
 }
+
+chrome.runtime.onInstalled.addListener(details => {
+  serialWrite(async () => { await ready; await openWelcomeOnInstall(details); }).catch(console.error);
+});
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;

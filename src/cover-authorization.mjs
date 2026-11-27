@@ -1,17 +1,10 @@
 import { t, localizeStatic } from './i18n.mjs';
 // The optional permission is global, but cover jobs still process only saved
-// records. This is the only place allowed to request website permissions.
+// records. The shared request helper is used only from explicit user gestures.
 export const COVER_ORIGINS = Object.freeze(['http://*/*', 'https://*/*']);
-const INTRO_KEY = 'coverAuthorizationIntroSeen';
-
-// Called by the background's serialized command queue to avoid showing the
-// first-use dialog in two extension windows concurrently.
-export async function claimCoverIntro(api = chrome) {
-  const data = await api.storage.local.get(INTRO_KEY);
-  if (data[INTRO_KEY] === true) return false;
-  const granted = await api.permissions.contains({origins:[...COVER_ORIGINS]});
-  await api.storage.local.set({[INTRO_KEY]:true});
-  return !granted;
+// Both the welcome page and manual About dialog use the same optional grant.
+export function requestContentAccess(api = chrome) {
+  return api.permissions.request({origins:[...COVER_ORIGINS]});
 }
 
 export function installCoverAuthorization(doc = document, api = chrome) {
@@ -68,7 +61,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     try {
       // Request synchronously from the explicit user gesture. The browser
       // may close the toolbar popup; background onAdded resumes pending jobs.
-      const granted = await api.permissions.request({origins:[...COVER_ORIGINS]});
+      const granted = await requestContentAccess(api);
       if (granted) dialog.close();
       else showStatus(t('未授权，仍可正常收藏。'));
     } catch (error) {
@@ -83,9 +76,5 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { generation++; });
   doc.querySelector('[data-cover-authorization]')?.addEventListener('click', () => { open().catch(console.error); });
-  async function offerOnce() {
-    const result = await api.runtime.sendMessage({namespace:'weblibrary',type:'claim-cover-intro'});
-    if (result?.ok && result.show) await open();
-  }
-  return {dialog, open, offerOnce};
+  return {dialog, open};
 }

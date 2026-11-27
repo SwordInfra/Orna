@@ -92,14 +92,40 @@ try {
     return {id, page};
   }
   let {id, page} = await launch();
+  // Fresh install must actually open the welcome tab, without a host grant.
+  const welcomeUrl='chrome-extension://'+id+'/src/welcome.html';
+  let welcome;
+  for(let i=0;i<100&&!welcome;i++){
+    welcome=context.pages().find(p=>p.url()===welcomeUrl);
+    if(!welcome) await sleep(100);
+  }
+  assert.ok(welcome,'fresh installation opens a welcome tab');
+  await welcome.waitForFunction(()=>document.documentElement.lang==='en' && !document.querySelector('#welcome-access').disabled);
+  assert.equal(await welcome.locator('h1').textContent(),'Welcome to WebLibrary');
+  assert.equal(await welcome.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
+  // Unpacked Chromium may grant local file access by default. The status
+  // must reflect actual browser state, and Settings remains available.
+  const fileAccess=await welcome.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess());
+  assert.equal(await welcome.locator('#welcome-files-status').isVisible(),fileAccess);
+  if(fileAccess) assert.equal(await welcome.locator('#welcome-files-status').textContent(),'Enabled');
+  assert.equal(await welcome.locator('#welcome-files').isEnabled(),true);
+  await welcome.locator('#welcome-files').click();
+  const guideSettings=await waitForAsync(welcome, async id=>{
+    const tabs=await chrome.tabs.query({});
+    return tabs.find(t=>(t.url||t.pendingUrl)==='chrome://extensions/?id='+id);
+  },id);
+  await welcome.evaluate(id=>chrome.tabs.remove(id),guideSettings.id);
+  await welcome.locator('#welcome-start').click();
+  await welcome.waitForURL('chrome-extension://'+id+'/src/library.html');
+  await welcome.locator('#category-filter .category-trigger').waitFor();
+  assert.equal(await welcome.locator('#cover-authorization-dialog').isVisible(),false);
+  await welcome.close();
+  console.log('PASS fresh install welcome: automatic tab, optional settings, skip to library');
   // Real browser defaults, preference persistence, synchronized UI and backup help.
   const localePage=await context.newPage();
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
-  const langAuth=localePage.locator('#cover-authorization-dialog');
-  await langAuth.waitFor({state:'visible'});
-  assert.equal(await localePage.locator('html').getAttribute('lang'),'en');
-  assert.equal(await langAuth.locator('h2').textContent(),'Content access');
-  await langAuth.locator('[data-cover-skip]').click();
+  await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
+  assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
   await localePage.locator('#backup-info').click();
   const backupHelp=localePage.locator('#backup-info-dialog');
   await backupHelp.waitFor({state:'visible'});
@@ -120,28 +146,21 @@ try {
   await backupHelp.locator('[data-close-backup-info]').click();
   await sibling.close();
   await localePage.close();
-  // Re-arm just the first-use test fixture (not an actual user preference).
-  await page.evaluate(()=>chrome.storage.local.remove('coverAuthorizationIntroSeen'));
   console.log('PASS browser default locale, synchronized language switch and localized backup help');
 
-  // First use offers the opt-in dialog without requesting any permissions.
+  // Normal use never opens an authorization dialog; it remains accessible from About.
   const intro=await context.newPage();
   await intro.goto('chrome-extension://'+id+'/src/library.html');
+  await intro.locator('#category-filter .category-trigger').waitFor();
   const auth=intro.locator('#cover-authorization-dialog');
-  await auth.waitFor({state:'visible'});
-  assert.equal(await intro.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
-  await auth.locator('[data-cover-skip]').click();
-  await waitForAsync(intro, ()=>chrome.storage.local.get('coverAuthorizationIntroSeen').then(s=>s.coverAuthorizationIntroSeen===true));
-  await intro.reload();
-  await intro.locator('#records').waitFor();
-  await intro.locator('#open-about').click();
   assert.equal(await auth.isVisible(),false);
+  await intro.locator('#open-about').click();
   await intro.locator('[data-cover-authorization]').click();
   await auth.waitFor({state:'visible'});
   assert.ok(await auth.locator('[data-cover-enable]').isVisible());
   await auth.locator('[data-cover-skip]').click();
   await intro.close();
-  console.log('PASS first-use cover authorization: optional, remembered, accessible from About');
+  console.log('PASS manual content access in About; no first-use modal');
 
   const send = (type, fields = {}) => page.evaluate(message => chrome.runtime.sendMessage(message), {namespace:'weblibrary', type, ...fields});
   async function waitReady(bookId) {
@@ -235,6 +254,7 @@ try {
   await context.close();
   context = undefined;
   ({id, page} = await launch());
+  assert.equal(context.pages().some(p=>p.url().endsWith('/src/welcome.html')),false,'profile restart never reopens welcome');
   await page.goto('chrome-extension://' + id + '/src/library.html');
   for (const bookId of legacyIds) {
     await waitReady(bookId);
@@ -626,7 +646,7 @@ try {
     const info=await context.newPage();
     await info.goto(url);
     await info.locator('h1').first().waitFor();
-    assert.equal(await info.locator('h1').first().textContent(),['隐私政策','第三方许可','版本更新记录'][i]);
+    assert.equal(await info.locator('h1').first().textContent(),['欢迎使用 WebLibrary','隐私政策','第三方许可','版本更新记录'][i]);
     await info.close();
   }
   await page.bringToFront();
@@ -712,7 +732,7 @@ try {
   await activePage.bringToFront();
   await waitForAsync(page, async url=>(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.url===url,origin+'/plain-native-popup');
   const extensionWorker=context.serviceWorkers().find(w=>w.url().includes(id)) || await context.waitForEvent('serviceworker',{timeout:15000});
-  await extensionWorker.evaluate(async()=>{await chrome.storage.local.remove('coverAuthorizationIntroSeen'); await chrome.action.openPopup();});
+  await extensionWorker.evaluate(()=>chrome.action.openPopup());
   const client=await context.newCDPSession(activePage);
   let nativeTarget;
   for(let i=0;i<50&&!nativeTarget;i++){
@@ -766,9 +786,7 @@ try {
     await nativeCommand('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await nativeCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   }
-  await nativeWait("document.querySelector('#cover-authorization-dialog').open",Boolean);
-  await nativeClick('[data-cover-skip]');
-  await nativeWait("!document.querySelector('#cover-authorization-dialog').open",Boolean);
+  assert.equal(await nativeEval("document.querySelector('#cover-authorization-dialog').open"),false);
   await nativeClick('[data-view="records"]');
   const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.footerBottom<=m.height+2);
   assert.ok(expanded.height<=600&&expanded.footerBottom<=expanded.height+2,JSON.stringify(expanded));

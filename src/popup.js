@@ -14,7 +14,7 @@ import { shouldRecoverCover } from './cover-state.mjs';
 const $ = selector => document.querySelector(selector);
 const language = await initLocale();
 installAbout(document, chrome.runtime.getManifest(), language);
-const coverAuthorization = installCoverAuthorization();
+installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
 const picker = createOptionPicker($('#add-category-picker'), {
@@ -289,5 +289,3 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
-
-coverAuthorization.offerOnce().catch(console.error);
