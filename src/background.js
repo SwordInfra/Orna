@@ -208,20 +208,20 @@ async function handleAction(message) {
     }
     case 'enroll-current': {
       const tab = await chrome.tabs.get(message.tabId);
-      const input = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
+      const input = describeRecordUrl(tab?.url || tab?.pendingUrl);
       if (!input) throw new Error('当前标签页不支持收藏，请打开网页或 PDF。');
       if (message.expectedUrl !== undefined && input.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
       return addBook({ ...input, title: deriveRecordTitle(tab, input) }, message.shelfId);
     }
     case 'enroll-link': {
-      const input = describeRecordUrl(message.url, message.kind);
+      const input = describeRecordUrl(message.url);
       if (!input || !/^https?:\/\//i.test(input.url)) throw new Error('请输入有效的 http(s) 链接。');
       return addBook({ ...input, title: message.title }, message.shelfId);
     }
     case 'enroll-online': {
-      const url = normalizePdfUrl(message.url, { allowSuffixlessOnline: true });
+      const url = normalizePdfUrl(message.url);
       if (!url || !/^https?:\/\//i.test(url)) throw new Error('请输入有效的 http(s) PDF 链接。');
-      return addBook({ url, title: message.title, allowSuffixlessOnline: true }, message.shelfId);
+      return addBook({ url, title: message.title }, message.shelfId);
     }
     case 'remove-book': {
       const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
@@ -284,17 +284,17 @@ async function handleAction(message) {
       return { category };
     }
     case 'create-category-and-enroll': {
-      // Resolve and validate the PDF BEFORE writing either category or record.
+      // Resolve and validate the URL BEFORE writing either category or record.
       // These two changes share a single storage.local.set commit.
       const name = validateCategoryName(message.name);
       let input;
       if (message.url !== undefined) {
-        const descriptor = describeRecordUrl(message.url, message.kind);
-        if (!descriptor) throw new Error('链接无效，类别和记录均未创建。');
+        const descriptor = describeRecordUrl(message.url);
+        if (!descriptor || !/^https?:\/\//i.test(descriptor.url)) throw new Error('链接无效，类别和记录均未创建。');
         input = { ...descriptor, title: message.title };
       } else {
         const tab = await chrome.tabs.get(message.tabId);
-        const descriptor = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
+        const descriptor = describeRecordUrl(tab?.url || tab?.pendingUrl);
         if (!descriptor) throw new Error('当前标签页不支持收藏，类别和记录均未创建。');
         if (message.expectedUrl !== undefined && descriptor.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
         input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };

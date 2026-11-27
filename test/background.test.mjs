@@ -131,7 +131,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   const renamedBackup=await action('export-backup');
   assert.equal(renamedBackup.backup.records[0].title,'新 PDF 标题');
 
-  currentTab.url = 'https://host.test/download?id=123';
+  currentTab.url = 'https://host.test/download.pdf?id=123';
   response = await action('enroll-online', { url: currentTab.url, title: 'Web PDF' });
   assert.equal(response.ok, true);
   assert.equal(local.books.length, 2);
@@ -178,7 +178,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let clock = 90000;
   Date.now = () => clock;
   try {
-    currentTab.url = 'https://host.test/download?id=123';
+    currentTab.url = 'https://host.test/download.pdf?id=123';
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
     await pause();
     clock += 30000;
@@ -339,6 +339,26 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   chrome.tabs.onUpdated.emit(101, {status: 'complete'}, currentTab);
   await pause();
   assert.ok(!local.books.some(b => b.url === currentTab.url));
+
+  // All new enrollment routes classify from the URL, not caller-supplied kind.
+  onlinePermission=false;
+  for (const [type,fields,kind] of [
+    ['enroll-link',{url:'https://example.org/auto-download?name=a.pdf',kind:'pdf'},'web'],
+    ['enroll-link',{url:'https://example.org/auto.PDF?token=1#page=2',kind:'web'},'pdf'],
+    ['create-category-and-enroll',{url:'https://example.org/auto-category',kind:'pdf',name:'Auto category'},'web']
+  ]) {
+    const saved=await action(type,fields);
+    assert.equal(saved.ok,true,saved.error);
+    assert.equal(saved.book.kind,kind);
+    await action('remove-book',{bookId:saved.book.id});
+  }
+  currentTab.url='https://example.org/auto-tab';
+  const autoTab=await action('enroll-current',{tabId:101,kind:'pdf'});
+  assert.equal(autoTab.book.kind,'web');
+  await action('remove-book',{bookId:autoTab.book.id});
+  const invalidLegacy=await action('enroll-online',{url:'https://example.org/not-a-pdf'});
+  assert.equal(invalidLegacy.ok,false);
+  onlinePermission=true;
 
   // Backups are created from committed storage, and importing is a single
   // non-destructive write. Both are serialized behind normal mutations.

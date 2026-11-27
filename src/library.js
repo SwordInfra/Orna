@@ -36,7 +36,6 @@ const categoryPickers = [];
 const coverAttempts = new Set();
 let renderToken = 0;
 let addMethod = 'tabs';
-let linkKind;
 let tabQueryVersion=0;
 let loadVersion=0;
 const tabMenus=[];
@@ -114,7 +113,7 @@ async function load() {
   render();
 }
 function linkDescriptor() {
-  const target=describeRecordUrl($('#online-url').value,linkKind);
+  const target=describeRecordUrl($('#online-url').value);
   return target && /^https?:/.test(target.url) ? target : null;
 }
 function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
@@ -171,7 +170,7 @@ async function findOpenedPdfs() {
     const menu=createAddCategoryMenu(document,{
       getCategories:()=>state.categories,
       canOpen:()=>!blocked,
-      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,kind:descriptor.kind,expectedUrl:descriptor.url},choice),
+      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,expectedUrl:descriptor.url},choice),
       onError:addError
     });
     if(blocked) { menu.querySelector('summary').title=t('请在扩展详情中开启允许访问文件网址'); meta.textContent=base+t(' · 需文件访问授权'); }
@@ -189,10 +188,8 @@ const linkMenu=createAddCategoryMenu(document,{
     const descriptor=linkDescriptor();
     if(!descriptor) throw new Error(t('请输入有效的网页或 PDF 链接。'));
     $('#online-url').disabled=true;
-    $('#link-kind').disabled=true;
-    return enroll('enroll-link',descriptor,choice).finally(()=>{
+    return enroll('enroll-link',{url:descriptor.url},choice).finally(()=>{
       $('#online-url').disabled=false;
-      $('#link-kind').disabled=false;
     });
   },
   onError:addError
@@ -200,17 +197,11 @@ const linkMenu=createAddCategoryMenu(document,{
 $('#link-add-menu').append(linkMenu);
 function refreshLinkMenu() {
   const descriptor=linkDescriptor();
-  $('#link-kind').value=linkKind || describeRecordUrl($('#online-url').value)?.kind || 'web';
   linkMenu.setSaved(Boolean(descriptor && findTrackedRecord(state.records,descriptor.url)));
 }
 $('#online-url').addEventListener('input',()=>{
   linkMenu.open=false;
   $('#add-status').textContent='';
-  refreshLinkMenu();
-});
-$('#link-kind').addEventListener('change',()=>{
-  linkKind=$('#link-kind').value;
-  linkMenu.open=false;
   refreshLinkMenu();
 });
 $('#online-url').addEventListener('keydown',event=>{

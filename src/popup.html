@@ -24,20 +24,12 @@
           <div class="current-file-text">
             <strong id="current-title">检查当前页面…</strong>
             <small id="current-source"></small>
-            <select id="current-kind" class="compact-kind" aria-label="当前页面类型">
-              <option value="web">网页</option>
-              <option value="pdf">在线 PDF</option>
-              <option value="local" hidden>本地 PDF</option>
-            </select>
+            <span id="current-kind" class="compact-kind"></span>
           </div>
         </div>
         <div id="link-fields" hidden>
           <label for="online-url" class="field-label">网页 / PDF 链接</label>
           <input id="online-url" type="url" placeholder="https://..." aria-label="网页或 PDF 链接" disabled>
-          <select id="link-kind" aria-label="链接类型">
-            <option value="web">网页</option>
-            <option value="pdf">在线 PDF</option>
-          </select>
         </div>
         <div class="compact-category-row">
           <span id="category-label">类别</span>

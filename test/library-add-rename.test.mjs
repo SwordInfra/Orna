@@ -33,7 +33,7 @@ test('full add page starts with opened pages; link mode and category menu are no
   assert.equal(doc.querySelector('#opened-pdfs').hidden,false);
   assert.equal(doc.querySelector('#add-link-fields').hidden,true);
   assert.equal(doc.querySelectorAll('[data-add-method]').length,2);
-  assert.ok(doc.querySelector('#link-kind'));
+  assert.equal(doc.querySelector('#link-kind'),null);
 });
 test('one add button opens categories; existing category selection and inline new category commit directly',async()=>{
   const doc=new JSDOM('<main></main>').window.document;
