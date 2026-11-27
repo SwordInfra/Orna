@@ -167,10 +167,11 @@ test('consistent WebLibrary artwork across browser toolbar and extension pages',
 });
 
 
-test('category filter is a dropdown next to source and search, not a chip row', async () => {
+test('category filter and search are global; type filter is inside the selected category', async () => {
   const doc = new JSDOM(await readFile('src/library.html','utf8')).window.document;
   assert.ok(doc.querySelector('.reading-views + .toolbar .toolbar-search #category-filter'));
-  assert.ok(doc.querySelector('.toolbar-search #source-filter'));
+  assert.equal(doc.querySelector('.toolbar-search #source-filter'),null);
+  assert.ok(doc.querySelector('#category-context[hidden] #source-filter'));
   assert.ok(doc.querySelector('.toolbar-search #search'));
   assert.equal(doc.querySelector('#category-filters'),null);
   const js = await readFile('src/library.js','utf8');

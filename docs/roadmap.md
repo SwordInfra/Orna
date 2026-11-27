@@ -32,7 +32,7 @@
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
 - [x] Reading status and smart views for webpages/PDFs, manual override and backup v3 compatibility.
-- [ ] Category rename/delete and richer metadata migration.
+- [x] Category creation, in-place rename and safe deletion; records migrate to Uncategorized. Type filtering is scoped to the selected category.
 - [x] Manual, versioned JSON record/category export and non-destructive restore; safe in-place upgrade guidance.
 - [ ] Browser store packaged extension with stable identity, following a safe one-time migration.
 - [ ] Full browser regression test suite for online/local workflows.

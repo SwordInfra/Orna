@@ -1,3 +1,5 @@
+import { createCategoryManager } from './category-manager-ui.mjs';
+import { categoryCounts } from './category-management.mjs';
 import { installAbout } from './about.mjs';
 import { createAddCategoryMenu } from './library-add-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
@@ -62,8 +64,9 @@ function show(view) {
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
   options: [{id:'all', name:'全部类别'}],
+  footerAction: {label:'管理类别', onClick:()=>categoryManager.open($('#category-filter .category-trigger'))},
   onSelect(category) {
-    if (state.category !== category) state.page = 1;
+    if (state.category !== category) { state.page = 1; state.source = 'all'; sourcePicker.select('all'); }
     state.category = category;
     render();
   }
@@ -82,6 +85,13 @@ const sourcePicker = createOptionPicker($('#source-filter'), {
   }
 });
 
+const categoryManager = createCategoryManager(document,{
+  getData:()=>({categories:state.categories,records:state.records}),
+  onCreate:async name=>{ await command('create-category',{name}); await load(); },
+  onRename:async (shelfId,name)=>{ await command('rename-category',{shelfId,name}); await load(); },
+  onDelete:async shelfId=>{ await command('delete-category',{shelfId}); await load(); }
+});
+
 async function load() {
   const version=++loadVersion;
   const data = await chrome.storage.local.get(['books', 'shelves', 'coverStatuses']);
@@ -91,6 +101,7 @@ async function load() {
   state.coverStatuses = data.coverStatuses || {};
   refreshAddRows();
   refreshLinkMenu();
+  categoryManager.refresh();
   render();
 }
 function linkDescriptor() {
@@ -271,10 +282,24 @@ $('#backup-file').addEventListener('change', async event => {
 
 
 function renderFilters() {
-  const options = [{id:'all', name:'全部类别'}, ...state.categories];
+  const counts = categoryCounts(state.records);
+  const options = [{id:'all', name:'全部类别',count:state.records.length}, ...state.categories.map(c=>({...c,count:counts.get(c.id)||0}))];
   categoryFilter.refresh(options);
-  if (state.category !== categoryFilter.value) state.page = 1;
+  if (state.category !== categoryFilter.value) {
+    state.page = 1;
+    state.source = 'all';
+    sourcePicker.select('all');
+  }
   state.category = categoryFilter.value;
+  const category = state.categories.find(c=>c.id===state.category);
+  $('#category-context').hidden = !category;
+  if (!category) {
+    state.source = 'all';
+    sourcePicker.select('all');
+  } else {
+    $('#category-context-name').textContent = category.name;
+    $('#category-context-count').textContent = (counts.get(category.id)||0)+' 条记录';
+  }
 }
 const render = createMenuSafeRender(document, renderRecords);
 function renderRecords() {

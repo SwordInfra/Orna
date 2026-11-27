@@ -56,9 +56,12 @@
       <div class="toolbar">
         <div class="toolbar-search">
           <div id="category-filter" aria-label="按类别筛选"></div>
-          <div id="source-filter" aria-label="记录类型筛选"></div>
           <input id="search" type="search" placeholder="搜索名称或 URL" aria-label="搜索记录">
         </div>
+      </div>
+      <div id="category-context" class="category-context" hidden>
+        <div class="category-context-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><strong id="category-context-name"></strong><span id="category-context-count"></span></div>
+        <div id="source-filter" aria-label="记录类型筛选"></div>
       </div>
       <div id="records" class="record-list"></div>
       <nav id="pagination" class="record-pagination" aria-label="记录分页" hidden></nav>

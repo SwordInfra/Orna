@@ -142,6 +142,18 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   response = await action('move-book', { bookId, shelfId: newId });
   assert.equal(response.ok, true);
   assert.equal(local.books[0].shelfId, newId);
+  const beforeCategoryChange=structuredClone(local.books[0]);
+  assert.equal((await action('rename-category',{shelfId:newId,name:'  技术文档  '})).ok,true);
+  assert.equal(local.shelves.find(c=>c.id===newId).name,'技术文档');
+  assert.deepEqual(local.books[0],beforeCategoryChange);
+  assert.equal((await action('rename-category',{shelfId:'reading',name:'X'})).ok,false);
+  assert.equal((await action('delete-category',{shelfId:'reading'})).ok,false);
+  assert.equal((await action('delete-category',{shelfId:newId})).ok,true);
+  assert.deepEqual(storageWrites.at(-1).sort(),['books','shelves']);
+  assert.equal(local.shelves.some(c=>c.id===newId),false);
+  assert.deepEqual(local.books[0],{...beforeCategoryChange,shelfId:'reading'});
+  assert.equal((await action('move-book',{bookId,shelfId:newId})).ok,false);
+
   response = await action('remove-book', { bookId });
   assert.equal(response.ok, true);
   assert.equal(local.books.length, 1);

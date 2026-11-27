@@ -215,6 +215,7 @@ try {
   const articleRow = page.locator('.record-row').filter({hasText:'Article with image'});
   // Only the status views are chips; the category uses the shared dropdown.
   assert.equal(await page.locator('#category-filters').count(),0);
+  assert.equal(await page.locator('#source-filter').isVisible(),false);
   const category = await send('create-category',{name:'AI'});
   assert.equal(category.ok,true);
   assert.equal((await send('move-book',{bookId:article.book.id,shelfId:category.category.id})).ok,true);
@@ -222,6 +223,8 @@ try {
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
+  assert.equal(await page.locator('#category-context-name').textContent(),'AI');
+  assert.ok(await page.locator('#source-filter').isVisible());
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===9);
@@ -280,8 +283,7 @@ try {
   await page.locator('[data-reading-view="all"]').click();
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
-  await page.locator('#source-filter .category-trigger').click();
-  await page.locator('#source-filter .category-option').filter({hasText:'全部类型'}).click();
+  assert.equal(await page.locator('#source-filter').isVisible(),false);
   await page.locator('#search').fill('Paging article');
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===10 && document.querySelector('.pagination-info')?.textContent.includes('共 22 条'));
   assert.equal(await page.locator('#records .record-rows').count(),1);
@@ -440,6 +442,70 @@ try {
   await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
   await renamePopup.close(); await tabA.close(); await tabB.close();
   console.log('PASS full add and rename: category menus, consecutive enrollment, link mode, title preservation and both UIs');
+  // Category management uses a fixed footer action, not a selectable category.
+  await page.locator('#search').fill('');
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('.category-footer-action').click();
+  const manager=page.locator('#category-manager');
+  await manager.waitFor({state:'visible'});
+  const uncategorized=manager.locator('[data-manage-category="reading"]');
+  assert.equal(await uncategorized.locator('button').count(),0);
+  await manager.getByRole('button',{name:'新建类别',exact:true}).click();
+  const newCategoryInput=manager.locator('.category-name-editor');
+  await newCategoryInput.fill('AI');
+  await newCategoryInput.press('Enter');
+  assert.match(await manager.locator('.category-manager-error').textContent(),/已存在/);
+  await newCategoryInput.fill('Temporary category');
+  await newCategoryInput.press('Enter');
+  const newManagedRow=manager.locator('.managed-category').filter({has:page.locator('.managed-category-name',{hasText:'Temporary category'})});
+  await newManagedRow.waitFor();
+  const tempId=await newManagedRow.getAttribute('data-manage-category');
+  // Rename in place, preserve draft on storage changes, and confirm with Enter.
+  await newManagedRow.getByRole('button',{name:'重命名 Temporary category'}).click();
+  await manager.locator('.category-name-editor').fill('Renamed category');
+  await page.evaluate(async()=>{
+    const {coverStatuses}=await chrome.storage.local.get('coverStatuses');
+    await chrome.storage.local.set({coverStatuses:{...coverStatuses,categoryEditTest:{state:'ready'}}});
+  });
+  assert.equal(await manager.locator('.category-name-editor').inputValue(),'Renamed category');
+  await manager.locator('.category-name-editor').press('Enter');
+  const managed=manager.locator('[data-manage-category="'+tempId+'"]');
+  await managed.locator('.managed-category-name').filter({hasText:'Renamed category'}).waitFor();
+  await manager.locator('.about-close').click();
+  await manager.waitFor({state:'hidden'});
+  // Move a real saved record into this category and filter to it.
+  assert.equal((await send('move-book',{bookId:article.book.id,shelfId:tempId})).ok,true);
+  await page.waitForFunction(id=>[...document.querySelectorAll('#category-filter .category-option')].some(el=>el.textContent.includes('Renamed category')&&el.querySelector('.category-count')?.textContent==='1'),tempId);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'Renamed category'}).click();
+  assert.equal(await page.locator('#category-context-name').textContent(),'Renamed category');
+  await page.locator('#source-filter .category-trigger').click();
+  await page.locator('#source-filter .category-option').filter({hasText:'在线 PDF'}).click();
+  await page.locator('.empty-state').waitFor();
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('.category-footer-action').click();
+  await managed.locator('.delete-category-button').click();
+  assert.match(await managed.locator('.delete-category-detail').textContent(),/1 条记录/);
+  await managed.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await managed.locator('.delete-category-confirm').count(),0);
+  const beforeDelete=await page.evaluate(async id=>(await chrome.storage.local.get('books')).books.find(b=>b.id===id),article.book.id);
+  await managed.locator('.delete-category-button').click();
+  await managed.getByRole('button',{name:'确认删除'}).click();
+  await managed.waitFor({state:'detached'});
+  await manager.locator('.about-close').click();
+  assert.equal(await page.locator('#source-filter').isVisible(),false);
+  assert.match(await page.locator('#category-filter .category-trigger').textContent(),/全部类别/);
+  const afterDelete=await page.evaluate(async id=>(await chrome.storage.local.get('books')).books.find(b=>b.id===id),article.book.id);
+  assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading'});
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
+  assert.match(await page.locator('#source-filter .category-trigger').textContent(),/全部类型/);
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#search').fill('Popup renamed article');
+  await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
+  console.log('PASS category management: fixed entry, scoped type filter, create/rename/delete and safe migration');
+
   // About is shared, independent of the active feature tab, and reads the
   // installed version. Verify the actual local documentation routes as well.
   assert.equal(await page.locator('[data-about-version]').textContent(),'v0.0.1');
@@ -486,7 +552,7 @@ try {
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
   await page.locator('#open-about').click();
   assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
-  await page.locator('.about-close').click();
+  await page.locator('#about-dialog .about-close').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
   assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(252, 251, 254)');
