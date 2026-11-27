@@ -435,6 +435,45 @@ try {
   await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
   await renamePopup.close(); await tabA.close(); await tabB.close();
   console.log('PASS full add and rename: category menus, consecutive enrollment, link mode, title preservation and both UIs');
+  // About is shared, independent of the active feature tab, and reads the
+  // installed version. Verify the actual local documentation routes as well.
+  assert.equal(await page.locator('[data-about-version]').textContent(),'v0.0.1');
+  await page.locator('#open-about').click();
+  const about=page.locator('#about-dialog');
+  await about.waitFor({state:'visible'});
+  assert.equal(await about.locator('.about-version').textContent(),'VERSION 0.0.1');
+  assert.equal(await about.locator('.about-details dd').first().textContent(),'SwordLab');
+  assert.equal(await about.locator('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
+  const docLinks=await about.locator('[data-about-document]').evaluateAll(nodes=>nodes.map(node=>node.href));
+  for(const [i,url] of docLinks.entries()){
+    const info=await context.newPage();
+    await info.goto(url);
+    await info.locator('h1').first().waitFor();
+    assert.equal(await info.locator('h1').first().textContent(),['隐私政策','第三方许可','版本更新记录'][i]);
+    await info.close();
+  }
+  await page.bringToFront();
+  await about.locator('.about-close').click();
+  await about.waitFor({state:'hidden'});
+  assert.equal(await page.locator('#view-records').isVisible(),true);
+  const aboutPopup=await context.newPage();
+  await aboutPopup.setViewportSize({width:420,height:550});
+  await aboutPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await aboutPopup.locator('#open-about').click();
+  const smallAbout=aboutPopup.locator('#about-dialog');
+  await smallAbout.waitFor({state:'visible'});
+  assert.equal(await smallAbout.locator('.about-version').textContent(),'VERSION 0.0.1');
+  await aboutPopup.keyboard.press('Escape');
+  await smallAbout.waitFor({state:'hidden'});
+  assert.equal(await aboutPopup.locator('#view-add').isVisible(),true);
+  await aboutPopup.locator('[data-view="records"]').click();
+  await aboutPopup.locator('#open-about').click();
+  await smallAbout.waitFor({state:'visible'});
+  await smallAbout.locator('.about-close').click();
+  assert.equal(await aboutPopup.locator('#view-records').isVisible(),true);
+  await aboutPopup.close();
+  console.log('PASS about: version, developer, local documents, modal and both feature tabs');
+
 
 
 

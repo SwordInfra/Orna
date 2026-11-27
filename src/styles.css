@@ -300,3 +300,43 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .popup .title-edit-button { width:20px; height:20px; flex-basis:20px; }
 .compact-row { cursor:pointer; }
 .compact-open { flex:0 0 auto; border:0; padding:0 2px; background:transparent; cursor:pointer; }
+
+/* About is intentionally outside the two primary feature tabs. */
+.popup { display:flex; flex-direction:column; }
+.popup > header, .popup > nav, .popup-footer { flex-shrink:0; }
+.popup main { min-height:0; max-height:450px; flex:1 1 auto; }
+.popup-footer { display:flex; justify-content:space-between; align-items:center; padding:10px 22px; border-top:1px solid var(--line); color:#8695aa; font-size:11px; }
+.library-about-entry { display:flex; gap:12px; align-items:center; color:var(--muted); font-size:12px; }
+.about-entry svg, .about-links svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+.popup-footer .about-entry { display:flex; gap:5px; align-items:center; padding:2px 0; border:0; background:transparent; color:#7286a3; font-size:11px; }
+.about-entry:hover { color:var(--blue-dark); }
+.about-dialog { position:fixed; margin:auto; width:min(400px, calc(100% - 26px)); max-height:calc(100% - 22px); overflow:auto; border:1px solid var(--line); border-radius:14px; padding:24px 25px 14px; color:var(--ink); background:white; box-shadow:0 18px 65px #20355230; }
+.about-dialog::backdrop { background:#20355242; }
+.popup:has(.about-dialog[open]) { min-height:550px; }
+.about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
+.about-close:hover { background:var(--blue-pale); color:var(--blue-dark); }
+.about-brand { display:grid; justify-items:center; gap:5px; padding:6px 0 17px; }
+.about-brand img { margin-bottom:5px; }
+.about-brand h2 { margin:0; font-size:23px; letter-spacing:-.5px; }
+.about-version { font-size:10px; letter-spacing:1.5px; color:var(--muted); }
+.about-brand p { margin:2px 0 0; font-size:13px; color:#657991; }
+.about-details { display:grid; gap:9px; padding:14px 0; margin:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); font-size:13px; }
+.about-details div { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.about-details dt { color:#7286a3; }
+.about-details dd { margin:0; font-weight:500; }
+.about-links { display:grid; padding:8px 0; }
+.about-links a { display:flex; align-items:center; gap:11px; min-height:35px; padding:6px 7px; border-radius:6px; text-decoration:none; color:var(--ink); font-size:13px; }
+.about-links a:hover { background:var(--blue-pale); }
+.about-links svg { color:#7289a9; }
+.about-links a > span { flex:1; min-width:0; }
+.about-links small { display:block; color:var(--muted); font-size:11px; }
+.about-links b { font-size:20px; font-weight:400; line-height:1; color:#a7b4c7; }
+.about-copyright { text-align:center; margin:0; padding-top:12px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; }
+.info-document { max-width:780px; padding:40px 24px 70px; margin:0 auto; }
+.info-document header { margin-bottom:26px; }
+.info-document h1 { font-size:28px; margin:16px 0 4px; }
+.info-document h2 { font-size:17px; margin:24px 0 8px; }
+.info-document p, .info-document li { color:#52667f; line-height:1.75; }
+.info-document a { color:var(--blue-dark); overflow-wrap:anywhere; }
+.info-document section { padding:18px 24px; background:white; border:1px solid var(--line); border-radius:12px; }
+.info-document section > h2:first-child { margin-top:0; }
