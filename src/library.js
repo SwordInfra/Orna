@@ -1,3 +1,4 @@
+import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
@@ -18,8 +19,13 @@ import {
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
-installAbout();
+const language = await initLocale();
+installAbout(document, chrome.runtime.getManifest(), language);
 const coverAuthorization = installCoverAuthorization();
+const backupInfo = $('#backup-info-dialog');
+$('#backup-info').addEventListener('click',()=>backupInfo.showModal());
+backupInfo.querySelector('[data-close-backup-info]').addEventListener('click',()=>backupInfo.close());
+
 installReadingMenuDismiss(document);
 const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
@@ -41,14 +47,14 @@ function text(tag, className, content) {
   element.textContent = content;
   return element;
 }
-function date(time) { return new Date(time).toLocaleDateString('zh-CN'); }
+function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
 function duration(seconds = 0) {
   const mins = Math.floor(seconds / 60);
-  return mins >= 60 ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分钟` : `${mins} 分钟`;
+  return mins >= 60 ? t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60) : t('{0} 分钟',mins);
 }
 async function command(type, params = {}) {
   const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
-  if (!response?.ok) throw new Error(response?.error || '操作失败');
+  if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
 function show(view) {
@@ -61,12 +67,12 @@ function show(view) {
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
   if (view === 'records') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
-  if (view === 'add') { refreshLinkMenu(); findOpenedPdfs().catch(error=>{ $('#add-status').textContent=error.message; }); }
+  if (view === 'add') { refreshLinkMenu(); findOpenedPdfs().catch(error=>{ $('#add-status').textContent=translateError(error); }); }
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
-  options: [{id:'all', name:'全部类别'}],
-  footerAction: {label:'管理类别', onClick:()=>categoryManager.open($('#category-filter .category-trigger'))},
+  options: [{id:'all', name:t('全部类别')}],
+  footerAction: {label:t('管理类别'), onClick:()=>categoryManager.open($('#category-filter .category-trigger'))},
   onSelect(category) {
     if (state.category !== category) { state.page = 1; state.source = 'all'; sourcePicker.select('all'); }
     state.category = category;
@@ -75,10 +81,10 @@ const categoryFilter = createOptionPicker($('#category-filter'), {
 });
 const sourcePicker = createOptionPicker($('#source-filter'), {
   options: [
-    { id: 'all', name: '全部类型' },
-    { id: 'web', name: '网页' },
-    { id: 'local', name: '本地 PDF' },
-    { id: 'online', name: '在线 PDF' }
+    { id: 'all', name: t('全部类型') },
+    { id: 'web', name: t('网页') },
+    { id: 'local', name: t('本地 PDF') },
+    { id: 'online', name: t('在线 PDF') }
   ],
   onSelect(source) {
     if (state.source !== source) state.page = 1;
@@ -110,7 +116,7 @@ function linkDescriptor() {
   const target=describeRecordUrl($('#online-url').value,linkKind);
   return target && /^https?:/.test(target.url) ? target : null;
 }
-function addError(error) { $('#add-status').textContent=error.message || String(error); }
+function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
 function setAddMethod(method) {
   addMethod=method;
   for(const button of document.querySelectorAll('[data-add-method]')) {
@@ -126,7 +132,7 @@ function setAddMethod(method) {
   if(method==='link') $('#online-url').focus();
 }
 document.querySelectorAll('[data-add-method]').forEach(button=>button.addEventListener('click',()=>setAddMethod(button.dataset.addMethod)));
-function categoryName(book) { return state.categories.find(c=>c.id===book.shelfId)?.name || '未分类'; }
+function categoryName(book) { return categoryDisplayName(state.categories.find(c=>c.id===book.shelfId)) || t('未分类'); }
 function refreshAddRows() {
   let unsaved=0;
   for(const {descriptor,menu,meta,base} of tabMenus) {
@@ -135,7 +141,7 @@ function refreshAddRows() {
     meta.textContent=base+(saved?' · '+categoryName(saved):'');
     if(!saved) unsaved++;
   }
-  $('#opened-count').textContent=tabMenus.length ? unsaved+' 个尚未收藏的页面' : '';
+  $('#opened-count').textContent=tabMenus.length ? t('{0} 个尚未收藏的页面',unsaved) : '';
 }
 async function findOpenedPdfs() {
   const version=++tabQueryVersion;
@@ -156,8 +162,8 @@ async function findOpenedPdfs() {
     const info=text('div','open-pdf-info','');
     const heading=text('strong','',title);
     heading.title=title;
-    const base=recordLabel({...descriptor,type:descriptor.url.startsWith('file:')?'local':'online'})+' · '+
-      (descriptor.url.startsWith('file:')?'本地文件':new URL(descriptor.url).hostname);
+    const base=t(recordLabel({...descriptor,type:descriptor.url.startsWith('file:')?'local':'online'}))+' · '+
+      (descriptor.url.startsWith('file:')?t('本地文件'):new URL(descriptor.url).hostname);
     const meta=text('small','',base);
     info.append(heading,meta);
     const blocked=descriptor.url.startsWith('file:')&&!allowed;
@@ -167,12 +173,12 @@ async function findOpenedPdfs() {
       onAdd:choice=>enroll('enroll-current',{tabId:tab.id,kind:descriptor.kind,expectedUrl:descriptor.url},choice),
       onError:addError
     });
-    if(blocked) { menu.querySelector('summary').title='请在扩展详情中开启允许访问文件网址'; meta.textContent=base+' · 需文件访问授权'; }
+    if(blocked) { menu.querySelector('summary').title=t('请在扩展详情中开启允许访问文件网址'); meta.textContent=base+t(' · 需文件访问授权'); }
     tabMenus.push({descriptor,menu,meta,base:meta.textContent});
     row.append(icon,info,menu);
     target.append(row);
   }
-  if(!tabMenus.length) target.append(text('p','empty','没有尚未收藏的网页或 PDF。'));
+  if(!tabMenus.length) target.append(text('p','empty',t('没有尚未收藏的网页或 PDF。')));
   refreshAddRows();
 }
 const linkMenu=createAddCategoryMenu(document,{
@@ -180,7 +186,7 @@ const linkMenu=createAddCategoryMenu(document,{
   canOpen:()=>Boolean(linkDescriptor()),
   onAdd:choice=>{
     const descriptor=linkDescriptor();
-    if(!descriptor) throw new Error('请输入有效的网页或 PDF 链接。');
+    if(!descriptor) throw new Error(t('请输入有效的网页或 PDF 链接。'));
     $('#online-url').disabled=true;
     $('#link-kind').disabled=true;
     return enroll('enroll-link',descriptor,choice).finally(()=>{
@@ -210,14 +216,14 @@ $('#online-url').addEventListener('keydown',event=>{
   if(event.key==='Enter') { event.preventDefault(); linkMenu.querySelector('summary').click(); }
 });
 async function enroll(type,details,choice) {
-  $('#add-status').textContent='正在添加记录…';
+  $('#add-status').textContent=t('正在添加记录…');
   // Enrollment never requests website access. Cover generation is background-only.
   const enrollment=choice.name!==undefined
     ? command('create-category-and-enroll',{...details,name:choice.name})
     : command(type,{...details,shelfId:choice.shelfId});
   const result=await enrollment;
   await load();
-  $('#add-status').textContent=result.added?'':'该记录已存在';
+  $('#add-status').textContent=result.added?'':t('该记录已存在');
   return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; render(); });
@@ -227,7 +233,7 @@ $('#search').addEventListener('input', () => { state.search = $('#search').value
 $('#export-backup').addEventListener('click', async () => {
   const button = $('#export-backup');
   button.disabled = true;
-  $('#records-status').textContent = '正在整理本地阅读记录…';
+  $('#records-status').textContent = t('正在整理本地阅读记录…');
   try {
     const { backup } = await command('export-backup');
     inspectBackup(backup);
@@ -244,9 +250,9 @@ $('#export-backup').addEventListener('click', async () => {
       // Keep the blob URL alive until the browser has started the download.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
-    $('#records-status').textContent = `备份已生成：${backup.records.length} 条记录、${backup.categories.length} 个类别。请妥善保管下载文件。`;
+    $('#records-status').textContent = t('备份已生成：{0} 条记录、{1} 个类别。请妥善保管下载文件。',backup.records.length,backup.categories.length);
   } catch (error) {
-    $('#records-status').textContent = '导出失败：' + error.message;
+    $('#records-status').textContent = t('导出失败：{0}',translateError(error));
   } finally {
     button.disabled = false;
   }
@@ -259,18 +265,18 @@ $('#backup-file').addEventListener('change', async event => {
   const button = $('#import-backup');
   button.disabled = true;
   try {
-    if (file.size > BACKUP_MAX_BYTES) throw new Error('备份文件超过 10 MB 限制');
+    if (file.size > BACKUP_MAX_BYTES) throw new Error(t('备份文件超过 10 MB 限制'));
     let backup;
     try { backup = JSON.parse(await file.text()); }
-    catch { throw new Error('备份 JSON 文件无法解析'); }
+    catch { throw new Error(t('备份 JSON 文件无法解析')); }
     const details = inspectBackup(backup);
-    if (!confirm(`即将导入 ${details.records} 条阅读记录和 ${details.categories} 个类别。将与当前数据合并，不会删除现有记录。是否继续？`)) return;
-    $('#records-status').textContent = '正在恢复阅读记录…';
+    if (!confirm(t('即将导入 {0} 条阅读记录和 {1} 个类别。将与当前数据合并，不会删除现有记录。是否继续？',details.records,details.categories))) return;
+    $('#records-status').textContent = t('正在恢复阅读记录…');
     const result = await command('import-backup', { backup });
     await load();
-    $('#records-status').textContent = `恢复完成：新增 ${result.addedRecords} 条记录、${result.addedCategories} 个类别；${result.existingRecords} 条已有记录已安全合并。`;
+    $('#records-status').textContent = t('恢复完成：新增 {0} 条记录、{1} 个类别；{2} 条已有记录已安全合并。',result.addedRecords,result.addedCategories,result.existingRecords);
   } catch (error) {
-    $('#records-status').textContent = '导入失败：' + error.message;
+    $('#records-status').textContent = t('导入失败：{0}',translateError(error));
   } finally {
     button.disabled = false;
     event.target.value = '';
@@ -280,7 +286,7 @@ $('#backup-file').addEventListener('change', async event => {
 
 function renderFilters() {
   const counts = categoryCounts(state.records);
-  const options = [{id:'all', name:'全部类别',count:state.records.length}, ...state.categories.map(c=>({...c,count:counts.get(c.id)||0}))];
+  const options = [{id:'all', name:t('全部类别'),count:state.records.length}, ...state.categories.map(c=>({...c,name:categoryDisplayName(c),count:counts.get(c.id)||0}))];
   categoryFilter.refresh(options);
   if (state.category !== categoryFilter.value) {
     state.page = 1;
@@ -294,8 +300,8 @@ function renderFilters() {
     state.source = 'all';
     sourcePicker.select('all');
   } else {
-    $('#category-context-name').textContent = category.name;
-    $('#category-context-count').textContent = (counts.get(category.id)||0)+' 条记录';
+    $('#category-context-name').textContent = categoryDisplayName(category);
+    $('#category-context-count').textContent = t('{0} 条记录',counts.get(category.id)||0);
   }
 }
 const render = createMenuSafeRender(document, renderRecords);
@@ -320,11 +326,11 @@ function renderRecords() {
     $('#reading-views').scrollIntoView({block:'start'});
     $('#pagination').querySelector('[aria-current="page"]')?.focus({preventScroll:true});
   });
-  $('#summary').textContent = `${state.records.length} 条记录 · ${state.records.filter(b => recordKind(b) === 'web').length} 网页 / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'local').length} 本地 PDF / ${state.records.filter(b => recordKind(b) === 'pdf' && b.type === 'online').length} 在线 PDF`;
+  $('#summary').textContent = t('{0} 条记录 · {1} 网页 / {2} 本地 PDF / {3} 在线 PDF',state.records.length,state.records.filter(b=>recordKind(b)==='web').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='local').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='online').length);
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
-    area.append(text('div', 'empty-state', state.records.length ? '没有符合当前筛选条件的记录。' : '这里还没有记录。点击「添加记录」收藏网页或 PDF。'));
+    area.append(text('div', 'empty-state', state.records.length ? t('没有符合当前筛选条件的记录。') : t('这里还没有记录。点击「添加记录」收藏网页或 PDF。')));
     return;
   }
   // One list, globally ordered by last reading time, regardless of category.
@@ -360,26 +366,26 @@ function recordRow(book) {
       await command('rename-record',{bookId:book.id,title});
       await load();
     },
-    onError:error=>{ $('#records-status').textContent=error.message; }
+    onError:error=>{ $('#records-status').textContent=translateError(error); }
   }));
   const origin = text('div', 'source-meta', '');
-  origin.append(text('span', 'source-tag', recordLabel(book)));
+  origin.append(text('span', 'source-tag', t(recordLabel(book))));
   const file = text('span', 'file-origin', book.url);
   file.title = book.url;
   origin.append(file);
   description.append(origin);
   const meta = text('div', 'record-meta', '');
   meta.append(createReadingStatusLabel(document, book));
-  meta.append(text('span', '', `最近阅读 ${date(book.lastOpenedAt)}`));
-  meta.append(text('span', '', `阅读约 ${duration(book.readSeconds)}`));
-  meta.append(text('span', '', `打开 ${book.openCount} 次`));
+  meta.append(text('span', '', t('最近阅读 {0}',date(book.lastOpenedAt))));
+  meta.append(text('span', '', t('阅读约 {0}',duration(book.readSeconds))));
+  meta.append(text('span', '', t('打开 {0} 次',book.openCount)));
   description.append(meta);
   const status = isWeb ? undefined : state.coverStatuses[book.id];
   if (status?.state === 'permission-required') {
-    description.append(text('small', 'cover-info', '封面尚未授权，点击左侧「授权生成」'));
+    description.append(text('small', 'cover-info', t('封面尚未授权，点击左侧「授权生成」')));
   } else if (status?.state === 'error') {
-    const reason = text('small', 'cover-info cover-error', '封面失败：' + (status.error || '请重试'));
-    reason.title = status.error || '封面生成失败';
+    const reason = text('small', 'cover-info cover-error', t('封面失败：{0}',translateError(status.error || t('请重试'))));
+    reason.title = translateError(status.error || t('封面生成失败'));
     description.append(reason);
   }
   const right = text('div', 'record-controls', '');
@@ -394,18 +400,18 @@ function recordRow(book) {
     onSelect: async shelfId => {
       if (shelfId === book.shelfId) return;
       try { await command('move-book', { bookId: book.id, shelfId }); }
-      catch (error) { $('#records-status').textContent = error.message; }
+      catch (error) { $('#records-status').textContent = translateError(error); }
     }
   });
   picker.select(book.shelfId);
   categoryPickers.push(picker);
   right.append(categoryMount);
   const actions = text('div', 'row-actions', '');
-  const open = text('button', 'primary small-button', isWeb ? '打开网页' : '继续阅读');
+  const open = text('button', 'primary small-button', isWeb ? t('打开网页') : t('继续阅读'));
   open.type = 'button';
   open.addEventListener('click', async () => {
     try { await chrome.tabs.create({ url: book.url }); }
-    catch (error) { $('#records-status').textContent = '无法打开文件：' + error.message; }
+    catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
   });
   const menu = createReadingStatusMenu(document, book, {
     onStatus: async status => {
@@ -413,12 +419,12 @@ function recordRow(book) {
       await load();
     },
     onRemove: async () => {
-      if (!confirm(`删除「${book.title}」的阅读记录？这不会删除原网页或 PDF 文件。`)) return;
+      if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});
       await removeCover(book.id);
       await load();
     },
-    onError: error => { $('#records-status').textContent = error.message; }
+    onError: error => { $('#records-status').textContent = translateError(error); }
   });
   actions.append(open, menu);
   right.append(actions);
@@ -437,7 +443,7 @@ function renderCover(book, target) {
     urls.add(blobUrl);
     const img = document.createElement('img');
     img.src = blobUrl;
-    img.alt = 'PDF 第一页封面';
+    img.alt = t('PDF 第一页封面');
     target.replaceChildren(img);
   };
   const fallback = () => {
@@ -447,31 +453,31 @@ function renderCover(book, target) {
       command('recover-cover', { bookId: book.id }).catch(console.warn);
     }
     if (status?.state === 'rendering') {
-      target.append(text('span', 'cover-hint', '生成中…'));
+      target.append(text('span', 'cover-hint', t('生成中…')));
       return;
     }
     const button = text('button', 'retry-cover',
-      status?.state === 'permission-required' ? '授权生成'
-      : status?.state === 'error' ? '重试封面' : '生成封面');
-    button.title = status?.error || '生成 PDF 第一页封面，可能需要来源网站的访问授权';
+      status?.state === 'permission-required' ? t('授权生成')
+      : status?.state === 'error' ? t('重试封面') : t('生成封面'));
+    button.title = translateError(status?.error || t('生成 PDF 第一页封面，可能需要来源网站的访问授权'));
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
         if (!await canRenderCover(book.url)) {
           if (book.url.startsWith('file:')) {
-            $('#records-status').textContent = '请在浏览器扩展详情中开启「允许访问文件网址」。';
+            $('#records-status').textContent = t('请在浏览器扩展详情中开启「允许访问文件网址」。');
           } else {
             await coverAuthorization.open();
           }
           return;
         }
-        button.textContent = '生成中…';
+        button.textContent = t('生成中…');
         await command('generate-cover', { bookId: book.id });
       } catch (error) {
-        $('#records-status').textContent = error.message;
+        $('#records-status').textContent = translateError(error);
       } finally {
         button.disabled = false;
-        if (button.isConnected) button.textContent = '重试封面';
+        if (button.isConnected) button.textContent = t('重试封面');
       }
     });
     target.append(button);

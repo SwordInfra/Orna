@@ -1,3 +1,4 @@
+import { t, translateError } from './i18n.mjs';
 import { MAX_RECORD_TITLE_LENGTH } from './core.mjs';
 
 // One unobtrusive icon; the editor replaces the title in its existing row.
@@ -12,8 +13,8 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
   const pencil=doc.createElement('button');
   pencil.type='button';
   pencil.className='title-edit-button';
-  pencil.title='修改标题';
-  pencil.setAttribute('aria-label','修改标题：'+book.title);
+  pencil.title=t('修改标题');
+  pencil.setAttribute('aria-label',t('修改标题：{0}',book.title));
   const ns='http://www.w3.org/2000/svg';
   const svg=doc.createElementNS(ns,'svg');
   svg.setAttribute('viewBox','0 0 24 24');
@@ -29,7 +30,7 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
   const input=doc.createElement('input');
   input.type='text';
   input.className='inline-title-input';
-  input.setAttribute('aria-label','新标题');
+  input.setAttribute('aria-label',t('新标题'));
   input.maxLength=MAX_RECORD_TITLE_LENGTH;
   input.hidden=true;
   let busy=false;
@@ -65,7 +66,7 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
     if(event.key==='Escape'){finish({focus:true});return;}
     const value=input.value.trim();
     if(!value||value.length>MAX_RECORD_TITLE_LENGTH){
-      input.setCustomValidity('请输入 1–1024 个字符的标题。');
+      input.setCustomValidity(t('请输入 1–1024 个字符的标题。'));
       input.reportValidity();
       return;
     }
@@ -77,10 +78,10 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
       await onSave(value);
       current=value;
       title.textContent=value;title.title=value;
-      pencil.setAttribute('aria-label','修改标题：'+value);
+      pencil.setAttribute('aria-label',t('修改标题：{0}',value));
       finish({focus:true});
     }catch(error){
-      input.setCustomValidity(error.message||'保存失败');
+      input.setCustomValidity(translateError(error)||t('保存失败'));
       input.reportValidity();
       onError(error);
     }finally{

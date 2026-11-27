@@ -1,3 +1,4 @@
+import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { installAbout } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
@@ -11,15 +12,16 @@ import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
-installAbout();
+const language = await initLocale();
+installAbout(document, chrome.runtime.getManifest(), language);
 const coverAuthorization = installCoverAuthorization();
 installReadingMenuDismiss(document);
-const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]),{id:NEW_CATEGORY,name:'＋ 新建类别'}];
+const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
 const picker = createOptionPicker($('#add-category-picker'), {
   options: categoryOptions([]),
   onSelect() { renderAdd(); if (picker.value === NEW_CATEGORY) $('#new-category-name').focus(); }
 });
-$('#add-category-picker .category-trigger').setAttribute('aria-label','选择类别');
+$('#add-category-picker .category-trigger').setAttribute('aria-label',t('选择类别'));
 let activeTab;
 let mode = 'current';
 let currentKind;
@@ -51,7 +53,7 @@ function renderAdd() {
   $('#new-category-name').disabled = !creating || busy;
   $('#new-category-name').required = creating;
   $('#file-hint').hidden = !current || !fileBlocked;
-  $('#add-mode-toggle').textContent = current ? '添加其他链接' : '返回当前页面';
+  $('#add-mode-toggle').textContent = current ? t('添加其他链接') : t('返回当前页面');
   $('#add-mode-toggle').classList.toggle('is-return',!current);
   $('#add-mode-toggle').disabled = busy;
   $('#add-category-picker .category-trigger').disabled = busy;
@@ -59,15 +61,15 @@ function renderAdd() {
   button.classList.toggle('is-saved',Boolean(existing && !creating));
   button.disabled = busy || fileBlocked || (!target && !(current && creating)) ||
     (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
-  button.textContent = busy ? '正在添加…' : existing && !creating ? '已添加' :
-    creating && !target ? '新建类别' : current ? '添加当前记录' : '添加链接';
+  button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
+    creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
   if (!current) return;
-  const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : '当前页面不支持收藏');
+  const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面不支持收藏'));
   $('#current-title').textContent = title;
   $('#current-title').title = title;
   $('#current-source').textContent = display
-    ? (display.url.startsWith('file:') ? '本地文件' : new URL(display.url).hostname)
-    : '可添加其他链接';
+    ? (display.url.startsWith('file:') ? t('本地文件') : new URL(display.url).hostname)
+    : t('可添加其他链接');
   const kind = $('#current-kind');
   kind.hidden = !display;
   kind.value = display?.url.startsWith('file:') ? 'local' : display ? recordKind(display) : 'web';
@@ -93,11 +95,11 @@ let readingView = 'all';
 let coverStatuses = {};
 const usedCoverUrls = new Set();
 const coverAttempts = new Set();
-function date(time) { return new Date(time).toLocaleDateString('zh-CN'); }
+function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
 function message(value) { $('#add-status').textContent = value; }
 async function command(type, params = {}) {
   const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
-  if (!response?.ok) throw new Error(response?.error || '操作失败');
+  if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
 function openLibrary(view = 'records') {
@@ -170,7 +172,7 @@ function renderRecords() {
     $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
   });
   const books = filterReadingRecords(records, {readingView}).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-  $('#record-count').textContent = books.length + ' 条';
+  $('#record-count').textContent = t('{0} 条',books.length);
   usedCoverUrls.forEach(url => URL.revokeObjectURL(url));
   usedCoverUrls.clear();
   const list = $('#recent-records');
@@ -178,14 +180,14 @@ function renderRecords() {
   if (!books.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = records.length ? '没有符合当前阅读状态的记录。' : '还没有记录。在「添加记录」中收藏网页或 PDF。';
+    empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('还没有记录。在「添加记录」中收藏网页或 PDF。');
     list.append(empty);
     return;
   }
   for (const book of books) {
     const row = document.createElement('div');
     row.className = 'compact-row';
-    row.title = '继续阅读';
+    row.title = t('继续阅读');
     const cover = document.createElement('span');
     cover.className = 'cover-mini';
     cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
@@ -199,21 +201,21 @@ function renderRecords() {
       onError:error=>{
         const node=$('#reading-status-error');
         node.hidden=false;
-        node.textContent=error.message;
+        node.textContent=translateError(error);
       }
     });
     const detail = document.createElement('small');
     const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
-    const coverLabel = coverStatus?.state === 'rendering' ? ' · 封面生成中'
-      : coverStatus?.state === 'permission-required' ? ' · 封面待授权'
-      : coverStatus?.state === 'error' ? ' · 封面失败' : '';
-    detail.textContent = `${recordLabel(book)} · ${date(book.lastOpenedAt)}${coverLabel}`;
+    const coverLabel = coverStatus?.state === 'rendering' ? t(' · 封面生成中')
+      : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
+      : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
+    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${coverLabel}`;
     body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('button');
     arrow.type='button';
     arrow.textContent = '↗';
     arrow.className = 'arrow-light compact-open';
-    arrow.setAttribute('aria-label','打开记录：'+book.title);
+    arrow.setAttribute('aria-label',t('打开记录：{0}',book.title));
     row.append(cover, body, arrow);
     row.addEventListener('click',event=>{
       if(event.target.closest('.title-edit-button,.inline-title-input'))return;
@@ -231,7 +233,7 @@ function renderRecords() {
       onError: error => {
         const node = $('#reading-status-error');
         node.hidden = false;
-        node.textContent = error.message;
+        node.textContent = translateError(error);
       }
     });
     wrapper.append(row, menu);
@@ -260,9 +262,9 @@ async function add() {
       picker.select(result.category.id);
       $('#new-category-name').value = '';
     }
-    message(result.book ? result.added ? '已添加到我的记录' : result.category ? '已移至新类别' : '该记录已存在' : '类别已创建');
+    message(result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
     await load();
-  } catch (error) { message(error.message); }
+  } catch (error) { message(translateError(error)); }
   finally { busy = false; renderAdd(); }
 }
 $('#add-mode-toggle').addEventListener('click',()=>{
@@ -281,11 +283,11 @@ $('#online-url').addEventListener('input',()=>{ message(''); renderAdd(); });
 $('#new-category-name').addEventListener('input',()=>{ message(''); renderAdd(); });
 $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
-  add().catch(error=>message(error.message));
+  add().catch(error=>message(translateError(error)));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
-load().catch(error => { message(error.message); });
+load().catch(error => { message(translateError(error)); });
 
 coverAuthorization.offerOnce().catch(console.error);

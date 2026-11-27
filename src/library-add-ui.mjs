@@ -1,3 +1,4 @@
+import { t, categoryDisplayName } from './i18n.mjs';
 import { positionReadingMenu } from './reading-status-ui.mjs';
 
 // Same anchored, scroll-aware menu primitive as the record actions.
@@ -6,8 +7,8 @@ export function createAddCategoryMenu(doc,{getCategories,onAdd,onError=console.e
   const root=doc.createElement('details');
   root.className='reading-status-menu add-category-menu';
   const trigger=doc.createElement('summary');
-  trigger.textContent='＋ 添加';
-  trigger.setAttribute('aria-label','添加到类别');
+  trigger.textContent=t('＋ 添加');
+  trigger.setAttribute('aria-label',t('添加到类别'));
   const panel=doc.createElement('div');
   panel.className='reading-menu-panel add-category-panel';
   let busy=false;
@@ -15,7 +16,7 @@ export function createAddCategoryMenu(doc,{getCategories,onAdd,onError=console.e
   function setSaved(value) {
     saved=value;
     if (saved) root.open=false;
-    trigger.textContent=saved?'✓ 已添加':busy?'添加中…':'＋ 添加';
+    trigger.textContent=saved?t('✓ 已添加'):busy?t('添加中…'):t('＋ 添加');
     root.classList.toggle('is-saved',saved);
     root.classList.toggle('is-busy',busy);
     trigger.setAttribute('aria-disabled',String(saved||busy||!canOpen()));
@@ -40,17 +41,17 @@ export function createAddCategoryMenu(doc,{getCategories,onAdd,onError=console.e
     panel.replaceChildren();
     const heading=doc.createElement('div');
     heading.className='add-category-heading';
-    heading.textContent='添加到类别';
+    heading.textContent=t('添加到类别');
     panel.append(heading);
     const choices=doc.createElement('div');
     choices.className='add-category-options';
     for(const category of getCategories()) {
-      const option=button(category.name,()=>choose({shelfId:category.id}));
+      const option=button(categoryDisplayName(category),()=>choose({shelfId:category.id}));
       option.dataset.categoryId=category.id;
       choices.append(option);
     }
     panel.append(choices);
-    const create=button('＋ 新建类别',()=>{
+    const create=button(t('＋ 新建类别'),()=>{
       create.hidden=true;
       form.hidden=false;
       input.focus({preventScroll:true});
@@ -62,18 +63,18 @@ export function createAddCategoryMenu(doc,{getCategories,onAdd,onError=console.e
     form.className='add-category-create';
     form.hidden=true;
     const input=doc.createElement('input');
-    input.placeholder='新类别名称';
-    input.setAttribute('aria-label','新类别名称');
+    input.placeholder=t('新类别名称');
+    input.setAttribute('aria-label',t('新类别名称'));
     input.maxLength=40;
     input.required=true;
     const submit=doc.createElement('button');
     submit.type='submit';
-    submit.textContent='新建并添加';
+    submit.textContent=t('新建并添加');
     form.append(input,submit);
     form.addEventListener('submit',event=>{
       event.preventDefault();
       const name=input.value.trim();
-      if(!name) { input.setCustomValidity('请输入类别名称'); input.reportValidity(); input.setCustomValidity(''); return; }
+      if(!name) { input.setCustomValidity(t('请输入类别名称')); input.reportValidity(); input.setCustomValidity(''); return; }
       choose({name});
     });
     panel.append(create,form);

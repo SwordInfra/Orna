@@ -65,7 +65,7 @@ let context;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 try {
   await mkdir(extension);
-  for (const path of ['src', 'vendor', 'manifest.json']) {
+  for (const path of ['src', 'vendor', '_locales', 'manifest.json']) {
     await cp(join(root, path), join(extension, path), {recursive: true});
   }
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
@@ -80,6 +80,7 @@ try {
       channel: 'chromium',
       ...(process.env.WEBLIBRARY_CHROME ? {executablePath: process.env.WEBLIBRARY_CHROME} : {}),
       headless: true,
+      locale: 'en-US',
       ignoreDefaultArgs: ['--disable-extensions'],
       args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
     });
@@ -90,6 +91,38 @@ try {
     return {id, page};
   }
   let {id, page} = await launch();
+  // Real browser defaults, preference persistence, synchronized UI and backup help.
+  const localePage=await context.newPage();
+  await localePage.goto('chrome-extension://'+id+'/src/library.html');
+  const langAuth=localePage.locator('#cover-authorization-dialog');
+  await langAuth.waitFor({state:'visible'});
+  assert.equal(await localePage.locator('html').getAttribute('lang'),'en');
+  assert.equal(await langAuth.locator('h2').textContent(),'Content access');
+  await langAuth.locator('[data-cover-skip]').click();
+  await localePage.locator('#backup-info').click();
+  const backupHelp=localePage.locator('#backup-info-dialog');
+  await backupHelp.waitFor({state:'visible'});
+  assert.match(await backupHelp.textContent(),/local file paths/);
+  assert.equal(await localePage.locator('.backup-hint').count(),0);
+  await backupHelp.locator('[data-close-backup-info]').click();
+  await localePage.locator('#open-about').click();
+  assert.equal(await localePage.locator('#ui-language').inputValue(),'auto');
+  const sibling=await context.newPage();
+  await sibling.goto('chrome-extension://'+id+'/src/popup.html');
+  await sibling.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
+  await localePage.locator('#ui-language').selectOption('zh-CN');
+  await localePage.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
+  await sibling.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
+  assert.equal(await sibling.locator('[data-view="add"]').textContent(),'添加记录');
+  await localePage.locator('#backup-info').click();
+  assert.match(await backupHelp.textContent(),/本地文件路径/);
+  await backupHelp.locator('[data-close-backup-info]').click();
+  await sibling.close();
+  await localePage.close();
+  // Re-arm just the first-use test fixture (not an actual user preference).
+  await page.evaluate(()=>chrome.storage.local.remove('coverAuthorizationIntroSeen'));
+  console.log('PASS browser default locale, synchronized language switch and localized backup help');
+
   // First use offers the opt-in dialog without requesting any permissions.
   const intro=await context.newPage();
   await intro.goto('chrome-extension://'+id+'/src/library.html');
@@ -730,6 +763,37 @@ try {
   assert.equal(await page.locator('#cover-authorization-dialog').isVisible(),false);
   assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
   console.log('PASS no permission prompts during ungranted popup and library enrollment');
+  const beforeLanguage=await page.evaluate(()=>chrome.storage.local.get(['books','shelves']));
+  await page.locator('#open-about').click();
+  await page.locator('#ui-language').selectOption('en');
+  await page.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#category-filter .category-trigger')));
+  await page.locator('#category-filter .category-trigger').click();
+  assert.ok(await page.locator('#category-filter .category-option').filter({hasText:'Uncategorized'}).isVisible());
+  await page.locator('.category-footer-action').click();
+  const englishManager=page.locator('#category-manager');
+  assert.equal(await englishManager.locator('h2').textContent(),'Manage categories');
+  assert.equal(await englishManager.locator('[data-manage-category="reading"] .managed-category-name').textContent(),'Uncategorized');
+  await englishManager.getByRole('button',{name:'New category',exact:true}).click();
+  await englishManager.locator('.category-name-editor').fill('AI');
+  await englishManager.locator('.category-name-editor').press('Enter');
+  assert.match(await englishManager.locator('.category-manager-error').textContent(),/already exists/);
+  await englishManager.locator('.about-close').click();
+  await page.locator('#search').fill('Popup renamed article');
+  await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
+  assert.match(await page.locator('.pagination-info').textContent(),/Showing/);
+  assert.equal(await page.locator('.record-row .source-tag').first().textContent(),'Webpage');
+  const afterLanguage=await page.evaluate(()=>chrome.storage.local.get(['books','shelves']));
+  assert.deepEqual(afterLanguage.shelves,beforeLanguage.shelves);
+  assert.deepEqual(afterLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]),beforeLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]));
+  await page.locator('#open-about').click();
+  await page.locator('#ui-language').selectOption('auto');
+  // Browser default is English; changing the preference without changing the
+  // effective language should not reset the open dialog.
+  await page.waitForFunction(()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
+  assert.equal(await page.locator('html').getAttribute('lang'),'en');
+  await page.locator('#about-dialog .about-close').click();
+  console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
+
 
 
 

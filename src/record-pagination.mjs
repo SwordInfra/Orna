@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 export const PAGE_SIZE = 10;
 
 export function paginateRecords(records, requestedPage = 1) {
@@ -21,7 +22,7 @@ export function renderPagination(root, result, onSelect) {
   if (!total) return;
   const info = doc.createElement('span');
   info.className = 'pagination-info';
-  info.textContent = `显示 ${start}–${end} 条，共 ${total} 条`;
+  info.textContent = t('显示 {0}–{1} 条，共 {2} 条',start,end,total);
   root.append(info);
   if (totalPages === 1) return;
   const controls = doc.createElement('div');
@@ -36,13 +37,13 @@ export function renderPagination(root, result, onSelect) {
       node.disabled = target < 1 || target > totalPages;
     } else {
       node.dataset.page = String(target);
-      node.setAttribute('aria-label', '第 ' + target + ' 页');
+      node.setAttribute('aria-label', t('第 {0} 页',target));
       if (target === page) node.setAttribute('aria-current','page');
     }
     node.addEventListener('click',()=>{ if (target !== page) onSelect(target); });
     controls.append(node);
   }
-  button('上一页',page-1,'prev');
+  button(t('上一页'),page-1,'prev');
   const pages = [...new Set([1,totalPages,...Array.from({length:5},(_,i)=>page+i-2).filter(n=>n>=1 && n<=totalPages)])].sort((a,b)=>a-b);
   let previous = 0;
   for (const n of pages) {
@@ -56,6 +57,6 @@ export function renderPagination(root, result, onSelect) {
     button(String(n),n);
     previous = n;
   }
-  button('下一页',page+1,'next');
+  button(t('下一页'),page+1,'next');
   root.append(controls);
 }
