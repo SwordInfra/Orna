@@ -79,10 +79,15 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .category-create-submit { flex: 0 0 auto; border: 0; border-radius: 7px; background: var(--accent-pale); color: var(--accent-dark); padding: 6px 10px; font-size: 12px; font-weight: 600; }
 .category-create-submit:hover { background: var(--accent-soft); }
 /* Popup */
-.popup { width: 420px; max-height: 610px; background: var(--popup-bg); }
+html:has(> body.popup) { overflow: hidden; scrollbar-width: none; }
+.popup { width: 420px; max-width: 100%; max-height: min(580px, 100dvh); overflow: hidden; display: flex; flex-direction: column; background: var(--popup-bg); }
+.popup > header, .popup > nav, .popup-footer { flex-shrink: 0; }
 .popup-header { padding: 19px 22px 17px; display: flex; justify-content: space-between; align-items: center; background:var(--card); }
 .popup .top-tabs { padding: 0 22px; background:var(--card); }
-.popup main { padding: 20px 22px 22px; overflow-y: auto; max-height: 480px; min-height: 238px; }
+/* Only the content area scrolls; the header, tabs and footer stay visible. */
+.popup main { padding: 20px 22px 22px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior-y: contain; }
+.popup main::-webkit-scrollbar, .popup .category-options::-webkit-scrollbar, .popup .category-popover::-webkit-scrollbar, .popup .about-dialog::-webkit-scrollbar { display: none; }
+.popup .category-options, .popup .category-popover, .popup .about-dialog { scrollbar-width: none; }
 .current-file { display: flex; align-items: center; gap: 13px; min-height: 73px; margin-bottom: 17px; }
 .current-file-icon, .source-icon { background: var(--accent-soft); color: var(--accent-icon); font-size: 12px; font-weight: 750; border-radius: 7px; flex: 0 0 auto; display: grid; place-items: center; }
 .current-file-icon { width: 52px; height: 66px; }
@@ -94,7 +99,7 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .section-divider { display: flex; align-items: center; gap: 11px; color: var(--muted-icon); font-size: 11px; margin: 21px 0 17px; }
 .section-divider::before, .section-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .popup .small-note { margin: 12px 0; }
-.compact-records { display: grid; max-height: 375px; overflow-y: auto; }
+.compact-records { display: grid; }
 .list-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
 .list-heading strong { font-size: 15px; }
 .list-heading span { font-size: 11px; color: var(--muted); }
@@ -247,7 +252,6 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .compact-record { display:flex; align-items:center; gap:6px; border-bottom:1px solid var(--line); }
 .compact-record .compact-row { flex:1; min-width:0; border-bottom:0; }
 .compact-record .reading-state { justify-self:start; }
-.popup .compact-records { overflow:visible; max-height:none; }
 
 /* Compact add popup: one target, one category, one primary action. */
 .compact-add-form { display:grid; gap:16px; }
@@ -319,9 +323,6 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .compact-open { flex:0 0 auto; border:0; padding:0 2px; background:transparent; cursor:pointer; }
 
 /* About is intentionally outside the two primary feature tabs. */
-.popup { display:flex; flex-direction:column; }
-.popup > header, .popup > nav, .popup-footer { flex-shrink:0; }
-.popup main { min-height:0; max-height:450px; flex:1 1 auto; }
 .popup-footer { display:flex; justify-content:space-between; align-items:center; padding:10px 22px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; }
 .library-about-entry { display:flex; gap:12px; align-items:center; color:var(--muted); font-size:12px; }
 .about-entry svg, .about-links svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
@@ -329,7 +330,7 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .about-entry:hover { color:var(--accent-dark); }
 .about-dialog { position:fixed; margin:auto; width:min(400px, calc(100% - 26px)); max-height:calc(100% - 22px); overflow:auto; border:1px solid var(--line); border-radius:14px; padding:24px 25px 14px; color:var(--ink); background:var(--card); box-shadow:var(--modal-shadow); }
 .about-dialog::backdrop { background:var(--modal-backdrop); }
-.popup:has(.about-dialog[open]) { min-height:550px; }
+.popup:has(.about-dialog[open]) { min-height:min(550px, 100dvh); }
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
 .about-brand { display:grid; justify-items:center; gap:5px; padding:6px 0 17px; }
