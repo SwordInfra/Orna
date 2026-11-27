@@ -36,6 +36,36 @@ test('full add page starts with opened pages; link mode and category menu are no
   assert.equal(doc.querySelector('#link-kind'),null);
   assert.deepEqual([...doc.querySelector('.link-add-actions').children].map(el=>el.id),['link-add-menu','online-url','browse-local-pdf']);
 });
+test('link menu can show categories before URL entry; validation occurs only when adding',async()=>{
+  const doc=new JSDOM('<main></main>').window.document;
+  const source=await readFile('src/library.js','utf8');
+  const linkConfig=source.slice(source.indexOf('const linkMenu=createAddCategoryMenu'),source.indexOf("$('#link-add-menu').append(linkMenu)"));
+  assert.doesNotMatch(linkConfig,/canOpen:.*linkDescriptor/);
+  assert.match(linkConfig,/if\(!descriptor\)/);
+  let valid=false;
+  const chosen=[],errors=[];
+  const menu=createAddCategoryMenu(doc,{
+    getCategories:()=>shelves,
+    onAdd:async choice=>{if(!valid)throw new Error('Invalid URL');chosen.push(choice);},
+    onError:error=>errors.push(error.message)
+  });
+  doc.body.append(menu);
+  menu.querySelector('summary').click();
+  assert.equal(menu.open,true);
+  assert.deepEqual([...menu.querySelectorAll('[data-category-id]')].map(el=>el.dataset.categoryId),['reading','ai']);
+  assert.ok(menu.querySelector('[data-new-category]'));
+  menu.querySelector('[data-category-id="ai"]').click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.deepEqual(errors,['Invalid URL']);
+  assert.deepEqual(chosen,[]);
+  assert.equal(menu.querySelector('summary').getAttribute('aria-disabled'),'false');
+  valid=true;
+  menu.querySelector('summary').click();
+  menu.querySelector('[data-category-id="ai"]').click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.deepEqual(chosen,[{shelfId:'ai'}]);
+});
+
 test('one add button opens categories; existing category selection and inline new category commit directly',async()=>{
   const doc=new JSDOM('<main></main>').window.document;
   const chosen=[];

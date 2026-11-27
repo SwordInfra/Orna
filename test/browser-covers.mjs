@@ -525,12 +525,33 @@ try {
   },origin);
   await page.locator('[data-add-method="link"]').click();
   assert.equal(await page.locator('#opened-pdfs').isVisible(),false);
+  // Unlike an already-open tab, the link field can be empty. The same
+  // category menu must still open, with all current categories and new-category.
+  const linkTrigger=page.locator('#link-add-menu summary');
+  const linkChoices=page.locator('#link-add-menu [data-category-id]');
+  const allCategoryIds=await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id));
+  await linkTrigger.click();
+  await page.locator('#link-add-menu .add-category-panel').waitFor({state:'visible'});
+  assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.categoryId)),allCategoryIds);
+  assert.equal(await page.locator('#link-add-menu [data-new-category]').isVisible(),true);
+  const beforeEmpty=await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id));
+  await linkChoices.filter({hasText:'AI'}).click();
+  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
+  assert.equal(await page.locator('#online-url').evaluate(el=>document.activeElement===el),true);
+  assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id)),beforeEmpty);
+  await linkTrigger.click();
+  await page.locator('#link-add-menu [data-new-category]').click();
+  await page.locator('#link-add-menu input').fill('Invalid empty link category');
+  await page.locator('#link-add-menu form button').click();
+  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
+  assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id)),allCategoryIds);
+  console.log('PASS link category menu: existing and new categories visible without URL; no invalid writes');
   await page.locator('#online-url').fill(origin+'/full-link.PDF?token=1');
   assert.equal(await page.locator('#link-kind').count(),0);
   await page.locator('#link-add-menu summary').click();
-  await page.locator('#link-add-menu [data-category-id="reading"]').click();
+  await page.locator('#link-add-menu [data-category-id="'+category.category.id+'"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
-  await waitForAsync(page, async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link.PDF?token=1'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  await waitForAsync(page, async ({url,shelfId})=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
   // Browse the actual local directory using Chromium's native file listing,
   // select a PDF, return to the library, and save only its durable file URL.
   const browseFile=join(temp,'Browse selected PDF.PDF');
