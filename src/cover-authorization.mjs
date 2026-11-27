@@ -19,13 +19,13 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   dialog.className = 'cover-authorization-dialog';
   dialog.setAttribute('aria-labelledby', 'cover-authorization-title');
   dialog.innerHTML = `
-    <div class="cover-auth-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 6"/></svg></div>
-    <h2 id="cover-authorization-title">启用自动封面</h2>
-    <p class="cover-auth-description">一次授权所有 HTTP/HTTPS 网站访问权限，为已收藏的网页及 PDF 自动生成封面。</p>
+    <div class="cover-auth-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></div>
+    <h2 id="cover-authorization-title">内容访问授权</h2>
+    <p class="cover-auth-description">一次授予所有 HTTP/HTTPS 网站访问权限。WebLibrary 仅读取已收藏的网页及 PDF 内容，用于生成封面。</p>
     <p class="cover-auth-status" data-cover-status role="status" aria-live="polite" hidden></p>
-    <button class="primary wide" type="button" data-cover-enable disabled>授权并启用</button>
-    <button class="cover-auth-skip" type="button" data-cover-skip>暂不启用</button>
-    <p class="cover-auth-note">阅读记录和封面仅保存在本地。<br>可在浏览器扩展设置中撤销网站访问权限。</p>`;
+    <button class="primary wide" type="button" data-cover-enable disabled>允许访问</button>
+    <button class="cover-auth-skip" type="button" data-cover-skip>暂不授权</button>
+    <p class="cover-auth-note">仅处理主动收藏的内容，阅读记录和封面保存在本地。<br>可在浏览器扩展设置中撤销网站访问权限。</p>`;
   doc.body.append(dialog);
   const enable = dialog.querySelector('[data-cover-enable]');
   const skip = dialog.querySelector('[data-cover-skip]');
@@ -42,15 +42,15 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     const id = ++generation;
     enable.hidden = false;
     enable.disabled = true;
-    skip.textContent = '暂不启用';
+    skip.textContent = '暂不授权';
     showStatus('');
     dialog.showModal();
     try {
       const granted = await api.permissions.contains({origins:[...COVER_ORIGINS]});
       if (id !== generation || !dialog.open) return;
       enable.hidden = granted;
-      skip.textContent = granted ? '完成' : '暂不启用';
-      if (granted) showStatus('自动封面已启用。');
+      skip.textContent = granted ? '完成' : '暂不授权';
+      if (granted) showStatus('内容访问权限已授权。');
     } catch (error) {
       if (id === generation && dialog.open) showStatus('无法检查授权状态，请重试。');
     } finally {
@@ -70,7 +70,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
       if (granted) dialog.close();
       else showStatus('未授权，仍可正常收藏。');
     } catch (error) {
-      showStatus('授权失败，可稍后在「关于」中重试。');
+      showStatus('授权失败，可稍后在「关于 → 访问权限」中重试。');
     } finally {
       busy = false;
       enable.disabled = false;

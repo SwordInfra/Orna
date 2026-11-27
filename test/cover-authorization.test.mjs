@@ -39,6 +39,11 @@ test('first-use and About use the same explicit global authorization dialog; den
   await controller.offerOnce();
   const dialog=controller.dialog;
   assert.equal(dialog.open,true);
+  assert.equal(dialog.querySelector('h2').textContent,'内容访问授权');
+  assert.equal(dialog.querySelector('[data-cover-enable]').textContent,'允许访问');
+  assert.equal(dialog.querySelector('[data-cover-skip]').textContent,'暂不授权');
+  assert.match(dialog.querySelector('.cover-auth-description').textContent,/所有 HTTP\/HTTPS 网站/);
+  assert.match(dialog.querySelector('.cover-auth-description').textContent,/网页及 PDF/);
   assert.equal(calls.length,0);
   dialog.querySelector('[data-cover-skip]').click();
   assert.equal(dialog.open,false);
@@ -58,5 +63,5 @@ test('first-use and About use the same explicit global authorization dialog; den
   assert.equal(dialog.open,false);
   await controller.open();
   assert.equal(dialog.querySelector('[data-cover-enable]').hidden,true);
-  assert.match(dialog.querySelector('[data-cover-status]').textContent,/已启用/);
+  assert.match(dialog.querySelector('[data-cover-status]').textContent,/已授权/);
 });
