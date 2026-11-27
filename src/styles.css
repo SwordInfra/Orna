@@ -79,8 +79,13 @@ input:focus, select:focus { border-color: var(--accent-focus); outline-color: va
 .category-create-submit { flex: 0 0 auto; border: 0; border-radius: 7px; background: var(--accent-pale); color: var(--accent-dark); padding: 6px 10px; font-size: 12px; font-weight: 600; }
 .category-create-submit:hover { background: var(--accent-soft); }
 /* Popup */
-html:has(> body.popup) { overflow: hidden; scrollbar-width: none; }
-.popup { width: 420px; max-width: 100%; max-height: min(580px, 100dvh); overflow: hidden; display: flex; flex-direction: column; background: var(--popup-bg); }
+/* Native action popups start with a tiny viewport and grow to the content's
+   preferred size. Give the root an intrinsic size independent of that initial
+   viewport; only the inner body follows the browser's actual available space. */
+html:has(> body.popup) { width: 420px; height: 430px; overflow: hidden; scrollbar-width: none; }
+html:has(> body.popup #view-records:not([hidden])),
+html:has(> body.popup .about-dialog[open]) { height: 580px; }
+.popup { width: 420px; height: 100%; max-height: 100dvh; overflow: hidden; display: flex; flex-direction: column; background: var(--popup-bg); }
 .popup > header, .popup > nav, .popup-footer { flex-shrink: 0; }
 .popup-header { padding: 19px 22px 17px; display: flex; justify-content: space-between; align-items: center; background:var(--card); }
 .popup .top-tabs { padding: 0 22px; background:var(--card); }
@@ -330,7 +335,7 @@ html:has(> body.popup) { overflow: hidden; scrollbar-width: none; }
 .about-entry:hover { color:var(--accent-dark); }
 .about-dialog { position:fixed; margin:auto; width:min(400px, calc(100% - 26px)); max-height:calc(100% - 22px); overflow:auto; border:1px solid var(--line); border-radius:14px; padding:24px 25px 14px; color:var(--ink); background:var(--card); box-shadow:var(--modal-shadow); }
 .about-dialog::backdrop { background:var(--modal-backdrop); }
-.popup:has(.about-dialog[open]) { min-height:min(550px, 100dvh); }
+
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
 .about-brand { display:grid; justify-items:center; gap:5px; padding:6px 0 17px; }
