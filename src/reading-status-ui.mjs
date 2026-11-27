@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 import { getReadingStatus, readingStatusCounts, READING_STATUSES, READING_LABELS } from './reading-status.mjs';
 
 export function renderReadingViews(target, books, selected, onSelect) {
@@ -10,7 +11,7 @@ export function renderReadingViews(target, books, selected, onSelect) {
     button.dataset.readingView = id;
     button.className = 'reading-view' + (id === selected ? ' active' : '');
     button.setAttribute('aria-pressed', String(id === selected));
-    button.textContent = READING_LABELS[id] + ' · ' + counts[id];
+    button.textContent = t(READING_LABELS[id]) + ' · ' + counts[id];
     button.addEventListener('click', () => onSelect(id));
     target.append(button);
   }
@@ -20,7 +21,7 @@ export function createReadingStatusLabel(doc, book) {
   const node = doc.createElement('span');
   node.className = 'reading-state';
   node.dataset.state = status;
-  node.textContent = READING_LABELS[status];
+  node.textContent = t(READING_LABELS[status]);
   return node;
 }
 export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError = console.error}) {
@@ -28,8 +29,8 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
   trigger.textContent = '⋯';
-  trigger.setAttribute('aria-label', '操作：' + book.title);
-  trigger.title = '更多操作';
+  trigger.setAttribute('aria-label', t('操作：{0}',book.title));
+  trigger.title = t('更多操作');
   const panel = doc.createElement('div');
   panel.className = 'reading-menu-panel';
   function addAction(label, action, data) {
@@ -48,9 +49,9 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
     return button;
   }
   for (const status of READING_STATUSES) {
-    addAction('标记为' + READING_LABELS[status], () => onStatus(status), status);
+    addAction(t('标记为' + READING_LABELS[status]), () => onStatus(status), status);
   }
-  if (onRemove) addAction('删除记录', onRemove).classList.add('danger');
+  if (onRemove) addAction(t('删除记录'), onRemove).classList.add('danger');
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {
     if (event.key === 'Escape') { details.open = false; trigger.focus(); }

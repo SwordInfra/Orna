@@ -48,6 +48,7 @@
         <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1><p id="summary">已添加的记录</p></div>
         <div class="record-data-actions">
           <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
+          <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
           <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
           <input id="backup-file" type="file" accept=".json,application/json" aria-label="选择 WebLibrary 备份文件" hidden>
         </div>
@@ -66,9 +67,15 @@
       <div id="records" class="record-list"></div>
       <nav id="pagination" class="record-pagination" aria-label="记录分页" hidden></nav>
       <p id="records-status" class="status" role="status" aria-live="polite"></p>
-      <p class="backup-hint">备份文件包含网页和 PDF 链接、本地文件路径和阅读记录，请妥善保管。更新插件时请覆盖原目录并点击「重新加载」，不要先卸载旧插件。</p>
     </section>
   </main>
+  <dialog id="backup-info-dialog" class="backup-info-dialog" aria-labelledby="backup-info-title">
+    <button class="about-close" type="button" data-close-backup-info aria-label="关闭">×</button>
+    <h2 id="backup-info-title">备份说明</h2>
+    <p>备份文件包含网页和 PDF 链接、本地文件路径和阅读记录，请妥善保管。</p>
+    <p>备份不包含封面图片或 PDF 原文。</p>
+    <p>升级插件时，请覆盖原目录并重新加载，不要先卸载旧插件。</p>
+  </dialog>
   <script type="module" src="library.js"></script>
 </body>
 </html>

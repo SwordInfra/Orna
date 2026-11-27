@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WebLibrary",
   "version": "0.0.1",
-  "description": "Opt-in webpage bookmarks and PDF reading records with categories and native PDF viewer.",
+  "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
     "tabs",
@@ -39,5 +39,6 @@
     "32": "src/assets/icon-32.png",
     "48": "src/assets/icon-48.png",
     "128": "src/assets/icon-128.png"
-  }
+  },
+  "default_locale": "en"
 }

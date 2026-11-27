@@ -1,3 +1,4 @@
+import { t, categoryDisplayName, translateError } from './i18n.mjs';
 /* Custom category dropdown, used on add-record forms.
  * The create-inline flow never leaves the popup nor changes the current file.
  */
@@ -28,12 +29,12 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   const input = document.createElement('input');
   input.type = 'text';
   input.maxLength = 40;
-  input.placeholder = '新类别名称';
-  input.setAttribute('aria-label', '新类别名称');
+  input.placeholder = t('新类别名称');
+  input.setAttribute('aria-label', t('新类别名称'));
   input.required = true;
   const submit = document.createElement('button');
   submit.type = 'submit';
-  submit.textContent = '新建';
+  submit.textContent = t('新建');
   submit.className = 'category-create-submit';
   createForm.append(input, submit);
   panel.append(choices, createForm);
@@ -42,7 +43,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   function update() {
     const selected = categories.find(c => c.id === value);
     if (!selected && categories.length) value = categories[0].id;
-    label.textContent = categories.find(c => c.id === value)?.name || '选择类别';
+    label.textContent = categoryDisplayName(categories.find(c => c.id === value)) || t('选择类别');
     choices.replaceChildren();
     for (const category of categories) {
       const option = document.createElement('button');
@@ -50,7 +51,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
       option.className = 'category-option' + (category.id === value ? ' is-selected' : '');
       option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', String(category.id === value));
-      option.textContent = category.name;
+      option.textContent = categoryDisplayName(category);
       option.addEventListener('click', () => {
         value = category.id;
         setOpen(false);
@@ -88,7 +89,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
       setOpen(false);
       onSelect?.(value);
     } catch (error) {
-      input.setCustomValidity(error.message || '新建失败');
+      input.setCustomValidity(translateError(error) || t('新建失败'));
       input.reportValidity();
       input.setCustomValidity('');
     } finally { submit.disabled = false; }
@@ -150,7 +151,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   }
   function render() {
     if (!options.some(o => o.id === value)) value = options[0]?.id;
-    label.textContent = options.find(o => o.id === value)?.name ?? '选择';
+    label.textContent = options.find(o => o.id === value)?.name ?? t('选择');
     choices.replaceChildren();
     for (const option of options) {
       const item = document.createElement('button');
@@ -168,7 +169,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
         count.className = 'category-count';
         count.textContent = option.count;
         item.append(count);
-        item.setAttribute('aria-label', option.name + '，' + option.count + ' 条记录');
+        item.setAttribute('aria-label', t('{0}，{1} 条记录',option.name,option.count));
       }
       item.addEventListener('click', () => {
         value = option.id;

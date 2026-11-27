@@ -116,3 +116,7 @@ npm run test:browser
 ```
 
 See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI verification in real Edge/Chrome is still necessary before publishing.
+
+### Language
+
+WebLibrary supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **About WebLibrary → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.

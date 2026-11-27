@@ -1,3 +1,4 @@
+import { t, localizeStatic, categoryDisplayName, translateError } from './i18n.mjs';
 import { categoryCounts, DEFAULT_CATEGORY_ID, validateCategoryName, assertCategoryUnique } from './category-management.mjs';
 
 const CREATE = Symbol('create-category');
@@ -21,6 +22,7 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
   dialog.id = 'category-manager';
   dialog.setAttribute('aria-labelledby', 'category-manager-title');
   dialog.innerHTML = '<div class="category-manager-header"><div><h2 id="category-manager-title">管理类别</h2><p class="category-manager-summary"></p></div><button class="about-close" type="button" aria-label="关闭类别管理">×</button></div><div class="category-manager-list"></div><div class="category-manager-footer"></div><p class="category-manager-error" role="alert" hidden></p>';
+  localizeStatic(dialog);
   doc.body.append(dialog);
   const list = dialog.querySelector('.category-manager-list');
   const footer = dialog.querySelector('.category-manager-footer');
@@ -59,7 +61,7 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
       await action();
       editing = deleting = null;
     } catch (err) {
-      fail(err.message || '操作失败');
+      fail(translateError(err) || t('操作失败'));
     } finally {
       busy = false;
       dialog.removeAttribute('aria-busy');
@@ -74,8 +76,8 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
     input.className = 'category-name-editor';
     input.value = name;
     input.maxLength = 40;
-    input.placeholder = create ? '输入新类别名称' : '类别名称';
-    input.setAttribute('aria-label', create ? '新类别名称' : '修改类别名称');
+    input.placeholder = create ? t('输入新类别名称') : t('类别名称');
+    input.setAttribute('aria-label', create ? t('新类别名称') : t('修改类别名称'));
     input.addEventListener('input', () => fail(''));
     input.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -91,7 +93,7 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
           const next = validateCategoryName(input.value);
           assertCategoryUnique(getData().categories, next, create ? undefined : id);
           commit(() => create ? onCreate(next) : onRename(id, next));
-        } catch (err) { fail(err.message); }
+        } catch (err) { fail(translateError(err)); }
       }
     });
     return input;
@@ -108,15 +110,15 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
     const {categories, records} = getData();
     const counts = categoryCounts(records);
     const nextSignature = JSON.stringify(categories.map(c => [c.id,c.name,counts.get(c.id)||0]));
-    summary.textContent = categories.length + ' 个类别 · ' + records.length + ' 条记录';
+    summary.textContent = t('{0} 个类别 · {1} 条记录',categories.length,records.length);
     if (!force && (editing || deleting || busy)) {
       // A reading tick or another tab may update counts during an edit.
       // Keep the user's input and focus intact, but refresh live quantities.
       for (const row of list.querySelectorAll('[data-manage-category]')) {
         const count = counts.get(row.dataset.manageCategory) || 0;
-        row.querySelector('.managed-category-count').textContent = count+' 条';
+        row.querySelector('.managed-category-count').textContent = t('{0} 条',count);
         const move = row.querySelector('.delete-category-detail');
-        if (move) move.textContent = '其中 '+count+' 条记录将移至「未分类」，阅读数据不会丢失。';
+        if (move) move.textContent = t('其中 {0} 条记录将移至「未分类」，阅读数据不会丢失。',count);
       }
       return;
     }
@@ -135,23 +137,23 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
       } else {
         const name = doc.createElement('span');
         name.className = 'managed-category-name';
-        name.textContent = category.name;
-        name.title = category.name;
+        name.textContent = categoryDisplayName(category);
+        name.title = categoryDisplayName(category);
         line.append(name);
       }
       const count = doc.createElement('span');
       count.className = 'managed-category-count';
-      count.textContent = (counts.get(category.id)||0)+' 条';
+      count.textContent = t('{0} 条',counts.get(category.id)||0);
       line.append(count);
       const actions = doc.createElement('div');
       actions.className = 'managed-category-actions';
       if (category.id === DEFAULT_CATEGORY_ID) {
-        const lock = icon(doc, 'lock'); lock.title = '系统保留类别'; actions.append(lock);
+        const lock = icon(doc, 'lock'); lock.title = t('系统保留类别'); actions.append(lock);
       } else if (editing === category.id) {
-        actions.append(button('取消编辑', 'category-action-text', reset));
+        actions.append(button(t('取消编辑'), 'category-action-text', reset));
       } else {
-        actions.append(button('重命名 '+category.name, 'category-icon-button', () => beginEdit(category.id), 'pencil'));
-        actions.append(button('删除 '+category.name, 'category-icon-button delete-category-button', () => {
+        actions.append(button(t('重命名 {0}',categoryDisplayName(category)), 'category-icon-button', () => beginEdit(category.id), 'pencil'));
+        actions.append(button(t('删除 {0}',categoryDisplayName(category)), 'category-icon-button delete-category-button', () => {
           editing = null; deleting = category.id; fail(''); render(true);
         }, 'trash'));
       }
@@ -159,23 +161,23 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
       if (deleting === category.id) {
         const confirm = doc.createElement('div');
         confirm.className = 'delete-category-confirm';
-        const title = doc.createElement('strong'); title.textContent = '删除「'+category.name+'」？';
+        const title = doc.createElement('strong'); title.textContent = t('删除「{0}」？',categoryDisplayName(category));
         const detail = doc.createElement('p');
         detail.className = 'delete-category-detail';
-        detail.textContent = '其中 '+(counts.get(category.id)||0)+' 条记录将移至「未分类」，阅读数据不会丢失。';
+        detail.textContent = t('其中 {0} 条记录将移至「未分类」，阅读数据不会丢失。',counts.get(category.id)||0);
         const buttons = doc.createElement('div');
         buttons.className = 'category-confirm-actions';
-        buttons.append(button('取消','outline small-button',reset),button('确认删除','category-danger-button',()=>commit(()=>onDelete(category.id))));
+        buttons.append(button(t('取消'),'outline small-button',reset),button(t('确认删除'),'category-danger-button',()=>commit(()=>onDelete(category.id))));
         confirm.append(title, detail, buttons); row.append(confirm);
       }
       list.append(row);
     }
     footer.replaceChildren();
     if (editing === CREATE) {
-      footer.append(editor('',null,true),button('取消','category-action-text',reset));
+      footer.append(editor('',null,true),button(t('取消'),'category-action-text',reset));
     } else {
-      const add = button('新建类别','category-manager-add',()=>beginEdit(CREATE),'plus');
-      const label = doc.createElement('span'); label.textContent = '新建类别'; add.append(label); footer.append(add);
+      const add = button(t('新建类别'),'category-manager-add',()=>beginEdit(CREATE),'plus');
+      const label = doc.createElement('span'); label.textContent = t('新建类别'); add.append(label); footer.append(add);
     }
   }
   function refresh() { if (dialog.open) render(); }

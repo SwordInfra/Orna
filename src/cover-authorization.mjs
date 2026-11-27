@@ -1,3 +1,4 @@
+import { t, localizeStatic } from './i18n.mjs';
 // The optional permission is global, but cover jobs still process only saved
 // records. This is the only place allowed to request website permissions.
 export const COVER_ORIGINS = Object.freeze(['http://*/*', 'https://*/*']);
@@ -26,6 +27,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     <button class="primary wide" type="button" data-cover-enable disabled>允许访问</button>
     <button class="cover-auth-skip" type="button" data-cover-skip>暂不授权</button>
     <p class="cover-auth-note">仅处理主动收藏的内容，阅读记录和封面保存在本地。<br>可在浏览器扩展设置中撤销网站访问权限。</p>`;
+  localizeStatic(dialog);
   doc.body.append(dialog);
   const enable = dialog.querySelector('[data-cover-enable]');
   const skip = dialog.querySelector('[data-cover-skip]');
@@ -42,17 +44,17 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     const id = ++generation;
     enable.hidden = false;
     enable.disabled = true;
-    skip.textContent = '暂不授权';
+    skip.textContent = t('暂不授权');
     showStatus('');
     dialog.showModal();
     try {
       const granted = await api.permissions.contains({origins:[...COVER_ORIGINS]});
       if (id !== generation || !dialog.open) return;
       enable.hidden = granted;
-      skip.textContent = granted ? '完成' : '暂不授权';
-      if (granted) showStatus('内容访问权限已授权。');
+      skip.textContent = granted ? t('完成') : t('暂不授权');
+      if (granted) showStatus(t('内容访问权限已授权。'));
     } catch (error) {
-      if (id === generation && dialog.open) showStatus('无法检查授权状态，请重试。');
+      if (id === generation && dialog.open) showStatus(t('无法检查授权状态，请重试。'));
     } finally {
       if (id === generation) enable.disabled = false;
     }
@@ -68,9 +70,9 @@ export function installCoverAuthorization(doc = document, api = chrome) {
       // may close the toolbar popup; background onAdded resumes pending jobs.
       const granted = await api.permissions.request({origins:[...COVER_ORIGINS]});
       if (granted) dialog.close();
-      else showStatus('未授权，仍可正常收藏。');
+      else showStatus(t('未授权，仍可正常收藏。'));
     } catch (error) {
-      showStatus('授权失败，可稍后在「关于 → 访问权限」中重试。');
+      showStatus(t('授权失败，可稍后在「关于 → 访问权限」中重试。'));
     } finally {
       busy = false;
       enable.disabled = false;
