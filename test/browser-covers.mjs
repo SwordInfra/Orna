@@ -135,9 +135,16 @@ try {
   await page.waitForFunction(() => chrome.extension.isAllowedFileSchemeAccess());
   const tab = await context.newPage();
   await tab.goto(pathToFileURL(localFile).href, {waitUntil: 'commit'});
-  const tabs = await page.evaluate(() => chrome.tabs.query({}));
-  const localTab = tabs.find(t => t.url === pathToFileURL(localFile).href);
-  assert.ok(localTab, 'Local PDF tab not found');
+  // A Playwright navigation commit can precede chrome.tabs publishing the
+  // committed URL (especially for the browser's built-in PDF viewer).
+  // Wait for the real extension-visible tab, not a fixed delay or pending URL.
+  const localTabHandle = await page.waitForFunction(async url => {
+    const tabs = await chrome.tabs.query({});
+    return tabs.find(t => t.url === url && Number.isInteger(t.id)) || false;
+  }, pathToFileURL(localFile).href, {timeout: 15000, polling: 50});
+  const localTab = await localTabHandle.jsonValue();
+  await localTabHandle.dispose();
+  assert.equal(localTab.url, pathToFileURL(localFile).href);
   const local = await send('enroll-current', {tabId: localTab.id});
   assert.equal(local.ok, true, local.error);
   await waitReady(local.book.id);
@@ -298,6 +305,47 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–1 条，共 1 条/);
   console.log('PASS flat pagination: global sort, mixed categories, 10 per page, filter reset, clamping after removal');
+  // Compact add form: real extension page, actual tab metadata and durable background writes.
+  const currentTab = await context.newPage();
+  await currentTab.goto(origin + '/plain-current');
+  const addPopup = await context.newPage();
+  await addPopup.goto('chrome-extension://' + id + '/src/popup.html');
+  await currentTab.bringToFront();
+  await page.waitForFunction(async url => {
+    const [active] = await chrome.tabs.query({active:true,currentWindow:true});
+    return active?.url === url && active.title === 'Plain Article';
+  }, origin + '/plain-current', {timeout: 15000, polling: 50});
+  await addPopup.reload();
+  await addPopup.locator('#current-title').filter({hasText:'Plain Article'}).waitFor({timeout:10000});
+  assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
+  assert.equal(await addPopup.locator('#view-add .primary').count(),1);
+  assert.equal(await addPopup.locator('.current-file-icon .web-cover-art').count(),1);
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#current-file').isVisible(),false);
+  await addPopup.locator('#online-url').fill(origin + '/suffixless-pdf');
+  await addPopup.locator('#link-kind').selectOption('pdf');
+  await addPopup.locator('#add-mode-toggle').click();
+  await addPopup.locator('#add-current').click();
+  await addPopup.waitForFunction(url=>chrome.storage.local.get('books').then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
+  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
+  assert.equal(await addPopup.locator('#link-kind').inputValue(),'pdf');
+  await addPopup.locator('#add-category-picker .category-trigger').click();
+  await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
+  await addPopup.locator('#new-category-name').fill('Compact popup test');
+  await addPopup.locator('#add-current').click();
+  await addPopup.waitForFunction(url=>chrome.storage.local.get(['books','shelves']).then(s=>{
+    const cat=s.shelves.find(c=>c.name==='Compact popup test');
+    return cat && s.books.some(b=>b.url===url && b.kind==='pdf' && b.shelfId===cat.id);
+  }),origin+'/suffixless-pdf');
+  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
+  await addPopup.close();
+  await currentTab.close();
+  console.log('PASS compact add popup: one target, mode switch, suffixless PDF and atomic category enrollment');
+
 
 
 } finally {

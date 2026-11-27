@@ -18,31 +18,37 @@
   </nav>
   <main>
     <section id="view-add" class="tab-view">
-      <div id="current-file" class="current-file">
-        <div class="current-file-icon" aria-hidden="true">PDF</div>
-        <div class="current-file-text">
-          <span class="eyebrow">当前页面</span>
-          <strong id="current-title">检查当前页面…</strong>
-          <small id="current-source"></small>
+      <form id="add-form" class="compact-add-form">
+        <div id="current-file" class="current-file">
+          <div class="current-file-icon" aria-hidden="true">PDF</div>
+          <div class="current-file-text">
+            <strong id="current-title">检查当前页面…</strong>
+            <small id="current-source"></small>
+            <select id="current-kind" class="compact-kind" aria-label="当前页面类型">
+              <option value="web">网页</option>
+              <option value="pdf">在线 PDF</option>
+              <option value="local" hidden>本地 PDF</option>
+            </select>
+          </div>
         </div>
-      </div>
-      <label id="current-kind-option" class="pdf-kind-check" hidden><input id="current-is-pdf" type="checkbox"> 当前链接是 PDF</label>
-      <div class="field">
-        <label>类别</label>
-        <div id="add-category-picker"></div>
-      </div>
-      <button id="add-current" class="primary wide" type="button" disabled>添加当前记录</button>
-      <div class="section-divider"><span>或使用链接添加</span></div>
-      <form id="url-form">
-        <div class="field">
-          <label for="online-url">网页 / PDF 链接</label>
-          <input id="online-url" type="url" placeholder="https://example.com/…" required>
+        <div id="link-fields" hidden>
+          <label for="online-url" class="field-label">网页 / PDF 链接</label>
+          <input id="online-url" type="url" placeholder="https://..." aria-label="网页或 PDF 链接" disabled>
+          <select id="link-kind" aria-label="链接类型">
+            <option value="web">网页</option>
+            <option value="pdf">在线 PDF</option>
+          </select>
         </div>
-        <label class="pdf-kind-check"><input id="link-is-pdf" type="checkbox"> 作为 PDF 添加（无 .pdf 后缀时）</label>
-        <button type="submit" class="outline wide">添加链接</button>
+        <div class="compact-category-row">
+          <span id="category-label">类别</span>
+          <div id="add-category-picker" aria-labelledby="category-label"></div>
+        </div>
+        <input id="new-category-name" type="text" maxlength="40" placeholder="输入新类别名称" aria-label="新类别名称" hidden disabled>
+        <button id="add-current" class="primary wide" type="submit" disabled>添加当前记录</button>
+        <p id="file-hint" class="small-note" hidden>本地 PDF 需要在扩展详情中开启「允许访问文件网址」。</p>
+        <p id="add-status" class="status" role="status" aria-live="polite"></p>
+        <button id="add-mode-toggle" class="add-mode-toggle" type="button">添加其他链接</button>
       </form>
-      <p id="file-hint" class="small-note" hidden>本地 PDF 需要在扩展详情中开启「允许访问文件网址」。</p>
-      <p id="add-status" class="status" role="status" aria-live="polite"></p>
     </section>
     <section id="view-records" class="tab-view" hidden>
       <div class="list-heading"><strong>我的记录</strong><span id="record-count"></span></div>
