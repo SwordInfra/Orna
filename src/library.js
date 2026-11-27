@@ -1,5 +1,5 @@
 import { createAddCategoryMenu } from './library-add-ui.mjs';
-import { openRenameDialog } from './rename-ui.mjs';
+import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
@@ -330,7 +330,14 @@ function recordRow(book) {
     }).catch(() => {});
   } else renderCover(book, preview);
   const description = text('div', 'record-description', '');
-  description.append(text('strong', 'record-title', book.title));
+  description.append(createEditableTitle(document,book,{
+    titleClass:'record-title',
+    onSave:async title=>{
+      await command('rename-record',{bookId:book.id,title});
+      await load();
+    },
+    onError:error=>{ $('#records-status').textContent=error.message; }
+  }));
   const origin = text('div', 'source-meta', '');
   origin.append(text('span', 'source-tag', recordLabel(book)));
   const file = text('span', 'file-origin', book.url);
@@ -377,10 +384,6 @@ function recordRow(book) {
     catch (error) { $('#records-status').textContent = '无法打开文件：' + error.message; }
   });
   const menu = createReadingStatusMenu(document, book, {
-    onRename: () => openRenameDialog(document,book,async title=>{
-      await command('rename-record',{bookId:book.id,title});
-      await load();
-    }),
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
       await load();

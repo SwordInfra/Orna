@@ -285,12 +285,18 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .add-category-create { border-top:1px solid var(--line); margin-top:5px; padding:6px 2px 1px; display:grid; gap:5px; }
 .add-category-create input { padding:7px 9px; font-size:12px; }
 .add-category-create button { background:var(--blue-pale); color:var(--blue-dark); text-align:center; }
-.rename-dialog { border:1px solid var(--line); border-radius:12px; width:min(420px,calc(100% - 32px)); color:var(--ink); padding:24px; box-shadow:0 15px 52px #20355226; }
-.rename-dialog::backdrop { background:#20355255; }
-.rename-dialog h2 { font-size:17px; margin:0 0 18px; }
-.rename-dialog label { display:block; margin-bottom:7px; color:var(--muted); font-size:12px; }
-.rename-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
-.rename-actions button { font-size:12px; padding:8px 15px; }
-.rename-error { color:#a34b54; font-size:12px; margin:8px 0 0; }
-.rename-error:empty { display:none; }
-.popup .rename-dialog { padding:18px; }
+/* Keep the pencil adjacent to the text; editing occupies the same line. */
+.inline-title-editor { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; height:23px; }
+.record-description .inline-title-editor { margin-bottom:8px; }
+.inline-title-editor .record-title { margin:0; min-width:0; flex:0 1 auto; }
+.inline-title-editor strong { min-width:0; flex:0 1 auto; }
+.title-edit-button { display:inline-grid; place-items:center; flex:0 0 22px; width:22px; height:22px; padding:3px; border:0; border-radius:4px; background:transparent; color:#8fa0b6; }
+.title-edit-button svg { width:14px; height:14px; }
+.title-edit-button:hover { color:var(--blue-dark); background:var(--blue-pale); }
+.inline-title-input { flex:1; min-width:0; height:23px; padding:1px 4px; font-size:15px; font-weight:600; border:1px solid #b5ccef; border-radius:4px; }
+.inline-title-input:focus { outline:none; border-color:var(--blue); }
+.popup .inline-title-editor { height:20px; gap:3px; }
+.popup .inline-title-input { height:20px; font-size:13px; }
+.popup .title-edit-button { width:20px; height:20px; flex-basis:20px; }
+.compact-row { cursor:pointer; }
+.compact-open { flex:0 0 auto; border:0; padding:0 2px; background:transparent; cursor:pointer; }

@@ -1,59 +1,93 @@
 import { MAX_RECORD_TITLE_LENGTH } from './core.mjs';
 
-// The editor lives outside the record list so a storage refresh cannot
-// discard a user's draft. Native dialog handles focus and Escape.
-export function openRenameDialog(doc,book,onSave) {
-  const existing=doc.querySelector('.rename-dialog');
-  if(existing) return;
-  const dialog=doc.createElement('dialog');
-  dialog.className='rename-dialog';
-  const form=doc.createElement('form');
-  const heading=doc.createElement('h2');
-  heading.id='rename-heading';
-  heading.textContent='修改标题';
-  dialog.setAttribute('aria-labelledby',heading.id);
-  const label=doc.createElement('label');
-  label.htmlFor='rename-title';
-  label.textContent='标题';
+// One unobtrusive icon; the editor replaces the title in its existing row.
+// Storage refreshes are deferred until editing ends (see createMenuSafeRender).
+export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass=''}={}) {
+  const root=doc.createElement('span');
+  root.className='inline-title-editor';
+  const title=doc.createElement('strong');
+  title.className=titleClass;
+  title.textContent=book.title;
+  title.title=book.title;
+  const pencil=doc.createElement('button');
+  pencil.type='button';
+  pencil.className='title-edit-button';
+  pencil.title='修改标题';
+  pencil.setAttribute('aria-label','修改标题：'+book.title);
+  const ns='http://www.w3.org/2000/svg';
+  const svg=doc.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('fill','none');
+  svg.setAttribute('stroke','currentColor');
+  svg.setAttribute('stroke-width','1.7');
+  svg.setAttribute('stroke-linecap','round');
+  svg.setAttribute('stroke-linejoin','round');
+  svg.setAttribute('aria-hidden','true');
+  const path=doc.createElementNS(ns,'path');
+  path.setAttribute('d','M15 5l4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z');
+  svg.append(path);pencil.append(svg);
   const input=doc.createElement('input');
-  input.id='rename-title';
   input.type='text';
-  input.value=book.title;
+  input.className='inline-title-input';
+  input.setAttribute('aria-label','新标题');
   input.maxLength=MAX_RECORD_TITLE_LENGTH;
-  input.required=true;
-  const error=doc.createElement('p');
-  error.className='rename-error';
-  error.setAttribute('role','status');
-  const actions=doc.createElement('div');
-  actions.className='rename-actions';
-  const cancel=doc.createElement('button');
-  cancel.className='outline';
-  cancel.type='button';
-  cancel.textContent='取消';
-  const save=doc.createElement('button');
-  save.className='primary';
-  save.type='submit';
-  save.textContent='保存';
-  actions.append(cancel,save);
-  form.append(heading,label,input,error,actions);
-  dialog.append(form);
-  doc.body.append(dialog);
+  input.hidden=true;
   let busy=false;
-  function validate() { save.disabled=busy||!input.value.trim()||input.value.trim().length>MAX_RECORD_TITLE_LENGTH; }
-  input.addEventListener('input',()=>{error.textContent='';validate();});
-  cancel.addEventListener('click',()=>dialog.close());
-  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-  dialog.addEventListener('close',()=>dialog.remove());
-  form.addEventListener('submit',async event=>{
-    event.preventDefault();
-    if(save.disabled) return;
-    busy=true;cancel.disabled=true;input.disabled=true;validate();
-    try { await onSave(input.value.trim()); dialog.close(); }
-    catch(e) { error.textContent=e.message; }
-    finally { busy=false;cancel.disabled=false;input.disabled=false;validate(); }
+  let current=book.title;
+  function finish({focus=false,blur=false}={}) {
+    if(root.dataset.editing!=='true')return;
+    delete root.dataset.editing;
+    input.hidden=true;
+    input.disabled=false;
+    input.setCustomValidity('');
+    title.hidden=false;
+    pencil.hidden=false;
+    if(focus)pencil.focus({preventScroll:true});
+    root.dispatchEvent(new doc.defaultView.CustomEvent('title-edit-end',{bubbles:true,detail:{blur}}));
+  }
+  pencil.addEventListener('click',event=>{
+    event.preventDefault();event.stopPropagation();
+    root.dataset.editing='true';
+    input.value=current;
+    input.setCustomValidity('');
+    title.hidden=true;pencil.hidden=true;input.hidden=false;
+    input.focus({preventScroll:true});input.select();
   });
-  validate();
-  dialog.showModal();
-  input.focus();
-  input.select();
+  input.addEventListener('click',event=>event.stopPropagation());
+  input.addEventListener('input',()=>input.setCustomValidity(''));
+  input.addEventListener('blur',()=>{if(!busy)finish({blur:true});});
+  input.addEventListener('keydown',async event=>{
+    // Enter during Chinese/Japanese input composition must not commit.
+    if(event.isComposing||event.keyCode===229)return;
+    if(event.key!=='Enter'&&event.key!=='Escape')return;
+    event.preventDefault();event.stopPropagation();
+    if(busy)return;
+    if(event.key==='Escape'){finish({focus:true});return;}
+    const value=input.value.trim();
+    if(!value||value.length>MAX_RECORD_TITLE_LENGTH){
+      input.setCustomValidity('请输入 1–1024 个字符的标题。');
+      input.reportValidity();
+      return;
+    }
+    if(value===current){finish({focus:true});return;}
+    busy=true;
+    input.readOnly=true;
+    root.setAttribute('aria-busy','true');
+    try{
+      await onSave(value);
+      current=value;
+      title.textContent=value;title.title=value;
+      pencil.setAttribute('aria-label','修改标题：'+value);
+      finish({focus:true});
+    }catch(error){
+      input.setCustomValidity(error.message||'保存失败');
+      input.reportValidity();
+      onError(error);
+    }finally{
+      busy=false;input.readOnly=false;
+      root.removeAttribute('aria-busy');
+    }
+  });
+  root.append(title,pencil,input);
+  return root;
 }

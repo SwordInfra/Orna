@@ -23,7 +23,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = READING_LABELS[status];
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRename, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -47,7 +47,6 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRename
     panel.append(button);
     return button;
   }
-  if (onRename) addAction('修改标题', onRename).dataset.renameRecord = '';
   for (const status of READING_STATUSES) {
     addAction('标记为' + READING_LABELS[status], () => onStatus(status), status);
   }
@@ -94,12 +93,17 @@ export function installReadingMenuDismiss(doc) {
 export function createMenuSafeRender(doc, render) {
   let pending = false;
   const flush = () => {
-    if (doc.querySelector('.reading-status-menu[open]')) { pending = true; return; }
+    if (doc.querySelector('.reading-status-menu[open], .inline-title-editor[data-editing="true"]')) { pending = true; return; }
     pending = false;
     render();
   };
   doc.addEventListener('toggle', event => {
     if (pending && event.target.matches?.('.reading-status-menu') && !event.target.open) flush();
   }, true);
+  doc.addEventListener('title-edit-end',event=>{
+    if(!pending)return;
+    if(event.detail?.blur) setTimeout(()=>{if(pending)flush();},0);
+    else flush();
+  });
   return flush;
 }
