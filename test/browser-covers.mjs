@@ -342,8 +342,63 @@ try {
   assert.equal(await page.locator('.group-header').count(),0);
   const firstTitles=await rows.locator('.record-title').allTextContents();
   assert.deepEqual(firstTitles,Array.from({length:10},(_,i)=>'Paging article '+String(21-i).padStart(2,'0')));
+  // A long library has a single scrolling record region. Every control
+  // stays at the exact same viewport coordinate while the user wheels.
+  const originalViewport=page.viewportSize();
+  await page.setViewportSize({width:1280,height:720});
+  const headerRects=()=>page.evaluate(()=>Object.fromEntries(
+    ['.site-header','.library-tabs','.records-intro','#reading-views','#category-filter','#search','#export-backup','#backup-info','#import-backup'].map(selector=>{
+      const r=document.querySelector(selector).getBoundingClientRect();
+      return [selector,[r.top,r.bottom,r.left,r.right]];
+    })));
+  const scroller=page.locator('#records-scroll');
+  const headerBefore=await headerRects();
+  const scrollBounds=await scroller.boundingBox();
+  assert.ok(scrollBounds.height>180);
+  await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);
+  await page.mouse.wheel(0,10000);
+  await page.waitForFunction(()=>{const el=document.querySelector('#records-scroll');return el.scrollTop>0 && el.scrollTop>=el.scrollHeight-el.clientHeight-2;});
+  assert.deepEqual(await headerRects(),headerBefore);
+  assert.equal(await page.evaluate(()=>window.scrollY),0);
+  // The last row's dropdown is not clipped by the list or viewport.
+  const last=rows.last();
+  await last.locator('.inline-category .category-trigger').click();
+  const rowMenu=last.locator('.category-popover');
+  const panel=await rowMenu.boundingBox();
+  assert.ok(panel.y>=0 && panel.y+panel.height<=720);
+  await rowMenu.getByRole('option').first().click();
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
+  assert.ok(await page.locator('#source-filter').isVisible());
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.locator('[data-page-action="next"]').click();
   assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
+  assert.deepEqual(await headerRects(),headerBefore);
+  // Export success has no page status. Failure is shown once and disappears.
+  const statusBefore=await page.locator('#records-status').textContent();
+  const downloading=page.waitForEvent('download');
+  await page.locator('#export-backup').click();
+  const downloaded=await downloading;
+  assert.match(downloaded.suggestedFilename(),/^WebLibrary-backup-.*\.json$/);
+  assert.equal(await page.locator('#records-status').textContent(),statusBefore);
+  assert.equal(await page.locator('#export-error').isVisible(),false);
+  await page.evaluate(()=>{
+    const original=chrome.runtime.sendMessage.bind(chrome.runtime);
+    window.restoreExportMessage=()=>{chrome.runtime.sendMessage=original;};
+    chrome.runtime.sendMessage=(message,...args)=>message.type==='export-backup'
+      ? Promise.resolve({ok:false,error:'simulated export error'}) : original(message,...args);
+  });
+  await page.locator('#export-backup').click();
+  await page.locator('#export-error').waitFor({state:'visible'});
+  assert.match(await page.locator('#export-error').textContent(),/模拟|simulated export error/);
+  await page.locator('#export-error').waitFor({state:'hidden',timeout:7000});
+  assert.equal(await page.locator('#records-status').textContent(),statusBefore);
+  await page.evaluate(()=>window.restoreExportMessage());
+  if(originalViewport) await page.setViewportSize(originalViewport);
+  console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and transient export error');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
   await page.locator('[data-page="3"]').click();
   assert.equal(await rows.count(),2);

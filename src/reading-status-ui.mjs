@@ -69,6 +69,8 @@ export function positionReadingMenu(details) {
   const panel = details.querySelector('.reading-menu-panel');
   const viewport = details.ownerDocument.defaultView;
   const rect = trigger.getBoundingClientRect();
+  const clip = trigger.closest('.records-scroll')?.getBoundingClientRect();
+  if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom)) { details.open = false; return; }
   const height = panel.offsetHeight;
   const width = panel.offsetWidth;
   panel.style.left = Math.max(4, Math.min(rect.right - width, viewport.innerWidth - width - 4)) + 'px';
