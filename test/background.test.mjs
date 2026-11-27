@@ -110,6 +110,16 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(local.books.length, 1, 'repeated add must not duplicate');
 
   const bookId = local.books[0].id;
+  const originalRecord={...local.books[0]};
+  assert.equal((await action('rename-record',{bookId,title:'   新 PDF 标题   '})).ok,true);
+  assert.deepEqual(local.books[0],{...originalRecord,title:'新 PDF 标题'});
+  assert.equal((await action('rename-record',{bookId,title:'  '})).ok,false);
+  assert.equal((await action('rename-record',{bookId:'missing',title:'X'})).ok,false);
+  assert.equal((await action('enroll-current',{tabId:101,expectedUrl:'file:///wrong.pdf',shelfId:'reading'})).ok,false);
+  assert.equal((await action('enroll-current',{tabId:101,shelfId:'reading'})).book.title,'新 PDF 标题');
+  const renamedBackup=await action('export-backup');
+  assert.equal(renamedBackup.backup.records[0].title,'新 PDF 标题');
+
   currentTab.url = 'https://host.test/download?id=123';
   response = await action('enroll-online', { url: currentTab.url, title: 'Web PDF' });
   assert.equal(response.ok, true);

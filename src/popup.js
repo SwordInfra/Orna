@@ -1,3 +1,4 @@
+import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
@@ -178,8 +179,7 @@ function renderRecords() {
     return;
   }
   for (const book of books) {
-    const row = document.createElement('button');
-    row.type = 'button';
+    const row = document.createElement('div');
     row.className = 'compact-row';
     row.title = '继续阅读';
     const cover = document.createElement('span');
@@ -187,8 +187,17 @@ function renderRecords() {
     cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
     const body = document.createElement('span');
     body.className = 'compact-body';
-    const title = document.createElement('strong');
-    title.textContent = book.title;
+    const title=createEditableTitle(document,book,{
+      onSave:async title=>{
+        await command('rename-record',{bookId:book.id,title});
+        await load();
+      },
+      onError:error=>{
+        const node=$('#reading-status-error');
+        node.hidden=false;
+        node.textContent=error.message;
+      }
+    });
     const detail = document.createElement('small');
     const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
     const coverLabel = coverStatus?.state === 'rendering' ? ' · 封面生成中'
@@ -196,11 +205,16 @@ function renderRecords() {
       : coverStatus?.state === 'error' ? ' · 封面失败' : '';
     detail.textContent = `${recordLabel(book)} · ${date(book.lastOpenedAt)}${coverLabel}`;
     body.append(title, detail, createReadingStatusLabel(document, book));
-    const arrow = document.createElement('span');
+    const arrow = document.createElement('button');
+    arrow.type='button';
     arrow.textContent = '↗';
-    arrow.className = 'arrow-light';
+    arrow.className = 'arrow-light compact-open';
+    arrow.setAttribute('aria-label','打开记录：'+book.title);
     row.append(cover, body, arrow);
-    row.addEventListener('click', () => chrome.tabs.create({ url: book.url }));
+    row.addEventListener('click',event=>{
+      if(event.target.closest('.title-edit-button,.inline-title-input'))return;
+      chrome.tabs.create({url:book.url});
+    });
     if (recordKind(book) === 'web') renderWebFallback(book, cover);
     coverFor(book, cover);
     const wrapper = document.createElement('div');

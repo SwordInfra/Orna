@@ -257,3 +257,46 @@ input:focus, select:focus { border-color: #9dbee9; outline-color: #aed1ff; }
 .add-mode-toggle::before { content:"↗"; margin-right:6px; }
 .add-mode-toggle.is-return::before { content:"←"; }
 .add-mode-toggle:hover { color:var(--blue-dark); }
+
+/* Full-page add: one card, two mutually exclusive methods, row-level actions. */
+.library-add-panel { max-width:100%; padding:0 24px 18px; }
+.add-methods { display:flex; gap:28px; align-items:center; border-bottom:1px solid var(--line); margin-bottom:8px; }
+.add-method { position:relative; padding:17px 2px 14px; border:0; background:transparent; color:var(--muted); font-size:14px; font-weight:550; }
+.add-method.active { color:var(--blue-dark); font-weight:650; }
+.add-method.active::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--blue); border-radius:2px; }
+.library-add-panel .open-pdf-row { gap:15px; min-height:79px; padding:13px 0; }
+.library-add-panel .source-icon { overflow:hidden; border-radius:5px; }
+.library-add-panel .open-pdf-info strong { max-width:100%; }
+.library-add-panel .opened-count { margin:12px 0 0; font-size:12px; }
+.library-add-panel .opened-count:empty, .library-add-panel .status:empty { display:none; }
+#add-link-fields { padding:18px 0 4px; }
+.link-add-actions { display:flex; justify-content:space-between; align-items:center; gap:14px; margin-top:13px; }
+.link-add-actions select { width:155px; font-size:12px; }
+.add-category-menu summary { display:flex; align-items:center; justify-content:center; width:auto; min-width:95px; height:35px; padding:0 12px; gap:7px; border:1px solid #d5e3f5; background:var(--blue-pale); color:var(--blue-dark); font-size:12px; font-weight:600; white-space:nowrap; }
+.add-category-menu summary::after { content:"⌄"; font-size:14px; }
+.add-category-menu.is-saved summary { background:#e8f1eb; border-color:#d8e8df; color:#477a61; cursor:default; }
+.add-category-menu.is-saved summary::after, .add-category-menu.is-busy summary::after { display:none; }
+.add-category-menu summary[aria-disabled="true"]:not(.is-saved summary) { opacity:.55; cursor:not-allowed; }
+.add-category-panel { width:206px; padding:7px; }
+.add-category-heading { color:var(--muted); font-size:11px; padding:5px 9px; }
+.add-category-options { max-height:190px; overflow-y:auto; }
+.add-category-options button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.add-category-panel .add-new-category { color:var(--blue-dark); border-top:1px solid var(--line); margin-top:4px; }
+.add-category-create { border-top:1px solid var(--line); margin-top:5px; padding:6px 2px 1px; display:grid; gap:5px; }
+.add-category-create input { padding:7px 9px; font-size:12px; }
+.add-category-create button { background:var(--blue-pale); color:var(--blue-dark); text-align:center; }
+/* Keep the pencil adjacent to the text; editing occupies the same line. */
+.inline-title-editor { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; height:23px; }
+.record-description .inline-title-editor { margin-bottom:8px; }
+.inline-title-editor .record-title { margin:0; min-width:0; flex:0 1 auto; }
+.inline-title-editor strong { min-width:0; flex:0 1 auto; }
+.title-edit-button { display:inline-grid; place-items:center; flex:0 0 22px; width:22px; height:22px; padding:3px; border:0; border-radius:4px; background:transparent; color:#8fa0b6; }
+.title-edit-button svg { width:14px; height:14px; }
+.title-edit-button:hover { color:var(--blue-dark); background:var(--blue-pale); }
+.inline-title-input { flex:1; min-width:0; height:23px; padding:1px 4px; font-size:15px; font-weight:600; border:1px solid #b5ccef; border-radius:4px; }
+.inline-title-input:focus { outline:none; border-color:var(--blue); }
+.popup .inline-title-editor { height:20px; gap:3px; }
+.popup .inline-title-input { height:20px; font-size:13px; }
+.popup .title-edit-button { width:20px; height:20px; flex-basis:20px; }
+.compact-row { cursor:pointer; }
+.compact-open { flex:0 0 auto; border:0; padding:0 2px; background:transparent; cursor:pointer; }

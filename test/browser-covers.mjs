@@ -345,6 +345,97 @@ try {
   await addPopup.close();
   await currentTab.close();
   console.log('PASS compact add popup: one target, mode switch, suffixless PDF and atomic category enrollment');
+  // Open the redesigned full-page add view with real untracked browser tabs.
+  const tabA=await context.newPage();
+  await tabA.goto(origin+'/plain-full-a');
+  await tabA.evaluate(()=>{document.title='Full add test A';});
+  const tabB=await context.newPage();
+  await tabB.goto(origin+'/plain-full-b');
+  await tabB.evaluate(()=>{document.title='Full add test B';});
+  await page.waitForFunction(async origin=>{
+    const tabs=await chrome.tabs.query({});
+    return tabs.some(t=>t.url===origin+'/plain-full-a'&&t.title==='Full add test A') &&
+      tabs.some(t=>t.url===origin+'/plain-full-b'&&t.title==='Full add test B');
+  },origin);
+  await page.bringToFront();
+  await page.locator('.top-tab[data-view="add"]').click();
+  assert.equal(await page.locator('#view-add #add-category-picker').count(),0);
+  assert.equal(await page.locator('#add-link-fields').isVisible(),false);
+  const rowA=page.locator('.open-pdf-row').filter({hasText:'Full add test A'});
+  const rowB=page.locator('.open-pdf-row').filter({hasText:'Full add test B'});
+  await rowA.waitFor();
+  assert.equal(await rowA.locator('.web-cover-art').count(),1);
+  await rowA.locator('summary').click();
+  await rowA.locator('[data-category-id="'+category.category.id+'"]').click();
+  await rowA.locator('summary').filter({hasText:'已添加'}).waitFor();
+  assert.equal(await page.locator('#view-add').isVisible(),true);
+  assert.match(await rowA.locator('small').textContent(),/AI/);
+  await rowB.locator('summary').click();
+  await rowB.locator('[data-new-category]').click();
+  await rowB.locator('input').fill('Full page category');
+  await rowB.getByRole('button',{name:'新建并添加'}).click();
+  await rowB.locator('summary').filter({hasText:'已添加'}).waitFor();
+  await page.waitForFunction(async origin=>{
+    const {books,shelves}=await chrome.storage.local.get(['books','shelves']);
+    const cat=shelves.find(c=>c.name==='Full page category');
+    return cat&&books.some(b=>b.url===origin+'/plain-full-b'&&b.shelfId===cat.id);
+  },origin);
+  await page.locator('[data-add-method="link"]').click();
+  assert.equal(await page.locator('#opened-pdfs').isVisible(),false);
+  await page.locator('#online-url').fill(origin+'/full-link-no-suffix');
+  await page.locator('#link-kind').selectOption('pdf');
+  await page.locator('#link-add-menu summary').click();
+  await page.locator('#link-add-menu [data-category-id="reading"]').click();
+  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  await page.waitForFunction(async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link-no-suffix'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  // The new title is saved on the original record and reflected in both UIs.
+  await page.locator('.top-tab[data-view="records"]').click();
+  await page.locator('#search').fill('Full add test A');
+  const renamedRow=page.locator('.record-row').filter({hasText:'Full add test A'});
+  await renamedRow.waitFor();
+  const before=await page.evaluate(async url=>(await chrome.storage.local.get('books')).books.find(b=>b.url===url),origin+'/plain-full-a');
+  await renamedRow.locator('.title-edit-button').click();
+  const inlineInput=renamedRow.locator('.inline-title-input');
+  await inlineInput.fill('Discard this');
+  await inlineInput.press('Escape');
+  assert.equal(await renamedRow.locator('.record-title').textContent(),'Full add test A');
+  await renamedRow.locator('.title-edit-button').click();
+  await inlineInput.fill('  ');
+  await inlineInput.press('Enter');
+  assert.equal(await inlineInput.isVisible(),true);
+  // A storage-driven render must not interrupt the user's draft.
+  await inlineInput.fill('Renamed Full Article');
+  await page.evaluate(async()=>{
+    const {coverStatuses}=await chrome.storage.local.get('coverStatuses');
+    await chrome.storage.local.set({coverStatuses:{...coverStatuses,inlineEditTest:{state:'ready'}}});
+  });
+  assert.equal(await inlineInput.inputValue(),'Renamed Full Article');
+  await inlineInput.press('Enter');
+  await inlineInput.waitFor({state:'hidden'});
+  await page.locator('#search').fill('Renamed Full Article');
+  await page.locator('.record-title').filter({hasText:'Renamed Full Article'}).waitFor();
+  const after=await page.evaluate(async bookId=>(await chrome.storage.local.get('books')).books.find(b=>b.id===bookId),before.id);
+  for(const key of ['id','url','kind','shelfId','firstOpenedAt']) assert.equal(after[key],before[key]);
+  assert.equal(after.title,'Renamed Full Article');
+  const exported=await send('export-backup');
+  assert.equal(exported.backup.records.find(b=>b.id===before.id).title,'Renamed Full Article');
+  const renamePopup=await context.newPage();
+  await renamePopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await renamePopup.locator('[data-view="records"]').click();
+  const compact=renamePopup.locator('.compact-record').filter({hasText:'Renamed Full Article'});
+  await compact.waitFor();
+  const tabCount=await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length);
+  await compact.locator('.title-edit-button').click();
+  await compact.locator('.inline-title-input').fill('Popup renamed article');
+  await compact.locator('.inline-title-input').press('Enter');
+  await compact.locator('.inline-title-input').waitFor({state:'hidden'});
+  assert.equal(await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length),tabCount);
+  await renamePopup.locator('.compact-record').filter({hasText:'Popup renamed article'}).waitFor();
+  await page.locator('#search').fill('Popup renamed article');
+  await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
+  await renamePopup.close(); await tabA.close(); await tabB.close();
+  console.log('PASS full add and rename: category menus, consecutive enrollment, link mode, title preservation and both UIs');
+
 
 
 

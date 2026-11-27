@@ -62,7 +62,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
   });
   return details;
 }
-function positionReadingMenu(details) {
+export function positionReadingMenu(details) {
   if (!details.open || !details.isConnected) return;
   const trigger = details.querySelector('summary');
   const panel = details.querySelector('.reading-menu-panel');
@@ -93,12 +93,17 @@ export function installReadingMenuDismiss(doc) {
 export function createMenuSafeRender(doc, render) {
   let pending = false;
   const flush = () => {
-    if (doc.querySelector('.reading-status-menu[open]')) { pending = true; return; }
+    if (doc.querySelector('.reading-status-menu[open], .inline-title-editor[data-editing="true"]')) { pending = true; return; }
     pending = false;
     render();
   };
   doc.addEventListener('toggle', event => {
     if (pending && event.target.matches?.('.reading-status-menu') && !event.target.open) flush();
   }, true);
+  doc.addEventListener('title-edit-end',event=>{
+    if(!pending)return;
+    if(event.detail?.blur) setTimeout(()=>{if(pending)flush();},0);
+    else flush();
+  });
   return flush;
 }
