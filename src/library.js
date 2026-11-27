@@ -1,3 +1,4 @@
+import { createLinkAddForm } from './link-add-form.mjs';
 import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
@@ -68,7 +69,8 @@ function show(view) {
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
   if (view === 'records') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
-  if (view === 'add') { refreshLinkMenu(); findOpenedPdfs().catch(error=>{ $('#add-status').textContent=translateError(error); }); }
+  if (view === 'records') linkForm.close();
+  if (view === 'add') { linkForm.refresh(state.categories); findOpenedPdfs().catch(error=>{ $('#add-status').textContent=translateError(error); }); }
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
@@ -109,12 +111,9 @@ async function load() {
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
   state.coverStatuses = data.coverStatuses || {};
   refreshAddRows();
-  refreshLinkMenu();
+  linkForm.refresh(state.categories);
   categoryManager.refresh();
   render();
-}
-function linkDescriptor() {
-  return describeRecordUrl($('#online-url').value);
 }
 function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
 function setAddMethod(method) {
@@ -127,6 +126,7 @@ function setAddMethod(method) {
   for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
   $('#opened-pdfs').hidden=method!=='tabs';
   $('#opened-count').hidden=method!=='tabs';
+  linkForm.close();
   $('#add-link-fields').hidden=method!=='link';
   $('#add-status').textContent='';
   if(method==='link') $('#online-url').focus();
@@ -181,54 +181,26 @@ async function findOpenedPdfs() {
   if(!tabMenus.length) target.append(text('p','empty',t('没有尚未收藏的网页或 PDF。')));
   refreshAddRows();
 }
-const linkMenu=createAddCategoryMenu(document,{
-  getCategories:()=>state.categories,
-  // Categories are available independently of the URL field. Validate only
-  // on submission, so the left-hand menu can be explored before typing.
-  canOpen:()=>state.categories.length>0,
-  onAdd:choice=>{
-    const descriptor=linkDescriptor();
-    if(!descriptor) {
-      $('#online-url').focus();
-      throw new Error(t('请输入有效的网页或 PDF 链接。'));
-    }
-    $('#online-url').disabled=true;
-    $('#browse-local-pdf').disabled=true;
-    return enroll('enroll-link',{url:descriptor.url},choice).finally(()=>{
-      $('#online-url').disabled=false;
-      $('#browse-local-pdf').disabled=false;
-    });
-  },
-  onError:addError
+const linkForm=createLinkAddForm(document,{
+  getRecords:()=>state.records,
+  onAdd:(url,choice)=>enroll('enroll-link',{url},choice),
+  onError:addError,
+  onClear:()=>{ $('#add-status').textContent=''; }
 });
-$('#link-add-menu').append(linkMenu);
 const localBrowser=createLocalPdfBrowser({
   onSelect(url) {
     show('add');
     setAddMethod('link');
-    $('#online-url').value=url;
-    refreshLinkMenu();
+    linkForm.setUrl(url);
   },
   onError:addError
 });
 $('#browse-local-pdf').addEventListener('click',()=>{
-  linkMenu.open=false;
+  linkForm.close();
   $('#add-status').textContent='';
   localBrowser.open(localPdfDirectory(state.records)).catch(addError);
 });
 
-function refreshLinkMenu() {
-  const descriptor=linkDescriptor();
-  linkMenu.setSaved(Boolean(descriptor && findTrackedRecord(state.records,descriptor.url)));
-}
-$('#online-url').addEventListener('input',()=>{
-  linkMenu.open=false;
-  $('#add-status').textContent='';
-  refreshLinkMenu();
-});
-$('#online-url').addEventListener('keydown',event=>{
-  if(event.key==='Enter') { event.preventDefault(); linkMenu.querySelector('summary').click(); }
-});
 async function enroll(type,details,choice) {
   $('#add-status').textContent=t('正在添加记录…');
   // Enrollment never requests website access. Cover generation is background-only.

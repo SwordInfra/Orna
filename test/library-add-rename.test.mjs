@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { renameRecord, enrollBook, touchTrackedBook, addReadingSeconds } from '../src/core.mjs';
 import { createBackup, mergeBackup } from '../src/backup.mjs';
 import { createAddCategoryMenu } from '../src/library-add-ui.mjs';
+import { createLinkAddForm } from '../src/link-add-form.mjs';
 import { createReadingStatusMenu, createMenuSafeRender } from '../src/reading-status-ui.mjs';
 import { createEditableTitle } from '../src/rename-ui.mjs';
 
@@ -34,36 +35,72 @@ test('full add page starts with opened pages; link mode and category menu are no
   assert.equal(doc.querySelector('#add-link-fields').hidden,true);
   assert.equal(doc.querySelectorAll('[data-add-method]').length,2);
   assert.equal(doc.querySelector('#link-kind'),null);
-  assert.deepEqual([...doc.querySelector('.link-add-actions').children].map(el=>el.id),['link-add-menu','online-url','browse-local-pdf']);
+  assert.equal(doc.querySelector('#add-link-fields').tagName,'FORM');
+  assert.equal(doc.querySelector('#link-submit').type,'submit');
+  assert.deepEqual([...doc.querySelector('.link-add-actions').children].map(el=>el.id),['link-category-field','link-url-field','browse-local-pdf','link-submit']);
 });
-test('link menu can show categories before URL entry; validation occurs only when adding',async()=>{
-  const doc=new JSDOM('<main></main>').window.document;
-  const source=await readFile('src/library.js','utf8');
-  const linkConfig=source.slice(source.indexOf('const linkMenu=createAddCategoryMenu'),source.indexOf("$('#link-add-menu').append(linkMenu)"));
-  assert.doesNotMatch(linkConfig,/canOpen:.*linkDescriptor/);
-  assert.match(linkConfig,/if\(!descriptor\)/);
-  let valid=false;
-  const chosen=[],errors=[];
-  const menu=createAddCategoryMenu(doc,{
-    getCategories:()=>shelves,
-    onAdd:async choice=>{if(!valid)throw new Error('Invalid URL');chosen.push(choice);},
+test('link form selects category independently, commits once, clears successful URL and keeps failures',async()=>{
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  // jsdom has no geometry; test picker interactions outside viewport positioning.
+  doc.body.classList.remove('library');
+  doc.querySelector('#view-add').hidden=false;
+  doc.querySelector('#add-link-fields').hidden=false;
+  const calls=[],errors=[];
+  let complete;
+  const form=createLinkAddForm(doc,{
+    getRecords:()=>[book],
+    onAdd:(url,choice)=>{calls.push([url,choice]);return new Promise((resolve,reject)=>{complete={resolve,reject};});},
     onError:error=>errors.push(error.message)
   });
-  doc.body.append(menu);
-  menu.querySelector('summary').click();
-  assert.equal(menu.open,true);
-  assert.deepEqual([...menu.querySelectorAll('[data-category-id]')].map(el=>el.dataset.categoryId),['reading','ai']);
-  assert.ok(menu.querySelector('[data-new-category]'));
-  menu.querySelector('[data-category-id="ai"]').click();
-  await new Promise(resolve=>setTimeout(resolve,0));
-  assert.deepEqual(errors,['Invalid URL']);
-  assert.deepEqual(chosen,[]);
-  assert.equal(menu.querySelector('summary').getAttribute('aria-disabled'),'false');
-  valid=true;
-  menu.querySelector('summary').click();
-  menu.querySelector('[data-category-id="ai"]').click();
-  await new Promise(resolve=>setTimeout(resolve,0));
-  assert.deepEqual(chosen,[{shelfId:'ai'}]);
+  form.refresh([]);
+  form.refresh(shelves);
+  const url=doc.querySelector('#online-url'), submit=doc.querySelector('#link-submit');
+  const trigger=doc.querySelector('#link-add-menu .category-trigger');
+  assert.match(trigger.textContent,/未分类/);
+  const pick=id=>{trigger.click();doc.querySelector('#link-add-menu [data-option-id="'+id+'"]').click();};
+  const tick=()=>new Promise(r=>setTimeout(r,0));
+  pick('ai');
+  assert.match(trigger.textContent,/AI/);
+  assert.deepEqual(calls,[]);
+  submit.click();await tick();
+  assert.match(errors.at(-1),/有效/);
+  url.value='https://example.org/a';submit.click();await tick();
+  assert.match(errors.at(-1),/已存在/);
+  assert.equal(url.value,'https://example.org/a');
+  form.setUrl('https://example.org/next.pdf');
+  submit.click();
+  assert.equal(submit.disabled,true);
+  assert.equal(url.disabled,true);
+  assert.deepEqual(calls,[['https://example.org/next.pdf',{shelfId:'ai'}]]);
+  submit.click();assert.equal(calls.length,1);
+  complete.resolve({added:true});await tick();
+  assert.equal(url.value,'');
+  assert.equal(doc.activeElement,url);
+  assert.match(trigger.textContent,/AI/);
+  assert.equal(submit.disabled,false);
+  form.setUrl('https://example.org/failure');
+  submit.click();complete.reject(new Error('write failure'));await tick();
+  assert.equal(url.value,'https://example.org/failure');
+  assert.match(errors.at(-1),/write failure/);
+  assert.match(trigger.textContent,/AI/);
+  pick('__new_category__');
+  const name=doc.querySelector('#link-new-category');
+  assert.equal(name.hidden,false);
+  assert.equal(calls.length,2);
+  submit.click();await tick();assert.equal(calls.length,2);
+  name.value=' New Shelf ';
+  submit.click();
+  assert.deepEqual(calls.at(-1),['https://example.org/failure',{name:'New Shelf'}]);
+  const category={id:'new',name:'New Shelf'};
+  complete.resolve({added:true,category});await tick();
+  assert.equal(url.value,'');
+  assert.equal(name.hidden,true);
+  assert.equal(name.value,'');
+  assert.match(trigger.textContent,/New Shelf/);
+  form.refresh([...shelves,category]);
+  assert.match(trigger.textContent,/New Shelf/);
+  form.refresh(shelves);
+  assert.match(trigger.textContent,/未分类/);
 });
 
 test('one add button opens categories; existing category selection and inline new category commit directly',async()=>{

@@ -525,43 +525,75 @@ try {
   },origin);
   await page.locator('[data-add-method="link"]').click();
   assert.equal(await page.locator('#opened-pdfs').isVisible(),false);
-  // Unlike an already-open tab, the link field can be empty. The same
-  // category menu must still open, with all current categories and new-category.
-  const linkTrigger=page.locator('#link-add-menu summary');
-  const linkChoices=page.locator('#link-add-menu [data-category-id]');
+  // The category selector is independent of submission and keeps its value.
+  const linkTrigger=page.locator('#link-add-menu .category-trigger');
+  const linkChoices=page.locator('#link-add-menu [data-option-id]');
+  const linkInput=page.locator('#online-url');
+  const linkSubmit=page.locator('#link-submit');
   const allCategoryIds=await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id));
   await linkTrigger.click();
-  await page.locator('#link-add-menu .add-category-panel').waitFor({state:'visible'});
-  assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.categoryId)),allCategoryIds);
-  assert.equal(await page.locator('#link-add-menu [data-new-category]').isVisible(),true);
+  await page.locator('#link-add-menu .category-popover').waitFor({state:'visible'});
+  assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.optionId)),[...allCategoryIds,'__new_category__']);
   const beforeEmpty=await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id));
-  await linkChoices.filter({hasText:'AI'}).click();
-  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
-  assert.equal(await page.locator('#online-url').evaluate(el=>document.activeElement===el),true);
+  await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
+  assert.match(await linkTrigger.textContent(),/AI/);
+  assert.equal(await page.locator('#add-status').textContent(),'');
   assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id)),beforeEmpty);
+  await linkSubmit.click();
+  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
+  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
   await linkTrigger.click();
-  await page.locator('#link-add-menu [data-new-category]').click();
-  await page.locator('#link-add-menu input').fill('Invalid empty link category');
-  await page.locator('#link-add-menu form button').click();
+  await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
+  await page.locator('#link-new-category').fill('Invalid empty link category');
+  await linkSubmit.click();
   assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
   assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id)),allCategoryIds);
-  console.log('PASS link category menu: existing and new categories visible without URL; no invalid writes');
-  await page.locator('#online-url').fill(origin+'/full-link.PDF?token=1');
+  await linkTrigger.click();
+  await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
+  await linkInput.fill(origin+'/full-link.PDF?token=1');
   assert.equal(await page.locator('#link-kind').count(),0);
-  await page.locator('#link-add-menu summary').click();
-  await page.locator('#link-add-menu [data-category-id="'+category.category.id+'"]').click();
-  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  await linkSubmit.click();
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
+  assert.match(await linkTrigger.textContent(),/AI/);
   await waitForAsync(page, async ({url,shelfId})=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
+  // Duplicate input remains intact; Enter submits the next URL.
+  await linkInput.fill(origin+'/full-link.PDF?token=1');
+  await linkSubmit.click();
+  assert.match(await page.locator('#add-status').textContent(),/已存在/);
+  assert.equal(await linkInput.inputValue(),origin+'/full-link.PDF?token=1');
+  await linkInput.fill(origin+'/plain-consecutive-link');
+  await linkInput.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await waitForAsync(page, async ({url,shelfId})=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
+  // New category is created atomically with the record, and becomes selected.
+  await linkTrigger.click();
+  await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
+  await page.locator('#link-new-category').fill('Link form category');
+  await linkInput.fill(origin+'/plain-new-link-category');
+  await linkSubmit.click();
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  assert.match(await linkTrigger.textContent(),/Link form category/);
+  assert.equal(await page.locator('#link-new-category').isVisible(),false);
+  await waitForAsync(page,async url=>{
+    const {books,shelves}=await chrome.storage.local.get(['books','shelves']);
+    const c=shelves.find(c=>c.name==='Link form category');
+    return c&&books.some(b=>b.url===url&&b.shelfId===c.id);
+  },origin+'/plain-new-link-category');
+  console.log('PASS link form: independent category, button and Enter, clear/refocus, duplicates and atomic new category');
   // Browse the actual local directory using Chromium's native file listing,
   // select a PDF, return to the library, and save only its durable file URL.
   const browseFile=join(temp,'Browse selected PDF.PDF');
   await writeFile(browseFile,normalPdf);
   const browseUrl=pathToFileURL(browseFile).href;
-  const linkGeometry=await page.locator('.link-add-actions').evaluate(el=>Array.from(el.children,child=>{
+  const linkGeometry=await page.locator('.link-add-actions').evaluate(el=>Array.from(el.querySelectorAll('.category-trigger,#online-url,#browse-local-pdf,#link-submit'),child=>{
     const r=child.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom};
   }));
-  assert.ok(linkGeometry[0].right<=linkGeometry[1].left && linkGeometry[1].right<=linkGeometry[2].left);
-  assert.ok(Math.abs(linkGeometry[0].top-linkGeometry[1].top)<3 && Math.abs(linkGeometry[1].top-linkGeometry[2].top)<3);
+  assert.equal(linkGeometry.length,4);
+  for(let i=1;i<linkGeometry.length;i++){
+    assert.ok(linkGeometry[i-1].right<=linkGeometry[i].left);
+    assert.ok(Math.abs(linkGeometry[0].top-linkGeometry[i].top)<3);
+  }
   const browsePagePromise=context.waitForEvent('page');
   await page.locator('#browse-local-pdf').click();
   const browsePage=await browsePagePromise;
@@ -570,9 +602,10 @@ try {
   await page.waitForFunction(url=>document.querySelector('#online-url').value===url,browseUrl);
   assert.equal(await page.locator('#add-link-fields').isVisible(),true);
   assert.equal(await page.evaluate(async url=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url),browseUrl),false);
-  await page.locator('#link-add-menu summary').click();
-  await page.locator('#link-add-menu [data-category-id="reading"]').click();
-  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  await page.locator('#link-add-menu .category-trigger').click();
+  await page.locator('#link-add-menu [data-option-id="reading"]').click();
+  await page.locator('#link-submit').click();
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
   const browsed=await waitForAsync(page,async url=>(await chrome.storage.local.get('books')).books.find(b=>b.url===url),browseUrl);
   assert.equal(browsed.kind,'pdf');
   assert.equal(browsed.type,'local');
@@ -901,9 +934,10 @@ try {
   const ungrantedPdf='https://example.invalid/no-permission.pdf';
   await page.locator('#online-url').fill(ungrantedPdf);
   assert.equal(await page.locator('#link-kind').count(),0);
-  await page.locator('#link-add-menu summary').click();
-  await page.locator('#link-add-menu [data-category-id="reading"]').click();
-  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  await page.locator('#link-add-menu .category-trigger').click();
+  await page.locator('#link-add-menu [data-option-id="reading"]').click();
+  await page.locator('#link-submit').click();
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
   await waitForAsync(page, url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
