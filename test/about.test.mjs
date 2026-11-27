@@ -45,3 +45,42 @@ test('third-party notices link to every bundled license file',async()=>{
     }
   }
 });
+
+test('language uses the shared option picker, persists selection and rolls back on error',async()=>{
+  const {initLocale}=await import('../src/i18n.mjs');
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  let selected=[],onChanged,fail=false;
+  const api={i18n:{getUILanguage:()=> 'en-US'},storage:{local:{get:async()=>({uiLanguage:'auto'}),set:async patch=>{
+    selected.push(patch.uiLanguage);
+    if(fail) throw new Error('storage failed');
+    onChanged({uiLanguage:{newValue:patch.uiLanguage}},'local');
+  }},onChanged:{addListener:fn=>onChanged=fn}}};
+  const language=await initLocale(doc,api,()=>{});
+  const dialog=installAbout(doc,{version:'0.0.1'},language);
+  const mount=dialog.querySelector('#ui-language');
+  assert.equal(mount.tagName,'DIV');
+  assert.equal(mount.querySelector('select'),null);
+  const trigger=mount.querySelector('.category-trigger');
+  dialog.open=true;
+  // JSDOM does not perform layout; supply the visible modal/trigger bounds.
+  dialog.getBoundingClientRect=()=>({top:30,bottom:500,left:30,right:430,width:400,height:470});
+  trigger.getBoundingClientRect=()=>({top:180,bottom:210,left:250,right:400,width:150,height:30});
+  assert.match(trigger.textContent,/Browser default/);
+  trigger.click();
+  assert.equal(mount.querySelector('.category-popover').hidden,false);
+  assert.equal(mount.querySelectorAll('[role="option"]').length,3);
+  assert.match(mount.querySelector('[aria-selected="true"]').textContent,/Browser default/);
+  trigger.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(mount.querySelector('.category-popover').hidden,true);
+  trigger.click();
+  mount.querySelector('[data-option-id="en"]').click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.deepEqual(selected,['en']);
+  assert.match(trigger.textContent,/English/);
+  onChanged({uiLanguage:{newValue:'auto'}},'local');
+  assert.match(trigger.textContent,/Browser default/);
+  fail=true;trigger.click();mount.querySelector('[data-option-id="zh-CN"]').click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.match(trigger.textContent,/Browser default/);
+  assert.match(dialog.querySelector('#language-error').textContent,/Could not change language/);
+});

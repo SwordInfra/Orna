@@ -133,11 +133,12 @@ try {
   assert.equal(await localePage.locator('.backup-hint').count(),0);
   await backupHelp.locator('[data-close-backup-info]').click();
   await localePage.locator('#open-about').click();
-  assert.equal(await localePage.locator('#ui-language').inputValue(),'auto');
+  assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   const sibling=await context.newPage();
   await sibling.goto('chrome-extension://'+id+'/src/popup.html');
   await sibling.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
-  await localePage.locator('#ui-language').selectOption('zh-CN');
+  await localePage.locator('#ui-language .category-trigger').click();
+  await localePage.locator('#ui-language [data-option-id="zh-CN"]').click();
   await localePage.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   await sibling.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await sibling.locator('[data-view="add"]').textContent(),'添加记录');
@@ -660,6 +661,24 @@ try {
   const smallAbout=aboutPopup.locator('#about-dialog');
   await smallAbout.waitFor({state:'visible'});
   assert.equal(await smallAbout.locator('.about-version').textContent(),'VERSION 0.0.1');
+  const langPicker=smallAbout.locator('#ui-language');
+  await langPicker.locator('.category-trigger').click();
+  const langPanel=langPicker.locator('.category-popover');
+  await langPanel.waitFor({state:'visible'});
+  assert.equal(await langPanel.locator('[aria-selected="true"]').textContent(),'简体中文');
+  const geometry=await langPanel.evaluate(el=>{
+    const menu=el.getBoundingClientRect(),dialog=el.closest('dialog').getBoundingClientRect();
+    const option=el.querySelector('.is-selected');
+    return {inside:menu.top>=dialog.top && menu.bottom<=dialog.bottom && menu.left>=dialog.left && menu.right<=dialog.right,
+      selected:getComputedStyle(option).backgroundColor,
+      expected:getComputedStyle(document.documentElement).getPropertyValue('--accent-pale').trim()};
+  });
+  assert.equal(geometry.inside,true,JSON.stringify(geometry));
+  assert.notEqual(geometry.selected,'rgba(0, 0, 0, 0)');
+  await langPicker.locator('.category-trigger').press('Escape');
+  assert.equal(await langPanel.isVisible(),false);
+  assert.equal(await smallAbout.isVisible(),true);
+
   await aboutPopup.keyboard.press('Escape');
   await smallAbout.waitFor({state:'hidden'});
   assert.equal(await aboutPopup.locator('#view-add').isVisible(),true);
@@ -837,7 +856,8 @@ try {
   console.log('PASS no permission prompts during ungranted popup and library enrollment');
   const beforeLanguage=await page.evaluate(()=>chrome.storage.local.get(['books','shelves']));
   await page.locator('#open-about').click();
-  await page.locator('#ui-language').selectOption('en');
+  await page.locator('#ui-language .category-trigger').click();
+  await page.locator('#ui-language [data-option-id="en"]').click();
   await page.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#category-filter .category-trigger')));
   await page.locator('#category-filter .category-trigger').click();
   assert.ok(await page.locator('#category-filter .category-option').filter({hasText:'Uncategorized'}).isVisible());
@@ -858,11 +878,13 @@ try {
   assert.deepEqual(afterLanguage.shelves,beforeLanguage.shelves);
   assert.deepEqual(afterLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]),beforeLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]));
   await page.locator('#open-about').click();
-  await page.locator('#ui-language').selectOption('auto');
+  await page.locator('#ui-language .category-trigger').click();
+  await page.locator('#ui-language [data-option-id="auto"]').click();
   // Browser default is English; changing the preference without changing the
   // effective language should not reset the open dialog.
   await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
+  assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   await page.locator('#about-dialog .about-close').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
 

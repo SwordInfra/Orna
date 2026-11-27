@@ -4,26 +4,30 @@ import { t, categoryDisplayName, translateError } from './i18n.mjs';
 function installLibraryPopover(root, trigger, panel, close) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
-  if (!doc.body.classList.contains('library')) return {position(){}, destroy(){}};
+  const modal = root.closest('.about-dialog');
+  if (!modal && !doc.body.classList.contains('library')) return {position(){}, destroy(){}};
   function position(event) {
     if (panel.hidden || !root.isConnected || (event?.target instanceof win.Node && panel.contains(event.target))) return;
     const rect = trigger.getBoundingClientRect();
-    const scroll = trigger.closest('.records-scroll')?.getBoundingClientRect();
+    const scroll = (modal || trigger.closest('.records-scroll'))?.getBoundingClientRect();
     const top = Math.max(0, scroll?.top || 0);
     const bottom = Math.min(win.innerHeight, scroll?.bottom || win.innerHeight);
     if (rect.bottom <= top || rect.top >= bottom || !rect.width) { close(); return; }
-    const preferred = root.closest('#source-filter') ? 156 : panel.classList.contains('has-footer') ? 220 : 210;
-    const width = Math.min(310, win.innerWidth - 8, Math.max(rect.width, preferred));
+    const rightAligned = modal || root.closest('#source-filter');
+    const preferred = modal ? 160 : rightAligned ? 156 : panel.classList.contains('has-footer') ? 220 : 210;
+    const left = modal ? Math.max(4, scroll.left + 8) : 4;
+    const right = modal ? Math.min(win.innerWidth - 4, scroll.right - 8) : win.innerWidth - 4;
+    const width = Math.min(310, right - left, Math.max(rect.width, preferred));
     panel.style.width = width + 'px';
     panel.style.right = 'auto';
-    panel.style.left = Math.max(4, Math.min(root.closest('#source-filter') ? rect.right-width : rect.left, win.innerWidth-width-4)) + 'px';
+    panel.style.left = Math.max(left, Math.min(rightAligned ? rect.right-width : rect.left, right-width)) + 'px';
     panel.style.maxHeight = Math.max(0,win.innerHeight-8) + 'px';
     const naturalHeight = panel.offsetHeight;
-    const below = win.innerHeight - rect.bottom - 10;
-    const above = rect.top - 10;
+    const below = (modal ? bottom : win.innerHeight) - rect.bottom - 10;
+    const above = rect.top - (modal ? top : 0) - 10;
     const openBelow = naturalHeight <= below || below >= above;
     panel.style.maxHeight = Math.max(0, openBelow ? below : above) + 'px';
-    panel.style.top = (openBelow ? rect.bottom+6 : Math.max(4,rect.top-6-panel.offsetHeight)) + 'px';
+    panel.style.top = (openBelow ? rect.bottom+6 : Math.max(modal ? top+4 : 4,rect.top-6-panel.offsetHeight)) + 'px';
   }
   doc.addEventListener('scroll',position,true);
   win.addEventListener('resize',position);
@@ -141,6 +145,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
 
 /** Shared visual language for non-editable filters, such as PDF source. */
 export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction } = {}) {
+  const document = mount.ownerDocument;
   let value = initialValue ?? options[0]?.id;
   const root = document.createElement('div');
   root.className = 'category-picker option-picker';
@@ -191,6 +196,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
       const item = document.createElement('button');
       item.className = 'category-option' + (option.id === value ? ' is-selected' : '');
       item.type = 'button';
+      item.dataset.optionId = option.id;
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(option.id === value));
       const name = document.createElement('span');
@@ -209,6 +215,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
         value = option.id;
         setOpen(false);
         render();
+        trigger.focus({preventScroll:true});
         onSelect?.(value);
       });
       choices.append(item);
@@ -217,7 +224,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   }
   trigger.addEventListener('click', () => setOpen(panel.hidden));
   root.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { setOpen(false); trigger.focus(); }
+    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.focus(); }
   });
   const outside = event => {
     if (root.isConnected && !root.contains(event.target)) setOpen(false);
@@ -227,6 +234,8 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   return {
     get value() { return value; },
     select(next) { value = next; render(); },
+    close() { setOpen(false); },
+    setDisabled(disabled) { trigger.disabled = disabled; if (disabled) setOpen(false); },
     refresh(next) {
       if (JSON.stringify(next) === JSON.stringify(options)) return;
       options = next;

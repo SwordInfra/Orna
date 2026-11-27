@@ -1,3 +1,4 @@
+import { createOptionPicker } from './categories.mjs';
 import { t, localizeStatic, getLanguagePreference } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
 export function installAbout(doc = document, manifest = chrome.runtime.getManifest(), language) {
@@ -24,8 +25,9 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
     <dl class="about-details">
       <div><dt>开发者</dt><dd>SwordLab</dd></div>
       <div><dt>数据存储</dt><dd>仅存储于本地</dd></div>
-      <div class="about-language-row"><dt><label for="ui-language">界面语言</label></dt><dd><select id="ui-language" data-ui-language><option value="auto">跟随浏览器</option><option value="zh-CN">简体中文</option><option value="en">English</option></select></dd></div>
+      <div class="about-language-row"><dt id="ui-language-label">界面语言</dt><dd><div id="ui-language"></div></dd></div>
     </dl>
+    <p id="language-error" class="language-error" role="alert" hidden></p>
     <nav class="about-links" aria-label="关于 WebLibrary">
       <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
       <a data-about-document href="welcome.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7a2 2 0 0 1 2 2v14a3 3 0 0 0-3-3H4zM13 6a2 2 0 0 1 2-2h5v13h-4a3 3 0 0 0-3 3"/></svg><span>使用引导</span><b aria-hidden="true">›</b></a>
@@ -38,15 +40,28 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
     <p class="about-copyright">© 2026 SwordLab</p>`;
   dialog.querySelector('.about-version').textContent = 'VERSION ' + manifest.version;
   localizeStatic(dialog);
-  const select = dialog.querySelector('[data-ui-language]');
-  select.value = getLanguagePreference();
-  if (language) select.addEventListener('change', async () => {
-    select.disabled = true;
-    try { await language.select(select.value); }
-    catch { select.value = getLanguagePreference(); select.setCustomValidity(t('切换语言失败，请重试。')); select.reportValidity(); select.setCustomValidity(''); }
-    finally { select.disabled = false; }
-  });
   doc.body.append(dialog);
+  const mount = dialog.querySelector('#ui-language');
+  const error = dialog.querySelector('#language-error');
+  const picker = createOptionPicker(mount, {
+    initialValue:getLanguagePreference(),
+    options:[{id:'auto',name:t('跟随浏览器')},{id:'zh-CN',name:'简体中文'},{id:'en',name:'English'}],
+    async onSelect(value) {
+      error.hidden = true;
+      if (!language || value === getLanguagePreference()) return;
+      picker.setDisabled(true);
+      try { await language.select(value); }
+      catch {
+        picker.select(getLanguagePreference());
+        error.textContent = t('切换语言失败，请重试。');
+        error.hidden = false;
+      } finally { picker.setDisabled(false); }
+    }
+  });
+  mount.querySelector('.category-trigger').setAttribute('aria-labelledby','ui-language-label');
+  if (!language) picker.setDisabled(true);
+  doc.addEventListener('ui-language-preference-change', event => picker.select(event.detail));
+  dialog.addEventListener('close', () => { picker.close(); error.hidden = true; });
   entry.addEventListener('click', () => { if (!dialog.open) dialog.showModal(); });
   dialog.querySelector('.about-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', event => {

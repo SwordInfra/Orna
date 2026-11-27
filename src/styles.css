@@ -343,7 +343,7 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .about-version { font-size:10px; letter-spacing:1.5px; color:var(--muted); }
 .about-brand p { margin:2px 0 0; font-size:13px; color:var(--muted); }
 .about-details { display:grid; gap:9px; padding:14px 0; margin:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); font-size:13px; }
-.about-details div { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.about-details > div { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .about-details dt { color:var(--muted); }
 .about-details dd { margin:0; font-weight:500; }
 .about-links { display:grid; padding:8px 0; }
@@ -433,7 +433,11 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .cover-auth-note { border-top:1px solid var(--line); margin:12px 0 0; padding-top:13px; font-size:11px; color:var(--muted); line-height:1.7; }
 html:has(> body.popup .cover-authorization-dialog[open]) { height:580px; }
 
-.about-language-row select { font-size:12px; max-width:160px; padding:5px 8px; }
+#ui-language { width:150px; max-width:100%; font-size:12px; }
+#ui-language .category-trigger { padding:6px 9px; }
+#ui-language .category-popover { position:fixed; width:160px; max-width:100%; overflow-y:auto; text-align:left; }
+#ui-language .category-option { padding:7px 9px; }
+.language-error { color:var(--danger); font-size:12px; margin:8px 0 0; }
 .backup-info-button { display:grid; place-items:center; width:24px; height:30px; padding:2px; margin-left:-6px; border:0; background:transparent; color:var(--muted-icon); }
 .backup-info-button:hover { color:var(--accent); }
 .backup-info-button svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
