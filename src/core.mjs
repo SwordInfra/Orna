@@ -110,3 +110,15 @@ export function addReadingSeconds(books, raw, seconds) {
     ? { ...book, readSeconds: (book.readSeconds || 0) + Math.round(seconds) }
     : book);
 }
+
+// A user-supplied title is the existing record's title, not a new record.
+// All background activity and backup merges preserve this field.
+export const MAX_RECORD_TITLE_LENGTH = 1024;
+export function renameRecord(books, bookId, rawTitle) {
+  const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+  if (!title || title.length > MAX_RECORD_TITLE_LENGTH) throw new Error('请输入 1–1024 个字符的标题。');
+  const index = books.findIndex(book => book.id === bookId && book.tracked === true);
+  if (index < 0) throw new Error('记录不存在。');
+  if (books[index].title === title) return books;
+  return books.map((book,i) => i === index ? {...book,title} : book);
+}

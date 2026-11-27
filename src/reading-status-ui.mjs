@@ -23,7 +23,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = READING_LABELS[status];
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRename, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -47,6 +47,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
     panel.append(button);
     return button;
   }
+  if (onRename) addAction('修改标题', onRename).dataset.renameRecord = '';
   for (const status of READING_STATUSES) {
     addAction('标记为' + READING_LABELS[status], () => onStatus(status), status);
   }
@@ -62,7 +63,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
   });
   return details;
 }
-function positionReadingMenu(details) {
+export function positionReadingMenu(details) {
   if (!details.open || !details.isConnected) return;
   const trigger = details.querySelector('summary');
   const panel = details.querySelector('.reading-menu-panel');

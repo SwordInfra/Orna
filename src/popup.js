@@ -1,3 +1,4 @@
+import { openRenameDialog } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
@@ -206,6 +207,10 @@ function renderRecords() {
     const wrapper = document.createElement('div');
     wrapper.className = 'compact-record';
     const menu = createReadingStatusMenu(document, book, {
+      onRename: () => openRenameDialog(document,book,async title=>{
+        await command('rename-record',{bookId:book.id,title});
+        await load();
+      }),
       onStatus: async status => {
         await command('set-reading-status', {bookId:book.id, status});
         await load();

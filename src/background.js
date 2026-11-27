@@ -2,7 +2,7 @@ import { updateReadingStatus } from './reading-status.mjs';
 /* WebLibrary: opt-in reading metadata and approximate foreground time.
    NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
 import {
-  normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds
+  normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
@@ -206,6 +206,7 @@ async function handleAction(message) {
       const tab = await chrome.tabs.get(message.tabId);
       const input = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
       if (!input) throw new Error('当前标签页不支持收藏，请打开网页或 PDF。');
+      if (message.expectedUrl !== undefined && input.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
       return addBook({ ...input, title: deriveRecordTitle(tab, input) }, message.shelfId);
     }
     case 'enroll-link': {
@@ -238,6 +239,12 @@ async function handleAction(message) {
       }
       scheduleCover(book, { force: true }).catch(console.error);
       return { queued: true };
+    }
+    case 'rename-record': {
+      const {books=[]} = await chrome.storage.local.get('books');
+      const next = renameRecord(books,message.bookId,message.title);
+      if (next !== books) await chrome.storage.local.set({books:next});
+      return {updated:true};
     }
     case 'set-reading-status': {
       const { books = [] } = await chrome.storage.local.get('books');
@@ -273,6 +280,7 @@ async function handleAction(message) {
         const tab = await chrome.tabs.get(message.tabId);
         const descriptor = describeRecordUrl(tab?.url || tab?.pendingUrl, message.kind);
         if (!descriptor) throw new Error('当前标签页不支持收藏，类别和记录均未创建。');
+        if (message.expectedUrl !== undefined && descriptor.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
         input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };
       }
       const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
