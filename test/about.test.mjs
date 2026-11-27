@@ -23,6 +23,8 @@ test('about appears in both interfaces, uses the runtime version and provides re
     assert.equal(doc.querySelector('[data-about-version]').textContent,'v9.8.7');
     assert.equal(dialog.querySelector('.about-version').textContent,'VERSION 9.8.7');
     assert.match(dialog.textContent,/SwordLab/);
+    assert.match(dialog.querySelector('[data-cover-authorization]').textContent,/访问权限/);
+    assert.doesNotMatch(dialog.querySelector('[data-cover-authorization]').textContent,/自动封面/);
     assert.match(dialog.textContent,/dj@swordlab.dev/);
     assert.equal(dialog.querySelector('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
     assert.match(dialog.querySelector('[data-about-feedback]').getAttribute('href'),/^mailto:dj@swordlab.dev\?/);
