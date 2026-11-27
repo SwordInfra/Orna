@@ -501,7 +501,7 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .welcome-copy p { color:var(--muted); font-size:12px; line-height:1.65; margin:0; }
 .welcome-copy .welcome-status { color:var(--accent-dark); margin-top:5px; }
 .welcome-action { flex-shrink:0; font-size:12px; padding:6px 10px; margin-top:3px; }
-#welcome-access { background:var(--accent-pale); border-color:var(--accent-border); }
+#welcome-access, #welcome-files[data-granted="true"] { background:var(--accent-pale); border-color:var(--accent-border); }
 .welcome-action:disabled { opacity:.75; cursor:default; }
 .welcome-start { display:block; margin-top:22px; text-decoration:none; padding:12px 16px; }
 .welcome-start:hover { background:var(--accent-dark); }

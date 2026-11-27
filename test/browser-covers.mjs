@@ -103,18 +103,27 @@ try {
   await welcome.waitForFunction(()=>document.documentElement.lang==='en' && !document.querySelector('#welcome-access').disabled);
   assert.equal(await welcome.locator('h1').textContent(),'Welcome to WebLibrary');
   assert.equal(await welcome.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
-  // Unpacked Chromium may grant local file access by default. The status
-  // must reflect actual browser state, and Settings remains available.
+  // Real browser state controls both the button label and its availability.
   const fileAccess=await welcome.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess());
-  assert.equal(await welcome.locator('#welcome-files-status').isVisible(),fileAccess);
-  if(fileAccess) assert.equal(await welcome.locator('#welcome-files-status').textContent(),'Enabled');
-  assert.equal(await welcome.locator('#welcome-files').isEnabled(),true);
-  await welcome.locator('#welcome-files').click();
-  const guideSettings=await waitForAsync(welcome, async id=>{
-    const tabs=await chrome.tabs.query({});
-    return tabs.find(t=>(t.url||t.pendingUrl)==='chrome://extensions/?id='+id);
-  },id);
-  await welcome.evaluate(id=>chrome.tabs.remove(id),guideSettings.id);
+  const files=welcome.locator('#welcome-files');
+  await welcome.waitForFunction(allowed=>document.querySelector('#welcome-files').dataset.granted===String(allowed),fileAccess);
+  assert.equal(await welcome.locator('#welcome-files-status').isVisible(),false);
+  assert.equal(await files.textContent(),fileAccess?'Granted':'Settings');
+  assert.equal(await files.isDisabled(),fileAccess);
+  if(fileAccess){
+    await welcome.waitForFunction(()=>{
+      const local=getComputedStyle(document.querySelector('#welcome-files'));
+      const online=getComputedStyle(document.querySelector('#welcome-access'));
+      return local.backgroundColor===online.backgroundColor && local.borderColor===online.borderColor;
+    });
+  }else{
+    await files.click();
+    const guideSettings=await waitForAsync(welcome, async id=>{
+      const tabs=await chrome.tabs.query({});
+      return tabs.find(t=>(t.url||t.pendingUrl)==='chrome://extensions/?id='+id);
+    },id);
+    await welcome.evaluate(id=>chrome.tabs.remove(id),guideSettings.id);
+  }
   await welcome.locator('#welcome-start').click();
   await welcome.waitForURL('chrome-extension://'+id+'/src/library.html');
   await welcome.locator('#category-filter .category-trigger').waitFor();

@@ -44,10 +44,11 @@ export function installWelcome(doc = document, api = chrome) {
     const allowed = local.status === 'fulfilled' && local.value;
     access.textContent = t(granted ? '已授权' : '授权');
     access.disabled = busy || granted;
-    files.disabled = false;
+    files.textContent = t(allowed ? '已授权' : '去设置');
+    files.disabled = allowed;
+    files.dataset.granted = String(allowed);
     if (granted) status(accessStatus,'');
-    if (allowed) status(filesStatus,t('已开启'));
-    else if (filesStatus.textContent === t('已开启')) status(filesStatus,'');
+    if (allowed) status(filesStatus,'');
   }
   access.addEventListener('click', async () => {
     if (busy || access.disabled) return;
@@ -65,6 +66,7 @@ export function installWelcome(doc = document, api = chrome) {
     }
   });
   files.addEventListener('click', async () => {
+    if (files.disabled) return;
     try {
       await api.tabs.create({url:extensionSettingsUrl(api.runtime.id,win.navigator.userAgent)});
       status(filesStatus,t('开启后返回此页；若页面关闭，请从工具栏继续使用。'));
