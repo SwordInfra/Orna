@@ -1,3 +1,4 @@
+import { installAbout } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
@@ -9,6 +10,7 @@ import { coverObjectUrl, requestCoverPermission } from './covers.mjs';
 import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
+installAbout();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]),{id:NEW_CATEGORY,name:'＋ 新建类别'}];
 const picker = createOptionPicker($('#add-category-picker'), {

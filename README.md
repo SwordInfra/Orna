@@ -4,6 +4,16 @@
 
 **WebLibrary** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
 
+## Version and support
+
+The first store release is version 0.0.1 (earlier unpacked development builds used prototype version numbers). Both interfaces display the installed manifest version and share an About dialog. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
+
+- [Privacy policy (Chinese and English)](src/privacy.html)
+- [Third-party licenses](src/licenses.html)
+- [Release notes](src/changelog.html)
+
+These documents ship with the extension and work without a network connection. Before submitting to Edge Add-ons, publish the privacy policy at a publicly accessible HTTPS address. The current repository is private; the About feedback link uses email instead of inaccessible repository issues.
+
 ## Two entry points
 
 The toolbar popup and full-page interface use two tabs:
@@ -68,7 +78,7 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 
 ## PDF first-page thumbnails
 
-Version 0.4.1 fixes an offscreen-rendering deadlock: display-mode PDF.js waits for animation frames that a hidden extension document does not receive. Covers now use print intent (render scheduling only; it does **not** print the PDF), and PDF.js cleanup uses the loading task's `destroy()` API. Old stuck/error states are recovered on extension startup; missing cached covers are recovered when opening My Records. Current-renderer failures remain visible with a manual retry action instead of retrying forever. The update preserves the existing extension ID, records and valid cached thumbnails.
+Prototype version 0.4.1 fixed an offscreen-rendering deadlock: display-mode PDF.js waits for animation frames that a hidden extension document does not receive. Covers now use print intent (render scheduling only; it does **not** print the PDF), and PDF.js cleanup uses the loading task's `destroy()` API. Old stuck/error states are recovered on extension startup; missing cached covers are recovered when opening My Records. Current-renderer failures remain visible with a manual retry action instead of retrying forever. The update preserves the existing extension ID, records and valid cached thumbnails.
 
 The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require their site's read permission.
 

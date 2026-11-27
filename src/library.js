@@ -1,3 +1,4 @@
+import { installAbout } from './about.mjs';
 import { createAddCategoryMenu } from './library-add-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
@@ -14,6 +15,7 @@ import {
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
+installAbout();
 installReadingMenuDismiss(document);
 const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
