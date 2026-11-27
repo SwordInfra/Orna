@@ -183,10 +183,15 @@ async function findOpenedPdfs() {
 }
 const linkMenu=createAddCategoryMenu(document,{
   getCategories:()=>state.categories,
-  canOpen:()=>Boolean(linkDescriptor()),
+  // Categories are available independently of the URL field. Validate only
+  // on submission, so the left-hand menu can be explored before typing.
+  canOpen:()=>state.categories.length>0,
   onAdd:choice=>{
     const descriptor=linkDescriptor();
-    if(!descriptor) throw new Error(t('请输入有效的网页或 PDF 链接。'));
+    if(!descriptor) {
+      $('#online-url').focus();
+      throw new Error(t('请输入有效的网页或 PDF 链接。'));
+    }
     $('#online-url').disabled=true;
     $('#browse-local-pdf').disabled=true;
     return enroll('enroll-link',{url:descriptor.url},choice).finally(()=>{

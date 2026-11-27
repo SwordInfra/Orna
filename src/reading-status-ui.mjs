@@ -73,7 +73,8 @@ export function positionReadingMenu(details) {
   if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom)) { details.open = false; return; }
   const height = panel.offsetHeight;
   const width = panel.offsetWidth;
-  panel.style.left = Math.max(4, Math.min(rect.right - width, viewport.innerWidth - width - 4)) + 'px';
+  const anchor = details.closest('#link-add-menu') ? rect.left : rect.right - width;
+  panel.style.left = Math.max(4, Math.min(anchor, viewport.innerWidth - width - 4)) + 'px';
   panel.style.top = Math.max(4, Math.min(viewport.innerHeight - height - 4,
     rect.bottom + 5 + height <= viewport.innerHeight - 4 ? rect.bottom + 5 : rect.top - height - 5)) + 'px';
 }
