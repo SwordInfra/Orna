@@ -134,7 +134,7 @@ test('web bookmarks share record navigation and never require PDF cover renderin
   );
   for (const html of [popup, library]) {
     assert.ok(html.includes('网页 / PDF 链接'));
-    assert.ok(html.includes('id="link-is-pdf"') || html.includes('id="link-kind"'));
+    assert.doesNotMatch(html,/id="link-(?:is-pdf|kind)"/);
   }
   assert.ok(libraryJs.includes("name: t('网页')"));
   assert.ok(libraryJs.includes("renderWebFallback(book, preview)"));

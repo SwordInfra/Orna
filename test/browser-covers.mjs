@@ -466,28 +466,28 @@ try {
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#current-file').isVisible(),false);
   await addPopup.locator('#online-url').fill(origin + '/suffixless-pdf');
-  await addPopup.locator('#link-kind').selectOption('pdf');
+  assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-mode-toggle').click();
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>chrome.storage.local.get('books').then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
   await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
-  assert.equal(await addPopup.locator('#link-kind').inputValue(),'pdf');
+  assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-category-picker .category-trigger').click();
   await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
   await addPopup.locator('#new-category-name').fill('Compact popup test');
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>chrome.storage.local.get(['books','shelves']).then(s=>{
     const cat=s.shelves.find(c=>c.name==='Compact popup test');
-    return cat && s.books.some(b=>b.url===url && b.kind==='pdf' && b.shelfId===cat.id);
+    return cat && s.books.some(b=>b.url===url && b.kind==='web' && b.shelfId===cat.id);
   }),origin+'/suffixless-pdf');
   await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
   await addPopup.close();
   await currentTab.close();
-  console.log('PASS compact add popup: one target, mode switch, suffixless PDF and atomic category enrollment');
+  console.log('PASS compact add popup: one target, mode switch, automatic URL type and atomic category enrollment');
   // Open the redesigned full-page add view with real untracked browser tabs.
   const tabA=await context.newPage();
   await tabA.goto(origin+'/plain-full-a');
@@ -525,12 +525,39 @@ try {
   },origin);
   await page.locator('[data-add-method="link"]').click();
   assert.equal(await page.locator('#opened-pdfs').isVisible(),false);
-  await page.locator('#online-url').fill(origin+'/full-link-no-suffix');
-  await page.locator('#link-kind').selectOption('pdf');
+  await page.locator('#online-url').fill(origin+'/full-link.PDF?token=1');
+  assert.equal(await page.locator('#link-kind').count(),0);
   await page.locator('#link-add-menu summary').click();
   await page.locator('#link-add-menu [data-category-id="reading"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
-  await waitForAsync(page, async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link-no-suffix'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  await waitForAsync(page, async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link.PDF?token=1'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  // Browse the actual local directory using Chromium's native file listing,
+  // select a PDF, return to the library, and save only its durable file URL.
+  const browseFile=join(temp,'Browse selected PDF.PDF');
+  await writeFile(browseFile,normalPdf);
+  const browseUrl=pathToFileURL(browseFile).href;
+  const linkGeometry=await page.locator('.link-add-actions').evaluate(el=>Array.from(el.children,child=>{
+    const r=child.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom};
+  }));
+  assert.ok(linkGeometry[0].right<=linkGeometry[1].left && linkGeometry[1].right<=linkGeometry[2].left);
+  assert.ok(Math.abs(linkGeometry[0].top-linkGeometry[1].top)<3 && Math.abs(linkGeometry[1].top-linkGeometry[2].top)<3);
+  const browsePagePromise=context.waitForEvent('page');
+  await page.locator('#browse-local-pdf').click();
+  const browsePage=await browsePagePromise;
+  await browsePage.waitForURL(pathToFileURL(temp+'/').href);
+  await browsePage.getByRole('link',{name:'Browse selected PDF.PDF',exact:true}).click({noWaitAfter:true});
+  await page.waitForFunction(url=>document.querySelector('#online-url').value===url,browseUrl);
+  assert.equal(await page.locator('#add-link-fields').isVisible(),true);
+  assert.equal(await page.evaluate(async url=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url),browseUrl),false);
+  await page.locator('#link-add-menu summary').click();
+  await page.locator('#link-add-menu [data-category-id="reading"]').click();
+  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  const browsed=await waitForAsync(page,async url=>(await chrome.storage.local.get('books')).books.find(b=>b.url===url),browseUrl);
+  assert.equal(browsed.kind,'pdf');
+  assert.equal(browsed.type,'local');
+  await waitReady(browsed.id);
+  await verifyCover(browsed.id);
+  console.log('PASS local PDF directory browse, URL row layout, explicit category enrollment and real cover');
   // The new title is saved on the original record and reflected in both UIs.
   await page.locator('.top-tab[data-view="records"]').click();
   await page.locator('#search').fill('Full add test A');
@@ -838,7 +865,7 @@ try {
   await noAccess.locator('#add-mode-toggle').click();
   const ungrantedUrl='https://example.invalid/no-permission-web';
   await noAccess.locator('#online-url').fill(ungrantedUrl);
-  await noAccess.locator('#link-kind').selectOption('web');
+  assert.equal(await noAccess.locator('#link-kind').count(),0);
   await noAccess.locator('#add-current').click();
   await noAccess.locator('#add-current').filter({hasText:'已添加'}).waitFor();
   await waitForAsync(noAccess, url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
@@ -852,7 +879,7 @@ try {
   await page.locator('[data-add-method="link"]').click();
   const ungrantedPdf='https://example.invalid/no-permission.pdf';
   await page.locator('#online-url').fill(ungrantedPdf);
-  await page.locator('#link-kind').selectOption('pdf');
+  assert.equal(await page.locator('#link-kind').count(),0);
   await page.locator('#link-add-menu summary').click();
   await page.locator('#link-add-menu [data-category-id="reading"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();

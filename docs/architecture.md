@@ -55,7 +55,7 @@ Webpage and PDF records both use the cover generation and site-permission path. 
 `describeRecordUrl` validates permitted URL schemes, strips PDF fragments only
 and preserves web fragments. `findTrackedRecord` matches exact web URLs first,
 then normalized legacy/PDF URLs. `enroll-link` auto-classifies .pdf paths,
-otherwise defaults to web, with explicit PDF override for suffixless endpoints.
+otherwise defaults to web. All new enrollment commands use the same suffix rule, without a manual override. Existing suffixless PDF records retain their type and remain supported by tracking and backup import.
 The backup format is v2 and validates/imports both kinds; v1 PDF-only files
 remain supported.
 

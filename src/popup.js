@@ -5,7 +5,7 @@ import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
-import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -24,17 +24,14 @@ const picker = createOptionPicker($('#add-category-picker'), {
 $('#add-category-picker .category-trigger').setAttribute('aria-label',t('选择类别'));
 let activeTab;
 let mode = 'current';
-let currentKind;
-let linkKind;
 let fileAllowed = false;
 let busy = false;
 let loadVersion = 0;
 let previewVersion = 0;
 let previewUrl;
-let currentIdentity;
 let existingIdentity;
 function targetDescriptor() {
-  return resolveAddTarget({mode,tab:activeTab,url:$('#online-url').value,currentKind,linkKind});
+  return resolveAddTarget({mode,tab:activeTab,url:$('#online-url').value});
 }
 function renderAdd() {
   const current = mode === 'current';
@@ -47,8 +44,6 @@ function renderAdd() {
   $('#link-fields').hidden = current;
   $('#online-url').disabled = current || busy;
   $('#online-url').required = !current;
-  $('#link-kind').disabled = current || busy;
-  $('#link-kind').value = linkKind || describeRecordUrl($('#online-url').value)?.kind || 'web';
   $('#new-category-name').hidden = !creating;
   $('#new-category-name').disabled = !creating || busy;
   $('#new-category-name').required = creating;
@@ -72,8 +67,7 @@ function renderAdd() {
     : t('可添加其他链接');
   const kind = $('#current-kind');
   kind.hidden = !display;
-  kind.value = display?.url.startsWith('file:') ? 'local' : display ? recordKind(display) : 'web';
-  kind.disabled = busy || Boolean(existing) || Boolean(display?.url.startsWith('file:'));
+  kind.textContent = display ? t(recordLabel({...display,type:display.url.startsWith('file:')?'local':'online'})) : '';
   // Do not fetch a page merely to preview it: use the local design and any cached cover.
   const cover = $('.current-file-icon');
   const version = ++previewVersion;
@@ -132,11 +126,6 @@ async function load() {
   if (version !== loadVersion) return;
   const [tab] = tabs;
   activeTab = tab;
-  const identity = tab?.id + ':' + tab?.url;
-  if (identity !== currentIdentity) {
-    currentIdentity = identity;
-    currentKind = undefined;
-  }
   fileAllowed = allowed;
   coverStatuses = data.coverStatuses || {};
   records = (data.books || []).filter(book=>book.tracked === true);
@@ -277,8 +266,6 @@ $('#add-mode-toggle').addEventListener('click',()=>{
   renderAdd();
   if (mode === 'link') $('#online-url').focus();
 });
-$('#current-kind').addEventListener('change',()=>{ currentKind=$('#current-kind').value; message(''); renderAdd(); });
-$('#link-kind').addEventListener('change',()=>{ linkKind=$('#link-kind').value; message(''); renderAdd(); });
 $('#online-url').addEventListener('input',()=>{ message(''); renderAdd(); });
 $('#new-category-name').addEventListener('input',()=>{ message(''); renderAdd(); });
 $('#add-form').addEventListener('submit',event=>{

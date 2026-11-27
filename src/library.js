@@ -1,3 +1,4 @@
+import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
@@ -36,7 +37,6 @@ const categoryPickers = [];
 const coverAttempts = new Set();
 let renderToken = 0;
 let addMethod = 'tabs';
-let linkKind;
 let tabQueryVersion=0;
 let loadVersion=0;
 const tabMenus=[];
@@ -114,8 +114,7 @@ async function load() {
   render();
 }
 function linkDescriptor() {
-  const target=describeRecordUrl($('#online-url').value,linkKind);
-  return target && /^https?:/.test(target.url) ? target : null;
+  return describeRecordUrl($('#online-url').value);
 }
 function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
 function setAddMethod(method) {
@@ -171,7 +170,7 @@ async function findOpenedPdfs() {
     const menu=createAddCategoryMenu(document,{
       getCategories:()=>state.categories,
       canOpen:()=>!blocked,
-      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,kind:descriptor.kind,expectedUrl:descriptor.url},choice),
+      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,expectedUrl:descriptor.url},choice),
       onError:addError
     });
     if(blocked) { menu.querySelector('summary').title=t('请在扩展详情中开启允许访问文件网址'); meta.textContent=base+t(' · 需文件访问授权'); }
@@ -189,28 +188,37 @@ const linkMenu=createAddCategoryMenu(document,{
     const descriptor=linkDescriptor();
     if(!descriptor) throw new Error(t('请输入有效的网页或 PDF 链接。'));
     $('#online-url').disabled=true;
-    $('#link-kind').disabled=true;
-    return enroll('enroll-link',descriptor,choice).finally(()=>{
+    $('#browse-local-pdf').disabled=true;
+    return enroll('enroll-link',{url:descriptor.url},choice).finally(()=>{
       $('#online-url').disabled=false;
-      $('#link-kind').disabled=false;
+      $('#browse-local-pdf').disabled=false;
     });
   },
   onError:addError
 });
 $('#link-add-menu').append(linkMenu);
+const localBrowser=createLocalPdfBrowser({
+  onSelect(url) {
+    show('add');
+    setAddMethod('link');
+    $('#online-url').value=url;
+    refreshLinkMenu();
+  },
+  onError:addError
+});
+$('#browse-local-pdf').addEventListener('click',()=>{
+  linkMenu.open=false;
+  $('#add-status').textContent='';
+  localBrowser.open(localPdfDirectory(state.records)).catch(addError);
+});
+
 function refreshLinkMenu() {
   const descriptor=linkDescriptor();
-  $('#link-kind').value=linkKind || describeRecordUrl($('#online-url').value)?.kind || 'web';
   linkMenu.setSaved(Boolean(descriptor && findTrackedRecord(state.records,descriptor.url)));
 }
 $('#online-url').addEventListener('input',()=>{
   linkMenu.open=false;
   $('#add-status').textContent='';
-  refreshLinkMenu();
-});
-$('#link-kind').addEventListener('change',()=>{
-  linkKind=$('#link-kind').value;
-  linkMenu.open=false;
   refreshLinkMenu();
 });
 $('#online-url').addEventListener('keydown',event=>{
