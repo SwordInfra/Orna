@@ -1,3 +1,4 @@
+import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
 import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
@@ -22,6 +23,7 @@ import {
 
 const $ = selector => document.querySelector(selector);
 const language = await initLocale();
+const addToast = createToast(document);
 installAbout(document, chrome.runtime.getManifest(), language);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
@@ -70,7 +72,7 @@ function show(view) {
   $('#view-records').hidden = view !== 'records';
   if (view === 'records') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
   if (view === 'records') linkForm.close();
-  if (view === 'add') { linkForm.refresh(state.categories); findOpenedPdfs().catch(error=>{ $('#add-status').textContent=translateError(error); }); }
+  if (view === 'add') { linkForm.refresh(state.categories); findOpenedPdfs().catch(addError); }
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
@@ -115,7 +117,7 @@ async function load() {
   categoryManager.refresh();
   render();
 }
-function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
+function addError(error) { addToast.error(translateError(error) || String(error)); }
 function setAddMethod(method) {
   addMethod=method;
   for(const button of document.querySelectorAll('[data-add-method]')) {
@@ -128,7 +130,7 @@ function setAddMethod(method) {
   $('#opened-count').hidden=method!=='tabs';
   linkForm.close();
   $('#add-link-fields').hidden=method!=='link';
-  $('#add-status').textContent='';
+  addToast.clearError();
   if(method==='link') $('#online-url').focus();
 }
 document.querySelectorAll('[data-add-method]').forEach(button=>button.addEventListener('click',()=>setAddMethod(button.dataset.addMethod)));
@@ -185,7 +187,7 @@ const linkForm=createLinkAddForm(document,{
   getRecords:()=>state.records,
   onAdd:(url,choice)=>enroll('enroll-link',{url},choice),
   onError:addError,
-  onClear:()=>{ $('#add-status').textContent=''; }
+  onClear:()=>{ addToast.clearError(); }
 });
 const localBrowser=createLocalPdfBrowser({
   onSelect(url) {
@@ -197,19 +199,20 @@ const localBrowser=createLocalPdfBrowser({
 });
 $('#browse-local-pdf').addEventListener('click',()=>{
   linkForm.close();
-  $('#add-status').textContent='';
+  addToast.clearError();
   localBrowser.open(localPdfDirectory(state.records)).catch(addError);
 });
 
 async function enroll(type,details,choice) {
-  $('#add-status').textContent=t('正在添加记录…');
+  addToast.clearError();
   // Enrollment never requests website access. Cover generation is background-only.
   const enrollment=choice.name!==undefined
     ? command('create-category-and-enroll',{...details,name:choice.name})
     : command(type,{...details,shelfId:choice.shelfId});
   const result=await enrollment;
   await load();
-  $('#add-status').textContent=result.added?'':t('该记录已存在');
+  if(result.added || (type==='enroll-current' && result.category)) addToast.success(t('添加成功'));
+  else if(type==='enroll-current') addError(new Error('该记录已存在'));
   return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });

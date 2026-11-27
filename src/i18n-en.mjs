@@ -90,6 +90,7 @@ export const EN = Object.freeze({
   "没有尚未收藏的网页或 PDF。": "No unsaved webpages or PDFs.",
   "请输入有效的网页或 PDF 链接。": "Enter a valid webpage or PDF link.",
   "正在添加记录…": "Adding record…",
+  "添加成功": "Added successfully",
   "该记录已存在": "This record already exists",
   "正在整理本地阅读记录…": "Preparing local reading records…",
   "导出失败：{0}": "Export failed: {0}",
