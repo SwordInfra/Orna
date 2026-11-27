@@ -215,7 +215,8 @@ async function handleAction(message) {
     }
     case 'enroll-link': {
       const input = describeRecordUrl(message.url);
-      if (!input || !/^https?:\/\//i.test(input.url)) throw new Error('请输入有效的 http(s) 链接。');
+      if (!input) throw new Error('请输入有效的网页或 PDF 链接。');
+      if (input.url.startsWith('file:') && !await chrome.extension.isAllowedFileSchemeAccess()) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
       return addBook({ ...input, title: message.title }, message.shelfId);
     }
     case 'enroll-online': {
@@ -290,7 +291,8 @@ async function handleAction(message) {
       let input;
       if (message.url !== undefined) {
         const descriptor = describeRecordUrl(message.url);
-        if (!descriptor || !/^https?:\/\//i.test(descriptor.url)) throw new Error('链接无效，类别和记录均未创建。');
+        if (!descriptor) throw new Error('链接无效，类别和记录均未创建。');
+        if (descriptor.url.startsWith('file:') && !await chrome.extension.isAllowedFileSchemeAccess()) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
         input = { ...descriptor, title: message.title };
       } else {
         const tab = await chrome.tabs.get(message.tabId);

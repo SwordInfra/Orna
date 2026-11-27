@@ -1,3 +1,4 @@
+import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
@@ -113,8 +114,7 @@ async function load() {
   render();
 }
 function linkDescriptor() {
-  const target=describeRecordUrl($('#online-url').value);
-  return target && /^https?:/.test(target.url) ? target : null;
+  return describeRecordUrl($('#online-url').value);
 }
 function addError(error) { $('#add-status').textContent=translateError(error) || String(error); }
 function setAddMethod(method) {
@@ -188,13 +188,30 @@ const linkMenu=createAddCategoryMenu(document,{
     const descriptor=linkDescriptor();
     if(!descriptor) throw new Error(t('请输入有效的网页或 PDF 链接。'));
     $('#online-url').disabled=true;
+    $('#browse-local-pdf').disabled=true;
     return enroll('enroll-link',{url:descriptor.url},choice).finally(()=>{
       $('#online-url').disabled=false;
+      $('#browse-local-pdf').disabled=false;
     });
   },
   onError:addError
 });
 $('#link-add-menu').append(linkMenu);
+const localBrowser=createLocalPdfBrowser({
+  onSelect(url) {
+    show('add');
+    setAddMethod('link');
+    $('#online-url').value=url;
+    refreshLinkMenu();
+  },
+  onError:addError
+});
+$('#browse-local-pdf').addEventListener('click',()=>{
+  linkMenu.open=false;
+  $('#add-status').textContent='';
+  localBrowser.open(localPdfDirectory(state.records)).catch(addError);
+});
+
 function refreshLinkMenu() {
   const descriptor=linkDescriptor();
   linkMenu.setSaved(Boolean(descriptor && findTrackedRecord(state.records,descriptor.url)));

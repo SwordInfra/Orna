@@ -31,9 +31,10 @@
         <p id="opened-count" class="muted opened-count"></p>
         <div id="add-link-fields" hidden>
           <label for="online-url" class="field-label">网页 / PDF 链接</label>
-          <input id="online-url" type="url" placeholder="https://..." aria-label="网页或 PDF 链接">
           <div class="link-add-actions">
             <div id="link-add-menu"></div>
+            <input id="online-url" type="url" placeholder="https://... / file:///..." aria-label="网页或 PDF 链接">
+            <button id="browse-local-pdf" type="button" class="outline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg><span>浏览文件</span></button>
           </div>
         </div>
         <p id="add-status" class="status" role="status" aria-live="polite"></p>

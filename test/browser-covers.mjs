@@ -531,6 +531,33 @@ try {
   await page.locator('#link-add-menu [data-category-id="reading"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
   await waitForAsync(page, async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link.PDF?token=1'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  // Browse the actual local directory using Chromium's native file listing,
+  // select a PDF, return to the library, and save only its durable file URL.
+  const browseFile=join(temp,'Browse selected PDF.PDF');
+  await writeFile(browseFile,normalPdf);
+  const browseUrl=pathToFileURL(browseFile).href;
+  const linkGeometry=await page.locator('.link-add-actions').evaluate(el=>Array.from(el.children,child=>{
+    const r=child.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom};
+  }));
+  assert.ok(linkGeometry[0].right<=linkGeometry[1].left && linkGeometry[1].right<=linkGeometry[2].left);
+  assert.ok(Math.abs(linkGeometry[0].top-linkGeometry[1].top)<3 && Math.abs(linkGeometry[1].top-linkGeometry[2].top)<3);
+  const browsePagePromise=context.waitForEvent('page');
+  await page.locator('#browse-local-pdf').click();
+  const browsePage=await browsePagePromise;
+  await browsePage.waitForURL(pathToFileURL(temp+'/').href);
+  await browsePage.getByRole('link',{name:'Browse selected PDF.PDF',exact:true}).click({noWaitAfter:true});
+  await page.waitForFunction(url=>document.querySelector('#online-url').value===url,browseUrl);
+  assert.equal(await page.locator('#add-link-fields').isVisible(),true);
+  assert.equal(await page.evaluate(async url=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url),browseUrl),false);
+  await page.locator('#link-add-menu summary').click();
+  await page.locator('#link-add-menu [data-category-id="reading"]').click();
+  await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
+  const browsed=await waitForAsync(page,async url=>(await chrome.storage.local.get('books')).books.find(b=>b.url===url),browseUrl);
+  assert.equal(browsed.kind,'pdf');
+  assert.equal(browsed.type,'local');
+  await waitReady(browsed.id);
+  await verifyCover(browsed.id);
+  console.log('PASS local PDF directory browse, URL row layout, explicit category enrollment and real cover');
   // The new title is saved on the original record and reflected in both UIs.
   await page.locator('.top-tab[data-view="records"]').click();
   await page.locator('#search').fill('Full add test A');

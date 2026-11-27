@@ -37,6 +37,8 @@ export const EN = Object.freeze({
   "功能": "Features",
   "添加方式": "Add method",
   "已打开的页面": "Open pages",
+  "浏览文件": "Browse files",
+  "无法打开文件浏览器。": "Could not open the file browser.",
   "添加链接": "Add link",
   "正在查找已打开的页面…": "Finding open pages…",
   "保存当前阅读记录和类别": "Save current reading records and categories",
