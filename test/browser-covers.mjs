@@ -511,6 +511,8 @@ try {
   await rowA.locator('summary').click();
   await rowA.locator('[data-category-id="'+category.category.id+'"]').click();
   await rowA.locator('summary').filter({hasText:'已添加'}).waitFor();
+  assert.equal(await page.locator('#add-toast[data-kind="success"]').isVisible(),true);
+  assert.equal(await page.locator('#add-toast [data-toast-message]').textContent(),'添加成功');
   assert.equal(await page.locator('#view-add').isVisible(),true);
   assert.match(await rowA.locator('small').textContent(),/AI/);
   await rowB.locator('summary').click();
@@ -537,16 +539,16 @@ try {
   const beforeEmpty=await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id));
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
   assert.match(await linkTrigger.textContent(),/AI/);
-  assert.equal(await page.locator('#add-status').textContent(),'');
+  assert.equal(await page.locator('#add-status').count(),0);
   assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('books')).books.map(b=>b.id)),beforeEmpty);
   await linkSubmit.click();
-  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
+  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/请输入有效的网页或 PDF 链接/);
   assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
   await page.locator('#link-new-category').fill('Invalid empty link category');
   await linkSubmit.click();
-  assert.match(await page.locator('#add-status').textContent(),/请输入有效的网页或 PDF 链接/);
+  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/请输入有效的网页或 PDF 链接/);
   assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id)),allCategoryIds);
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
@@ -556,15 +558,35 @@ try {
   await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
   assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
   assert.match(await linkTrigger.textContent(),/AI/);
+  const resultToast=page.locator('#add-toast');
+  assert.equal(await resultToast.isVisible(),true);
+  assert.equal(await resultToast.getAttribute('data-kind'),'success');
+  assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
+  const toastGeometry=await resultToast.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return {fixed:getComputedStyle(el).position==='fixed',top:r.top,right:innerWidth-r.right};
+  });
+  assert.deepEqual(toastGeometry,{fixed:true,top:16,right:24});
+  // Success must not take focus, alter layout, or leave a permanent message.
+  await resultToast.waitFor({state:'hidden',timeout:3500});
+  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
+
   await waitForAsync(page, async ({url,shelfId})=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
   // Duplicate input remains intact; Enter submits the next URL.
   await linkInput.fill(origin+'/full-link.PDF?token=1');
   await linkSubmit.click();
-  assert.match(await page.locator('#add-status').textContent(),/已存在/);
+  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/已存在/);
   assert.equal(await linkInput.inputValue(),origin+'/full-link.PDF?token=1');
+  assert.equal(await resultToast.getAttribute('data-kind'),'error');
+  assert.equal(await resultToast.locator('[data-toast-error]').isVisible(),true);
+  await resultToast.locator('[data-toast-close]').click();
+  assert.equal(await resultToast.isVisible(),false);
   await linkInput.fill(origin+'/plain-consecutive-link');
   await linkInput.press('Enter');
   await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  assert.equal(await resultToast.getAttribute('data-kind'),'success');
+  assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
+  assert.equal(await page.locator('#add-toast').count(),1);
   await waitForAsync(page, async ({url,shelfId})=>(await chrome.storage.local.get('books')).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
   // New category is created atomically with the record, and becomes selected.
   await linkTrigger.click();
@@ -580,7 +602,7 @@ try {
     const c=shelves.find(c=>c.name==='Link form category');
     return c&&books.some(b=>b.url===url&&b.shelfId===c.id);
   },origin+'/plain-new-link-category');
-  console.log('PASS link form: independent category, button and Enter, clear/refocus, duplicates and atomic new category');
+  console.log('PASS link form: independent category, button and Enter, clear/refocus, duplicates, atomic category and floating result toast');
   // Browse the actual local directory using Chromium's native file listing,
   // select a PDF, return to the library, and save only its durable file URL.
   const browseFile=join(temp,'Browse selected PDF.PDF');
