@@ -135,9 +135,16 @@ try {
   await page.waitForFunction(() => chrome.extension.isAllowedFileSchemeAccess());
   const tab = await context.newPage();
   await tab.goto(pathToFileURL(localFile).href, {waitUntil: 'commit'});
-  const tabs = await page.evaluate(() => chrome.tabs.query({}));
-  const localTab = tabs.find(t => t.url === pathToFileURL(localFile).href);
-  assert.ok(localTab, 'Local PDF tab not found');
+  // A Playwright navigation commit can precede chrome.tabs publishing the
+  // committed URL (especially for the browser's built-in PDF viewer).
+  // Wait for the real extension-visible tab, not a fixed delay or pending URL.
+  const localTabHandle = await page.waitForFunction(async url => {
+    const tabs = await chrome.tabs.query({});
+    return tabs.find(t => t.url === url && Number.isInteger(t.id)) || false;
+  }, pathToFileURL(localFile).href, {timeout: 15000, polling: 50});
+  const localTab = await localTabHandle.jsonValue();
+  await localTabHandle.dispose();
+  assert.equal(localTab.url, pathToFileURL(localFile).href);
   const local = await send('enroll-current', {tabId: localTab.id});
   assert.equal(local.ok, true, local.error);
   await waitReady(local.book.id);
@@ -304,6 +311,10 @@ try {
   const addPopup = await context.newPage();
   await addPopup.goto('chrome-extension://' + id + '/src/popup.html');
   await currentTab.bringToFront();
+  await page.waitForFunction(async url => {
+    const [active] = await chrome.tabs.query({active:true,currentWindow:true});
+    return active?.url === url && active.title === 'Plain Article';
+  }, origin + '/plain-current', {timeout: 15000, polling: 50});
   await addPopup.reload();
   await addPopup.locator('#current-title').filter({hasText:'Plain Article'}).waitFor({timeout:10000});
   assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
