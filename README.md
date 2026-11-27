@@ -8,7 +8,7 @@
 
 The toolbar popup and full-page interface use two tabs:
 
-- **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. Choose a category from the custom dropdown; you can type a name into the same dropdown to create one. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
+- **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. The popup defaults to a compact current-page preview, category selector and one add button. Switch to the separate URL mode using 添加其他链接. Choose ＋ 新建类别 to create a category together with enrollment. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
 - **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The source selector shares the same custom dropdown style as the category selector. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.

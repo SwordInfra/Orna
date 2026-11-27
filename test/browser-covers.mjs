@@ -298,6 +298,43 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–1 条，共 1 条/);
   console.log('PASS flat pagination: global sort, mixed categories, 10 per page, filter reset, clamping after removal');
+  // Compact add form: real extension page, actual tab metadata and durable background writes.
+  const currentTab = await context.newPage();
+  await currentTab.goto(origin + '/plain-current');
+  const addPopup = await context.newPage();
+  await addPopup.goto('chrome-extension://' + id + '/src/popup.html');
+  await currentTab.bringToFront();
+  await addPopup.reload();
+  await addPopup.locator('#current-title').filter({hasText:'Plain Article'}).waitFor({timeout:10000});
+  assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
+  assert.equal(await addPopup.locator('#view-add .primary').count(),1);
+  assert.equal(await addPopup.locator('.current-file-icon .web-cover-art').count(),1);
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#current-file').isVisible(),false);
+  await addPopup.locator('#online-url').fill(origin + '/suffixless-pdf');
+  await addPopup.locator('#link-kind').selectOption('pdf');
+  await addPopup.locator('#add-mode-toggle').click();
+  await addPopup.locator('#add-current').click();
+  await addPopup.waitForFunction(url=>chrome.storage.local.get('books').then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
+  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
+  assert.equal(await addPopup.locator('#link-kind').inputValue(),'pdf');
+  await addPopup.locator('#add-category-picker .category-trigger').click();
+  await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
+  await addPopup.locator('#new-category-name').fill('Compact popup test');
+  await addPopup.locator('#add-current').click();
+  await addPopup.waitForFunction(url=>chrome.storage.local.get(['books','shelves']).then(s=>{
+    const cat=s.shelves.find(c=>c.name==='Compact popup test');
+    return cat && s.books.some(b=>b.url===url && b.kind==='pdf' && b.shelfId===cat.id);
+  }),origin+'/suffixless-pdf');
+  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
+  await addPopup.close();
+  await currentTab.close();
+  console.log('PASS compact add popup: one target, mode switch, suffixless PDF and atomic category enrollment');
+
 
 
 } finally {
