@@ -62,7 +62,7 @@ export async function initLocale(doc = document, api = chrome, reload = () => do
     preference = SUPPORTED.includes(value) ? value : 'auto';
     const next = resolveLanguage(preference, browser);
     if (next !== locale) reload();
-    else for (const select of doc.querySelectorAll('[data-ui-language]')) select.value = preference;
+    else doc.dispatchEvent(new doc.defaultView.CustomEvent('ui-language-preference-change',{detail:preference}));
   });
   return {
     async select(value) {
