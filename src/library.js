@@ -57,6 +57,7 @@ async function command(type, params = {}) {
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
+function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
   state.view = view;
   document.querySelectorAll('.top-tab').forEach(button => {
@@ -74,7 +75,7 @@ const categoryFilter = createOptionPicker($('#category-filter'), {
   options: [{id:'all', name:t('全部类别')}],
   footerAction: {label:t('管理类别'), onClick:()=>categoryManager.open($('#category-filter .category-trigger'))},
   onSelect(category) {
-    if (state.category !== category) { state.page = 1; state.source = 'all'; sourcePicker.select('all'); }
+    if (state.category !== category) { state.page = 1; state.source = 'all'; sourcePicker.select('all'); resetRecordScroll(); }
     state.category = category;
     render();
   }
@@ -87,7 +88,7 @@ const sourcePicker = createOptionPicker($('#source-filter'), {
     { id: 'online', name: t('在线 PDF') }
   ],
   onSelect(source) {
-    if (state.source !== source) state.page = 1;
+    if (state.source !== source) { state.page = 1; resetRecordScroll(); }
     state.source = source;
     render();
   }
@@ -226,14 +227,26 @@ async function enroll(type,details,choice) {
   $('#add-status').textContent=result.added?'':t('该记录已存在');
   return result;
 }
-$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; render(); });
+$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
 
 // Backups are deliberately explicit: never send private PDF paths or links
 // to any server, and never clear existing records during an import.
+let exportErrorTimer;
+function clearExportError() {
+  clearTimeout(exportErrorTimer);
+  $('#export-error').hidden = true;
+  $('#export-error').textContent = '';
+}
+function showExportError(message) {
+  clearExportError();
+  $('#export-error').hidden = false;
+  $('#export-error').textContent = message;
+  exportErrorTimer = setTimeout(clearExportError, 4000);
+}
 $('#export-backup').addEventListener('click', async () => {
   const button = $('#export-backup');
   button.disabled = true;
-  $('#records-status').textContent = t('正在整理本地阅读记录…');
+  clearExportError();
   try {
     const { backup } = await command('export-backup');
     inspectBackup(backup);
@@ -250,9 +263,8 @@ $('#export-backup').addEventListener('click', async () => {
       // Keep the blob URL alive until the browser has started the download.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
-    $('#records-status').textContent = t('备份已生成：{0} 条记录、{1} 个类别。请妥善保管下载文件。',backup.records.length,backup.categories.length);
   } catch (error) {
-    $('#records-status').textContent = t('导出失败：{0}',translateError(error));
+    showExportError(t('导出失败：{0}',translateError(error)));
   } finally {
     button.disabled = false;
   }
@@ -290,6 +302,7 @@ function renderFilters() {
   categoryFilter.refresh(options);
   if (state.category !== categoryFilter.value) {
     state.page = 1;
+    resetRecordScroll();
     state.source = 'all';
     sourcePicker.select('all');
   }
@@ -313,20 +326,21 @@ function renderRecords() {
   urls.clear();
   renderFilters();
   renderReadingViews($('#reading-views'), state.records, state.readingView, view => {
-    if (state.readingView !== view) state.page = 1;
+    if (state.readingView !== view) { state.page = 1; resetRecordScroll(); }
     state.readingView = view;
     render();
     $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
   });
   const result = paginateRecords(filterReadingRecords(state.records, state), state.page);
+  if (state.page !== result.page) resetRecordScroll();
   state.page = result.page;
   renderPagination($('#pagination'), result, page => {
     state.page = page;
     render();
-    $('#reading-views').scrollIntoView({block:'start'});
-    $('#pagination').querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+    resetRecordScroll();
+    $('#records-scroll').focus({preventScroll:true});
+    if (getComputedStyle($('#records-scroll')).overflowY === 'visible') $('#records-scroll').scrollIntoView({block:'start'});
   });
-  $('#summary').textContent = t('{0} 条记录 · {1} 网页 / {2} 本地 PDF / {3} 在线 PDF',state.records.length,state.records.filter(b=>recordKind(b)==='web').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='local').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='online').length);
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {

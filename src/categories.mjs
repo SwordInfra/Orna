@@ -1,4 +1,34 @@
 import { t, categoryDisplayName, translateError } from './i18n.mjs';
+// Full-page pickers are viewport-positioned so they can extend past the
+// independent record scroller without being clipped at its edges.
+function installLibraryPopover(root, trigger, panel, close) {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+  if (!doc.body.classList.contains('library')) return {position(){}, destroy(){}};
+  function position(event) {
+    if (panel.hidden || !root.isConnected || (event?.target instanceof win.Node && panel.contains(event.target))) return;
+    const rect = trigger.getBoundingClientRect();
+    const scroll = trigger.closest('.records-scroll')?.getBoundingClientRect();
+    const top = Math.max(0, scroll?.top || 0);
+    const bottom = Math.min(win.innerHeight, scroll?.bottom || win.innerHeight);
+    if (rect.bottom <= top || rect.top >= bottom || !rect.width) { close(); return; }
+    const preferred = root.closest('#source-filter') ? 156 : panel.classList.contains('has-footer') ? 220 : 210;
+    const width = Math.min(310, win.innerWidth - 8, Math.max(rect.width, preferred));
+    panel.style.width = width + 'px';
+    panel.style.right = 'auto';
+    panel.style.left = Math.max(4, Math.min(root.closest('#source-filter') ? rect.right-width : rect.left, win.innerWidth-width-4)) + 'px';
+    panel.style.maxHeight = Math.max(0,win.innerHeight-8) + 'px';
+    const naturalHeight = panel.offsetHeight;
+    const below = win.innerHeight - rect.bottom - 10;
+    const above = rect.top - 10;
+    const openBelow = naturalHeight <= below || below >= above;
+    panel.style.maxHeight = Math.max(0, openBelow ? below : above) + 'px';
+    panel.style.top = (openBelow ? rect.bottom+6 : Math.max(4,rect.top-6-panel.offsetHeight)) + 'px';
+  }
+  doc.addEventListener('scroll',position,true);
+  win.addEventListener('resize',position);
+  return {position, destroy(){doc.removeEventListener('scroll',position,true);win.removeEventListener('resize',position);}};
+}
 /* Custom category dropdown, used on add-record forms.
  * The create-inline flow never leaves the popup nor changes the current file.
  */
@@ -40,6 +70,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   panel.append(choices, createForm);
   root.append(trigger, panel);
   mount.replaceChildren(root);
+  const placement = installLibraryPopover(root, trigger, panel, () => setOpen(false));
   function update() {
     const selected = categories.find(c => c.id === value);
     if (!selected && categories.length) value = categories[0].id;
@@ -60,12 +91,13 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
       });
       choices.append(option);
     }
+    placement.position();
   }
   function setOpen(next) {
     open = next;
     panel.hidden = !next;
     trigger.setAttribute('aria-expanded', String(next));
-    if (next) input.value = '';
+    if (next) { input.value = ''; placement.position(); }
   }
   trigger.addEventListener('click', () => setOpen(!open));
   root.addEventListener('keydown', event => {
@@ -103,7 +135,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
     get value() { return value; },
     select(id) { value = id; update(); },
     refresh,
-    destroy() { document.removeEventListener('click', onOutsideClick); root.remove(); }
+    destroy() { placement.destroy(); document.removeEventListener('click', onOutsideClick); root.remove(); }
   };
 }
 
@@ -145,9 +177,11 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   panel.hidden = true;
   root.append(trigger, panel);
   mount.replaceChildren(root);
+  const placement = installLibraryPopover(root, trigger, panel, () => setOpen(false));
   function setOpen(open) {
     panel.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
+    if (open) placement.position();
   }
   function render() {
     if (!options.some(o => o.id === value)) value = options[0]?.id;
@@ -179,6 +213,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
       });
       choices.append(item);
     }
+    placement.position();
   }
   trigger.addEventListener('click', () => setOpen(panel.hidden));
   root.addEventListener('keydown', event => {
@@ -197,6 +232,6 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
       options = next;
       render();
     },
-    destroy() { document.removeEventListener('click', outside); root.remove(); }
+    destroy() { placement.destroy(); document.removeEventListener('click', outside); root.remove(); }
   };
 }

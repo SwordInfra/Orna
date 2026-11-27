@@ -1,6 +1,7 @@
 // Real Chromium extension test: no mocked extension APIs or PDF.js renderer.
 // Only the localhost fixture origin is preauthorized in the temporary manifest.
 import { chromium } from 'playwright';
+import {waitForAsync} from './browser-wait.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, cp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -130,7 +131,7 @@ try {
   await auth.waitFor({state:'visible'});
   assert.equal(await intro.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
   await auth.locator('[data-cover-skip]').click();
-  await intro.waitForFunction(()=>chrome.storage.local.get('coverAuthorizationIntroSeen').then(s=>s.coverAuthorizationIntroSeen===true));
+  await waitForAsync(intro, ()=>chrome.storage.local.get('coverAuthorizationIntroSeen').then(s=>s.coverAuthorizationIntroSeen===true));
   await intro.reload();
   await intro.locator('#records').waitFor();
   await intro.locator('#open-about').click();
@@ -184,18 +185,16 @@ try {
   await settings.goto('chrome://extensions/?id=' + id);
   await settings.evaluate(id => chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, fileAccess: true}), id);
   await settings.close();
-  await page.waitForFunction(() => chrome.extension.isAllowedFileSchemeAccess());
+  await waitForAsync(page, () => chrome.extension.isAllowedFileSchemeAccess());
   const tab = await context.newPage();
   await tab.goto(pathToFileURL(localFile).href, {waitUntil: 'commit'});
   // A Playwright navigation commit can precede chrome.tabs publishing the
   // committed URL (especially for the browser's built-in PDF viewer).
   // Wait for the real extension-visible tab, not a fixed delay or pending URL.
-  const localTabHandle = await page.waitForFunction(async url => {
+  const localTab = await waitForAsync(page, async url => {
     const tabs = await chrome.tabs.query({});
     return tabs.find(t => t.url === url && Number.isInteger(t.id)) || false;
   }, pathToFileURL(localFile).href, {timeout: 15000, polling: 50});
-  const localTab = await localTabHandle.jsonValue();
-  await localTabHandle.dispose();
   assert.equal(localTab.url, pathToFileURL(localFile).href);
   const local = await send('enroll-current', {tabId: localTab.id});
   assert.equal(local.ok, true, local.error);
@@ -209,10 +208,10 @@ try {
   await verifyCover(article.book.id);
   const plain = await send('enroll-link', {url:origin + '/plain', title:'Plain Article'});
   assert.equal(plain.ok,true,plain.error);
-  await page.waitForFunction(id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'web-fallback'),plain.book.id);
+  await waitForAsync(page, id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'web-fallback'),plain.book.id);
   const denied = await send('enroll-link', {url:'https://example.invalid/not-authorized',title:'Offline Article'});
   assert.equal(denied.ok,true,denied.error);
-  await page.waitForFunction(id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'permission-required'),denied.book.id);
+  await waitForAsync(page, id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'permission-required'),denied.book.id);
   console.log('PASS web cover: authorized image cached; plain and unauthorized pages fall back');
   const requestsBeforeRestart = webRequests;
 
@@ -283,7 +282,7 @@ try {
 
   await articleRow.locator('summary').click();
   await articleRow.locator('[data-reading-status="finished"]').click();
-  await page.waitForFunction(id => chrome.storage.local.get('books').then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
+  await waitForAsync(page, id => chrome.storage.local.get('books').then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
@@ -342,8 +341,63 @@ try {
   assert.equal(await page.locator('.group-header').count(),0);
   const firstTitles=await rows.locator('.record-title').allTextContents();
   assert.deepEqual(firstTitles,Array.from({length:10},(_,i)=>'Paging article '+String(21-i).padStart(2,'0')));
+  // A long library has a single scrolling record region. Every control
+  // stays at the exact same viewport coordinate while the user wheels.
+  const originalViewport=page.viewportSize();
+  await page.setViewportSize({width:1280,height:720});
+  const headerRects=()=>page.evaluate(()=>Object.fromEntries(
+    ['.site-header','.library-tabs','.records-intro','#reading-views','#category-filter','#search','#export-backup','#backup-info','#import-backup'].map(selector=>{
+      const r=document.querySelector(selector).getBoundingClientRect();
+      return [selector,[r.top,r.bottom,r.left,r.right]];
+    })));
+  const scroller=page.locator('#records-scroll');
+  const headerBefore=await headerRects();
+  const scrollBounds=await scroller.boundingBox();
+  assert.ok(scrollBounds.height>180);
+  await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);
+  await page.mouse.wheel(0,10000);
+  await page.waitForFunction(()=>{const el=document.querySelector('#records-scroll');return el.scrollTop>0 && el.scrollTop>=el.scrollHeight-el.clientHeight-2;});
+  assert.deepEqual(await headerRects(),headerBefore);
+  assert.equal(await page.evaluate(()=>window.scrollY),0);
+  // The last row's dropdown is not clipped by the list or viewport.
+  const last=rows.last();
+  await last.locator('.inline-category .category-trigger').click();
+  const rowMenu=last.locator('.category-popover');
+  const panel=await rowMenu.boundingBox();
+  assert.ok(panel.y>=0 && panel.y+panel.height<=720);
+  await rowMenu.getByRole('option').first().click();
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
+  assert.ok(await page.locator('#source-filter').isVisible());
+  await page.locator('#category-filter .category-trigger').click();
+  await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.locator('[data-page-action="next"]').click();
   assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
+  assert.deepEqual(await headerRects(),headerBefore);
+  // Export success has no page status. Failure is shown once and disappears.
+  const statusBefore=await page.locator('#records-status').textContent();
+  const downloading=page.waitForEvent('download');
+  await page.locator('#export-backup').click();
+  const downloaded=await downloading;
+  assert.match(downloaded.suggestedFilename(),/^WebLibrary-backup-.*\.json$/);
+  assert.equal(await page.locator('#records-status').textContent(),statusBefore);
+  assert.equal(await page.locator('#export-error').isVisible(),false);
+  await page.evaluate(()=>{
+    const original=chrome.runtime.sendMessage.bind(chrome.runtime);
+    window.restoreExportMessage=()=>{chrome.runtime.sendMessage=original;};
+    chrome.runtime.sendMessage=(message,...args)=>message.type==='export-backup'
+      ? Promise.resolve({ok:false,error:'simulated export error'}) : original(message,...args);
+  });
+  await page.locator('#export-backup').click();
+  await page.locator('#export-error').waitFor({state:'visible'});
+  assert.match(await page.locator('#export-error').textContent(),/模拟|simulated export error/);
+  await page.locator('#export-error').waitFor({state:'hidden',timeout:7000});
+  assert.equal(await page.locator('#records-status').textContent(),statusBefore);
+  await page.evaluate(()=>window.restoreExportMessage());
+  if(originalViewport) await page.setViewportSize(originalViewport);
+  console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and transient export error');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
   await page.locator('[data-page="3"]').click();
   assert.equal(await rows.count(),2);
@@ -370,7 +424,7 @@ try {
   const addPopup = await context.newPage();
   await addPopup.goto('chrome-extension://' + id + '/src/popup.html');
   await currentTab.bringToFront();
-  await page.waitForFunction(async url => {
+  await waitForAsync(page, async url => {
     const [active] = await chrome.tabs.query({active:true,currentWindow:true});
     return active?.url === url && active.title === 'Plain Article';
   }, origin + '/plain-current', {timeout: 15000, polling: 50});
@@ -385,7 +439,7 @@ try {
   await addPopup.locator('#link-kind').selectOption('pdf');
   await addPopup.locator('#add-mode-toggle').click();
   await addPopup.locator('#add-current').click();
-  await addPopup.waitForFunction(url=>chrome.storage.local.get('books').then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
+  await waitForAsync(addPopup, url=>chrome.storage.local.get('books').then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
   await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
@@ -394,7 +448,7 @@ try {
   await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
   await addPopup.locator('#new-category-name').fill('Compact popup test');
   await addPopup.locator('#add-current').click();
-  await addPopup.waitForFunction(url=>chrome.storage.local.get(['books','shelves']).then(s=>{
+  await waitForAsync(addPopup, url=>chrome.storage.local.get(['books','shelves']).then(s=>{
     const cat=s.shelves.find(c=>c.name==='Compact popup test');
     return cat && s.books.some(b=>b.url===url && b.kind==='pdf' && b.shelfId===cat.id);
   }),origin+'/suffixless-pdf');
@@ -411,7 +465,7 @@ try {
   const tabB=await context.newPage();
   await tabB.goto(origin+'/plain-full-b');
   await tabB.evaluate(()=>{document.title='Full add test B';});
-  await page.waitForFunction(async origin=>{
+  await waitForAsync(page, async origin=>{
     const tabs=await chrome.tabs.query({});
     return tabs.some(t=>t.url===origin+'/plain-full-a'&&t.title==='Full add test A') &&
       tabs.some(t=>t.url===origin+'/plain-full-b'&&t.title==='Full add test B');
@@ -434,7 +488,7 @@ try {
   await rowB.locator('input').fill('Full page category');
   await rowB.getByRole('button',{name:'新建并添加'}).click();
   await rowB.locator('summary').filter({hasText:'已添加'}).waitFor();
-  await page.waitForFunction(async origin=>{
+  await waitForAsync(page, async origin=>{
     const {books,shelves}=await chrome.storage.local.get(['books','shelves']);
     const cat=shelves.find(c=>c.name==='Full page category');
     return cat&&books.some(b=>b.url===origin+'/plain-full-b'&&b.shelfId===cat.id);
@@ -446,7 +500,7 @@ try {
   await page.locator('#link-add-menu summary').click();
   await page.locator('#link-add-menu [data-category-id="reading"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
-  await page.waitForFunction(async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link-no-suffix'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
+  await waitForAsync(page, async origin=>(await chrome.storage.local.get('books')).books.some(b=>b.url===origin+'/full-link-no-suffix'&&b.kind==='pdf'&&b.shelfId==='reading'),origin);
   // The new title is saved on the original record and reflected in both UIs.
   await page.locator('.top-tab[data-view="records"]').click();
   await page.locator('#search').fill('Full add test A');
@@ -656,7 +710,7 @@ try {
   const activePage=await context.newPage();
   await activePage.goto(origin+'/plain-native-popup');
   await activePage.bringToFront();
-  await page.waitForFunction(async url=>(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.url===url,origin+'/plain-native-popup');
+  await waitForAsync(page, async url=>(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.url===url,origin+'/plain-native-popup');
   const extensionWorker=context.serviceWorkers().find(w=>w.url().includes(id)) || await context.waitForEvent('serviceworker',{timeout:15000});
   await extensionWorker.evaluate(async()=>{await chrome.storage.local.remove('coverAuthorizationIntroSeen'); await chrome.action.openPopup();});
   const client=await context.newCDPSession(activePage);
@@ -741,7 +795,7 @@ try {
   await noAccess.locator('#link-kind').selectOption('web');
   await noAccess.locator('#add-current').click();
   await noAccess.locator('#add-current').filter({hasText:'已添加'}).waitFor();
-  await noAccess.waitForFunction(url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
+  await waitForAsync(noAccess, url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
   }),ungrantedUrl);
@@ -756,7 +810,7 @@ try {
   await page.locator('#link-add-menu summary').click();
   await page.locator('#link-add-menu [data-category-id="reading"]').click();
   await page.locator('#link-add-menu summary').filter({hasText:'已添加'}).waitFor();
-  await page.waitForFunction(url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
+  await waitForAsync(page, url=>chrome.storage.local.get(['books','coverStatuses']).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
   }),ungrantedPdf);
@@ -789,7 +843,7 @@ try {
   await page.locator('#ui-language').selectOption('auto');
   // Browser default is English; changing the preference without changing the
   // effective language should not reset the open dialog.
-  await page.waitForFunction(()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
+  await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
   await page.locator('#about-dialog .about-close').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
