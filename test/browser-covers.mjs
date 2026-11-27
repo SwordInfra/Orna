@@ -473,6 +473,24 @@ try {
   assert.equal(await aboutPopup.locator('#view-records').isVisible(),true);
   await aboutPopup.close();
   console.log('PASS about: version, developer, local documents, modal and both feature tabs');
+  // Actual computed styles use the shared violet palette in every extension
+  // view. Real thumbnails and semantic success/error states remain distinct.
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(248, 246, 252)');
+  assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
+  assert.equal(await page.locator('.record-row .primary').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
+  assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
+  await page.locator('#open-about').click();
+  assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
+  await page.locator('.about-close').click();
+  const themePopup=await context.newPage();
+  await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(252, 251, 254)');
+  assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
+  await themePopup.locator('[data-view="records"]').click();
+  assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
+  await themePopup.close();
+  console.log('PASS purple theme: actual styles in library, popup, reading filters and About');
+
 
 
 

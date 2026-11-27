@@ -14,6 +14,10 @@ The first store release is version 0.0.1 (earlier unpacked development builds us
 
 These documents ship with the extension and work without a network connection. Before submitting to Edge Add-ons, publish the privacy policy at a publicly accessible HTTPS address. The current repository is private; the About feedback link uses email instead of inaccessible repository issues.
 
+## Appearance
+
+WebLibrary uses a violet brand palette derived from its purple icon. The popup, library, menus, About dialog and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
+
 ## Two entry points
 
 The toolbar popup and full-page interface use two tabs:
