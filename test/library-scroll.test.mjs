@@ -9,8 +9,9 @@ test('record view keeps navigation, title and all filters outside the scrolling 
   const scroll=doc.querySelector('#records-scroll');
   assert.ok(controls);
   assert.ok(scroll);
+  assert.equal(doc.querySelector('#summary'),null,'reading-view counts replace the redundant header summary');
   assert.equal(controls.parentElement,scroll.parentElement);
-  for(const selector of ['.records-intro','#summary','#export-backup','#backup-info','#import-backup','#reading-views','#category-filter','#search','#source-filter']) {
+  for(const selector of ['.records-intro','#export-backup','#backup-info','#import-backup','#reading-views','#category-filter','#search','#source-filter']) {
     assert.ok(controls.querySelector(selector),selector);
   }
   for(const selector of ['#records','#pagination','#records-status']) assert.ok(scroll.querySelector(selector),selector);

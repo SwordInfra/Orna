@@ -341,7 +341,6 @@ function renderRecords() {
     $('#records-scroll').focus({preventScroll:true});
     if (getComputedStyle($('#records-scroll')).overflowY === 'visible') $('#records-scroll').scrollIntoView({block:'start'});
   });
-  $('#summary').textContent = t('{0} 条记录 · {1} 网页 / {2} 本地 PDF / {3} 在线 PDF',state.records.length,state.records.filter(b=>recordKind(b)==='web').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='local').length,state.records.filter(b=>recordKind(b)==='pdf'&&b.type==='online').length);
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
