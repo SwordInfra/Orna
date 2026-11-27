@@ -37,6 +37,7 @@ test('welcome has localized optional actions; requests only after explicit click
     const access=doc.querySelector('#welcome-access');
     const files=doc.querySelector('#welcome-files');
     assert.equal(doc.querySelector('h1').textContent,'Welcome to WebLibrary');
+    assert.equal(files.closest('.welcome-row').querySelector('h2').textContent,'Local file access');
     assert.equal(requests.length,0);
     assert.equal(access.disabled,false);
     access.click();await new Promise(r=>setTimeout(r,0));
@@ -49,8 +50,18 @@ test('welcome has localized optional actions; requests only after explicit click
     files.click();await new Promise(r=>setTimeout(r,0));
     assert.deepEqual(tabs,[{url:'chrome://extensions/?id=test'}]);
     file=true;await controller.refresh();
+    assert.equal(files.disabled,true);
+    assert.equal(files.textContent,access.textContent);
+    assert.equal(files.textContent,'Granted');
+    assert.equal(files.dataset.granted,'true');
+    assert.equal(doc.querySelector('#welcome-files-status').hidden,true);
+    assert.equal(doc.querySelector('#welcome-files-status').textContent,'');
+    files.click();await new Promise(r=>setTimeout(r,0));
+    assert.equal(tabs.length,1);
+    file=false;await controller.refresh();
     assert.equal(files.disabled,false);
-    assert.equal(doc.querySelector('#welcome-files-status').textContent,'Enabled');
+    assert.equal(files.textContent,'Settings');
+    assert.equal(files.dataset.granted,'false');
     assert.equal(doc.querySelector('#welcome-start').getAttribute('href'),'library.html');
     assert.equal(extensionSettingsUrl('test','Mozilla Edg/150.0'),'edge://extensions/?id=test');
   }finally{setLocale('zh-CN');}
