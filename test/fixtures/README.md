@@ -1,0 +1,3 @@
+# Synthetic Edge-schema SQLite fixtures
+
+These are synthetic SQLite databases, not copies of personal browser profiles. They reproduce the observed Edge 158 table `pdf_view_recovery_data (url LONGVARCHAR PRIMARY KEY, view_info_data BLOB, date_modified REAL NOT NULL)` with a 1024-byte page size. The test target is a synthetic PDF URL from the isolated Linux experiment. The multipage fixture adds unrelated synthetic rows to exercise internal table b-tree traversal. Both have page 8 (zero-based index 7) and native modification token 12345 for the test target. No PDF contents, actual user browsing data, or account information are included.

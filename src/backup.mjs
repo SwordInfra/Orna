@@ -5,7 +5,7 @@ import { READING_STATUSES } from './reading-status.mjs';
 import { describeRecordUrl, recordKind, classifyPdfUrl, normalizePdfUrl, normalizeWebUrl } from './core.mjs';
 
 export const BACKUP_FORMAT = 'weblibrary-records';
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
 const MAX_RECORDS = 20000;
 const MAX_CATEGORIES = 2000;
@@ -21,10 +21,15 @@ function nonNegative(value, label) {
   assert(Number.isSafeInteger(value) && value >= 0, label + '无效');
   return value;
 }
-function validProgress(raw) {
+function validProgress(raw, backupVersion) {
   if (raw === undefined) return undefined;
   assert(raw && typeof raw === 'object' && !Array.isArray(raw), '阅读进度无效');
-  assert(raw.version === 1, '阅读进度版本不支持');
+  assert(raw.version === 1 || (backupVersion >= 4 && raw.version === 2), '阅读进度版本不支持');
+  if(raw.version === 2){
+    const page=nonNegative(raw.page,'页码');
+    assert(page>=1&&page<=10000000,'阅读进度页码超出范围');
+    return {version:2,page,updatedAt:nonNegative(raw.updatedAt,'进度时间')};
+  }
   const page = nonNegative(raw.page, '页码');
   const pageCount = nonNegative(raw.pageCount, '总页数');
   assert(page >= 1 && page <= pageCount, '阅读进度页码超出范围');
@@ -69,7 +74,7 @@ function validateRecord(book, version = BACKUP_VERSION) {
     openCount: nonNegative(book.openCount, '打开次数')
   };
   assert(kind === 'pdf' || book.progress === undefined, '网页不支持 PDF 阅读进度');
-  const progress = validProgress(book.progress);
+  const progress = validProgress(book.progress, version);
   if (progress) record.progress = progress;
   if (book.readingStatus !== undefined) {
     assert(version >= 3 && READING_STATUSES.includes(book.readingStatus), '阅读状态无效');
@@ -84,7 +89,7 @@ function validateRecord(book, version = BACKUP_VERSION) {
 export function inspectBackup(raw) {
   assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 WebLibrary 备份');
   assert(raw.format === BACKUP_FORMAT, '这不是 WebLibrary 记录备份文件');
-  assert([1, 2, BACKUP_VERSION].includes(raw.schemaVersion), '不支持此备份版本');
+  assert([1, 2, 3, BACKUP_VERSION].includes(raw.schemaVersion), '不支持此备份版本');
   assert(Array.isArray(raw.records) && raw.records.length <= MAX_RECORDS, '阅读记录数量不合法');
   assert(Array.isArray(raw.categories) && raw.categories.length <= MAX_CATEGORIES, '类别数量不合法');
   const categoryIds = new Set();

@@ -51,6 +51,7 @@
         <div class="page-intro records-intro">
           <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1></div>
           <div class="record-data-actions">
+            <button id="native-progress-settings" class="outline" type="button">阅读进度</button>
             <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
             <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
             <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
@@ -83,6 +84,35 @@
     <p>备份文件包含网页和 PDF 链接、本地文件路径和阅读记录，请妥善保管。</p>
     <p>备份不包含封面图片或 PDF 原文。</p>
     <p>升级插件时，请覆盖原目录并重新加载，不要先卸载旧插件。</p>
+  </dialog>
+  <dialog id="native-progress-dialog" class="backup-info-dialog progress-dialog" aria-labelledby="native-progress-title">
+    <button class="about-close" type="button" data-close-progress aria-label="关闭">×</button>
+    <h2 id="native-progress-title">阅读进度</h2>
+    <p>读取 Edge 原生阅读器的页码，仅保存已收藏 PDF 的进度。数据库只读，不会上传。</p>
+    <p>首次使用：在 Edge 中打开一份 PDF 并翻页。打开版本信息，复制 Profile 路径到下方。</p>
+    <button id="open-edge-version" class="outline small-button" type="button">打开 Edge 版本信息</button>
+    <form id="native-progress-form">
+      <label class="field-label" for="native-progress-path">Edge Profile 路径</label>
+      <input id="native-progress-path" type="text" autocomplete="off" spellcheck="false" placeholder="/…/Microsoft Edge/Default" required>
+      <p id="native-progress-result" class="status" role="status" aria-live="polite"></p>
+      <div class="progress-dialog-actions">
+        <button id="disable-native-progress" class="outline" type="button">停用采集</button>
+        <button id="refresh-native-progress" class="primary" type="submit">保存并刷新</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="relink-pdf-dialog" class="backup-info-dialog progress-dialog" aria-labelledby="relink-pdf-title">
+    <button class="about-close" type="button" data-close-relink aria-label="关闭">×</button>
+    <h2 id="relink-pdf-title">重新关联 PDF</h2>
+    <p>在新设备上填写同一本 PDF 的本地路径，保留原有阅读记录和页码。请确认文件内容相同。</p>
+    <form id="relink-pdf-form">
+      <label class="field-label" for="relink-pdf-path">本地 PDF 路径</label>
+      <input id="relink-pdf-path" type="text" autocomplete="off" spellcheck="false" placeholder="file:///…/book.pdf" required>
+      <p id="relink-pdf-result" class="status" role="status" aria-live="polite"></p>
+      <div class="progress-dialog-actions">
+        <button class="primary" type="submit">保存路径</button>
+      </div>
+    </form>
   </dialog>
   <script type="module" src="library.js"></script>
 </body>

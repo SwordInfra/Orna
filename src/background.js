@@ -1,3 +1,4 @@
+import {edgeDatabaseUrl,fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -188,18 +189,68 @@ async function updateKnownTab(tab) {
   });
 }
 
+// Called only from the serialized write queue. The explicitly configured
+// database path is device-local and never included in backups.
+async function refreshNativeProgress({required=false}={}) {
+  const {books=[],nativeProgressDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
+  if(!nativeProgressDb)return {configured:false,updated:0};
+  try{
+    if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+    const samples=await fetchNativeSnapshot(nativeProgressDb,progressKeys(books));
+    const next=applyNativeProgress(books,samples);
+    if(next!==books)await chrome.storage.local.set({books:next});
+    return {configured:true,matched:samples.size,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
+  }catch(error){
+    if(required)throw error;
+    return {configured:true,updated:0,warning:error.message};
+  }
+}
 async function handleAction(message) {
   await ready;
   switch (message.type) {
+    case 'set-native-progress-db': {
+      if(!message.path){await chrome.storage.local.set({nativeProgressDb:null});return {configured:false};}
+      const nativeProgressDb=edgeDatabaseUrl(message.path);
+      if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      const {books=[],nativeProgressDb:oldDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
+      const samples=await fetchNativeSnapshot(nativeProgressDb,progressKeys(books));
+      const baseline=oldDb!==nativeProgressDb?books.map(b=>{
+        if(b.nativeProgressRestore!=='armed')return b;
+        const next={...b};delete next.nativeProgressSample;return next;
+      }):books;
+      const next=applyNativeProgress(baseline,samples);
+      await chrome.storage.local.set({nativeProgressDb,...(next!==books?{books:next}:{})});
+      return {configured:true,matched:samples.size};
+    }
+    case 'refresh-native-progress':
+      return refreshNativeProgress({required:Boolean(message.required)});
+    case 'open-record': {
+      const refreshed=await refreshNativeProgress();
+      const {books=[]}=await chrome.storage.local.get('books');
+      const book=books.find(b=>b.id===message.bookId&&b.tracked);
+      if(!book)throw Error('记录不存在。');
+      await chrome.tabs.create({url:readingUrl(book)});
+      const armed=armRestore(book,refreshed.configured&&!refreshed.warning);
+      if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
+      return {opened:true};
+    }
+    case 'relink-local-pdf': {
+      if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      const {books=[]}=await chrome.storage.local.get('books');
+      const next=relinkLocalPdf(books,message.bookId,message.path);
+      if(next!==books)await chrome.storage.local.set({books:next});
+      return {updated:true};
+    }
     case 'export-backup': {
+      const progress=await refreshNativeProgress();
       const existing = await chrome.storage.local.get(['books', 'shelves']);
-      return { backup: createBackup(existing) };
+      return { backup: createBackup(existing), ...(progress.warning?{warning:progress.warning}:{}) };
     }
     case 'import-backup': {
       // Validate entire file and build a merge before touching persistent data.
       const existing = await chrome.storage.local.get(['books', 'shelves']);
       const merged = mergeBackup(existing, message.backup);
-      await chrome.storage.local.set({ books: merged.books, shelves: merged.shelves });
+      await chrome.storage.local.set({ books: markImportedProgress(existing.books||[],merged.books), shelves: merged.shelves });
       return {
         addedRecords: merged.addedRecords,
         existingRecords: merged.existingRecords,
@@ -385,5 +436,8 @@ async function readingTick() {
 }
 
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === ALARM_NAME) readingTick().catch(console.error);
+  if (alarm.name === ALARM_NAME) {
+    readingTick().catch(console.error);
+    serialWrite(async()=>{await ready;await refreshNativeProgress();}).catch(console.error);
+  }
 });

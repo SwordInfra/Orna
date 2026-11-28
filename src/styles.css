@@ -540,3 +540,11 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .result-toast-close svg { width:15px; height:15px; stroke-width:1.6; }
 .result-toast-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
 @media(prefers-reduced-motion:reduce) { .result-toast { transition:none; } }
+
+/* Compact native-reader progress, settings and portable local-path relink. */
+.pdf-reading-progress { color:var(--accent-dark); font-weight:600; white-space:nowrap; }
+.progress-dialog { width:min(480px,calc(100% - 32px)); }
+.progress-dialog p { margin-bottom:12px; }
+.progress-dialog form { margin-top:14px; }
+.progress-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+.progress-dialog input { font-size:12px; }

@@ -60,6 +60,50 @@ async function command(type, params = {}) {
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
+// Device-local opt-in; no scanning of profiles or other browser databases.
+const progressDialog=$('#native-progress-dialog');
+const progressForm=$('#native-progress-form');
+const progressPath=$('#native-progress-path');
+const progressResult=$('#native-progress-result');
+$('#native-progress-settings').addEventListener('click',async()=>{
+  const {nativeProgressDb}=await chrome.storage.local.get('nativeProgressDb');
+  progressPath.value=nativeProgressDb||'';
+  progressResult.textContent=nativeProgressDb?t('已配置，阅读时自动刷新页码。'):'';
+  progressDialog.showModal();
+});
+progressDialog.querySelector('[data-close-progress]').addEventListener('click',()=>progressDialog.close());
+$('#open-edge-version').addEventListener('click',()=>chrome.tabs.create({url:'edge://version/'}));
+async function configureProgress(path){
+  for(const node of progressForm.querySelectorAll('input,button'))node.disabled=true;
+  progressResult.textContent=t('正在读取阅读进度…');
+  try{
+    const result=await command('set-native-progress-db',{path});
+    progressResult.textContent=result.configured?t('已读取 {0} 条 PDF 进度。',result.matched):t('已停用采集，保留已记录的页码。');
+    if(!result.configured)progressPath.value='';
+    await load();
+  }catch(error){progressResult.textContent=translateError(error);}
+  finally{for(const node of progressForm.querySelectorAll('input,button'))node.disabled=false;}
+}
+progressForm.addEventListener('submit',event=>{event.preventDefault();configureProgress(progressPath.value);});
+$('#disable-native-progress').addEventListener('click',()=>configureProgress(''));
+const relinkDialog=$('#relink-pdf-dialog');
+const relinkPath=$('#relink-pdf-path');
+let relinkBookId;
+function openRelink(book){
+  relinkBookId=book.id;
+  relinkPath.value=book.url;
+  $('#relink-pdf-result').textContent='';
+  relinkDialog.showModal();
+}
+relinkDialog.querySelector('[data-close-relink]').addEventListener('click',()=>relinkDialog.close());
+$('#relink-pdf-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const submit=relinkDialog.querySelector('button[type="submit"]');
+  submit.disabled=true;
+  try{await command('relink-local-pdf',{bookId:relinkBookId,path:relinkPath.value});await load();relinkDialog.close();}
+  catch(error){$('#relink-pdf-result').textContent=translateError(error);}
+  finally{submit.disabled=false;}
+});
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
   state.view = view;
@@ -236,7 +280,7 @@ $('#export-backup').addEventListener('click', async () => {
   button.disabled = true;
   clearExportError();
   try {
-    const { backup } = await command('export-backup');
+    const { backup,warning } = await command('export-backup');
     inspectBackup(backup);
     const data = new Blob([JSON.stringify(backup)], { type: 'application/json' });
     const url = URL.createObjectURL(data);
@@ -251,6 +295,7 @@ $('#export-backup').addEventListener('click', async () => {
       // Keep the blob URL alive until the browser has started the download.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
+    if(warning)showExportError(t('未能刷新页码，已导出上次记录的进度。'));
   } catch (error) {
     showExportError(t('导出失败：{0}',translateError(error)));
   } finally {
@@ -378,6 +423,7 @@ function recordRow(book) {
   description.append(origin);
   const meta = text('div', 'record-meta', '');
   meta.append(createReadingStatusLabel(document, book));
+  if(!isWeb)meta.append(text('span','pdf-reading-progress',book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')));
   meta.append(text('span', '', t('最近阅读 {0}',date(book.lastOpenedAt))));
   meta.append(text('span', '', t('阅读约 {0}',duration(book.readSeconds))));
   meta.append(text('span', '', t('打开 {0} 次',book.openCount)));
@@ -412,10 +458,11 @@ function recordRow(book) {
   const open = text('button', 'primary small-button', isWeb ? t('打开网页') : t('继续阅读'));
   open.type = 'button';
   open.addEventListener('click', async () => {
-    try { await chrome.tabs.create({ url: book.url }); }
+    try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
   });
   const menu = createReadingStatusMenu(document, book, {
+    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
       await load();
@@ -494,3 +541,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(console.error);
+
+command('refresh-native-progress').catch(()=>{});
+window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=>{}));
