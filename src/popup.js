@@ -276,3 +276,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
+
+command('refresh-native-progress').catch(()=>{});

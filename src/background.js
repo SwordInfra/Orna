@@ -1,9 +1,10 @@
-import {edgeDatabaseUrl,fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
+import {resolveEdgeProgressDb} from './edge-profile.mjs';
+import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
-/* WebLibrary: opt-in reading metadata and approximate foreground time.
-   NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
+/* WebLibrary: opt-in reading metadata, native PDF page capture and approximate
+   foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
   normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
@@ -189,48 +190,40 @@ async function updateKnownTab(tab) {
   });
 }
 
-// Called only from the serialized write queue. The explicitly configured
-// database path is device-local and never included in backups.
-async function refreshNativeProgress({required=false}={}) {
-  const {books=[],nativeProgressDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
-  if(!nativeProgressDb)return {configured:false,updated:0};
+// All capture and restore writes share the existing serialized queue.
+// Profile discovery is automatic and local; failure never changes a page.
+async function refreshNativeProgress() {
+  const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
+  const keys=progressKeys(books);
+  if(!keys.size)return {sampled:false,updated:0};
+  let db;
   try{
-    if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
-    const samples=await fetchNativeSnapshot(nativeProgressDb,progressKeys(books));
-    const next=applyNativeProgress(books,samples);
+    db=await resolveEdgeProgressDb(books);
+    if(!db)return {sampled:false,updated:0};
+    const samples=await fetchNativeSnapshot(db,keys);
+    const baseline=db!==previousDb?books.map(book=>{
+      if(book.nativeProgressRestore!=='armed')return book;
+      const next={...book};delete next.nativeProgressSample;return next;
+    }):books;
+    const next=applyNativeProgress(baseline,samples);
     if(next!==books)await chrome.storage.local.set({books:next});
-    return {configured:true,matched:samples.size,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
+    return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
   }catch(error){
-    if(required)throw error;
-    return {configured:true,updated:0,warning:error.message};
+    return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
   }
 }
 async function handleAction(message) {
   await ready;
   switch (message.type) {
-    case 'set-native-progress-db': {
-      if(!message.path){await chrome.storage.local.set({nativeProgressDb:null});return {configured:false};}
-      const nativeProgressDb=edgeDatabaseUrl(message.path);
-      if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
-      const {books=[],nativeProgressDb:oldDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
-      const samples=await fetchNativeSnapshot(nativeProgressDb,progressKeys(books));
-      const baseline=oldDb!==nativeProgressDb?books.map(b=>{
-        if(b.nativeProgressRestore!=='armed')return b;
-        const next={...b};delete next.nativeProgressSample;return next;
-      }):books;
-      const next=applyNativeProgress(baseline,samples);
-      await chrome.storage.local.set({nativeProgressDb,...(next!==books?{books:next}:{})});
-      return {configured:true,matched:samples.size};
-    }
     case 'refresh-native-progress':
-      return refreshNativeProgress({required:Boolean(message.required)});
+      return refreshNativeProgress();
     case 'open-record': {
       const refreshed=await refreshNativeProgress();
       const {books=[]}=await chrome.storage.local.get('books');
       const book=books.find(b=>b.id===message.bookId&&b.tracked);
       if(!book)throw Error('记录不存在。');
       await chrome.tabs.create({url:readingUrl(book)});
-      const armed=armRestore(book,refreshed.configured&&!refreshed.warning);
+      const armed=armRestore(book,refreshed.sampled);
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
       return {opened:true};
     }
@@ -393,7 +386,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   serialWrite(() => handleAction(message))
     .then(result => {
       sendResponse({ ok: true, ...result });
-      if (result.book) scheduleCover(result.book).catch(console.error);
+      if (result.book) {
+        scheduleCover(result.book).catch(console.error);
+        if(recordKind(result.book)==='pdf')serialWrite(refreshNativeProgress).catch(()=>{});
+      }
       if (message.type === 'import-backup') {
         chrome.storage.local.get('books').then(({books = []}) => {
           for (const book of books) if (recordKind(book) === 'web') scheduleCover(book).catch(console.error);

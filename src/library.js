@@ -60,32 +60,6 @@ async function command(type, params = {}) {
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
-// Device-local opt-in; no scanning of profiles or other browser databases.
-const progressDialog=$('#native-progress-dialog');
-const progressForm=$('#native-progress-form');
-const progressPath=$('#native-progress-path');
-const progressResult=$('#native-progress-result');
-$('#native-progress-settings').addEventListener('click',async()=>{
-  const {nativeProgressDb}=await chrome.storage.local.get('nativeProgressDb');
-  progressPath.value=nativeProgressDb||'';
-  progressResult.textContent=nativeProgressDb?t('已配置，阅读时自动刷新页码。'):'';
-  progressDialog.showModal();
-});
-progressDialog.querySelector('[data-close-progress]').addEventListener('click',()=>progressDialog.close());
-$('#open-edge-version').addEventListener('click',()=>chrome.tabs.create({url:'edge://version/'}));
-async function configureProgress(path){
-  for(const node of progressForm.querySelectorAll('input,button'))node.disabled=true;
-  progressResult.textContent=t('正在读取阅读进度…');
-  try{
-    const result=await command('set-native-progress-db',{path});
-    progressResult.textContent=result.configured?t('已读取 {0} 条 PDF 进度。',result.matched):t('已停用采集，保留已记录的页码。');
-    if(!result.configured)progressPath.value='';
-    await load();
-  }catch(error){progressResult.textContent=translateError(error);}
-  finally{for(const node of progressForm.querySelectorAll('input,button'))node.disabled=false;}
-}
-progressForm.addEventListener('submit',event=>{event.preventDefault();configureProgress(progressPath.value);});
-$('#disable-native-progress').addEventListener('click',()=>configureProgress(''));
 const relinkDialog=$('#relink-pdf-dialog');
 const relinkPath=$('#relink-pdf-path');
 let relinkBookId;

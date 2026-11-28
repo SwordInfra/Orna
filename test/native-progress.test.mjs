@@ -105,9 +105,9 @@ test('relink keeps ID, history and imported progress; rejects nonlocal and exist
  for(const u of ['https://example.org/a.pdf','/tmp/a.txt','relative.pdf'])assert.throws(()=>relinkLocalPdf([b],b.id,u));
  assert.throws(()=>relinkLocalPdf([b,{...record,id:'b',url:'file:///tmp/b.pdf'}],b.id,'/tmp/b.pdf'));
 });
-test('full library exposes progress settings and local PDF relink dialog',async()=>{
+test('full library has no experimental profile configuration UI; retains local PDF relink',async()=>{
  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
- assert.ok(doc.querySelector('#native-progress-settings'));
- assert.ok(doc.querySelector('#native-progress-dialog'));
+ assert.equal(doc.querySelector('#native-progress-settings'),null);
+ assert.equal(doc.querySelector('#native-progress-dialog'),null);
  assert.ok(doc.querySelector('#relink-pdf-dialog'));
 });

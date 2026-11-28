@@ -8,7 +8,6 @@ import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {edgePdfRecordId} from '../src/native-progress.mjs';
-import {waitForAsync} from './browser-wait.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const temp=await mkdtemp(join(tmpdir(),'wl-progress-browser-'));
 const extension=join(temp,'extension');
@@ -40,7 +39,7 @@ function updateDb(file,url,page,stamp){
 }
 let ctx;
 async function launch(name){
- ctx=await chromium.launchPersistentContext(join(temp,name),{channel:'chromium',headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+ ctx=await chromium.launchPersistentContext(join(temp,name),{channel:'chromium',headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--user-agent=Mozilla/5.0 Chrome/158.0.0.0 Edg/158.0.0.0']});
  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000});
  const id=new URL(worker.url()).host;
  const page=await ctx.newPage();
@@ -52,12 +51,26 @@ async function send(page,type,params={}){
  const result=await page.evaluate(({type,params})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,...params}),{type,params});
  assert.equal(result.ok,true,result.error);return result;
 }
-async function configure(page,path){
- await page.locator('#native-progress-settings').click();
- await page.locator('#native-progress-path').fill(path);
- await page.locator('#refresh-native-progress').click();
- await page.waitForFunction(()=>!document.querySelector('#refresh-native-progress').disabled&&document.querySelector('#native-progress-result').textContent.includes('Read progress for'));
- await page.locator('[data-close-progress]').click();
+async function verifyFreshDiscovery(page,name){
+ const testRoot=pathToFileURL(join(temp,name)+'/').href;
+ const result=await page.evaluate(async root=>{
+   const {findEdgeProfile}=await import(chrome.runtime.getURL('src/edge-profile.mjs'));
+   const marker='wl-profile-'+crypto.randomUUID();
+   await chrome.storage.local.set({nativeProgressProfileMarker:marker});
+   const standard='file:///home/wl-test/.config/microsoft-edge/';
+   const fetcher=(url,options)=>{
+     if(!url.startsWith(standard))throw Error('Outside isolated test root');
+     return fetch(root+url.slice(standard.length),options);
+   };
+   return findEdgeProfile({os:'linux',books:[{tracked:true,kind:'pdf',url:'file:///home/wl-test/book.pdf'}],extensionId:chrome.runtime.id,marker,fetcher});
+ },testRoot);
+ assert.equal(result,'file:///home/wl-test/.config/microsoft-edge/Default/Pdf/pdfSQLite');
+}
+async function seedLegacyHint(page,path){
+ // Isolated CI profiles have nonstandard data roots; this is the migration
+ // input from the former PR, not a production path configuration API.
+ await page.evaluate(url=>chrome.storage.local.set({nativeProgressDb:url}),pathToFileURL(path).href);
+ assert.equal(await page.locator('#native-progress-settings').count(),0);
 }
 async function openAt(page,url){
  const expected=ctx.waitForEvent('page');
@@ -70,12 +83,15 @@ async function openAt(page,url){
 try{
  await mkdir(extension);for(const p of ['src','vendor','_locales','manifest.json'])await cp(join(root,p),join(extension,p),{recursive:true});
  for(const p of [pathA,pathB]){await mkdir(join(p,'..'),{recursive:true});await writeFile(p,pdf());}
- const dbA=await dbPath('Native A'),dbB=await dbPath('Native B');
+ const dbA=await dbPath('browser-a'),dbB=await dbPath('browser-b');
  updateDb(dbA,urlA,8,1234);updateDb(dbB,urlA,2,555);
  let page=await launch('browser-a');
  assert.equal(await page.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true);
+ await verifyFreshDiscovery(page,'browser-a');
+ await seedLegacyHint(page,dbA);
  await send(page,'enroll-link',{url:urlA});
- await configure(page,dbA);
+ const refreshed=await send(page,'refresh-native-progress');
+ assert.equal(refreshed.sampled,true,JSON.stringify(refreshed));
  await page.locator('.pdf-reading-progress').filter({hasText:'Page 8'}).waitFor();
  updateDb(dbA,urlA,9,1235);
  // The export path itself must refresh before serializing.
@@ -86,14 +102,16 @@ try{
  const snapshot=JSON.parse(await readFile(backupPath,'utf8'));
  assert.equal(snapshot.schemaVersion,4);assert.equal(snapshot.records[0].progress.page,9);
  assert.ok(!JSON.stringify(snapshot).includes('nativeProgressDb'));
+ assert.ok(!JSON.stringify(snapshot).includes('nativeProgressProfileMarker'));
  await ctx.close();ctx=undefined;
  page=await launch('browser-b');
- await configure(page,dbB);
+ await seedLegacyHint(page,dbB);
  // Import the actual exported JSON, into an independent profile.
  page.on('dialog',d=>d.accept());
  await page.locator('#backup-file').setInputFiles(backupPath);
  await page.locator('.pdf-reading-progress').filter({hasText:'Page 9'}).waitFor();
  const saved=await send(page,'refresh-native-progress');
+ assert.equal(saved.sampled,true,JSON.stringify(saved));
  assert.equal(saved.updated,0);
  await page.locator('.record-row .reading-status-menu summary').click();
  await page.locator('[data-relink-pdf]').click();
