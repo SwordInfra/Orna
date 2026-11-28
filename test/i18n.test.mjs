@@ -63,7 +63,11 @@ test('manifest has native store localization in both supported languages',async(
 test('backup guidance is on demand rather than a permanent footer',async()=>{
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
   assert.equal(doc.querySelector('.backup-hint'),null);
-  assert.ok(doc.querySelector('.record-data-actions #backup-info'));
+  const group=doc.querySelector('.record-data-actions .export-backup-group');
+  assert.ok(group);
+  assert.equal(group.getAttribute('role'),'group');
+  assert.deepEqual([...group.children].map(el=>el.id),['export-backup','backup-info']);
+  assert.equal(group.querySelector('button button'),null);
   assert.ok(doc.querySelector('#backup-info-dialog'));
   try {
     setLocale('en');

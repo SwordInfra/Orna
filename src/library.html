@@ -51,8 +51,10 @@
         <div class="page-intro records-intro">
           <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1></div>
           <div class="record-data-actions">
-            <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
-            <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
+            <div class="export-backup-group" role="group" aria-label="导出备份">
+              <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
+              <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
+            </div>
             <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
             <input id="backup-file" type="file" accept=".json,application/json" aria-label="选择 WebLibrary 备份文件" hidden>
           </div>
