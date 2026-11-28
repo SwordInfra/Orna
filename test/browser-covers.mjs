@@ -135,20 +135,28 @@ try {
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
-  // Export and info form one bordered visual control, with separate actions.
+  // The export button spans its entire outline. Only the 16px info
+  // icon overlays its hit area; surrounding padding still exports.
   const exportGroup=localePage.locator('.export-backup-group');
   const exportGeometry=await exportGroup.evaluate(el=>{
-    const group=el.getBoundingClientRect(), exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
-    const a=exp.getBoundingClientRect(), b=info.getBoundingClientRect(), other=document.querySelector('#import-backup').getBoundingClientRect();
-    return {gap:b.left-a.right, height:group.height, importHeight:other.height,
-      innerHeights:[a.height,b.height], border:getComputedStyle(el).borderTopWidth,
-      exportBorder:getComputedStyle(exp).borderTopWidth, infoBorder:getComputedStyle(info).borderTopWidth};
+    const exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
+    const group=el.getBoundingClientRect(), a=exp.getBoundingClientRect(), b=info.getBoundingClientRect();
+    const other=document.querySelector('#import-backup').getBoundingClientRect();
+    const hit=(x,y)=>document.elementFromPoint(x,y)?.closest('button')?.id;
+    return {width:group.width, exportWidth:a.width, height:group.height, importHeight:other.height,
+      infoWidth:b.width, infoHeight:b.height, iconWidth:info.querySelector('svg').getBoundingClientRect().width,
+      iconHit:hit(b.x+b.width/2,b.y+b.height/2),
+      paddingHits:[hit(b.x+b.width/2,a.top+3),hit(b.x+b.width/2,a.bottom-3),hit(a.right-3,b.y+b.height/2)],
+      exportBorder:getComputedStyle(exp).borderTopWidth, infoBorder:getComputedStyle(info).borderTopWidth,
+      paddingPoint:{x:a.right-3,y:b.y+b.height/2}};
   });
-  assert.ok(Math.abs(exportGeometry.gap)<1,JSON.stringify(exportGeometry));
+  assert.equal(exportGeometry.width,exportGeometry.exportWidth);
   assert.ok(Math.abs(exportGeometry.height-exportGeometry.importHeight)<1,JSON.stringify(exportGeometry));
-  assert.equal(exportGeometry.innerHeights[0],exportGeometry.innerHeights[1]);
-  assert.equal(exportGeometry.border,'1px');
-  assert.equal(exportGeometry.exportBorder,'0px');assert.equal(exportGeometry.infoBorder,'0px');
+  assert.equal(exportGeometry.infoWidth,exportGeometry.iconWidth);
+  assert.equal(exportGeometry.infoHeight,exportGeometry.iconWidth);
+  assert.equal(exportGeometry.iconHit,'backup-info');
+  assert.deepEqual(exportGeometry.paddingHits,['export-backup','export-backup','export-backup']);
+  assert.equal(exportGeometry.exportBorder,'1px');assert.equal(exportGeometry.infoBorder,'0px');
   let infoDownloads=0;
   const countDownload=()=>infoDownloads++;
   localePage.on('download',countDownload);
@@ -160,6 +168,12 @@ try {
   await backupHelp.locator('[data-close-backup-info]').click();
   assert.equal(infoDownloads,0);
   localePage.off('download',countDownload);
+  const paddingDownload=localePage.waitForEvent('download');
+  await localePage.mouse.click(exportGeometry.paddingPoint.x,exportGeometry.paddingPoint.y);
+  const exportedPadding=await paddingDownload;
+  assert.match(exportedPadding.suggestedFilename(),/^WebLibrary-backup-.*\.json$/);
+  assert.equal(await backupHelp.isVisible(),false);
+
 
   await localePage.locator('#open-about').click();
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
