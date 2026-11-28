@@ -8,6 +8,8 @@ import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {edgePdfRecordId} from '../src/native-progress.mjs';
+import {waitForAsync} from './browser-wait.mjs';
+import {createServer} from 'node:http';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const temp=await mkdtemp(join(tmpdir(),'wl-progress-browser-'));
 const extension=join(temp,'extension');
@@ -38,6 +40,19 @@ function updateDb(file,url,page,stamp){
  db.close();
 }
 let ctx;
+const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<title>Reuse webpage</title><div id="state">Original</div>');});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const webUrl='http://127.0.0.1:'+server.address().port+'/article#chapter';
+async function assertActive(page,tabId,url){
+ const actual=await waitForAsync(page,async({tabId,url})=>{
+   const t=await chrome.tabs.get(tabId);
+   const win=await chrome.windows.get(t.windowId);
+   const tabs=await chrome.tabs.query({});
+   return t.active&&win.focused&&t.url===url&&tabs.filter(x=>(x.pendingUrl||x.url)===url).length===1&&t;
+ },{tabId,url});
+ assert.equal(actual.id,tabId);
+}
+
 async function launch(name){
  ctx=await chromium.launchPersistentContext(join(temp,name),{channel:'chromium',headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--user-agent=Mozilla/5.0 Chrome/158.0.0.0 Edg/158.0.0.0']});
  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000});
@@ -136,5 +151,40 @@ try{
  const old=structuredClone(snapshot);old.records[0].url=urlB;
  await send(page,'import-backup',{backup:old});
  assert.equal((await send(page,'export-backup')).backup.records[0].progress.page,6);
+ // The live reader has a different page from the saved backup. Reuse it
+ // even across windows and never replace its URL with #page=6.
+ const pdfUrl=urlB+'#page=11';
+ const pdfWindow=await page.evaluate(url=>chrome.windows.create({url,focused:true,type:'normal'}),pdfUrl);
+ const pdfTab=pdfWindow.tabs[0].id;
+ await waitForAsync(page,async({id,url})=>{const t=await chrome.tabs.get(id);return t.url===url&&t.status==='complete';},{id:pdfTab,url:pdfUrl});
+ await page.bringToFront();
+ const before=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
+ await page.locator('.record-row .primary.small-button').click();
+ await assertActive(page,pdfTab,pdfUrl);
+ assert.equal(await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length)),before);
+ // A webpage has live in-memory state. Switching via both UIs must not reload.
+ const webBook=(await send(page,'enroll-link',{url:webUrl})).book;
+ const webWindow=await page.evaluate(url=>chrome.windows.create({url,focused:true,type:'normal'}),webUrl);
+ const webTab=webWindow.tabs[0].id;
+ await waitForAsync(page,async({id,url})=>{const t=await chrome.tabs.get(id);return t.url===url&&t.status==='complete';},{id:webTab,url:webUrl});
+ const webPage=ctx.pages().find(p=>p.url()===webUrl);
+ assert.ok(webPage);
+ await webPage.evaluate(()=>document.querySelector('#state').textContent='Preserved');
+ await page.bringToFront();
+ const webCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
+ await page.locator('.record-row').filter({hasText:webBook.title}).locator('.primary.small-button').click();
+ await assertActive(page,webTab,webUrl);
+ assert.equal(await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length)),webCount);
+ assert.equal(await webPage.locator('#state').textContent(),'Preserved');
+ const popup=await ctx.newPage();
+ await popup.goto(new URL('popup.html',page.url()).href);
+ await popup.locator('.top-tab[data-view="records"]').click();
+ const popupCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
+ await popup.locator('.compact-record').filter({hasText:webBook.title}).locator('.compact-open').click();
+ await assertActive(page,webTab,webUrl);
+ assert.equal(await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length)),popupCount);
+ assert.equal(await webPage.locator('#state').textContent(),'Preserved');
+ await popup.close();
+ console.log('PASS existing PDF and webpage tabs reused across windows, original page and DOM preserved, both record interfaces');
  console.log('PASS two independent browser profiles: actual file fetch, display, export/import, stale guard, local relink, native resume URL, backward reading and re-export');
-}finally{await ctx?.close();await rm(temp,{recursive:true,force:true});}
+}finally{await ctx?.close();await new Promise(resolve=>server.close(resolve));await rm(temp,{recursive:true,force:true});}

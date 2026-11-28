@@ -135,12 +135,32 @@ try {
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
+  // Export and info form one bordered visual control, with separate actions.
+  const exportGroup=localePage.locator('.export-backup-group');
+  const exportGeometry=await exportGroup.evaluate(el=>{
+    const group=el.getBoundingClientRect(), exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
+    const a=exp.getBoundingClientRect(), b=info.getBoundingClientRect(), other=document.querySelector('#import-backup').getBoundingClientRect();
+    return {gap:b.left-a.right, height:group.height, importHeight:other.height,
+      innerHeights:[a.height,b.height], border:getComputedStyle(el).borderTopWidth,
+      exportBorder:getComputedStyle(exp).borderTopWidth, infoBorder:getComputedStyle(info).borderTopWidth};
+  });
+  assert.ok(Math.abs(exportGeometry.gap)<1,JSON.stringify(exportGeometry));
+  assert.ok(Math.abs(exportGeometry.height-exportGeometry.importHeight)<1,JSON.stringify(exportGeometry));
+  assert.equal(exportGeometry.innerHeights[0],exportGeometry.innerHeights[1]);
+  assert.equal(exportGeometry.border,'1px');
+  assert.equal(exportGeometry.exportBorder,'0px');assert.equal(exportGeometry.infoBorder,'0px');
+  let infoDownloads=0;
+  const countDownload=()=>infoDownloads++;
+  localePage.on('download',countDownload);
   await localePage.locator('#backup-info').click();
   const backupHelp=localePage.locator('#backup-info-dialog');
   await backupHelp.waitFor({state:'visible'});
   assert.match(await backupHelp.textContent(),/local file paths/);
   assert.equal(await localePage.locator('.backup-hint').count(),0);
   await backupHelp.locator('[data-close-backup-info]').click();
+  assert.equal(infoDownloads,0);
+  localePage.off('download',countDownload);
+
   await localePage.locator('#open-about').click();
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   const sibling=await context.newPage();
