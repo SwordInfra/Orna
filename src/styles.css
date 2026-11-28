@@ -452,12 +452,12 @@ html:has(> body.popup .cover-authorization-dialog[open]) { height:580px; }
 #ui-language .category-popover { position:fixed; width:160px; max-width:100%; overflow-y:auto; text-align:left; }
 #ui-language .category-option { padding:7px 9px; }
 .language-error { color:var(--danger); font-size:12px; margin:8px 0 0; }
-.export-backup-group { display:inline-flex; align-items:stretch; gap:0; flex:0 0 auto; border:1px solid var(--line); border-radius:8px; background:var(--card); }
-.export-backup-group:hover { border-color:var(--accent-border); }
-.record-data-actions .export-backup-group #export-backup { border:0; border-radius:7px 0 0 7px; padding:8px 5px 8px 13px; background:transparent; }
-.backup-info-button { display:grid; place-items:center; width:29px; padding:0 5px 0 0; border:0; border-radius:0 7px 7px 0; background:transparent; color:var(--muted-icon); }
-.record-data-actions .export-backup-group #export-backup:hover:not(:disabled), .backup-info-button:hover { background:var(--accent-pale); color:var(--accent-dark); }
-.export-backup-group button:focus-visible { outline-offset:-2px; }
+.export-backup-group { position:relative; display:inline-flex; flex:0 0 auto; }
+.record-data-actions .export-backup-group #export-backup { padding-right:37px; }
+.export-backup-group:hover #export-backup:not(:disabled) { border-color:var(--accent-border); background:var(--accent-pale); }
+.backup-info-button { position:absolute; top:50%; right:13px; transform:translateY(-50%); display:grid; place-items:center; width:16px; height:16px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted-icon); }
+.backup-info-button:hover { color:var(--accent-dark); }
+.backup-info-button:focus-visible { outline-offset:2px; }
 .backup-info-button svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
 .backup-info-dialog { position:fixed; margin:auto; width:min(420px,calc(100% - 26px)); max-height:calc(100% - 26px); overflow:auto; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:14px; padding:25px; box-shadow:var(--modal-shadow); }
 .backup-info-dialog::backdrop { background:var(--modal-backdrop); }
