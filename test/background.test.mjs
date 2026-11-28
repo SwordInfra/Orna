@@ -19,6 +19,8 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   const session = {};
   const storageWrites = [];
   const openedTabs = [];
+  const focusedTabs = [], focusedWindows = [];
+  let visibleTabs;
   const renderedCovers = [];
   let offscreenOpened = false;
   let onlinePermission = false;
@@ -41,8 +43,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     tabs: {
       onUpdated: event(), onActivated: event(),
       create: async details => openedTabs.push(details),
-      get: async id => { assert.equal(id, 101); return currentTab; },
-      query: async () => [currentTab]
+      get: async id => { const tab=(visibleTabs||[currentTab]).find(t=>t.id===id);if(!tab)throw Error('No tab');return tab; },
+      query: async () => visibleTabs||[currentTab],
+      update: async(id,change)=>{focusedTabs.push([id,change]);return {...visibleTabs.find(t=>t.id===id),...change};}
     },
     runtime: {
       onMessage: event(), onInstalled: event(),
@@ -72,7 +75,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
         offscreenOpened = true;
       }
     },
-    windows: { getLastFocused: async () => ({ focused: true, id: 1 }) },
+    windows: { getLastFocused: async () => ({ focused: true, id: 1 }), get:async id=>({id,state:'normal'}), update:async(id,change)=>focusedWindows.push([id,change]) },
     idle: { queryState: async () => 'active' }
   };
 
@@ -455,6 +458,15 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     assert.equal((await action('import-backup',{backup:newer})).ok,true);
     assert.equal((await action('refresh-native-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+    const beforeOpenCount=openedTabs.length;
+    visibleTabs=[{id:202,windowId:6,url:enrolled.book.url+'#page=3',lastAccessed:100}];
+    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    assert.equal(openedTabs.length,beforeOpenCount);
+    assert.deepEqual(focusedTabs.at(-1),[202,{active:true}]);
+    assert.deepEqual(focusedWindows.at(-1),[6,{focused:true}]);
+    // Reusing a live reader does not claim a new restore navigation.
+    assert.equal(local.books.find(b=>b.id===id).nativeProgressRestore,'pending');
+    visibleTabs=[];
     assert.equal((await action('open-record',{bookId:id})).ok,true);
     assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
     assert.equal((await action('refresh-native-progress')).ok,true);

@@ -1,3 +1,4 @@
+import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
 import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
@@ -218,10 +219,18 @@ async function handleAction(message) {
     case 'refresh-native-progress':
       return refreshNativeProgress();
     case 'open-record': {
-      const refreshed=await refreshNativeProgress();
+      const {books:initial=[]}=await chrome.storage.local.get('books');
+      const existing=initial.find(b=>b.id===message.bookId&&b.tracked);
+      if(!existing)throw Error('记录不存在。');
+      // A live reader is authoritative: do not reload, jump to a stored
+      // page or arm a restore merely because the user switches back to it.
+      if(await focusOpenRecord(existing))return {opened:true};
+      const refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress():{sampled:false};
       const {books=[]}=await chrome.storage.local.get('books');
       const book=books.find(b=>b.id===message.bookId&&b.tracked);
       if(!book)throw Error('记录不存在。');
+      // Native progress collection may take time; check again before create.
+      if(await focusOpenRecord(book))return {opened:true};
       await chrome.tabs.create({url:readingUrl(book)});
       const armed=armRestore(book,refreshed.sampled);
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
