@@ -24,7 +24,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = t(READING_LABELS[status]);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -51,6 +51,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onError 
   for (const status of READING_STATUSES) {
     addAction(t('标记为' + READING_LABELS[status]), () => onStatus(status), status);
   }
+  if(onRelink)addAction(t('重新关联 PDF'),onRelink).dataset.relinkPdf='true';
   if (onRemove) addAction(t('删除记录'), onRemove).classList.add('danger');
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {

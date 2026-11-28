@@ -8,6 +8,7 @@
 <h2>数据处理</h2>
 <p>WebLibrary 由 SwordLab 开发，用于管理用户主动添加的网页和 PDF 阅读记录。插件在本地浏览器中访问标签页的 URL、标题以及活动状态，用于展示可添加的页面、匹配已收藏的记录和估算前台阅读时长。只有用户主动添加的记录才会被保存和跟踪。</p>
 <p>保存的信息包括链接或本地文件路径、标题、类别、阅读状态、首次添加及最近阅读时间、打开次数和阅读时长等，以及封面缩略图和生成状态。临时计时样本存储于浏览器会话中。</p>
+<p>在 Edge 中，授予本地文件访问权限后，插件会自动定位当前浏览器配置目录，在系统常规配置目录及本扩展自己的本地存储日志中查找随机验证标记，确认后只读 Pdf/pdfSQLite。仅保留已收藏 PDF 的页码及本地采集时间；配置路径、验证标记、原始数据库和其他记录不会导出或上传。撤销本地文件访问权限可停止采集；已记录页码仍包含在手动导出的备份中。</p>
 <h2>封面生成和网络访问</h2>
 <p>封面在浏览器本地生成并缓存。用户可在首次安装引导或「关于」界面选择一次性授予所有 HTTP/HTTPS 网站访问权限，用于封面生成；这是可选权限，不影响收藏。插件仅对已收藏记录生成封面。根据用户授予的来源访问权限，插件可能直接向所收藏的网页或 PDF 来源网站及已授权的图片来源发起请求；网页封面请求不发送凭据，PDF 来源请求可能使用浏览器的现有登录凭据。仅缓存缩略图，不持久化 PDF 正文。拒绝封面访问权限不会阻止收藏在线记录。</p>
 <h2>存储、共享与删除</h2>
@@ -21,6 +22,7 @@
 <h2>Data processing</h2>
 <p>WebLibrary, developed by SwordLab, organizes webpages and PDFs that users explicitly save. It accesses browser tab URLs, titles and activity locally to list eligible pages, match saved records and estimate foreground reading time. Only explicitly saved records are stored and tracked.</p>
 <p>Stored data includes URLs or local file paths, titles, categories, reading status, enrollment and last-read times, open counts, reading duration, thumbnails and cover status. Temporary reading samples are stored in browser session storage.</p>
+<p>In Edge, after local file access is granted, WebLibrary automatically identifies the current browser profile by looking for a random verification marker in this extension's own local storage journals under conventional configuration directories. Only after verification does it read Pdf/pdfSQLite, retaining page numbers and local observation times for saved PDFs. The profile path, marker, original database and other entries are not exported or uploaded. Revoking local file access stops capture; recorded pages remain in user-controlled backups.</p>
 <h2>Cover generation and network requests</h2>
 <p>Thumbnails are generated and cached in the browser. Users may optionally grant access to all HTTP/HTTPS websites once in the first-install guide or from About to enable automatic covers. Saving records does not require this optional access. Covers are generated only for explicitly saved records. With the relevant source permissions, WebLibrary can request saved webpages, PDFs and authorized image sources directly. Web cover requests omit credentials; PDF source requests may use the browser's existing login credentials. Only thumbnails are retained, not the full PDF. Declining optional cover access does not prevent saving an online record.</p>
 <h2>Storage, sharing and deletion</h2>

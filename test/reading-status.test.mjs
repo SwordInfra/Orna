@@ -58,7 +58,7 @@ test('backup preserves manual state, accepts old backups and keeps local explici
   const shelves=[{id:'notes',name:'资料'}];
   const data={books:[record({readingStatus:'finished',finishedAt:123})],shelves};
   const backup=createBackup(data);
-  assert.equal(backup.schemaVersion,3);
+  assert.equal(backup.schemaVersion,4);
   assert.equal(backup.records[0].finishedAt,123);
   assert.equal(mergeBackup({books:[],shelves},backup).books[0].readingStatus,'finished');
   assert.equal(mergeBackup({books:[record()],shelves},backup).books[0].readingStatus,'finished');

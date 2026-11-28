@@ -122,7 +122,9 @@ test('My Records exposes export and import controls without replacing native PDF
   assert.match(html, /id="backup-file"/);
   assert.match(js, /export-backup/);
   assert.match(js, /import-backup/);
-  assert.match(js, /chrome\.tabs\.create\(\{ url: book\.url \}\)/);
+  assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
+  const background=await readFile('src/background.js','utf8');
+  assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(book\)\}\)/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });
@@ -142,7 +144,8 @@ test('web bookmarks share record navigation and never require PDF cover renderin
   assert.ok(popupJs.includes("renderWebFallback(book, cover)"));
   assert.ok(libraryJs.includes("isWeb ? t('打开网页') : t('继续阅读')"));
   assert.ok(popupJs.includes("target.url"));
-  assert.ok(libraryJs.includes('chrome.tabs.create({ url: book.url })'));
+  assert.ok(libraryJs.includes("command('open-record',{bookId:book.id})"));
+  assert.ok(popupJs.includes("command('open-record',{bookId:book.id})"));
 });
 
 test('consistent WebLibrary artwork across browser toolbar and extension pages', async () => {

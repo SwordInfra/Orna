@@ -31,7 +31,7 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred; there
 
 ## Reading status and smart views
 
-Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one list (no category sections), sorted by last reading time, with 10 records per page. Changing any filter returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v3 stores the optional state and completion timestamp; v1/v2 backups are accepted and existing explicit local choices win during merges.
+Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one list (no category sections), sorted by last reading time, with 10 records per page. Changing any filter returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v4 stores the optional state, completion timestamp and PDF page number; v1–v3 backups are accepted and existing explicit local choices win during merges.
 
 ## Webpage covers
 
@@ -45,7 +45,7 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 4. Open a webpage or a local/online PDF using the built-in browser reader, click WebLibrary, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
 5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
 
-In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary simply reopens the saved original URL, letting Edge restore its position. No debugger or replacement viewer is involved.
+In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary opens the original PDF in the native reader, using the captured page when available and otherwise letting Edge restore its position. No debugger or replacement viewer is involved.
 
 ## 安全升级与备份（重要）
 
@@ -78,7 +78,7 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Web
 - The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a webpage navigates directly to its saved URL. PDF resume continues to use the native PDF viewer.
 - Webpage URLs retain query parameters and fragments, including hash-based application routes. Distinct web fragments are treated as distinct links; PDF URL fragments are stripped as before.
 - URLs with a .pdf pathname are recognized automatically. If a PDF URL lacks that suffix, explicitly select **当前链接是 PDF** or **作为 PDF 添加**; the extension does not inspect webpage content or perform MIME detection.
-- Legacy PDF records have no kind field and continue to be treated as PDFs. Backup format v3 includes record kind and optional reading status, and accepts existing v1/v2 backups. Older versions cannot import v3 backups.
+- Legacy PDF records have no kind field and continue to be treated as PDFs. Backup format v4 includes optional PDF page progress, record kind and reading status, and accepts existing v1–v3 backups. Older versions cannot import v4 backups.
 
 ## PDF first-page thumbnails
 
@@ -122,3 +122,15 @@ See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI ver
 WebLibrary supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **About WebLibrary → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
+
+## Edge native PDF reading progress and portable backups
+
+Reading progress is captured locally and included in portable backups. No server, Microsoft account, custom reader, or new permissions are needed.
+
+1. Open a saved PDF in Edge and turn several pages. Enable **Allow access to file URLs** in extension details.
+2. WebLibrary automatically discovers the active Edge profile after file access is granted. No manual path entry is needed. On macOS and Linux it checks conventional profile directories, verifies a fresh marker in its own extension storage journal, then reads only that profile's `Pdf/pdfSQLite` database. It retains page numbers only for explicitly saved PDFs; it does not save or export the SQLite database or profile marker.
+3. Return to My Records or wait for the existing 30-second reading alarm. The PDF row displays **Page N**; a missing sample shows **Page not recorded**. Export backup attempts a final refresh; if it fails, a warning indicates that the last saved pages were exported.
+4. Import the JSON backup on another device running this version. Online PDFs and accessible identical local paths can be opened via **Continue reading**. For a local PDF at a different path, choose **More → Relink PDF** and enter the path of the same file on that device. This manual proof of concept trusts your explicit file selection; it does not identify files by content hash.
+5. Continue reading opens the native reader at `#page=N`. The receiving device automatically identifies its own Edge profile for further collection. Imported progress is protected before Continue reading is used. After opening, the expected page or a newly changed native row relative to a captured pre-open baseline can advance progress. If the database was unavailable before opening, the first nonmatching sample is treated as a baseline rather than replacing the imported page.
+
+The SQLite schema and record-ID hash are undocumented Edge internals, validated experimentally on Linux Edge 158. Only bounded, stable rollback-journal snapshots are supported; incompatible/locked/unavailable files retain previous progress. This does not guarantee a transactional SQLite snapshot. No database mutation. The first observation is timestamped locally, so manual imports compare saved observation timestamps and depend on reasonable device clocks. This version does not implement session fencing, automatic PDF interception, or fingerprint matching. Revoke local file access to stop capture. Unrecognized custom profile locations or unavailable marker journals fail closed; existing page numbers and normal browsing are preserved. A legacy configured path can serve only as a hint and is verified again. No manual debug configuration is exposed. The complete capture → export → import → relink → native restore → continue reading → re-export flow was verified on Linux Edge 158.0.4370.45 with two isolated profiles (page 8 restored, then page 10 captured). macOS still needs real-device acceptance testing. Windows is not in the current validation scope.

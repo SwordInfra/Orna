@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 
 function event() {
   const listeners = [];
@@ -417,4 +418,53 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   });
   assert.equal(invalid.ok, false);
   assert.equal(JSON.stringify(local.books), beforeInvalid);
+  // Read a fixture with the real Edge schema through the background API.
+  // Import must retain page 12 even though this device's database has page 8.
+  const fixture=await readFile(new URL('./fixtures/edge-progress.sqlite',import.meta.url));
+  const originalFetch=globalThis.fetch;
+  const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const profile='file:///tmp/Profile/';
+  const ownId='a'.repeat(32);
+  const journal=profile+'Local%20Extension%20Settings/'+ownId+'/';
+  // Migrate the old configuration only as a hint; it cannot be used before
+  // the current profile marker is verified.
+  local.nativeProgressDb=profile+'Pdf/pdfSQLite';
+  chrome.runtime.id=ownId;
+  chrome.runtime.getPlatformInfo=async()=>({os:'linux'});
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
+  try{
+    globalThis.fetch=async (url,options)=>{
+      assert.equal(options.cache,'no-store');
+      if(url===journal)return new Response('<script>addRow("000003.log","000003.log",0,100,"",0,"");</script>');
+      if(url===journal+'000003.log')return new Response(local.nativeProgressProfileMarker);
+      assert.equal(url,profile+'Pdf/pdfSQLite');
+      assert.equal(session.nativeProgressDiscovery.db,url);
+      return new Response(fixture);
+    };
+    const enrolled=await action('enroll-link',{url:'file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf'});
+    const id=enrolled.book.id;
+    assert.equal((await action('refresh-native-progress')).sampled,true);
+    assert.equal(local.nativeProgressDb,profile+'Pdf/pdfSQLite');
+    assert.equal(local.books.find(b=>b.id===id).progress.page,8);
+    const exportWithPage=await action('export-backup');
+    assert.equal(exportWithPage.backup.records.find(b=>b.id===id).progress.page,8);
+    assert.ok(!JSON.stringify(exportWithPage.backup).includes('nativeProgress'));
+    const newer=structuredClone(exportWithPage.backup);
+    const progress=newer.records.find(b=>b.id===id).progress;
+    progress.page=12;progress.updatedAt++;
+    assert.equal((await action('import-backup',{backup:newer})).ok,true);
+    assert.equal((await action('refresh-native-progress')).ok,true);
+    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
+    assert.equal((await action('refresh-native-progress')).ok,true);
+    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+    assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,true);
+    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    assert.deepEqual(openedTabs.at(-1),{url:'file:///tmp/same-book.pdf#page=12'});
+    assert.equal((await action('set-native-progress-db',{path:''})).ok,false);
+    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+  }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
+
 });

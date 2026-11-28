@@ -1,8 +1,10 @@
+import {resolveEdgeProgressDb} from './edge-profile.mjs';
+import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
-/* WebLibrary: opt-in reading metadata and approximate foreground time.
-   NEVER read PDF bytes, intercept PDF rendering, or auto-enroll new URLs. */
+/* WebLibrary: opt-in reading metadata, native PDF page capture and approximate
+   foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
   normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
@@ -188,18 +190,60 @@ async function updateKnownTab(tab) {
   });
 }
 
+// All capture and restore writes share the existing serialized queue.
+// Profile discovery is automatic and local; failure never changes a page.
+async function refreshNativeProgress() {
+  const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
+  const keys=progressKeys(books);
+  if(!keys.size)return {sampled:false,updated:0};
+  let db;
+  try{
+    db=await resolveEdgeProgressDb(books);
+    if(!db)return {sampled:false,updated:0};
+    const samples=await fetchNativeSnapshot(db,keys);
+    const baseline=db!==previousDb?books.map(book=>{
+      if(book.nativeProgressRestore!=='armed')return book;
+      const next={...book};delete next.nativeProgressSample;return next;
+    }):books;
+    const next=applyNativeProgress(baseline,samples);
+    if(next!==books)await chrome.storage.local.set({books:next});
+    return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
+  }catch(error){
+    return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
+  }
+}
 async function handleAction(message) {
   await ready;
   switch (message.type) {
+    case 'refresh-native-progress':
+      return refreshNativeProgress();
+    case 'open-record': {
+      const refreshed=await refreshNativeProgress();
+      const {books=[]}=await chrome.storage.local.get('books');
+      const book=books.find(b=>b.id===message.bookId&&b.tracked);
+      if(!book)throw Error('记录不存在。');
+      await chrome.tabs.create({url:readingUrl(book)});
+      const armed=armRestore(book,refreshed.sampled);
+      if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
+      return {opened:true};
+    }
+    case 'relink-local-pdf': {
+      if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      const {books=[]}=await chrome.storage.local.get('books');
+      const next=relinkLocalPdf(books,message.bookId,message.path);
+      if(next!==books)await chrome.storage.local.set({books:next});
+      return {updated:true};
+    }
     case 'export-backup': {
+      const progress=await refreshNativeProgress();
       const existing = await chrome.storage.local.get(['books', 'shelves']);
-      return { backup: createBackup(existing) };
+      return { backup: createBackup(existing), ...(progress.warning?{warning:progress.warning}:{}) };
     }
     case 'import-backup': {
       // Validate entire file and build a merge before touching persistent data.
       const existing = await chrome.storage.local.get(['books', 'shelves']);
       const merged = mergeBackup(existing, message.backup);
-      await chrome.storage.local.set({ books: merged.books, shelves: merged.shelves });
+      await chrome.storage.local.set({ books: markImportedProgress(existing.books||[],merged.books), shelves: merged.shelves });
       return {
         addedRecords: merged.addedRecords,
         existingRecords: merged.existingRecords,
@@ -342,7 +386,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   serialWrite(() => handleAction(message))
     .then(result => {
       sendResponse({ ok: true, ...result });
-      if (result.book) scheduleCover(result.book).catch(console.error);
+      if (result.book) {
+        scheduleCover(result.book).catch(console.error);
+        if(recordKind(result.book)==='pdf')serialWrite(refreshNativeProgress).catch(()=>{});
+      }
       if (message.type === 'import-backup') {
         chrome.storage.local.get('books').then(({books = []}) => {
           for (const book of books) if (recordKind(book) === 'web') scheduleCover(book).catch(console.error);
@@ -385,5 +432,8 @@ async function readingTick() {
 }
 
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === ALARM_NAME) readingTick().catch(console.error);
+  if (alarm.name === ALARM_NAME) {
+    readingTick().catch(console.error);
+    serialWrite(async()=>{await ready;await refreshNativeProgress();}).catch(console.error);
+  }
 });

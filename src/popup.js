@@ -198,7 +198,7 @@ function renderRecords() {
     const coverLabel = coverStatus?.state === 'rendering' ? t(' · 封面生成中')
       : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
-    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${coverLabel}`;
+    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
     body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('button');
     arrow.type='button';
@@ -208,7 +208,7 @@ function renderRecords() {
     row.append(cover, body, arrow);
     row.addEventListener('click',event=>{
       if(event.target.closest('.title-edit-button,.inline-title-input'))return;
-      chrome.tabs.create({url:book.url});
+      command('open-record',{bookId:book.id}).catch(error=>{const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);});
     });
     if (recordKind(book) === 'web') renderWebFallback(book, cover);
     coverFor(book, cover);
@@ -276,3 +276,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
+
+command('refresh-native-progress').catch(()=>{});
