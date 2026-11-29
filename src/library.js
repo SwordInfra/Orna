@@ -1,3 +1,4 @@
+import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
 import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
@@ -23,6 +24,7 @@ import {
 
 const $ = selector => document.querySelector(selector);
 const language = await initLocale();
+installAccountEntry();
 const addToast = createToast(document);
 installAbout(document, chrome.runtime.getManifest(), language);
 const coverAuthorization = installCoverAuthorization();

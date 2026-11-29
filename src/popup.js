@@ -1,3 +1,4 @@
+import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { installAbout } from './about.mjs';
@@ -13,6 +14,7 @@ import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const language = await initLocale();
+installAccountEntry();
 installAbout(document, chrome.runtime.getManifest(), language);
 installCoverAuthorization();
 installReadingMenuDismiss(document);

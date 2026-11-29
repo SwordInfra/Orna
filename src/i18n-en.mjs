@@ -1,5 +1,22 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "登录": "Sign in",
+  "账号": "Account",
+  "返回我的记录": "Back to records",
+  "SwordLab 账号": "SwordLab account",
+  "一个账号，连接 SwordLab 的产品。": "One account for SwordLab products.",
+  "正在检查账号…": "Checking account…",
+  "登录或注册": "Sign in or create account",
+  "退出登录": "Sign out",
+  "重试": "Retry",
+  "管理 SwordLab 账号 ↗": "Manage SwordLab account ↗",
+  "登录是可选的。你的阅读记录始终保留在当前浏览器中，暂未提供云端同步。": "Sign-in is optional. Your records stay in this browser. Cloud sync is not available yet.",
+  "暂时无法验证账号，请重试。": "Unable to verify account. Try again.",
+  "已登录": "Signed in",
+  "尚未登录": "Not signed in",
+  "已在本机退出，但远端会话撤销失败。": "Signed out locally, but remote revocation failed.",
+  "登录未完成，请重试。": "Sign-in was not completed. Try again.",
+
   "首次安装引导集中介绍收藏和可选访问权限，升级不重复显示。": "First-install guide introduces saving and optional access; it does not reopen on updates.",
   "欢迎使用 WebLibrary": "Welcome to WebLibrary",
   "使用引导": "Getting started",
