@@ -83,7 +83,7 @@ Both record interfaces call the same serialized background open-record action. T
   during normal local reading.
 - A random state and S256 PKCE verifier bind the callback to this browser flow.
   The background exchanges the one-time code with the versioned
-  `/api/weblibrary/v1/account/token` endpoint. It verifies identity using
+  `/api/orna/v1/account/token` endpoint. It verifies identity using
   `/me` and revokes the scoped credential using `/logout`.
 - The opaque credential and expiration are stored under
   `swordlabAccountCredential` in extension-local storage, separate from books,

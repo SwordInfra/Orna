@@ -31,6 +31,7 @@ test('sign in stores only extension credential; sign out preserves records',asyn
   assert.equal(calls[0][1].credentials,'omit');
   assert.equal(calls[1][1].headers.Authorization,'Bearer '+'t'.repeat(43));
   assert.equal((await client.signOut()).state,'signed-out');
+  assert.deepEqual(calls.map(([url])=>url), ['token','me','logout'].map(endpoint=>'https://swordlab.dev/api/orna/v1/account/'+endpoint));
   assert.deepEqual(storage,{books:[{id:'original'}]});
 });
 
