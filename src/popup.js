@@ -1,7 +1,7 @@
 import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
-import { installAbout } from './about.mjs';
+import { installAbout, installSettings } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
@@ -15,7 +15,8 @@ import { shouldRecoverCover } from './cover-state.mjs';
 const $ = selector => document.querySelector(selector);
 const language = await initLocale();
 installAccountEntry();
-installAbout(document, chrome.runtime.getManifest(), language);
+installAbout(document, chrome.runtime.getManifest());
+installSettings(document, language);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];

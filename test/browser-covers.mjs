@@ -175,7 +175,7 @@ try {
   assert.equal(await backupHelp.isVisible(),false);
 
 
-  await localePage.locator('#open-about').click();
+  await localePage.locator('#open-settings').click();
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   const sibling=await context.newPage();
   await sibling.goto('chrome-extension://'+id+'/src/popup.html');
@@ -192,19 +192,19 @@ try {
   await localePage.close();
   console.log('PASS browser default locale, synchronized language switch and localized backup help');
 
-  // Normal use never opens an authorization dialog; it remains accessible from About.
+  // Normal use never opens an authorization dialog; it remains accessible from Settings.
   const intro=await context.newPage();
   await intro.goto('chrome-extension://'+id+'/src/library.html');
   await intro.locator('#category-filter .category-trigger').waitFor();
   const auth=intro.locator('#cover-authorization-dialog');
   assert.equal(await auth.isVisible(),false);
-  await intro.locator('#open-about').click();
+  await intro.locator('#open-settings').click();
   await intro.locator('[data-cover-authorization]').click();
   await auth.waitFor({state:'visible'});
   assert.ok(await auth.locator('[data-cover-enable]').isVisible());
   await auth.locator('[data-cover-skip]').click();
   await intro.close();
-  console.log('PASS manual content access in About; no first-use modal');
+  console.log('PASS manual content access in Settings; no first-use modal');
 
   const send = (type, fields = {}) => page.evaluate(message => chrome.runtime.sendMessage(message), {namespace:'weblibrary', type, ...fields});
   async function waitReady(bookId) {
@@ -781,7 +781,9 @@ try {
 
   // About is shared, independent of the active feature tab, and reads the
   // installed version. Verify the actual local documentation routes as well.
-  assert.equal(await page.locator('[data-about-version]').textContent(),'v0.0.1');
+  assert.equal(await page.locator('[data-about-version]').count(),0);
+  assert.equal(await page.locator('header #open-about').textContent(),'关于');
+  assert.equal(await page.locator('header #open-settings').textContent(),'设置');
   await page.locator('#open-about').click();
   const about=page.locator('#about-dialog');
   await about.waitFor({state:'visible'});
@@ -803,11 +805,17 @@ try {
   const aboutPopup=await context.newPage();
   await aboutPopup.setViewportSize({width:420,height:550});
   await aboutPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  assert.ok(await aboutPopup.locator('#expand').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
   await aboutPopup.locator('#open-about').click();
   const smallAbout=aboutPopup.locator('#about-dialog');
   await smallAbout.waitFor({state:'visible'});
   assert.equal(await smallAbout.locator('.about-version').textContent(),'VERSION 0.0.1');
-  const langPicker=smallAbout.locator('#ui-language');
+  assert.equal(await smallAbout.locator('#ui-language, [data-cover-authorization]').count(),0);
+  await smallAbout.locator('.about-close').click();
+  await aboutPopup.locator('#open-settings').click();
+  const smallSettings=aboutPopup.locator('#settings-dialog');
+  await smallSettings.waitFor({state:'visible'});
+  const langPicker=smallSettings.locator('#ui-language');
   await langPicker.locator('.category-trigger').click();
   const langPanel=langPicker.locator('.category-popover');
   await langPanel.waitFor({state:'visible'});
@@ -823,10 +831,10 @@ try {
   assert.notEqual(geometry.selected,'rgba(0, 0, 0, 0)');
   await langPicker.locator('.category-trigger').press('Escape');
   assert.equal(await langPanel.isVisible(),false);
-  assert.equal(await smallAbout.isVisible(),true);
+  assert.equal(await smallSettings.isVisible(),true);
 
   await aboutPopup.keyboard.press('Escape');
-  await smallAbout.waitFor({state:'hidden'});
+  await smallSettings.waitFor({state:'hidden'});
   assert.equal(await aboutPopup.locator('#view-add').isVisible(),true);
   await aboutPopup.locator('[data-view="records"]').click();
   await aboutPopup.locator('#open-about').click();
@@ -853,7 +861,7 @@ try {
   await themePopup.close();
   console.log('PASS purple theme: actual styles in library, popup, reading filters and About');
   // No nested document scrollbar; real wheel events reach the entire list
-  // at both normal and constrained popup heights, with the footer visible.
+  // at both normal and constrained popup heights, with the header visible.
   const scrollPopup=await context.newPage();
   await scrollPopup.setViewportSize({width:420,height:550});
   await scrollPopup.goto('chrome-extension://'+id+'/src/popup.html');
@@ -863,11 +871,11 @@ try {
     await scrollPopup.setViewportSize({width:420,height});
     await scrollPopup.evaluate(()=>{document.querySelector('main').scrollTop=0;});
     const metrics=await scrollPopup.evaluate(()=>{
-      const main=document.querySelector('main'),footer=document.querySelector('.popup-footer'),root=document.documentElement;
+      const main=document.querySelector('main'),header=document.querySelector('.popup-header'),root=document.documentElement;
       return {rootOverflow:getComputedStyle(root).overflowY,rootBar:getComputedStyle(root).scrollbarWidth,bodyScroll:document.body.scrollHeight-document.body.clientHeight,
         mainScroll:main.scrollHeight-main.clientHeight,mainBar:getComputedStyle(main).scrollbarWidth,
         listOverflow:getComputedStyle(document.querySelector('#recent-records')).overflowY,
-        footerBottom:footer.getBoundingClientRect().bottom,viewport:innerHeight,mainRect:main.getBoundingClientRect().toJSON()};
+        headerBottom:header.getBoundingClientRect().bottom,viewport:innerHeight,mainRect:main.getBoundingClientRect().toJSON()};
     });
     assert.equal(metrics.rootOverflow,'hidden');
     assert.equal(metrics.rootBar,'none');
@@ -875,7 +883,7 @@ try {
     assert.ok(metrics.mainScroll>0,JSON.stringify(metrics));
     assert.equal(metrics.mainBar,'none');
     assert.equal(metrics.listOverflow,'visible');
-    assert.ok(metrics.footerBottom<=metrics.viewport+1,JSON.stringify(metrics));
+    assert.ok(metrics.headerBottom<=metrics.viewport+1,JSON.stringify(metrics));
     await scrollPopup.mouse.move(210,metrics.mainRect.top+Math.min(100,metrics.mainRect.height/2));
     await scrollPopup.mouse.wheel(0,10000);
     await scrollPopup.waitForFunction(()=>{const main=document.querySelector('main');return main.scrollTop>=main.scrollHeight-main.clientHeight-2;});
@@ -889,7 +897,7 @@ try {
   assert.ok(await scrollPopup.locator('#about-dialog').isVisible());
   await scrollPopup.keyboard.press('Escape');
   await scrollPopup.close();
-  console.log('PASS popup scroll: single hidden-scrollbar content area, wheel navigation and pinned header/footer');
+  console.log('PASS popup scroll: single hidden-scrollbar content area, wheel navigation and pinned header');
   // Native toolbar popup, not a tab displaying popup.html: the browser
   // starts auto-sizing the view from 25x25. Regress the real failure mode.
   const activePage=await context.newPage();
@@ -941,9 +949,9 @@ try {
     }
     assert.fail('Native popup did not settle: '+JSON.stringify(last));
   }
-  const nativeMetrics=`(()=>{const main=document.querySelector('main'),footer=document.querySelector('footer');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,footerBottom:footer.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
-  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article'&&m.footerBottom<=m.height+2);
-  assert.ok(initial.footerBottom<=initial.height+2,JSON.stringify(initial));
+  const nativeMetrics=`(()=>{const main=document.querySelector('main'),header=document.querySelector('header');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,headerBottom:header.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
+  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article'&&m.headerBottom<=m.height+2);
+  assert.ok(initial.headerBottom<=initial.height+2,JSON.stringify(initial));
   assert.equal(initial.bar,'none');
   // Use a real mouse event against the visible toolbar popup.
   async function nativeClick(selector){
@@ -953,14 +961,14 @@ try {
   }
   assert.equal(await nativeEval("document.querySelector('#cover-authorization-dialog').open"),false);
   await nativeClick('[data-view="records"]');
-  const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.footerBottom<=m.height+2);
-  assert.ok(expanded.height<=600&&expanded.footerBottom<=expanded.height+2,JSON.stringify(expanded));
+  const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.headerBottom<=m.height+2);
+  assert.ok(expanded.height<=600&&expanded.headerBottom<=expanded.height+2,JSON.stringify(expanded));
   const wheelPoint=await nativeEval("(()=>{const r=document.querySelector('main').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await nativeCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:10000});
   await nativeWait("document.querySelector('main').scrollTop",v=>v>0);
   await nativeClick('#open-about');
   await nativeWait("document.querySelector('#about-dialog').open",Boolean);
-  await nativeClick('.about-close');
+  await nativeClick('#about-dialog .about-close');
   await nativeWait("!document.querySelector('#about-dialog').open",Boolean);
   await nativeClick('[data-view="add"]');
   await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
@@ -1002,7 +1010,7 @@ try {
   assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
   console.log('PASS no permission prompts during ungranted popup and library enrollment');
   const beforeLanguage=await page.evaluate(()=>chrome.storage.local.get(['books','shelves']));
-  await page.locator('#open-about').click();
+  await page.locator('#open-settings').click();
   await page.locator('#ui-language .category-trigger').click();
   await page.locator('#ui-language [data-option-id="en"]').click();
   await page.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#category-filter .category-trigger')));
@@ -1024,7 +1032,7 @@ try {
   const afterLanguage=await page.evaluate(()=>chrome.storage.local.get(['books','shelves']));
   assert.deepEqual(afterLanguage.shelves,beforeLanguage.shelves);
   assert.deepEqual(afterLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]),beforeLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]));
-  await page.locator('#open-about').click();
+  await page.locator('#open-settings').click();
   await page.locator('#ui-language .category-trigger').click();
   await page.locator('#ui-language [data-option-id="auto"]').click();
   // Browser default is English; changing the preference without changing the
@@ -1032,7 +1040,7 @@ try {
   await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
   assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
-  await page.locator('#about-dialog .about-close').click();
+  await page.locator('#settings-dialog .about-close').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
 
 

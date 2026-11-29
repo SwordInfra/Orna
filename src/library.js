@@ -6,7 +6,7 @@ import { initLocale, t, getLocale, translateError, categoryDisplayName } from '.
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
-import { installAbout } from './about.mjs';
+import { installAbout, installSettings } from './about.mjs';
 import { createAddCategoryMenu } from './library-add-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
@@ -26,7 +26,8 @@ const $ = selector => document.querySelector(selector);
 const language = await initLocale();
 installAccountEntry();
 const addToast = createToast(document);
-installAbout(document, chrome.runtime.getManifest(), language);
+installAbout(document, chrome.runtime.getManifest());
+installSettings(document, language);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());
