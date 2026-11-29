@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, access } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-import { installAbout } from '../src/about.mjs';
+import { installAbout, installSettings } from '../src/about.mjs';
 
 const json = async path => JSON.parse(await readFile(path,'utf8'));
 test('first store release is 0.0.1 in manifest and npm metadata without changing the existing extension ID',async()=>{
@@ -18,13 +18,22 @@ test('about appears in both interfaces, uses the runtime version and provides re
     const doc=new JSDOM(await readFile(path,'utf8')).window.document;
     const entry=doc.querySelector('#open-about');
     assert.ok(entry);
+    assert.equal(entry.textContent.trim(),'关于');
+    assert.ok(entry.closest('header'));
+    assert.equal(doc.querySelector('#open-settings').textContent.trim(),'设置');
+    assert.ok(doc.querySelector('#open-settings').closest('header'));
     assert.equal(doc.querySelectorAll('.top-tab').length,2);
     const dialog=installAbout(doc,{version:'9.8.7'});
-    assert.equal(doc.querySelector('[data-about-version]').textContent,'v9.8.7');
+    assert.equal(doc.querySelector('[data-about-version]'),null);
     assert.equal(dialog.querySelector('.about-version').textContent,'VERSION 9.8.7');
     assert.match(dialog.textContent,/SwordLab/);
-    assert.match(dialog.querySelector('[data-cover-authorization]').textContent,/访问权限/);
-    assert.doesNotMatch(dialog.querySelector('[data-cover-authorization]').textContent,/自动封面/);
+    assert.equal(dialog.querySelector('[data-cover-authorization]'),null);
+    assert.equal(dialog.querySelector('#ui-language'),null);
+    const settings=installSettings(doc);
+    assert.equal(installSettings(doc),settings);
+    assert.ok(settings.querySelector('#ui-language'));
+    assert.match(settings.querySelector('[data-cover-authorization]').textContent,/访问权限/);
+    assert.equal(settings.querySelector('[data-about-contact]'),null);
     assert.match(dialog.textContent,/dj@swordlab.dev/);
     assert.equal(dialog.querySelector('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
     assert.match(dialog.querySelector('[data-about-feedback]').getAttribute('href'),/^mailto:dj@swordlab.dev\?/);
@@ -56,7 +65,9 @@ test('language uses the shared option picker, persists selection and rolls back 
     onChanged({uiLanguage:{newValue:patch.uiLanguage}},'local');
   }},onChanged:{addListener:fn=>onChanged=fn}}};
   const language=await initLocale(doc,api,()=>{});
-  const dialog=installAbout(doc,{version:'0.0.1'},language);
+  const dialog=installSettings(doc,language);
+  assert.equal(doc.querySelector('#open-about').textContent.trim(),'About');
+  assert.equal(doc.querySelector('#open-settings').textContent.trim(),'Settings');
   const mount=dialog.querySelector('#ui-language');
   assert.equal(mount.tagName,'DIV');
   assert.equal(mount.querySelector('select'),null);

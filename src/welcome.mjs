@@ -59,7 +59,7 @@ export function installWelcome(doc = document, api = chrome) {
       // Start the browser permission request directly in the click gesture.
       if (!await requestContentAccess(api)) status(accessStatus,t('未授权，仍可正常收藏。'));
     } catch {
-      status(accessStatus,t('授权失败，可稍后在「关于 → 访问权限」中重试。'));
+      status(accessStatus,t('授权失败，可稍后在「设置 → 访问权限」中重试。'));
     } finally {
       busy = false;
       await refresh();

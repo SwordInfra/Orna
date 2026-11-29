@@ -10,7 +10,7 @@
 <body class="popup">
   <header class="popup-header">
     <div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt="" width="37" height="37"><div><strong>Orna</strong><small>READING RECORDS</small></div></div>
-    <div class="account-header-actions"><button data-account-entry type="button" class="outline account-entry">登录</button><button id="expand" class="icon-button" type="button" aria-label="打开完整管理页面" title="打开完整管理页面">↗</button></div>
+    <div class="account-header-actions"><button data-account-entry type="button" class="outline account-entry">登录</button><button id="open-settings" class="outline header-action" type="button" aria-haspopup="dialog">设置</button><button id="open-about" class="outline header-action" type="button" aria-haspopup="dialog">关于</button><button id="expand" class="icon-button" type="button" aria-label="打开完整管理页面" title="打开完整管理页面">↗</button></div>
   </header>
   <nav class="top-tabs" aria-label="插件功能">
     <button type="button" class="top-tab active" data-view="add" aria-selected="true">添加记录</button>
@@ -50,10 +50,6 @@
       <button type="button" id="open-all" class="outline wide">查看及管理全部记录</button>
     </section>
   </main>
-  <footer class="popup-footer">
-    <span data-about-version></span>
-    <button id="open-about" class="about-entry" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>关于 Orna</button>
-  </footer>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

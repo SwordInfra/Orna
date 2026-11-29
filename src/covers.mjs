@@ -107,7 +107,7 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
     // Offscreen documents have chrome.runtime only, so the service worker
     // validates the required site/file permission BEFORE dispatching work.
     if (!permissionChecked && !await canRenderCover(book.url)) {
-      throw new Error('未授权读取 PDF；请在「关于 → 访问权限」中授权，或开启本地文件访问权限。');
+      throw new Error('未授权读取 PDF；请在「设置 → 访问权限」中授权，或开启本地文件访问权限。');
     }
     const data = await readPdfData(book.url);
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.

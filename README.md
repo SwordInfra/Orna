@@ -6,7 +6,7 @@
 
 ## Version and support
 
-The first store release is version 0.0.1 (earlier unpacked development builds used prototype version numbers). Both interfaces display the installed manifest version and share an About dialog. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
+The first store release is version 0.0.1 (earlier unpacked development builds used prototype version numbers). Both interfaces have explicit About and Settings buttons in their headers. About displays the installed manifest version and support information. Settings contains the language preference and access permissions. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
 
 - [Privacy policy (Chinese and English)](src/privacy.html)
 - [Third-party licenses](src/licenses.html)
@@ -16,7 +16,7 @@ These documents ship with the extension and work without a network connection. B
 
 ## Appearance
 
-Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About dialog and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
+Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
 ## Two entry points
 
@@ -91,7 +91,7 @@ The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; t
 
 When an explicitly enrolled PDF is added, Orna automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
-- On fresh installation, Orna opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **关于 Orna → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **关于 Orna → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
+- On fresh installation, Orna opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **关于 → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **设置 → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
 - For local PDFs, the extension's **file URL access** setting is necessary.
 - The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
 - Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry using already granted permissions.
@@ -121,7 +121,7 @@ See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI ver
 
 ### Language
 
-Orna supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **About Orna → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
+Orna supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **Settings → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
 
