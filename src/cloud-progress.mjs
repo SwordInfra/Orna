@@ -24,37 +24,62 @@ export function createCloudProgress(browser,fetcher=fetch){
   async function request(path,token,body){
     const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
     if(res.status===401)return null;
+    if(res.status===409&&path.startsWith('progress/')){
+      const error=new Error('Cloud mode changed');error.code='mode-changed';throw error;
+    }
     if(!res.ok)throw Error('Cloud sync unavailable');
     return res.json();
   }
-  async function principal(c){
+  async function settings(c){
     if(!c)return null;
-    const res=await request('account/me',c.token);
-    return typeof res?.user?.id==='string'&&res.user.id?res.user.id:null;
+    const result=await request('settings',c.token);
+    if(!result)return null;
+    if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string')throw Error('Invalid sync settings');
+    return result;
   }
-  async function status(){
-    const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
-    if(!cfg)return {state:'disabled',lastSyncAt:null};
-    const c=await credential(),userId=await principal(c);
-    return {state:!userId?'signed-out':userId!==cfg.userId?'account-changed':'enabled',lastSyncAt:cfg.lastSyncAt||null};
-  }
-  async function enable(){
-    const c=await credential(),userId=await principal(c);
-    if(!userId||(await credential())?.token!==c.token)throw Error('Sign in required');
-    const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
-    if(cfg?.userId!==userId)await storage.set({[CLOUD_KEY]:{userId,deviceId:crypto.randomUUID(),known:{},cursor:0}});
-    return status();
-  }
-  async function disable(){await storage.remove(CLOUD_KEY);return status();}
-  // Caller serializes all library and sync mutations using the background queue.
-  async function sync(){
-    const {books=[],[CLOUD_KEY]:cfg}=await storage.get(['books',CLOUD_KEY]);
-    if(!cfg)return {state:'disabled'};
+  const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});
+  async function prepare({attach=false}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
-    const userId=await principal(c);
-    if(!userId)return {state:'signed-out'};
-    if(userId!==cfg.userId)return {state:'account-changed'};
+    const remote=await settings(c);
+    if(!remote||(await credential())?.token!==c.token)return {state:'signed-out'};
+    const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
+    let cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+    if(cfg&&cfg.userId!==userId&&!attach)return {state:'account-changed',mode};
+    if(attach&&mode!=='orna_cloud')return {state:mode==='off'?'disabled':'unsupported',mode};
+    if(!cfg||cfg.userId!==userId){
+      cfg=fresh(userId,mode,updatedAt);
+      await storage.set({[CLOUD_KEY]:cfg});
+    }else if(cfg.mode!==mode||cfg.settingsUpdatedAt!==updatedAt){
+      // A legacy local opt-in or changed provider must never reuse a revision
+      // from a different mode. First pull after reactivation reconciles remote.
+      cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},cursor:0,lastSyncAt:null};
+      await storage.set({[CLOUD_KEY]:cfg});
+    }
+    const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
+    return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};
+  }
+  const publicStatus=({state,mode,lastSyncAt})=>({state,mode,lastSyncAt:lastSyncAt||null});
+  const status=async()=>publicStatus(await prepare());
+  const attach=async()=>publicStatus(await prepare({attach:true}));
+  // Provider adapters implement the same sync contract. Never fall back to
+  // Orna Cloud for an unknown provider or an unavailable settings service.
+  const providers=Object.freeze({orna_cloud:syncOrnaCloud});
+  async function sync(){
+    const prepared=await prepare();
+    if(prepared.state!=='enabled')return publicStatus(prepared);
+    try{return {...await providers[prepared.mode](prepared),mode:prepared.mode};}
+    catch(error){
+      if(error.code!=='mode-changed')throw error;
+      const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+      if(cfg?.userId===prepared.userId&&(await credential())?.token===prepared.c.token)
+        await storage.set({[CLOUD_KEY]:{...cfg,mode:null,known:{},cursor:0,lastSyncAt:null}});
+      return {state:'mode-changed',mode:prepared.mode};
+    }
+  }
+  // Caller serializes all library and sync mutations using the background queue.
+  async function syncOrnaCloud({cfg,c,userId}){
+    const {books=[]}=await storage.get('books');
     const entries=(await Promise.all(books.map(async b=>({book:b,key:await recordKey(userId,b)})))).filter(e=>e.key);
     const counts=new Map();
     for(const {key} of entries)counts.set(key,(counts.get(key)||0)+1);
@@ -104,5 +129,5 @@ export function createCloudProgress(browser,fetcher=fetch){
     await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:(start+batch.length)%eligible.length,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
     return {state:'enabled',lastSyncAt};
   }
-  return {status,enable,disable,sync};
+  return {status,attach,sync};
 }

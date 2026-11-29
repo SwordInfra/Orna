@@ -6,13 +6,15 @@ const token='a'.repeat(43), url='https://example.test/private.pdf?q=secret';
 const book=(page=12)=>({id:'local',kind:'pdf',type:'online',tracked:true,url,progress:{version:2,page,updatedAt:100}});
 function setup(){
   const data={books:[book()], [ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
-  let user='a', remote=null, fail=false;
+  let user='a', remote=null, fail=false, mode='off', denied=false;
   const calls=[];
   const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async values=>Object.assign(data,structuredClone(values)),remove:async k=>delete data[k]};
   const fetcher=async(path,opts)=>{
     calls.push([path,opts.body?JSON.parse(opts.body):null]);
     if(fail)throw Error('offline');
+    if(path.endsWith('/settings'))return Response.json({user_id:user,sync_mode:mode,updated_at:100});
     if(path.endsWith('/me'))return Response.json({user:{id:user}});
+    if(denied)return Response.json({error:'sync_mode_inactive'},{status:409});
     const body=JSON.parse(opts.body);
     if(path.endsWith('/pull'))return Response.json({records:remote?[remote]:[]});
     const change=body.changes[0];
@@ -20,7 +22,7 @@ function setup(){
     remote={key:change.key,page:change.page,revision:change.base_revision+1,device_id:change.device_id,mutation_id:change.mutation_id,updated_at:101};
     return Response.json({results:[{key:change.key,status:'applied',record:remote}]});
   };
-  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v};
+  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v,setMode:v=>mode=v,setDenied:v=>denied=v};
 }
 test('account-scoped deterministic keys; exclude local files and untracked records',async()=>{
   assert.equal(await recordKey('a',book()),await recordKey('a',{...book(),id:'another',url:url+'#page=7'}));
@@ -30,8 +32,8 @@ test('account-scoped deterministic keys; exclude local files and untracked recor
 });
 test('opt-in, only opaque progress, remote wins conflicts, backward page, offline retry and account switch',async()=>{
   const s=setup();
-  assert.equal((await s.client.sync()).state,'disabled');assert.equal(s.calls.length,0);
-  await s.client.enable();await s.client.sync();
+  assert.equal((await s.client.sync()).state,'disabled');assert.equal(s.calls.filter(([p])=>p.includes('/progress/')).length,0);
+  s.setMode('orna_cloud');await s.client.sync();
   assert.equal(s.getRemote().page,12);
   assert.ok(!JSON.stringify(s.calls).includes('example.test'));
   const pushes=()=>s.calls.filter(([p])=>p.endsWith('/push')).length;
@@ -45,5 +47,29 @@ test('opt-in, only opaque progress, remote wins conflicts, backward page, offlin
   s.setFail(false);await s.client.sync();assert.equal(s.getRemote().page,15);
   s.setUser('b');assert.equal((await s.client.sync()).state,'account-changed');
   assert.equal(s.getRemote().page,15);
-  await s.client.disable();assert.equal(s.data[CLOUD_KEY],undefined);assert.equal(s.data.books[0].progress.page,15);
+  s.setMode('off');assert.equal((await s.client.sync()).state,'account-changed');
+  assert.equal(s.data.books[0].progress.page,15);
+});
+
+test('server mode is authoritative; unsupported or unavailable mode never falls back to native',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');await s.client.sync();
+  const count=()=>s.calls.filter(([p])=>p.includes('/progress/')).length;
+  let before=count();
+  s.data.books=[book(8)];s.setMode('off');
+  assert.equal((await s.client.sync()).state,'disabled');assert.equal(count(),before);
+  s.setMode('google_drive');assert.equal((await s.client.sync()).state,'unsupported');assert.equal(count(),before);
+  s.setMode('evernote');assert.equal((await s.client.sync()).state,'unsupported');assert.equal(count(),before);
+  s.setFail(true);await assert.rejects(s.client.sync());assert.equal(count(),before);
+  s.setFail(false);s.setMode('orna_cloud');s.setDenied(true);
+  assert.equal((await s.client.sync()).state,'mode-changed');
+  assert.equal(s.data.books[0].progress.page,8);
+  s.setDenied(false);await s.client.sync();
+  assert.equal(s.data.books[0].progress.page,12);
+});
+test('new account requires explicit device attachment before uploading local records',async()=>{
+  const s=setup();s.setMode('orna_cloud');await s.client.sync();
+  s.setUser('b');s.setRemote(null);
+  assert.equal((await s.client.sync()).state,'account-changed');assert.equal(s.getRemote(),null);
+  await s.client.attach();await s.client.sync();assert.equal(s.getRemote().page,12);
 });

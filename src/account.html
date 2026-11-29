@@ -14,12 +14,13 @@
       <p class="account-note">登录是可选的。阅读记录保留在当前浏览器中。</p>
     </section>
     <section id="cloud-card" class="account-card" hidden>
-      <span class="eyebrow">ORNA CLOUD</span><h2>阅读进度同步</h2>
-      <p class="muted">开启后，同一账号下已收藏的相同在线 PDF 可同步页码。不上传原始链接、文档、标题或封面。关闭仅停止同步，不删除云端进度。</p>
+      <span class="eyebrow">CLOUD SYNC</span><h2>阅读进度同步</h2>
+      <p class="muted">同步模式由 SwordLab 的 Orna 管理页面统一设置。当前仅支持在线 PDF 页码同步。</p>
       <p id="cloud-status" role="status" aria-live="polite"></p>
-      <button id="cloud-enable" class="primary wide" type="button" hidden>开启同步</button>
+      <a class="account-website" href="https://swordlab.dev/account/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a>
+      <button id="cloud-attach" class="outline wide" type="button" hidden>关联此设备的阅读进度</button>
       <button id="cloud-sync" class="primary wide" type="button" hidden>立即同步</button>
-      <button id="cloud-disable" class="outline wide" type="button" hidden>关闭同步</button>
+      <button id="cloud-refresh" class="outline wide" type="button">刷新同步设置</button>
     </section>
   </main>
   <script type="module" src="account-page.mjs"></script>

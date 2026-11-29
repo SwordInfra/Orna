@@ -5,23 +5,24 @@ const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
 let busy=false,cloudBusy=false;
 const cloudCard=$('cloud-card'), cloudStatus=$('cloud-status');
-const cloudEnable=$('cloud-enable'),cloudSync=$('cloud-sync'),cloudDisable=$('cloud-disable');
+const cloudAttach=$('cloud-attach'),cloudSync=$('cloud-sync'),cloudRefresh=$('cloud-refresh');
 async function cloudAction(type){
   if(cloudBusy||cloudCard.hidden)return;
   cloudBusy=true;
-  for(const button of [cloudEnable,cloudSync,cloudDisable])button.disabled=true;
+  for(const button of [cloudAttach,cloudSync,cloudRefresh])button.disabled=true;
   try{
     const result=await chrome.runtime.sendMessage({namespace:'orna-cloud',type});
     if(!result?.ok)throw Error('Cloud unavailable');
     const enabled=result.state==='enabled';
-    cloudEnable.hidden=enabled;cloudSync.hidden=!enabled;cloudDisable.hidden=!enabled&&result.state!=='account-changed';
-    cloudStatus.textContent=enabled?(result.lastSyncAt?t('最近同步：{0}',new Date(result.lastSyncAt).toLocaleString()):t('同步已开启')):t('同步未开启');
-  }catch{cloudStatus.textContent=t('云端同步暂不可用，请重试。');}
-  finally{cloudBusy=false;for(const button of [cloudEnable,cloudSync,cloudDisable])button.disabled=false;}
+    cloudAttach.hidden=result.state!=='account-changed'||result.mode!=='orna_cloud';cloudSync.hidden=!enabled;
+    cloudStatus.textContent=enabled?(result.lastSyncAt?'Orna Cloud · '+t('最近同步：{0}',new Date(result.lastSyncAt).toLocaleString()):'Orna Cloud · '+t('同步已开启')):result.state==='account-changed'?t('账号已切换，请确认是否关联本机阅读进度。'):result.state==='unsupported'?t('当前同步模式暂不受此版本支持。'):result.state==='mode-changed'?t('同步模式已变更，请刷新设置。'):result.state==='signed-out'?t('尚未登录'):t('同步未开启');
+  }catch{cloudAttach.hidden=true;cloudSync.hidden=true;cloudStatus.textContent=t('云端同步暂不可用，请重试。');}
+  finally{cloudBusy=false;for(const button of [cloudAttach,cloudSync,cloudRefresh])button.disabled=false;}
 }
-cloudEnable.onclick=()=>cloudAction('enable');
+cloudAttach.onclick=()=>cloudAction('attach');
 cloudSync.onclick=()=>cloudAction('sync');
-cloudDisable.onclick=()=>cloudAction('disable');
+cloudRefresh.onclick=()=>cloudAction('status');
+window.addEventListener('focus',()=>cloudAction('status'));
 function render(result){
   const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
   $('account-profile').hidden=!signedIn;

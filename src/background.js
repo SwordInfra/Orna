@@ -447,7 +447,7 @@ async function readingTick() {
 
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  if(!['status','enable','disable','sync'].includes(message.type))return false;
+  if(!['status','attach','sync'].includes(message.type))return false;
   serialWrite(async()=>{await ready;return cloudProgress[message.type]();})
     .then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
   return true;
