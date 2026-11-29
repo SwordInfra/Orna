@@ -11,7 +11,7 @@ export const EN = Object.freeze({
   "重试": "Retry",
   "管理 SwordLab 账号 ↗": "Manage SwordLab account ↗",
   "登录是可选的。阅读记录保留在当前浏览器中。": "Sign-in is optional. Reading records stay in this browser.",
-  "同步模式由 SwordLab 的 Orna 管理页面统一设置。当前仅支持在线 PDF 页码同步。": "Manage the sync mode in SwordLab's Orna settings. Online PDF page sync is currently supported.",
+  "同步模式由 Orna 产品管理页面统一设置。当前仅支持在线 PDF 页码同步。": "Manage the sync mode in the Orna product settings. Online PDF page sync is currently supported.",
   "管理同步模式 ↗": "Manage sync mode ↗",
   "关联此设备的阅读进度": "Attach this device's reading progress",
   "刷新同步设置": "Refresh sync settings",
