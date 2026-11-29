@@ -49,7 +49,7 @@ In Edge, enable **Open PDFs to last viewed location when you reopen files**. Orn
 
 ## 安全升级与备份（重要）
 
-Orna 仅更改产品名称，保留原扩展 ID、存储键、封面数据库和 `weblibrary-records` 备份格式。新旧备份仍可相互导入；既有账号 API 路径保持兼容。
+Orna 更改产品名称和账户 API 路径，保留原扩展 ID、存储键、封面数据库和 `weblibrary-records` 备份格式。新旧备份仍可相互导入；账户 API 仅使用 `/api/orna/v1/account/`，需要与官网服务同步升级。
 
 **保留 Edge 原生 PDF 阅读器，不更改已有扩展 ID。** Orna（原 WebLibrary）当前属于通过“加载解压缩的扩展”安装的开发版，其本地数据属于该扩展 ID。
 

@@ -1,7 +1,7 @@
 // Only the background worker owns credentials. Reading records never enter this module.
 export const ACCOUNT_KEY='swordlabAccountCredential';
 const ORIGIN='https://swordlab.dev';
-const API=ORIGIN+'/api/weblibrary/v1/account/';
+const API=ORIGIN+'/api/orna/v1/account/';
 const pattern=/^[A-Za-z0-9_-]{43}$/;
 const base64url=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
