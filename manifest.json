@@ -9,7 +9,8 @@
     "storage",
     "alarms",
     "idle",
-    "offscreen"
+    "offscreen",
+    "identity"
   ],
   "background": {
     "service_worker": "src/background.js",

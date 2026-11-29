@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WebLibrary · SwordLab</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="assets/icon-32.png"></head>
+<body class="account-page">
+  <header class="site-header"><div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt="" width="37" height="37"><div><strong>WebLibrary</strong><small>SWORDLAB ACCOUNT</small></div></div><a class="outline" href="library.html">返回我的记录</a></header>
+  <main class="account-main">
+    <section class="account-card"><span class="eyebrow">ONE ACCOUNT · SWORDLAB</span><h1>SwordLab 账号</h1><p class="muted">一个账号，连接 SwordLab 的产品。</p>
+      <div id="account-profile" hidden><strong id="account-name"></strong><span id="account-email"></span></div>
+      <p id="account-status" role="status" aria-live="polite">正在检查账号…</p>
+      <button id="account-login" class="primary wide" type="button" hidden>登录或注册</button>
+      <button id="account-logout" class="outline wide" type="button" hidden>退出登录</button>
+      <button id="account-retry" class="outline wide" type="button" hidden>重试</button>
+      <a class="account-website" href="https://swordlab.dev/account/" target="_blank" rel="noopener noreferrer">管理 SwordLab 账号 ↗</a>
+      <p class="account-note">登录是可选的。你的阅读记录始终保留在当前浏览器中，暂未提供云端同步。</p>
+    </section>
+  </main>
+  <script type="module" src="account-page.mjs"></script>
+</body></html>

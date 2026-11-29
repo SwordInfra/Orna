@@ -74,3 +74,21 @@ Cover states include a renderer version. Startup schedules legacy failures, inte
 ### Existing reading tabs
 
 Both record interfaces call the same serialized background open-record action. The tab resolver matches normalized record URLs across windows, preferring the most recently accessed matching tab. It activates the tab and focuses/restores its window without navigating or resetting PDF progress. Pending navigation targets are considered; tabs that close or navigate away are skipped. Only a missing match triggers new-tab creation and native resume handling.
+
+## Optional shared SwordLab account
+
+- `identity.launchWebAuthFlow` opens the SwordLab-hosted account page. An
+  explicit sign-in requests the narrowly scoped optional `https://swordlab.dev/*`
+  host permission. No broad host grant, password handling or account requests
+  during normal local reading.
+- A random state and S256 PKCE verifier bind the callback to this browser flow.
+  The background exchanges the one-time code with the versioned
+  `/api/weblibrary/v1/account/token` endpoint. It verifies identity using
+  `/me` and revokes the scoped credential using `/logout`.
+- The opaque credential and expiration are stored under
+  `swordlabAccountCredential` in extension-local storage, separate from books,
+  shelves, progress and backups. UI messages never return a credential.
+  Signed-out and unavailable states leave local reading functional.
+- Account ownership is independent of a local library. No records, files,
+  URLs, thumbnails, paths, or Google Drive credentials are transmitted to
+  SwordLab by this feature. A future sync protocol requires its own design.

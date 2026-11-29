@@ -1,3 +1,4 @@
+import {installAccountBackground} from './account-background.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
 import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
@@ -446,3 +447,5 @@ chrome.alarms.onAlarm.addListener(alarm => {
     serialWrite(async()=>{await ready;await refreshNativeProgress();}).catch(console.error);
   }
 });
+
+installAccountBackground();

@@ -134,3 +134,15 @@ Reading progress is captured locally and included in portable backups. No server
 5. If the PDF is already open, Continue reading activates that reader without changing its current position. Otherwise it opens the native reader at `#page=N`. The receiving device automatically identifies its own Edge profile for further collection. Imported progress is protected before Continue reading is used. After opening, the expected page or a newly changed native row relative to a captured pre-open baseline can advance progress. If the database was unavailable before opening, the first nonmatching sample is treated as a baseline rather than replacing the imported page.
 
 The SQLite schema and record-ID hash are undocumented Edge internals, validated experimentally on Linux Edge 158. Only bounded, stable rollback-journal snapshots are supported; incompatible/locked/unavailable files retain previous progress. This does not guarantee a transactional SQLite snapshot. No database mutation. The first observation is timestamped locally, so manual imports compare saved observation timestamps and depend on reasonable device clocks. This version does not implement session fencing, automatic PDF interception, or fingerprint matching. Revoke local file access to stop capture. Unrecognized custom profile locations or unavailable marker journals fail closed; existing page numbers and normal browsing are preserved. A legacy configured path can serve only as a hint and is verified again. No manual debug configuration is exposed. The complete capture → export → import → relink → native restore → continue reading → re-export flow was verified on Linux Edge 158.0.4370.45 with two isolated profiles (page 8 restored, then page 10 captured). macOS still needs real-device acceptance testing. Windows is not in the current validation scope.
+
+### Optional SwordLab account
+
+Use **Sign in** in the popup or full library page to open the account page.
+Registration, email verification, password recovery and login are hosted by
+SwordLab at `https://swordlab.dev/account/`. A sign-in grants only the
+SwordLab origin permission when necessary; all other HTTP/HTTPS access remains
+optional. The extension never receives a password, and signing out does not
+modify reading records. Cloud synchronization is not implemented yet.
+
+The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
+test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
