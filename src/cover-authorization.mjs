@@ -2,7 +2,7 @@ import { t, localizeStatic } from './i18n.mjs';
 // The optional permission is global, but cover jobs still process only saved
 // records. The shared request helper is used only from explicit user gestures.
 export const COVER_ORIGINS = Object.freeze(['http://*/*', 'https://*/*']);
-// Both the welcome page and manual About dialog use the same optional grant.
+// Both the welcome page and manual Settings dialog use the same optional grant.
 export function requestContentAccess(api = chrome) {
   return api.permissions.request({origins:[...COVER_ORIGINS]});
 }
@@ -32,8 +32,8 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   }
   async function open() {
     if (dialog.open) return;
-    const about = doc.querySelector('#about-dialog');
-    if (about?.open) about.close();
+    const settings = doc.querySelector('#settings-dialog');
+    if (settings?.open) settings.close();
     const id = ++generation;
     enable.hidden = false;
     enable.disabled = true;
@@ -65,7 +65,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
       if (granted) dialog.close();
       else showStatus(t('未授权，仍可正常收藏。'));
     } catch (error) {
-      showStatus(t('授权失败，可稍后在「关于 → 访问权限」中重试。'));
+      showStatus(t('授权失败，可稍后在「设置 → 访问权限」中重试。'));
     } finally {
       busy = false;
       enable.disabled = false;

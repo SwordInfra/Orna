@@ -86,10 +86,10 @@ html:has(> body.popup) { width: 420px; height: 430px; overflow: hidden; scrollba
 html:has(> body.popup #view-records:not([hidden])),
 html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .popup { width: 420px; height: 100%; max-height: 100dvh; overflow: hidden; display: flex; flex-direction: column; background: var(--popup-bg); }
-.popup > header, .popup > nav, .popup-footer { flex-shrink: 0; }
+.popup > header, .popup > nav { flex-shrink: 0; }
 .popup-header { padding: 19px 22px 17px; display: flex; justify-content: space-between; align-items: center; background:var(--card); }
 .popup .top-tabs { padding: 0 22px; background:var(--card); }
-/* Only the content area scrolls; the header, tabs and footer stay visible. */
+/* Only the content area scrolls; the header and tabs stay visible. */
 .popup main { padding: 20px 22px 22px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior-y: contain; }
 .popup main::-webkit-scrollbar, .popup .category-options::-webkit-scrollbar, .popup .category-popover::-webkit-scrollbar, .popup .about-dialog::-webkit-scrollbar { display: none; }
 .popup .category-options, .popup .category-popover, .popup .about-dialog { scrollbar-width: none; }
@@ -340,14 +340,18 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .compact-row { cursor:pointer; }
 .compact-open { flex:0 0 auto; border:0; padding:0 2px; background:transparent; cursor:pointer; }
 
-/* About is intentionally outside the two primary feature tabs. */
-.popup-footer { display:flex; justify-content:space-between; align-items:center; padding:10px 22px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; }
-.library-about-entry { display:flex; gap:12px; align-items:center; color:var(--muted); font-size:12px; }
-.about-entry svg, .about-links svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
-.popup-footer .about-entry { display:flex; gap:5px; align-items:center; padding:2px 0; border:0; background:transparent; color:var(--muted); font-size:11px; }
-.about-entry:hover { color:var(--accent-dark); }
+/* About and Settings are intentionally outside the two primary feature tabs. */
+.library-about-entry { display:flex; gap:8px; align-items:center; }
+.header-action { font-size:12px; padding:6px 10px; }
+.popup .account-header-actions { gap:5px; }
+.popup .header-action, .popup .account-entry { padding-inline:7px; }
+.popup-header .brand { gap:7px; }
+.popup-header .brand small { letter-spacing:1px; }
+.about-links svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
 .about-dialog { position:fixed; margin:auto; width:min(400px, calc(100% - 26px)); max-height:calc(100% - 22px); overflow:auto; border:1px solid var(--line); border-radius:14px; padding:24px 25px 14px; color:var(--ink); background:var(--card); box-shadow:var(--modal-shadow); }
 .about-dialog::backdrop { background:var(--modal-backdrop); }
+.settings-dialog { min-height:min(245px, calc(100% - 22px)); padding-bottom:24px; }
+.settings-dialog h2 { font-size:19px; margin:0 0 18px; }
 
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
@@ -564,3 +568,5 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 #account-profile[hidden]{display:none}
 .account-note{font-size:12px;line-height:1.6;border-top:1px solid var(--line,#ddd);padding-top:16px;margin:20px 0 0;color:var(--muted)}
 .account-website{display:block;text-align:center;margin-top:16px;font-size:13px;color:var(--accent)}
+
+@media (max-width: 480px) { .site-header { gap:8px; flex-wrap:wrap; } .library-about-entry { gap:5px; } }

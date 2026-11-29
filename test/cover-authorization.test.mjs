@@ -13,8 +13,8 @@ test('optional host access remains optional and normal enrollment never requests
     assert.doesNotMatch(source,/permissions\.request\s*\(|requestCoverPermission\s*\(/,file);
   }
 });
-test('About opens explicit global authorization dialog; denial remains optional',async()=>{
-  const doc=new JSDOM('<button id="open-about"></button><dialog id="about-dialog"><button data-cover-authorization></button></dialog>').window.document;
+test('Settings opens explicit global authorization dialog; denial remains optional',async()=>{
+  const doc=new JSDOM('<button id="open-settings"></button><dialog id="settings-dialog"><button data-cover-authorization></button></dialog>').window.document;
   // jsdom lacks native modal methods.
   const proto=doc.defaultView.HTMLDialogElement.prototype;
   proto.showModal=function(){this.open=true;};
@@ -36,9 +36,11 @@ test('About opens explicit global authorization dialog; denial remains optional'
   dialog.querySelector('[data-cover-skip]').click();
   assert.equal(dialog.open,false);
   assert.equal(dialog.open,false);
+  doc.querySelector('#settings-dialog').showModal();
   doc.querySelector('[data-cover-authorization]').click();
   await new Promise(r=>setTimeout(r,0));
   assert.equal(dialog.open,true);
+  assert.equal(doc.querySelector('#settings-dialog').open,false);
   dialog.querySelector('[data-cover-enable]').click();
   await new Promise(r=>setTimeout(r,0));
   assert.deepEqual(calls,[{origins:[...COVER_ORIGINS]}]);
