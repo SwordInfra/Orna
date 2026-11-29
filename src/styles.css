@@ -352,6 +352,14 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .about-dialog::backdrop { background:var(--modal-backdrop); }
 .settings-dialog { min-height:min(245px, calc(100% - 22px)); padding-bottom:24px; }
 .settings-dialog h2 { font-size:19px; margin:0 0 18px; }
+ .settings-cloud { padding:14px 0; border-bottom:1px solid var(--line); }
+.settings-cloud-heading, .settings-cloud-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.settings-cloud-heading h3 { font-size:13px; font-weight:600; margin:0; }
+.settings-cloud-heading a { font-size:12px; color:var(--accent-dark); text-decoration:none; }
+.settings-cloud-heading a:hover { text-decoration:underline; }
+.settings-cloud-row { margin-top:11px; font-size:13px; color:var(--muted); }
+.settings-cloud-row strong { color:var(--ink); font-weight:500; text-align:right; overflow-wrap:anywhere; }
+.settings-cloud-note { margin:8px 0 0; font-size:11px; color:var(--muted); }
 
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
