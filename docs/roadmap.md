@@ -45,6 +45,7 @@
 
 - [x] Opt-in account-scoped online PDF page sync, with a local restore guard.
 - [x] Revision-based conflict handling, offline retry and bounded batches.
+- [x] Orna product sync mode and provider dispatch via SwordLab settings; native provider only.
 - [ ] Deploy the SwordLab D1 migration and verify two real devices.
 - [ ] Cloud progress purge/retention controls and operational limits.
 - [ ] Cross-device local PDF identity by content hash, with explicit file access.

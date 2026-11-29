@@ -6,10 +6,19 @@ have the record. Local PDF and webpage progress, third-party cloud storage and
 native Chrome progress capture are follow-ups. No document or plaintext URL
 leaves the browser via this service.
 
-A signed-in user explicitly enables synchronization in Account > Orna Cloud.
-Consent is scoped to that account and browser; switching accounts pauses sync
-until the new account explicitly enables it. Sign-out pauses sync. Disable stops
-sync and removes the local sync metadata, not the cloud copy or local books.
+A signed-in user explicitly chooses a sync mode in the SwordLab Orna settings
+page (https://swordlab.dev/console/orna/). Mode is an Orna product-specific preference for the signed-in user, not a separate
+browser preference. Off is the default; Orna Cloud is the only implemented
+provider. Google Drive and Evernote are future options. The extension reads
+GET /api/orna/v1/settings using its existing bearer token at every cycle and
+dispatches through a provider adapter registry. No setting or network error
+may fall back to native cloud sync. The mode change resets the local revision
+baseline so an initial pull reconciles remote progress. Switching accounts on
+an associated installation requires explicit device attachment; sign-out pauses
+sync. Off stops synchronization on all signed-in devices without deleting
+cloud copies or local books. The server also rejects inactive-mode progress
+requests (409), even for older clients. Existing local opt-ins require a new
+Orna product selection to resume sync.
 Cloud progress remains associated with the SwordLab account. Account deletion
 cascades; contact SwordLab for deletion requests. No end-to-end encryption claim:
 an account-scoped URL hash can be guessed for known URLs.
