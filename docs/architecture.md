@@ -1,4 +1,4 @@
-# WebLibrary Architecture
+# Orna Architecture
 
 ## Design invariants
 

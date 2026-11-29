@@ -5,7 +5,7 @@ import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgres
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
-/* WebLibrary: opt-in reading metadata, native PDF page capture and approximate
+/* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
   normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
@@ -167,7 +167,7 @@ async function init() {
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
 }
 const ready = init().catch(error => {
-  console.error('WebLibrary initialization failed:', error);
+  console.error('Orna initialization failed:', error);
   throw error;
 });
 

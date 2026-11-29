@@ -1,9 +1,10 @@
 import { READING_STATUSES } from './reading-status.mjs';
-/* Portable, versioned WebLibrary data snapshots. This module contains no
+/* Portable, versioned Orna data snapshots. This module contains no
  * browser APIs, so imports can be validated completely before any write.
  */
 import { describeRecordUrl, recordKind, classifyPdfUrl, normalizePdfUrl, normalizeWebUrl } from './core.mjs';
 
+// Keep the persisted format stable across the Orna rebrand.
 export const BACKUP_FORMAT = 'weblibrary-records';
 export const BACKUP_VERSION = 4;
 export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
@@ -87,8 +88,8 @@ function validateRecord(book, version = BACKUP_VERSION) {
   return record;
 }
 export function inspectBackup(raw) {
-  assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 WebLibrary 备份');
-  assert(raw.format === BACKUP_FORMAT, '这不是 WebLibrary 记录备份文件');
+  assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 Orna 备份');
+  assert(raw.format === BACKUP_FORMAT, '这不是 Orna 记录备份文件');
   assert([1, 2, 3, BACKUP_VERSION].includes(raw.schemaVersion), '不支持此备份版本');
   assert(Array.isArray(raw.records) && raw.records.length <= MAX_RECORDS, '阅读记录数量不合法');
   assert(Array.isArray(raw.categories) && raw.categories.length <= MAX_CATEGORIES, '类别数量不合法');

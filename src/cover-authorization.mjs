@@ -15,7 +15,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   dialog.innerHTML = `
     <div class="cover-auth-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg></div>
     <h2 id="cover-authorization-title">内容访问授权</h2>
-    <p class="cover-auth-description">一次授予所有 HTTP/HTTPS 网站访问权限。WebLibrary 仅读取已收藏的网页及 PDF 内容。</p>
+    <p class="cover-auth-description">一次授予所有 HTTP/HTTPS 网站访问权限。Orna 仅读取已收藏的网页及 PDF 内容。</p>
     <p class="cover-auth-status" data-cover-status role="status" aria-live="polite" hidden></p>
     <button class="primary wide" type="button" data-cover-enable disabled>允许访问</button>
     <button class="cover-auth-skip" type="button" data-cover-skip>暂不授权</button>

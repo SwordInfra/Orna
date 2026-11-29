@@ -1,8 +1,8 @@
-# WebLibrary
+# Orna
 
-<img src="src/assets/icon-128.png" width="64" height="64" alt="WebLibrary logo">
+<img src="src/assets/icon-128.png" width="64" height="64" alt="Orna logo">
 
-**WebLibrary** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
+**Orna** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
 
 ## Version and support
 
@@ -16,7 +16,7 @@ These documents ship with the extension and work without a network connection. B
 
 ## Appearance
 
-WebLibrary uses a violet brand palette derived from its purple icon. The popup, library, menus, About dialog and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
+Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About dialog and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
 ## Two entry points
 
@@ -41,29 +41,31 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 
 1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.
 2. Point to the checkout folder that contains `manifest.json`.
-3. To add a local PDF, enable **Allow access to file URLs** for WebLibrary under extension details.
-4. Open a webpage or a local/online PDF using the built-in browser reader, click WebLibrary, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
+3. To add a local PDF, enable **Allow access to file URLs** for Orna under extension details.
+4. Open a webpage or a local/online PDF using the built-in browser reader, click Orna, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
 5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
 
-In Edge, enable **Open PDFs to last viewed location when you reopen files**. WebLibrary opens the original PDF in the native reader, using the captured page when available and otherwise letting Edge restore its position. No debugger or replacement viewer is involved.
+In Edge, enable **Open PDFs to last viewed location when you reopen files**. Orna opens the original PDF in the native reader, using the captured page when available and otherwise letting Edge restore its position. No debugger or replacement viewer is involved.
 
 ## 安全升级与备份（重要）
 
-**保留 Edge 原生 PDF 阅读器，不更改已有扩展 ID。** 当前 WebLibrary 属于通过“加载解压缩的扩展”安装的开发版，其本地数据属于该扩展 ID。
+Orna 仅更改产品名称，保留原扩展 ID、存储键、封面数据库和 `weblibrary-records` 备份格式。新旧备份仍可相互导入；既有账号 API 路径保持兼容。
+
+**保留 Edge 原生 PDF 阅读器，不更改已有扩展 ID。** Orna（原 WebLibrary）当前属于通过“加载解压缩的扩展”安装的开发版，其本地数据属于该扩展 ID。
 
 ### 原位升级，保留全部现有记录
 
-1. 在 Edge 的 `edge://extensions` 中找到 WebLibrary，**不要点击“移除”**。
-2. 找到当前加载 WebLibrary 的源目录（目录内有 `manifest.json`），保存这个目录位置。
-3. 把新版 ZIP 解压到临时目录，将其中的新版文件复制到**原来那个 WebLibrary 目录**，覆盖旧文件（不要移动原目录）。也可以在原目录使用 `git pull`。
-4. 回到 `edge://extensions`，在 WebLibrary 扩展卡片上点击 **“重新加载”（Reload）**。
+1. 在 Edge 的 `edge://extensions` 中找到 Orna（旧版显示 WebLibrary），**不要点击“移除”**。
+2. 找到当前加载 Orna 的源目录（目录内有 `manifest.json`），保存这个目录位置。
+3. 把新版 ZIP 解压到临时目录，将其中的新版文件复制到**原来加载扩展的目录**，覆盖旧文件（不要移动原目录）。也可以在原目录使用 `git pull`。
+4. 回到 `edge://extensions`，在 Orna 扩展卡片上点击 **“重新加载”（Reload）**。
 5. 打开「我的记录」，确认现有 PDF、类别和阅读时长都还在，然后点击 **“导出备份”**，将 JSON 备份存到安全位置。
 
 只要原扩展 ID 不变、没有卸载，并且未清除该扩展的站点/浏览器数据，`chrome.storage.local` 和缩略图 IndexedDB 都会保留。**换解压目录、移除旧插件再加载新插件可能改变 ID 或删除数据。** 本版本特意没有加入新的 `manifest.key`，因为临时改变 ID 反而会让原有数据不可见。
 
 ### 换安装位置 / 重新安装 / 换设备
 
-1. **先在仍能看到旧记录的 WebLibrary 中**进入「我的记录」→「导出备份」，保存下载的 `WebLibrary-backup-YYYY-MM-DD.json`。
+1. **先在仍能看到旧记录的旧版扩展中**进入「我的记录」→「导出备份」，保存下载的 `WebLibrary-backup-YYYY-MM-DD.json`（新版为 `Orna-backup-YYYY-MM-DD.json`）。
 2. 在新位置安装插件，打开「我的记录」→「导入备份」，选择该 JSON 文件。
 3. 插件会合并记录和类别，自动跳过同 URL 的重复书籍，并保留当前已有的记录。请核对导入结果后再处理旧版本。
 
@@ -87,9 +89,9 @@ Prototype version 0.4.1 fixed an offscreen-rendering deadlock: display-mode PDF.
 The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require optional website access.
 
 
-When an explicitly enrolled PDF is added, WebLibrary automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
+When an explicitly enrolled PDF is added, Orna automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
 
-- On fresh installation, WebLibrary opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **关于 WebLibrary → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **关于 WebLibrary → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
+- On fresh installation, Orna opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **关于 Orna → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **关于 Orna → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
 - For local PDFs, the extension's **file URL access** setting is necessary.
 - The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
 - Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry using already granted permissions.
@@ -119,7 +121,7 @@ See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI ver
 
 ### Language
 
-WebLibrary supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **About WebLibrary → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
+Orna supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **About Orna → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
 
@@ -128,7 +130,7 @@ The full-page record list scrolls independently while its title, backup actions,
 Reading progress is captured locally and included in portable backups. No server, Microsoft account, custom reader, or new permissions are needed.
 
 1. Open a saved PDF in Edge and turn several pages. Enable **Allow access to file URLs** in extension details.
-2. WebLibrary automatically discovers the active Edge profile after file access is granted. No manual path entry is needed. On macOS and Linux it checks conventional profile directories, verifies a fresh marker in its own extension storage journal, then reads only that profile's `Pdf/pdfSQLite` database. It retains page numbers only for explicitly saved PDFs; it does not save or export the SQLite database or profile marker.
+2. Orna automatically discovers the active Edge profile after file access is granted. No manual path entry is needed. On macOS and Linux it checks conventional profile directories, verifies a fresh marker in its own extension storage journal, then reads only that profile's `Pdf/pdfSQLite` database. It retains page numbers only for explicitly saved PDFs; it does not save or export the SQLite database or profile marker.
 3. Return to My Records or wait for the existing 30-second reading alarm. The PDF row displays **Page N**; a missing sample shows **Page not recorded**. Export backup attempts a final refresh; if it fails, a warning indicates that the last saved pages were exported.
 4. Import the JSON backup on another device running this version. Online PDFs and accessible identical local paths can be opened via **Continue reading**. For a local PDF at a different path, choose **More → Relink PDF** and enter the path of the same file on that device. This manual proof of concept trusts your explicit file selection; it does not identify files by content hash.
 5. If the PDF is already open, Continue reading activates that reader without changing its current position. Otherwise it opens the native reader at `#page=N`. The receiving device automatically identifies its own Edge profile for further collection. Imported progress is protected before Continue reading is used. After opening, the expected page or a newly changed native row relative to a captured pre-open baseline can advance progress. If the database was unavailable before opening, the first nonmatching sample is treated as a baseline rather than replacing the imported page.
