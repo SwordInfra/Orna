@@ -1,3 +1,4 @@
+import {createCloudProgress} from './cloud-progress.mjs';
 import {installAccountBackground} from './account-background.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
@@ -15,6 +16,8 @@ import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
+const CLOUD_ALARM='orna-cloud-progress';
+const cloudProgress=createCloudProgress(chrome);
 const coverJobs = new Map();
 let offscreenOpening = null;
 let coverQueue = Promise.resolve();
@@ -165,6 +168,7 @@ async function init() {
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+  if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
 }
 const ready = init().catch(error => {
   console.error('Orna initialization failed:', error);
@@ -441,7 +445,16 @@ async function readingTick() {
   });
 }
 
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
+  if(!['status','enable','disable','sync'].includes(message.type))return false;
+  serialWrite(async()=>{await ready;return cloudProgress[message.type]();})
+    .then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
+  return true;
+});
 chrome.alarms.onAlarm.addListener(alarm => {
+  if(alarm.name===CLOUD_ALARM)serialWrite(async()=>{await ready;await cloudProgress.sync();}).catch(()=>{});
+
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error);
     serialWrite(async()=>{await ready;await refreshNativeProgress();}).catch(console.error);

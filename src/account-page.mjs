@@ -3,13 +3,32 @@ await initLocale();
 const $=id=>document.getElementById(id);
 const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry'),status=$('account-status');
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
-let busy=false;
+let busy=false,cloudBusy=false;
+const cloudCard=$('cloud-card'), cloudStatus=$('cloud-status');
+const cloudEnable=$('cloud-enable'),cloudSync=$('cloud-sync'),cloudDisable=$('cloud-disable');
+async function cloudAction(type){
+  if(cloudBusy||cloudCard.hidden)return;
+  cloudBusy=true;
+  for(const button of [cloudEnable,cloudSync,cloudDisable])button.disabled=true;
+  try{
+    const result=await chrome.runtime.sendMessage({namespace:'orna-cloud',type});
+    if(!result?.ok)throw Error('Cloud unavailable');
+    const enabled=result.state==='enabled';
+    cloudEnable.hidden=enabled;cloudSync.hidden=!enabled;cloudDisable.hidden=!enabled&&result.state!=='account-changed';
+    cloudStatus.textContent=enabled?(result.lastSyncAt?t('最近同步：{0}',new Date(result.lastSyncAt).toLocaleString()):t('同步已开启')):t('同步未开启');
+  }catch{cloudStatus.textContent=t('云端同步暂不可用，请重试。');}
+  finally{cloudBusy=false;for(const button of [cloudEnable,cloudSync,cloudDisable])button.disabled=false;}
+}
+cloudEnable.onclick=()=>cloudAction('enable');
+cloudSync.onclick=()=>cloudAction('sync');
+cloudDisable.onclick=()=>cloudAction('disable');
 function render(result){
   const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
   $('account-profile').hidden=!signedIn;
   $('account-name').textContent=signedIn?result.user.name:'';
   $('account-email').textContent=signedIn?result.user.email:'';
   login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
+  cloudCard.hidden=!signedIn;if(signedIn)cloudAction('status');
   status.textContent=unavailable?t('暂时无法验证账号，请重试。'):signedIn?t('已登录'):t('尚未登录');
 }
 async function action(type){
