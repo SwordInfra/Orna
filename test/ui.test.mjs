@@ -148,7 +148,7 @@ test('web bookmarks share record navigation and never require PDF cover renderin
   assert.ok(popupJs.includes("command('open-record',{bookId:book.id})"));
 });
 
-test('consistent WebLibrary artwork across browser toolbar and extension pages', async () => {
+test('consistent Orna artwork across browser toolbar and extension pages', async () => {
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   for (const size of [16, 32, 48, 128]) {
     const path = manifest.icons?.[size];

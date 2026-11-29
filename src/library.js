@@ -263,7 +263,7 @@ $('#export-backup').addEventListener('click', async () => {
     try {
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = 'WebLibrary-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      anchor.download = 'Orna-backup-' + new Date().toISOString().slice(0, 10) + '.json';
       document.body.append(anchor);
       anchor.click();
       anchor.remove();

@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 function makePdf(scan = false) {
   const content = scan
     ? 'q 480 0 0 600 60 90 cm /Im0 Do Q'
-    : '0.15 0.4 0.7 rg 60 160 480 550 re f 1 1 1 rg BT /F1 36 Tf 80 640 Td (WebLibrary cover) Tj ET';
+    : '0.15 0.4 0.7 rg 60 160 480 550 re f 1 1 1 rg BT /F1 36 Tf 80 640 Td (Orna cover) Tj ET';
   const image = 'ff000000ff000000ffffa500>';
   const resource = scan ? '/XObject << /Im0 5 0 R >>' : '/Font << /F1 5 0 R >>';
   const objects = [
@@ -101,7 +101,7 @@ try {
   }
   assert.ok(welcome,'fresh installation opens a welcome tab');
   await welcome.waitForFunction(()=>document.documentElement.lang==='en' && !document.querySelector('#welcome-access').disabled);
-  assert.equal(await welcome.locator('h1').textContent(),'Welcome to WebLibrary');
+  assert.equal(await welcome.locator('h1').textContent(),'Welcome to Orna');
   assert.equal(await welcome.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
   // Real browser state controls both the button label and its availability.
   const fileAccess=await welcome.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess());
@@ -171,7 +171,7 @@ try {
   const paddingDownload=localePage.waitForEvent('download');
   await localePage.mouse.click(exportGeometry.paddingPoint.x,exportGeometry.paddingPoint.y);
   const exportedPadding=await paddingDownload;
-  assert.match(exportedPadding.suggestedFilename(),/^WebLibrary-backup-.*\.json$/);
+  assert.match(exportedPadding.suggestedFilename(),/^Orna-backup-.*\.json$/);
   assert.equal(await backupHelp.isVisible(),false);
 
 
@@ -445,7 +445,7 @@ try {
   const downloading=page.waitForEvent('download');
   await page.locator('#export-backup').click();
   const downloaded=await downloading;
-  assert.match(downloaded.suggestedFilename(),/^WebLibrary-backup-.*\.json$/);
+  assert.match(downloaded.suggestedFilename(),/^Orna-backup-.*\.json$/);
   assert.equal(await page.locator('#records-status').textContent(),statusBefore);
   assert.equal(await page.locator('#export-error').isVisible(),false);
   await page.evaluate(()=>{
@@ -793,7 +793,7 @@ try {
     const info=await context.newPage();
     await info.goto(url);
     await info.locator('h1').first().waitFor();
-    assert.equal(await info.locator('h1').first().textContent(),['欢迎使用 WebLibrary','隐私政策','第三方许可','版本更新记录'][i]);
+    assert.equal(await info.locator('h1').first().textContent(),['欢迎使用 Orna','隐私政策','第三方许可','版本更新记录'][i]);
     await info.close();
   }
   await page.bringToFront();

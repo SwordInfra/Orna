@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "WebLibrary",
+  "name": "Orna",
   "version": "0.0.1",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
@@ -17,7 +17,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "WebLibrary",
+    "default_title": "Orna",
     "default_popup": "src/popup.html",
     "default_icon": {
       "16": "src/assets/icon-16.png",

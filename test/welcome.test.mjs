@@ -36,7 +36,7 @@ test('welcome has localized optional actions; requests only after explicit click
     await controller.refresh();
     const access=doc.querySelector('#welcome-access');
     const files=doc.querySelector('#welcome-files');
-    assert.equal(doc.querySelector('h1').textContent,'Welcome to WebLibrary');
+    assert.equal(doc.querySelector('h1').textContent,'Welcome to Orna');
     assert.equal(files.closest('.welcome-row').querySelector('h2').textContent,'Local file access');
     assert.match(files.closest('.welcome-row').querySelector('.welcome-copy p').textContent,/read the contents of saved local PDFs/);
     assert.match(access.closest('.welcome-row').querySelector('.welcome-copy p').textContent,/all HTTP\/HTTPS websites/);
