@@ -41,4 +41,14 @@
 - [ ] Potential Recently Browsed filter **within My Records**, if requested.
 - [ ] Chrome resume compatibility and extension store publication.
 
-Out of scope: third-party backend, replacing native PDF renderer, reading-page percentage.
+## M3 — Orna Cloud
+
+- [x] Opt-in account-scoped online PDF page sync, with a local restore guard.
+- [x] Revision-based conflict handling, offline retry and bounded batches.
+- [ ] Deploy the SwordLab D1 migration and verify two real devices.
+- [ ] Cloud progress purge/retention controls and operational limits.
+- [ ] Cross-device local PDF identity by content hash, with explicit file access.
+- [ ] Native Chrome progress capture and webpage reading anchors.
+- [ ] User-owned storage providers.
+
+Out of scope: replacing native PDF renderer, reading-page percentage.

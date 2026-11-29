@@ -148,3 +148,5 @@ modify reading records. Cloud synchronization is not implemented yet.
 
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
+
+Orna Cloud (opt-in): see [progress sync design](docs/cloud-progress.md).
