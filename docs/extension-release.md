@@ -1,8 +1,8 @@
 # Independent extension release (Linux)
 
 Follow-up to [#68](https://github.com/SwordInfra/Orna/issues/68). This is the
-first migration step; the existing macOS DMG/update feed remains unchanged
-until a compatible native client is available.
+first implementation step. The old bundled DMG production workflow is
+retired; there is no legacy client migration or compatibility bridge.
 
 The browser extension version comes from manifest.json. The Linux workflow
 runs the existing extension validation before production publication, builds
@@ -48,21 +48,21 @@ without changing its version. PRs build an artifact but never publish.
 Production publishing uses the existing CLOUDFLARE_API_TOKEN,
 CLOUDFLARE_ACCOUNT_ID and ORNA_UPDATE_SIGNING_KEY settings.
 
-## Migration order
+## Rollout order
 
-1. Publish independent signed ZIPs from Linux (this change).
+1. Publish independent signed ZIPs from Linux and retire the legacy bundled DMG
+   publication workflow (this change). Native preview CI is scoped to native
+   changes.
 2. Expose the two narrowly scoped read-only routes at assets.swordlab.dev
-   in swordlab-website, preserving the existing DMG routes.
-3. Implement native download, independent versions, staged installation and
-   compatibility migration from legacy DMGs; validate on macOS.
-4. Switch native release routing to native changes only and stop embedding
-   the extension in normal DMGs. Keep the legacy-compatible bridge available
-   to installed legacy clients.
-5. The official download page must display the latest extension version from
-   the extension feed, not the native installer version. Its download link
-   still points to the latest compatible native DMG; the displayed version
-   must advance when only an extension ZIP is released.
+   in swordlab-website.
+3. Implement the new online installer, independent native version, staged
+   installation, and native-only update workflow. No compatibility bridge or
+   upgrade path from pre-split installers is required.
+4. Replace the official download with the new native DMG after its CI passes.
+   The download page displays the latest extension version from the extension
+   feed, not the native installer version. Its visible version must advance
+   when only an extension ZIP is released.
 
-Until the native migration is complete, the legacy DMG workflow is still
-required and continues to run. Do not claim that macOS consumption is zero
-until the native workflow is changed and extension-only CI is verified.
+The last published DMG may remain downloadable until the new installer is
+released, but no new legacy DMG will be published. The preview build still
+tests the old native code until the replacement is ready; it cannot upload to R2.

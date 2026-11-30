@@ -1,24 +1,27 @@
 name: macOS installer
+# Preview validation only until the independent online installer lands (#68).
+# The old bundled DMG must never be published again.
 on:
   pull_request:
+    paths:
+      - 'installer/macos/**'
+      - 'scripts/build-installer-payload.mjs'
+      - 'test/installer-payload.test.mjs'
+      - '.github/workflows/macos-installer.yml'
   push:
+    branches: [main]
+    paths:
+      - 'installer/macos/**'
+      - 'scripts/build-installer-payload.mjs'
+      - 'test/installer-payload.test.mjs'
+      - '.github/workflows/macos-installer.yml'
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish a new macOS version to R2 (main only)'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
-  # Queue main pushes from the beginning, so a slow older validation cannot
-  # displace a newer release waiting for the production slot.
-  group: orna-macos-${{ github.event_name == 'workflow_dispatch' && !inputs.publish && github.run_id || github.ref }}
-  cancel-in-progress: false
+  group: orna-macos-preview-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  validate-release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
-    uses: ./.github/workflows/validate.yml
   build:
     runs-on: macos-15
     steps:
@@ -55,91 +58,3 @@ jobs:
         with:
           name: orna-macos-test-dmg
           path: ${{ runner.temp }}/preview/*
-  release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
-    needs: [build, validate-release]
-    concurrency:
-      group: orna-macos-production
-      cancel-in-progress: false
-    runs-on: macos-15
-    env:
-      RELEASE_SIGNING: ${{ vars.MACOS_RELEASE_SIGNING || 'adhoc' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - name: Check whether the website needs a new release
-        id: version
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/release-version.mjs
-      - name: Validate release signing mode
-        if: steps.version.outputs.publish == 'true'
-        run: |
-          case "$RELEASE_SIGNING" in adhoc|notarized) ;; *) echo "Invalid MACOS_RELEASE_SIGNING" >&2; exit 1;; esac
-      - if: steps.version.outputs.publish == 'true'
-        run: npm ci
-      - if: steps.version.outputs.publish == 'true'
-        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
-      - name: Configure Developer ID and notarization
-        if: steps.version.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          set -euo pipefail
-          : "${MACOS_CERTIFICATE:?Missing Developer ID certificate}"
-          : "${MACOS_CERTIFICATE_PASSWORD:?Missing certificate password}"
-          : "${APPLE_ID:?Missing Apple ID}"
-          : "${APPLE_TEAM_ID:?Missing team ID}"
-          : "${APPLE_APP_PASSWORD:?Missing notarization password}"
-          keychain="$RUNNER_TEMP/orna-signing.keychain-db"
-          password=$(openssl rand -hex 32)
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-          rm "$RUNNER_TEMP/cert.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          security list-keychains -d user -s "$keychain"
-          xcrun notarytool store-credentials orna-ci --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
-      - name: Build production release
-        if: steps.version.outputs.publish == 'true'
-        env:
-          RELEASE_BUILD: '1'
-          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
-          NOTARY_KEYCHAIN_PROFILE: orna-ci
-          NOTARY_KEYCHAIN: ${{ runner.temp }}/orna-signing.keychain-db
-        run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/release"
-      - name: Verify production installer
-        if: steps.version.outputs.publish == 'true'
-        run: |
-          bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg --verify-only
-          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/release/*.dmg "$RUNNER_TEMP/extension"
-      - name: Publish production installer
-        if: steps.version.outputs.publish == 'true'
-        env:
-          ORNA_UPDATE_SIGNING_KEY: ${{ secrets.ORNA_UPDATE_SIGNING_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          # Recheck production immediately before switching the public download.
-          export GITHUB_OUTPUT="$RUNNER_TEMP/release-recheck"
-          node scripts/release-version.mjs
-          if grep -qx 'publish=true' "$GITHUB_OUTPUT"; then
-            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg
-          fi
-          node scripts/release-version.mjs --verify
-      - name: Delete temporary signing material
-        if: always() && steps.version.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'
-        run: |
-          rm -f "$RUNNER_TEMP/cert.p12"
-          security delete-keychain "$RUNNER_TEMP/orna-signing.keychain-db" || true

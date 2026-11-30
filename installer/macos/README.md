@@ -1,5 +1,7 @@
 # Orna Installer for macOS
 
+> Transitional documentation: the old bundled DMG production workflow is retired in #68. The native preview remains until the replacement online installer is ready. Legacy client upgrade compatibility is not required.
+
 Orna.app supports macOS 12+ (Intel and Apple silicon). Open the DMG and
 launch Orna Installer.app. The installer has its own bundle ID and executable;
 the companion does not execute installation logic. Choose Install if the
@@ -60,12 +62,10 @@ The macOS workflow builds a non-production DMG on PRs, mounts it, runs the
 actual bundled installer with `--install-only`, checks the installed app,
 legacy migration, same-version open/repair, independent executable identities and runtime after DMG ejection, and exercises a verified
 DMG upgrade plus signature, tamper, and rollback tests.
-On every push to main the workflow also runs the complete extension validation.
-Only after both jobs succeed, the serialized production release job compares the
-manifest version with R2's actual latest installer metadata. It publishes only
-newer versions; an unchanged version is skipped and a downgrade is refused.
-The workflow can be dispatched on main with publish enabled to retry a failed
-release without changing the version. PRs never publish.
+Native preview CI now runs only for native-related changes or manual dispatch.
+The legacy bundled DMG publication job has been removed; the next production
+release will use the independent online-installer workflow in #68.
+PRs never publish.
 
 The default production signing mode is `adhoc`: the application is ad-hoc
 signed, but the disk image is not Apple-notarized. macOS may require the user
