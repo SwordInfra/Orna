@@ -117,3 +117,53 @@ if CommandLine.arguments.count == 3 {
     do { _ = try updater.installVerified(file: dmg, release: realRelease, installedApp: realApp, extensionFolder: realExtension); fatalError("Expected stale update rejection") } catch { }
     print("PASS: verified real DMG upgrades the companion and extension")
 }
+
+// Installation intent depends on the companion, not merely legacy extension files.
+let stateApp = root.appendingPathComponent("State/Orna.app")
+let stateExt = root.appendingPathComponent("State/Extension")
+func intent(_ version: String) throws -> InstallIntent {
+    try installer.intent(incoming: version, key: "YWJj", application: stateApp, extensionFolder: stateExt)
+}
+precondition((try! intent("1.0.0")) == .install)
+_ = try installer.install(payload: first, destination: stateExt)
+precondition((try! intent("1.1.0")) == .install)
+precondition((try! intent("0.9.0")) == .blocked)
+_ = try installer.install(payload: first, destination: stateExt, companion: app1, applicationDestination: stateApp)
+precondition((try! intent("1.0.0")) == .open)
+precondition((try! intent("1.1.0")) == .update)
+precondition((try! intent("0.9.0")) == .newer)
+try fm.removeItem(at: stateExt)
+precondition((try! intent("1.0.0")) == .repair)
+_ = try installer.install(payload: first, destination: stateExt)
+let profile = root.appendingPathComponent("BrowserProfile")
+try fm.createDirectory(at: profile, withIntermediateDirectories: true)
+let records = profile.appendingPathComponent("reading-records")
+try Data("keep me".utf8).write(to: records)
+do {
+    try installer.uninstall(application: stateApp, extensionFolder: stateExt, removeExtension: true, beforeApplicationRemoval: { throw InstallFailure(message: "injected failure") })
+    fatalError("Expected uninstall rollback")
+} catch { }
+precondition(fm.fileExists(atPath: stateApp.path) && fm.fileExists(atPath: stateExt.path))
+try installer.uninstall(application: stateApp, extensionFolder: stateExt, removeExtension: false)
+precondition(!fm.fileExists(atPath: stateApp.path) && fm.fileExists(atPath: stateExt.path))
+_ = try installer.install(payload: first, destination: stateExt, companion: app1, applicationDestination: stateApp)
+try installer.uninstall(application: stateApp, extensionFolder: stateExt, removeExtension: true)
+precondition(!fm.fileExists(atPath: stateApp.path) && !fm.fileExists(atPath: stateExt.path))
+precondition((try! Data(contentsOf: records)) == Data("keep me".utf8))
+print("PASS: install state, same-version open, downgrade protection, uninstall rollback and browser data preservation")
+_ = try installer.install(payload: first, destination: stateExt, companion: app1, applicationDestination: stateApp)
+let foreignRuntime = root.appendingPathComponent("Foreign/Extension")
+_ = try installer.install(payload: different, destination: foreignRuntime)
+do {
+    try installer.uninstall(application: stateApp, extensionFolder: foreignRuntime, removeExtension: true)
+    fatalError("Expected foreign extension rejection")
+} catch { }
+precondition(fm.fileExists(atPath: stateApp.path) && fm.fileExists(atPath: foreignRuntime.path))
+let appLink = root.appendingPathComponent("Linked.app")
+try fm.createSymbolicLink(at: appLink, withDestinationURL: stateApp)
+do {
+    try installer.uninstall(application: appLink, extensionFolder: stateExt, removeExtension: true)
+    fatalError("Expected uninstall symlink rejection")
+} catch { }
+precondition(fm.fileExists(atPath: stateApp.path) && fm.fileExists(atPath: stateExt.path))
+try installer.uninstall(application: stateApp, extensionFolder: stateExt, removeExtension: true)
