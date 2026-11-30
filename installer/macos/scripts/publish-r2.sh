@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${CLOUDFLARE_API_TOKEN:?R2 API token required}"
-: "${CLOUDFLARE_ACCOUNT_ID:?Cloudflare account ID required}"
-DMG=${1:?Signed DMG required}
+DMG=${1:?Release DMG required}
+MODE=${RELEASE_SIGNING:-notarized}
 NAME=$(basename "$DMG")
 [[ $NAME =~ ^Orna-Installer-[0-9]+(\.[0-9]+){0,3}\.dmg$ && -f "$DMG" ]]
-xcrun stapler validate "$DMG"
-spctl --assess --type open --context context:primary-signature "$DMG"
+case "$MODE" in
+  notarized) xcrun stapler validate "$DMG"; spctl --assess --type open --context context:primary-signature "$DMG" ;;
+  adhoc) echo "Publishing an ad-hoc signed, non-notarized release." ;;
+  *) echo "Invalid release signing mode" >&2; exit 1 ;;
+esac
+hdiutil verify "$DMG"
 (cd "$(dirname "$DMG")" && shasum -a 256 -c "$NAME.sha256")
+if [[ "${2:-}" == --verify-only ]]; then exit 0; fi
+[[ $# == 1 ]]
+: "${CLOUDFLARE_API_TOKEN:?R2 API token required}"
+: "${CLOUDFLARE_ACCOUNT_ID:?Cloudflare account ID required}"
 BUCKET=swordlab-downloads
 HASH=$(shasum -a 256 "$DMG" | cut -d ' ' -f1)
 KEY="orna/macos/releases/$HASH/$NAME"
