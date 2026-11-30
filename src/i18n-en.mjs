@@ -1,7 +1,9 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
   "登录": "Sign in",
+  "登录成功": "Signed in successfully",
   "账号": "Account",
+  "我的账号": "My account",
   "返回我的记录": "Back to records",
   "SwordLab 账号": "SwordLab account",
   "一个账号，连接 SwordLab 的产品。": "One account for SwordLab products.",

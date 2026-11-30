@@ -140,11 +140,14 @@ The SQLite schema and record-ID hash are undocumented Edge internals, validated 
 ### Optional SwordLab account
 
 Use **Sign in** in the popup or full library page to open the account page.
+After signing in, Orna returns directly to My Records. The Account page shows
+only identity, account management and sign-out; all Cloud Sync controls are in
+Settings, including device attachment and manual sync.
 Registration, email verification, password recovery and login are hosted by
 SwordLab at `https://swordlab.dev/account/`. A sign-in grants only the
 SwordLab origin permission when necessary; all other HTTP/HTTPS access remains
 optional. The extension never receives a password, and signing out does not
-modify reading records. Cloud synchronization is not implemented yet.
+modify reading records.
 
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).

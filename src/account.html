@@ -1,26 +1,24 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Orna · SwordLab</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="assets/icon-32.png"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Orna · Account</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="assets/icon-32.png"></head>
 <body class="account-page">
-  <header class="site-header"><div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt="" width="37" height="37"><div><strong>Orna</strong><small>SWORDLAB ACCOUNT</small></div></div><a class="outline" href="library.html">返回我的记录</a></header>
+  <header class="site-header"><div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt="" width="37" height="37"><strong>Orna</strong></div><a id="account-back" class="account-back" href="library.html"><span aria-hidden="true">←</span> <span>返回我的记录</span></a></header>
   <main class="account-main">
-    <section class="account-card"><span class="eyebrow">ONE ACCOUNT · SWORDLAB</span><h1>SwordLab 账号</h1><p class="muted">一个账号，连接 SwordLab 的产品。</p>
-      <div id="account-profile" hidden><strong id="account-name"></strong><span id="account-email"></span></div>
-      <p id="account-status" role="status" aria-live="polite">正在检查账号…</p>
-      <button id="account-login" class="primary wide" type="button" hidden>登录或注册</button>
-      <button id="account-logout" class="outline wide" type="button" hidden>退出登录</button>
-      <button id="account-retry" class="outline wide" type="button" hidden>重试</button>
-      <a class="account-website" href="https://swordlab.dev/account/?view=profile" target="_blank" rel="noopener noreferrer">管理 SwordLab 账号 ↗</a>
-      <p class="account-note">登录是可选的。阅读记录保留在当前浏览器中。</p>
-    </section>
-    <section id="cloud-card" class="account-card" hidden>
-      <span class="eyebrow">CLOUD SYNC</span><h2>阅读进度同步</h2>
-      <p class="muted">同步模式由 Orna 产品管理页面统一设置。当前仅支持在线 PDF 页码同步。</p>
-      <p id="cloud-status" role="status" aria-live="polite"></p>
-      <a class="account-website" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a>
-      <button id="cloud-attach" class="outline wide" type="button" hidden>关联此设备的阅读进度</button>
-      <button id="cloud-sync" class="primary wide" type="button" hidden>立即同步</button>
-      <button id="cloud-refresh" class="outline wide" type="button">刷新同步设置</button>
+    <h1>我的账号</h1>
+    <section class="account-card">
+      <div class="account-identity">
+        <div id="account-profile" hidden>
+          <span id="account-avatar" aria-hidden="true"></span>
+          <div class="account-profile-details"><strong id="account-name"></strong><span id="account-email"></span></div>
+        </div>
+        <p id="account-status" role="status" aria-live="polite">正在检查账号…</p>
+      </div>
+      <div class="account-actions">
+        <a id="account-website" class="account-website" href="https://swordlab.dev/account/?view=profile" target="_blank" rel="noopener noreferrer" hidden>管理 SwordLab 账号 ↗</a>
+        <button id="account-login" class="primary wide" type="button" hidden>登录或注册</button>
+        <button id="account-retry" class="outline" type="button" hidden>重试</button>
+        <button id="account-logout" class="outline" type="button" hidden>退出登录</button>
+      </div>
     </section>
   </main>
   <script type="module" src="account-page.mjs"></script>
