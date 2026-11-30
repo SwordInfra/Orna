@@ -1,8 +1,6 @@
 # Independent extension release (Linux)
 
-Follow-up to [#68](https://github.com/SwordInfra/Orna/issues/68). This is the
-first implementation step. The old bundled DMG production workflow is
-retired; there is no legacy client migration or compatibility bridge.
+Follow-up to [#68](https://github.com/SwordInfra/Orna/issues/68). The old bundled DMG production workflow is retired; there is no legacy client migration or compatibility bridge.
 
 The browser extension version comes from manifest.json. The Linux workflow
 runs the existing extension validation before production publication, builds
@@ -48,21 +46,24 @@ without changing its version. PRs build an artifact but never publish.
 Production publishing uses the existing CLOUDFLARE_API_TOKEN,
 CLOUDFLARE_ACCOUNT_ID and ORNA_UPDATE_SIGNING_KEY settings.
 
-## Rollout order
+## Native installer and official download
 
-1. Publish independent signed ZIPs from Linux and retire the legacy bundled DMG
-   publication workflow (this change). Native preview CI is scoped to native
-   changes.
-2. Expose the two narrowly scoped read-only routes at assets.swordlab.dev
-   in swordlab-website.
-3. Implement the new online installer, independent native version, staged
-   installation, and native-only update workflow. No compatibility bridge or
-   upgrade path from pre-split installers is required.
-4. Replace the official download with the new native DMG after its CI passes.
-   The download page displays the latest extension version from the extension
-   feed, not the native installer version. Its visible version must advance
-   when only an extension ZIP is released.
+The independent native version is in installer/macos/version.txt. The DMG
+contains only the installer and permanent companion, native assets and
+verification keys. First installation downloads the current signed ZIP.
+Native and extension updates use independent feeds and independent version
+comparisons. No historical bundled-DMG compatibility path is provided.
 
-The last published DMG may remain downloadable until the new installer is
-released, but no new legacy DMG will be published. The preview build still
-tests the old native code until the replacement is ready; it cannot upload to R2.
+The native workflow runs only on native paths or explicit dispatch. Linux
+preflight checks R2 and verifies public extension availability before any
+production native build. Linux builds the test fixture; one macOS job
+compiles and verifies the native DMG; Linux publishes the verified artifact.
+Regular extension-only changes and releases never schedule macOS.
+
+The website at https://swordlab.dev/products/orna/download/ displays the
+latest extension version from the extension feed pointer, while the download
+continues to return the latest native DMG. The separate asset worker serves
+the signed extension feed and immutable ZIPs. Merge and deploy the website
+and asset worker before publishing the first independent native installer.
+
+See [native installer details](../installer/macos/README.md).

@@ -3,34 +3,56 @@ import Foundation
 
 let installer = ExtensionInstaller()
 let source = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Orna.app")
-let payload = source.appendingPathComponent("Contents/Resources/Extension")
-
-func deploy(application: URL, extensionFolder: URL) throws -> String {
-    try installer.install(payload: payload, destination: extensionFolder, companion: source, applicationDestination: application)
-}
 let args = Array(CommandLine.arguments.dropFirst())
-if args.count == 3 && ["--install-only", "--status-only"].contains(args[0]) {
+
+func deploy(application: URL, extensionFolder: URL, intent: InstallIntent) async throws -> String {
+    let key = try installer.applicationKey(at: source)
+    if intent == .update, let existing = try? installer.manifest(at: extensionFolder), existing.key == key {
+        try installer.installApplication(companion: source, destination: application, extensionFolder: extensionFolder)
+        return existing.version
+    }
+    guard let bundle = Bundle(url: source) else { throw InstallFailure(message: "Invalid Orna application.") }
+    let client = try UpdateClient(bundle: bundle)
+    let release = try await client.check(kind: .extensionPackage)
+    return try await client.installExtension(release, extensionFolder: extensionFolder, expectedKey: key,
+                                             companion: source, applicationDestination: application)
+}
+
+if args.count == 3 && args[0] == "--status-only" {
     do {
-        let app = URL(fileURLWithPath: args[1]), ext = URL(fileURLWithPath: args[2])
-        let manifest = try installer.manifest(at: payload)
-        let intent = try installer.intent(incoming: manifest.version, key: manifest.key!, application: app, extensionFolder: ext)
-        if args[0] == "--status-only" { print(intent.rawValue) }
-        else {
-            guard [.install, .update, .repair].contains(intent) else {
-                throw InstallFailure(message: "Installation not required: \(intent.rawValue)")
-            }
-            print(try deploy(application: app, extensionFolder: ext))
-        }
+        let intent = try installer.intent(incoming: installer.applicationVersion(at: source), key: installer.applicationKey(at: source), application: URL(fileURLWithPath: args[1]), extensionFolder: URL(fileURLWithPath: args[2]))
+        print(intent.rawValue)
         exit(0)
     } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
 }
+
+#if ORNA_PREVIEW
+// The preview binary exercises the real production download/install path in CI.
+// Production builds expose no fixture or smoke installation switches.
+if args.count == 3 && args[0] == "--online-smoke" {
+    let target = URL(fileURLWithPath: args[1])
+    let folder = URL(fileURLWithPath: args[2])
+    Task.detached {
+        do {
+            let version = try await deploy(application: target, extensionFolder: folder, intent: .install)
+            print("PASS: online installation of extension " + version)
+            exit(0)
+        } catch {
+            fputs("\(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+#endif
 
 final class InstallerWindow: NSObject, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 374),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let target: URL
     let folder: URL
-    let manifest: ExtensionManifest
+    let nativeVersion: String
+    let distributionKey: String
     private let heading = NSTextField(labelWithString: "")
     private let version = NSTextField(labelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -44,10 +66,11 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private var needsReload = false
     private var installedUpdate = false
     private var setup: SetupWindow?
-    init(target: URL, manifest: ExtensionManifest, folder: URL = ExtensionInstaller.destination()) {
+    init(target: URL, nativeVersion: String, distributionKey: String, folder: URL = ExtensionInstaller.destination()) {
         self.folder = folder
         self.target = target
-        self.manifest = manifest
+        self.nativeVersion = nativeVersion
+        self.distributionKey = distributionKey
         super.init()
         window.title = "Orna Installer"
         window.delegate = self
@@ -110,8 +133,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private func refresh() {
         do {
             secondary.title = "Cancel"
-            intent = try installer.intent(incoming: manifest.version, key: manifest.key!, application: target, extensionFolder: folder)
-            version.stringValue = "Version \(manifest.version) · macOS"
+            intent = try installer.intent(incoming: nativeVersion, key: distributionKey, application: target, extensionFolder: folder)
+            version.stringValue = "Downloads the latest Orna extension"
             primary.isEnabled = true
             status.stringValue = ""
             status.textColor = .secondaryLabelColor
@@ -119,7 +142,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             case .install: heading.stringValue = "Install Orna"; primary.title = "Install"
             case .update:
                 heading.stringValue = "Update Orna"; primary.title = "Update"
-                version.stringValue = "\(try installer.applicationVersion(at: target)) → \(manifest.version)"
+                version.stringValue = "\(try installer.applicationVersion(at: target)) → \(nativeVersion) (installer)"
             case .open:
                 heading.stringValue = "Already installed"; primary.title = "Open Orna"; secondary.title = "Done"
             case .newer:
@@ -156,7 +179,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     private func presentSetup() {
         if setup == nil {
-            setup = SetupWindow(version: manifest.version, folder: folder) { [weak self] in
+            setup = SetupWindow(version: (try? installer.manifest(at: folder).version) ?? "", folder: folder) { [weak self] in
                 self?.openManager()
             }
         }
@@ -176,14 +199,16 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         secondary.title = "Open Orna"
         if configure { presentSetup() }
     }
-    func verifyFirstInstallUI() throws -> Bool {
+    #if ORNA_PREVIEW
+    func verifyFirstInstallUI(payload: URL) throws -> Bool {
         guard intent == .install else { throw InstallFailure(message: "Expected a first installation.") }
         let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
-        let installed = try deploy(application: target, extensionFolder: folder)
+        let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
         finishInstallation(installed, configure: configure)
         return primary.title == "Set up browser" && primary.isEnabled &&
             setup?.window.isVisible == true && setup?.verifyUI() == true
     }
+    #endif
     @objc private func performAction() {
         guard !busy else { return }
         if complete && showSetup { presentSetup(); return }
@@ -208,9 +233,13 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         progress.startAnimation(nil)
         primary.isEnabled = false
         secondary.isEnabled = false
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try deploy(application: target, extensionFolder: folder) }
-            DispatchQueue.main.async {
+        let operation = intent
+        Task { @MainActor in
+            let result: Result<String, Error>
+            do { result = .success(try await Task.detached(priority: .userInitiated) {
+                try await deploy(application: target, extensionFolder: folder, intent: operation)
+            }.value) } catch { result = .failure(error) }
+            do {
                 self.busy = false
                 self.progress.stopAnimation(nil); self.progress.isHidden = true
                 self.secondary.isEnabled = true
@@ -238,18 +267,21 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 app.activate(ignoringOtherApps: true)
 do {
-    let manifest = try installer.manifest(at: payload)
-    if args.count == 3 && args[0] == "--setup-smoke" {
+    let nativeVersion = try installer.applicationVersion(at: source)
+    let distributionKey = try installer.applicationKey(at: source)
+    #if ORNA_PREVIEW
+    if args.count == 4 && args[0] == "--setup-smoke" {
         let target = URL(fileURLWithPath: args[1])
         let folder = URL(fileURLWithPath: args[2])
-        let controller = InstallerWindow(target: target, manifest: manifest, folder: folder)
+        let controller = InstallerWindow(target: target, nativeVersion: nativeVersion, distributionKey: distributionKey, folder: folder)
         controller.window.makeKeyAndOrderFront(nil)
-        guard try controller.verifyFirstInstallUI() else { throw InstallFailure(message: "Missing first-install browser setup window or drag source.") }
+        guard try controller.verifyFirstInstallUI(payload: URL(fileURLWithPath: args[3])) else { throw InstallFailure(message: "Missing first-install browser setup window or drag source.") }
         print("PASS: first-install completion displays browser setup and drag source")
         exit(0)
     }
+    #endif
     let target = try ExtensionInstaller.applicationDestination()
-    let controller = InstallerWindow(target: target, manifest: manifest)
+    let controller = InstallerWindow(target: target, nativeVersion: nativeVersion, distributionKey: distributionKey)
     controller.window.makeKeyAndOrderFront(nil)
     withExtendedLifetime(controller) { app.run() }
 } catch {

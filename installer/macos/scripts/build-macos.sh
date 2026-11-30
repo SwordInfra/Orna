@@ -4,34 +4,23 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SIGNING=${RELEASE_SIGNING:-notarized}
 case "$SIGNING" in adhoc|notarized) ;; *) echo "Invalid release signing mode" >&2; exit 1;; esac
-PAYLOAD=$(cd "${1:?Payload directory required}" && pwd)
-mkdir -p "${2:?Output directory required}"
-OUT=$(cd "$2" && pwd)
-VERSION=$(python3 - "$PAYLOAD" <<'PY'
-import sys,json,pathlib,re,base64
-p=pathlib.Path(sys.argv[1]); m=json.loads((p/'manifest.json').read_text())
-assert m['manifest_version']==3
-assert re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,3}',m['version'])
-assert base64.b64decode(m['key'],validate=True)
-for f in p.rglob('*'):
-    assert not f.is_symlink()
-    assert f.suffix.lower() not in ('.map','.pem','.p12','.pfx','.key','.ts')
-print(m['version'])
-PY
-)
+mkdir -p "${1:?Output directory required}"
+OUT=$(cd "$1" && pwd)
+VERSION=$(cat "$ROOT/version.txt")
+[[ $VERSION =~ ^[0-9]+(\.[0-9]+){2}$ ]]
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/image/Orna.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-/usr/bin/ditto "$PAYLOAD" "$APP/Contents/Resources/Extension"
+cp "$ROOT/extension-public-key.txt" "$APP/Contents/Resources/ExtensionPublicKey.txt"
 cp "$ROOT/update-public-key.txt" "$APP/Contents/Resources/UpdatePublicKey.txt"
 mkdir "$WORK/Orna.iconset"
 for SIZE in 16 32 128 256 512; do
-  sips -z "$SIZE" "$SIZE" "$PAYLOAD/src/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
-  sips -z "$((SIZE*2))" "$((SIZE*2))" "$PAYLOAD/src/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
+  sips -z "$SIZE" "$SIZE" "$ROOT/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
+  sips -z "$((SIZE*2))" "$((SIZE*2))" "$ROOT/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
 done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
 done
 xcrun lipo -create "$WORK/manager-arm64" "$WORK/manager-x86_64" -output "$APP/Contents/MacOS/Orna"
 xcrun lipo "$APP/Contents/MacOS/Orna" -verify_arch arm64 x86_64
@@ -51,8 +40,10 @@ INSTALLER="$WORK/image/Orna Installer.app"
 mkdir -p "$INSTALLER/Contents/MacOS" "$INSTALLER/Contents/Resources" "$INSTALLER/Contents/Helpers"
 /usr/bin/ditto "$APP" "$INSTALLER/Contents/Helpers/Orna.app"
 cp "$APP/Contents/Resources/Orna.icns" "$INSTALLER/Contents/Resources/Orna.icns"
+PREVIEW=()
+if [[ "${RELEASE_BUILD:-0}" != 1 ]]; then PREVIEW=(-D ORNA_PREVIEW); fi
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/Installer/main.swift" -o "$WORK/setup-$ARCH"
+  xcrun swiftc -O "${PREVIEW[@]}" -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/Installer/main.swift" -o "$WORK/setup-$ARCH"
 done
 xcrun lipo -create "$WORK/setup-arm64" "$WORK/setup-x86_64" -output "$INSTALLER/Contents/MacOS/OrnaInstaller"
 xcrun lipo "$INSTALLER/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
@@ -67,15 +58,14 @@ else
   codesign --force --sign - "$INSTALLER"
 fi
 codesign --verify --deep --strict --verbose=2 "$INSTALLER"
-# Keep the root app accessible by exact path for older updaters; Finder shows
-# only the installer. The installed copy clears the hidden flag.
-chflags hidden "$APP"
+
 if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
   DMG="$OUT/Orna-Installer-$VERSION.dmg"
 else
   DMG="$OUT/Orna-Installer-$VERSION-test.dmg"
 fi
 codesign --verify --strict --verbose=2 "$APP"
+rm -rf "$APP"
 hdiutil create -volname 'Orna Installer' -srcfolder "$WORK/image" -format UDZO "$DMG"
 if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   codesign --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG"

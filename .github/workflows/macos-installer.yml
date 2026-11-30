@@ -1,29 +1,54 @@
 name: macOS installer
-# Preview validation only until the independent online installer lands (#68).
-# The old bundled DMG must never be published again.
 on:
   pull_request:
     paths:
       - 'installer/macos/**'
-      - 'scripts/build-installer-payload.mjs'
-      - 'test/installer-payload.test.mjs'
+      - 'scripts/release-version.mjs'
+      - 'scripts/sign-update.mjs'
+      - 'scripts/check-public-extension.mjs'
       - '.github/workflows/macos-installer.yml'
   push:
     branches: [main]
     paths:
       - 'installer/macos/**'
-      - 'scripts/build-installer-payload.mjs'
-      - 'test/installer-payload.test.mjs'
+      - 'scripts/release-version.mjs'
+      - 'scripts/sign-update.mjs'
+      - 'scripts/check-public-extension.mjs'
       - '.github/workflows/macos-installer.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish independent native installer (main only)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: orna-macos-preview-${{ github.ref }}
-  cancel-in-progress: true
+  group: orna-native-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  build:
-    runs-on: macos-15
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check native release version
+        id: version
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/release-version.mjs
+      - name: Verify public extension feed and archive availability before native release
+        if: steps.version.outputs.publish == 'true'
+        run: node scripts/check-public-extension.mjs
+  fixture:
+    needs: preflight
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,30 +56,107 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test test/installer-payload.test.mjs
+      - run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
+      - run: |
+          mkdir "$RUNNER_TEMP/fixture"
+          python3 scripts/build-extension-zip.py "$RUNNER_TEMP/extension" "$RUNNER_TEMP/fixture/extension.zip"
+          cp -R "$RUNNER_TEMP/extension" "$RUNNER_TEMP/fixture/payload"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-test-fixture
+          path: ${{ runner.temp }}/fixture
+          if-no-files-found: error
+  build:
+    needs: [preflight, fixture]
+    runs-on: macos-15
+    env:
+      RELEASE_SIGNING: ${{ vars.MACOS_RELEASE_SIGNING || 'adhoc' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-test-fixture
+          path: ${{ runner.temp }}/fixture
       - name: Test release signing policy
         run: bash installer/macos/scripts/test-release-policy.sh
       - name: Test native installer core
         run: |
-          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
+          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Sources/ExtensionArchive.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests"
-      - name: Prepare extension payload
-        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
-      - name: Build test DMG
-        run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/preview"
-      - name: Verify installation from the mounted DMG
-        run: |
-          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
-          "$RUNNER_TEMP/installer-tests" "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
-      - name: Verify non-notarized production package
+      - name: Configure Developer ID and notarization
+        if: needs.preflight.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'
         env:
-          RELEASE_BUILD: '1'
-          RELEASE_SIGNING: adhoc
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/candidate"
-          bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/candidate/*.dmg --verify-only
-          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/candidate/*.dmg "$RUNNER_TEMP/extension"
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE:?Missing Developer ID certificate}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Missing certificate password}"
+          : "${APPLE_ID:?Missing Apple ID}"
+          : "${APPLE_TEAM_ID:?Missing team ID}"
+          : "${APPLE_APP_PASSWORD:?Missing notarization password}"
+          keychain="$RUNNER_TEMP/orna-signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          xcrun notarytool store-credentials orna-ci --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
+      - name: Build and verify native installer
+        env:
+          RELEASE_BUILD: ${{ needs.preflight.outputs.publish == 'true' && '1' || '0' }}
+          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+          NOTARY_KEYCHAIN_PROFILE: orna-ci
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/orna-signing.keychain-db
+        run: |
+          bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/release"
+          if [[ "$RELEASE_BUILD" == 1 ]]; then
+            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg --verify-only
+          fi
+          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/release/*.dmg "$RUNNER_TEMP/fixture/payload"
+          "$RUNNER_TEMP/installer-tests" "$RUNNER_TEMP"/release/*.dmg "$RUNNER_TEMP/fixture/extension.zip" "$RUNNER_TEMP/fixture/payload"
       - uses: actions/upload-artifact@v4
         with:
-          name: orna-macos-test-dmg
-          path: ${{ runner.temp }}/preview/*
+          name: verified-native-installer
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+      - name: Delete temporary signing material
+        if: always() && needs.preflight.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security delete-keychain "$RUNNER_TEMP/orna-signing.keychain-db" || true
+  publish:
+    needs: [preflight, build]
+    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_SIGNING: ${{ vars.MACOS_RELEASE_SIGNING || 'adhoc' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      ORNA_UPDATE_SIGNING_KEY: ${{ secrets.ORNA_UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-native-installer
+          path: ${{ runner.temp }}/release
+      - name: Publish verified native installer
+        run: |
+          set -euo pipefail
+          export GITHUB_OUTPUT="$RUNNER_TEMP/release-recheck"
+          node scripts/release-version.mjs
+          if grep -qx 'publish=true' "$GITHUB_OUTPUT"; then
+            node scripts/check-public-extension.mjs
+            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg --publish-verified
+          fi
+          node scripts/release-version.mjs --verify

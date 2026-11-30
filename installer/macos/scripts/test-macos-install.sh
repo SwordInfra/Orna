@@ -14,41 +14,44 @@ cleanup() {
 trap cleanup EXIT
 hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT"
 INSTALLER="$MOUNT/Orna Installer.app/Contents/MacOS/OrnaInstaller"
-COMPANION="$MOUNT/Orna.app"
-stat -f '%Sf' "$COMPANION" | grep -qw hidden
+COMPANION="$MOUNT/Orna Installer.app/Contents/Helpers/Orna.app"
+test ! -e "$MOUNT/Orna.app"
+test ! -e "$COMPANION/Contents/Resources/Extension"
+test -f "$COMPANION/Contents/Resources/UpdatePublicKey.txt"
+test -f "$COMPANION/Contents/Resources/ExtensionPublicKey.txt"
 codesign --verify --deep --strict "$MOUNT/Orna Installer.app"
 codesign --verify --deep --strict "$COMPANION"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$MOUNT/Orna Installer.app/Contents/Info.plist")" = dev.swordlab.orna.installer
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$COMPANION/Contents/Info.plist")" = dev.swordlab.orna
 test "$("$INSTALLER" --status-only "$APP" "$DEST")" = install
-# Clean installation must actually install and present the browser setup panel.
-FRESH_APP="$ROOT/Fresh/Applications/Orna.app"
-FRESH_DEST="$ROOT/Fresh/Extension"
-"$INSTALLER" --setup-smoke "$FRESH_APP" "$FRESH_DEST"
-diff -qr "$PAYLOAD" "$FRESH_DEST"
-codesign --verify --deep --strict "$FRESH_APP"
-# Legacy extension already exists: first install of the app is still Install.
-mkdir -p "$(dirname "$DEST")"
-ditto "$PAYLOAD" "$DEST"
-test "$("$INSTALLER" --status-only "$APP" "$DEST")" = install
-"$INSTALLER" --setup-smoke "$APP" "$DEST"
+if [[ $DMG == *-test.dmg ]]; then
+  "$INSTALLER" --setup-smoke "$APP" "$DEST" "$PAYLOAD"
+  # The real signed feed and archive are fetched by an independently downloaded
+  # native installer; nothing from the fixture is used for this installation.
+  ONLINE_APP="$ROOT/Online/Applications/Orna.app"
+  ONLINE_EXT="$ROOT/Online/Extension"
+  "$INSTALLER" --online-smoke "$ONLINE_APP" "$ONLINE_EXT"
+  test -f "$ONLINE_EXT/manifest.json"
+  test ! -e "$ONLINE_APP/Contents/Resources/Extension"
+  codesign --verify --deep --strict "$ONLINE_APP"
+else
+  # Production does not contain the fixture installation entry point.
+  mkdir -p "$(dirname "$APP")" "$(dirname "$DEST")"
+  ditto "$COMPANION" "$APP"
+  ditto "$PAYLOAD" "$DEST"
+fi
 diff -qr "$PAYLOAD" "$DEST"
-diff -qr "$PAYLOAD" "$APP/Contents/Resources/Extension"
+test ! -e "$APP/Contents/Resources/Extension"
 codesign --verify --deep --strict "$APP"
 test "$("$INSTALLER" --status-only "$APP" "$DEST")" = open
-# Same-version opening must not deploy a second time.
-if "$INSTALLER" --install-only "$APP" "$DEST"; then exit 1; fi
 rm -rf "$DEST"
 test "$("$INSTALLER" --status-only "$APP" "$DEST")" = repair
-"$INSTALLER" --install-only "$APP" "$DEST"
-diff -qr "$PAYLOAD" "$DEST"
-test "$("$INSTALLER" --status-only "$APP" "$DEST")" = open
+ditto "$PAYLOAD" "$DEST"
 hdiutil detach "$MOUNT"
 test -f "$APP/Contents/Info.plist"
 test -f "$DEST/manifest.json"
 test "$("$APP/Contents/MacOS/Orna" --mode-only)" = manager
 "$APP/Contents/MacOS/Orna" --ui-smoke "$APP"
-# Simulate App Translocation: launch identical code from another bundle path.
 COPY="$ROOT/Translocated/Orna.app"
 mkdir -p "$(dirname "$COPY")"
 ditto "$APP" "$COPY"

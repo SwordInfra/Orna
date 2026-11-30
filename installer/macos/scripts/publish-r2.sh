@@ -4,15 +4,20 @@ DMG=${1:?Release DMG required}
 MODE=${RELEASE_SIGNING:-notarized}
 NAME=$(basename "$DMG")
 [[ $NAME =~ ^Orna-Installer-[0-9]+(\.[0-9]+){0,3}\.dmg$ && -f "$DMG" ]]
-case "$MODE" in
-  notarized) xcrun stapler validate "$DMG"; spctl --assess --type open --context context:primary-signature "$DMG" ;;
-  adhoc) echo "Publishing an ad-hoc signed, non-notarized release." ;;
-  *) echo "Invalid release signing mode" >&2; exit 1 ;;
-esac
-hdiutil verify "$DMG"
+case "$MODE" in adhoc|notarized) ;; *) echo "Invalid release signing mode" >&2; exit 1;; esac
+if [[ "${2:-}" == --verify-only ]]; then
+  if [[ "$MODE" == notarized ]]; then
+    xcrun stapler validate "$DMG"; spctl --assess --type open --context context:primary-signature "$DMG"
+  fi
+  hdiutil verify "$DMG"
+  (cd "$(dirname "$DMG")" && shasum -a 256 -c "$NAME.sha256")
+  exit 0
+fi
+# Only the Linux publishing job may use a previously native-verified CI artifact.
+[[ "${2:-}" == --publish-verified && $# == 2 && $(uname -s) == Linux ]]
 (cd "$(dirname "$DMG")" && shasum -a 256 -c "$NAME.sha256")
-if [[ "${2:-}" == --verify-only ]]; then exit 0; fi
-[[ $# == 1 ]]
+VERSION=$(cat "$(dirname "$0")/../version.txt")
+[[ $NAME == "Orna-Installer-$VERSION.dmg" ]]
 : "${CLOUDFLARE_API_TOKEN:?R2 API token required}"
 : "${CLOUDFLARE_ACCOUNT_ID:?Cloudflare account ID required}"
 BUCKET=swordlab-downloads
