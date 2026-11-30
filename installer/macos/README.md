@@ -28,13 +28,23 @@ Only after both jobs succeed, the serialized production release job compares the
 manifest version with R2's actual latest installer metadata. It publishes only
 newer versions; an unchanged version is skipped and a downgrade is refused.
 The workflow can be dispatched on main with publish enabled to retry a failed
-release without changing the version. PRs never publish. The release job requires
-Developer ID Application credentials (MACOS_CERTIFICATE: base64 PKCS#12,
-MACOS_CERTIFICATE_PASSWORD), APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD,
-MACOS_SIGN_IDENTITY repository variable, CLOUDFLARE_API_TOKEN (R2 write),
-and CLOUDFLARE_ACCOUNT_ID repository variable. No unsigned artifact is uploaded.
-Set these repository credentials before merging a version bump; a missing
-credential fails the release without replacing the current download.
+release without changing the version. PRs never publish.
+
+The default production signing mode is `adhoc`: the application is ad-hoc
+signed, but the disk image is not Apple-notarized. macOS may require the user
+to approve opening the downloaded application. This mode requires only the
+CLOUDFLARE_API_TOKEN repository secret (R2 write) and CLOUDFLARE_ACCOUNT_ID
+repository variable. Set the repository variable `MACOS_RELEASE_SIGNING` to
+`notarized` to require Developer ID signing and Apple notarization. That
+mode additionally requires MACOS_CERTIFICATE (base64 PKCS#12),
+MACOS_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD,
+and the MACOS_SIGN_IDENTITY repository variable. It never falls back to
+ad-hoc signing if Apple credentials are missing or notarization fails.
+
+Both release modes verify the DMG and its SHA-256 checksum, validate the
+packaged installation and reject test-named artifacts before R2 publication.
+The PR build also exercises the non-notarized production package without
+uploading to R2. A failed validation leaves the previous download intact.
 The R2 bucket swordlab-downloads remains private. The website streams the single
 latest object via a dedicated public download route. Immutable content-hash
 versioned objects and checksum files are kept for release auditing. The public
@@ -44,4 +54,4 @@ the release job verifies that the updated R2 metadata matches the manifest.
 Local payload: npm ci; node scripts/build-installer-payload.mjs /tmp/orna-extension
 (on a fresh directory). macOS build: bash installer/macos/scripts/build-macos.sh
 /tmp/orna-extension /tmp/orna-output. Test the real installer on both Mac
-architectures and Chrome/Edge before publishing a signed release.
+architectures and Chrome/Edge before publishing a release.

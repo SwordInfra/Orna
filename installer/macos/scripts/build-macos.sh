@@ -2,6 +2,8 @@
 set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'macOS runner required' >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SIGNING=${RELEASE_SIGNING:-notarized}
+case "$SIGNING" in adhoc|notarized) ;; *) echo "Invalid release signing mode" >&2; exit 1;; esac
 PAYLOAD=$(cd "${1:?Payload directory required}" && pwd)
 mkdir -p "${2:?Output directory required}"
 OUT=$(cd "$2" && pwd)
@@ -37,18 +39,21 @@ import plistlib,sys
 with open(sys.argv[1],'wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna.installer',CFBundleName='Orna Installer',CFBundleExecutable='OrnaInstaller',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
 PY
-if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
+if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   : "${MACOS_SIGN_IDENTITY:?Developer ID Application identity required}"
   : "${NOTARY_KEYCHAIN_PROFILE:?Notary keychain profile required}"
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
-  DMG="$OUT/Orna-Installer-$VERSION.dmg"
 else
   codesign --force --sign - "$APP"
+fi
+if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
+  DMG="$OUT/Orna-Installer-$VERSION.dmg"
+else
   DMG="$OUT/Orna-Installer-$VERSION-test.dmg"
 fi
 codesign --verify --strict --verbose=2 "$APP"
 hdiutil create -volname 'Orna Installer' -srcfolder "$WORK/image" -format UDZO "$DMG"
-if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
+if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   codesign --timestamp --sign "$MACOS_SIGN_IDENTITY" "$DMG"
   xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --keychain "${NOTARY_KEYCHAIN:?Notary keychain required}" --wait
   xcrun stapler staple "$DMG"
