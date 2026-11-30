@@ -521,3 +521,14 @@ load().catch(console.error);
 
 command('refresh-native-progress').catch(()=>{});
 window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=>{}));
+
+// Consume the Account return route, including when reusing an existing tab.
+function handleAccountReturn(){
+  const hash=window.location.hash;
+  if(hash!=='#records'&&hash!=='#signed-in')return;
+  show('records');
+  if(hash==='#signed-in')addToast.success(t('登录成功'));
+  window.history.replaceState(null,'',window.location.pathname+window.location.search);
+}
+window.addEventListener('hashchange',handleAccountReturn);
+handleAccountReturn();
