@@ -31,9 +31,9 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
   }
   function fromResult(result,previous,{refresh=false}={}){
     const {state,mode,lastSyncAt=null}=result;
-    const base={state,...(mode?{mode}:{}),lastSyncAt:state==='enabled'?lastSyncAt:null};
+    const base={state,...(mode?{mode}:{}),lastSyncAt:state==='enabled'?lastSyncAt:null,...(state==='enabled'&&result.consentRequired!==undefined?{consentRequired:result.consentRequired}:{})};
     if(state!=='enabled')return {...base,syncState:'idle'};
-    const retainFailure=(refresh||result.batchSize===0)&&previous.state===state&&previous.mode===mode&&previous.lastSyncAt===lastSyncAt&&['error','offline'].includes(previous.syncState);
+    const retainFailure=(refresh||result.batchSize===0)&&previous.state===state&&previous.mode===mode&&(refresh||previous.lastSyncAt===lastSyncAt)&&['error','offline'].includes(previous.syncState);
     return {...base,syncState:retainFailure?previous.syncState:lastSyncAt?'success':'never'};
   }
   const failed=previous=>({...previous,syncState:isOffline()?'offline':'error'});

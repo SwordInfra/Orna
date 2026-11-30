@@ -53,6 +53,7 @@ const server=createServer(async(req,res)=>{
     if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16384)throw Error('oversize');}
     const body=JSON.parse(raw);
+    if(req.url==='/api/orna/v1/library/list')return json({error:'library_consent_required'},403);
     if(req.url==='/api/orna/v1/progress/pull'){
       assert.deepEqual(Object.keys(body),['keys']);
       assert.ok(body.keys.length>=1&&body.keys.length<=20&&body.keys.every(k=>k===key));

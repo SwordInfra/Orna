@@ -60,3 +60,14 @@ test('empty targeted or periodic batch does not hide a previous failure',async()
   s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:1});
   assert.equal((await s.monitor.sync()).syncState,'success');
 });
+
+test('a settings refresh cannot hide a failed progress sync after a successful catalog sync',async()=>{
+  const s=setup();
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:1});
+  await s.monitor.sync();
+  s.fail(Error('progress failed'));await assert.rejects(s.monitor.sync());
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:200,consentRequired:false});
+  assert.equal((await s.monitor.status()).syncState,'error');
+  s.fail(null);await s.monitor.sync();
+  assert.equal((await s.monitor.snapshot()).syncState,'success');
+});

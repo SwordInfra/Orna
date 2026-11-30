@@ -600,3 +600,8 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 @media(max-width:380px){.account-main{padding:28px 14px}.account-card{padding:18px}.account-page .site-header{padding:15px 14px}}
 
 @media (max-width: 480px) { .site-header { gap:8px; flex-wrap:wrap; } .library-about-entry { gap:5px; } }
+
+.library-consent { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px; margin:8px 0; border:1px solid var(--line); border-radius:8px; }
+.library-consent[hidden] { display:none; }
+.library-consent p { flex:1; min-width:180px; margin:0; font-size:12px; color:var(--muted); }
+.library-consent button { font-size:12px; padding:6px 10px; }

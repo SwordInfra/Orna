@@ -19,7 +19,7 @@ export async function recordKey(userId,book){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
-export function createCloudProgress(browser,fetcher=fetch){
+export function createCloudProgress(browser,fetcher=fetch,{library}={}){
   const storage=browser.storage.local;
   const credential=async()=>{
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
@@ -28,7 +28,10 @@ export function createCloudProgress(browser,fetcher=fetch){
   async function request(path,token,body,signal){
     const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
     if(res.status===401)return null;
-    if(res.status===409&&path.startsWith('progress/')){
+    if(res.status===403&&path.startsWith('library/')){
+      const body=await res.json();if(body.error==='library_consent_required')return {consentRequired:true};
+    }
+    if(res.status===409&&(path.startsWith('progress/')||path.startsWith('library/'))){
       const error=new Error('Cloud mode changed');error.code='mode-changed';throw error;
     }
     if(!res.ok)throw Error('Cloud sync unavailable');
@@ -78,16 +81,52 @@ export function createCloudProgress(browser,fetcher=fetch){
     return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};
   }
   const publicStatus=({state,mode,lastSyncAt})=>({state,mode,lastSyncAt:lastSyncAt||null});
-  const status=async()=>publicStatus(await prepare());
-  const attach=async()=>publicStatus(await prepare({attach:true}));
+  const active=async p=>(await credential())?.token===p.c?.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===p.userId;
+  const librarySync=(p,options)=>library.sync({userId:p.userId,mode:p.mode,settingsUpdatedAt:p.cfg.settingsUpdatedAt,active:()=>active(p),
+    request:(op,body)=>request('library/'+op,p.c.token,body,options.signal),...options});
+  const status=async()=>{
+    const p=await prepare();
+    if(library&&p.userId&&p.state==='disabled')await librarySync(p,{});
+    const catalog=library&&p.state==='enabled'?await library.status(p.userId):{};
+    if(catalog.accountChanged)return {state:'account-changed',mode:p.mode,lastSyncAt:null};
+    return {...publicStatus(p),...(catalog.consentRequired!==undefined?{consentRequired:catalog.consentRequired}:{}),lastSyncAt:Math.max(p.lastSyncAt||0,catalog.lastSyncAt||0)||null};
+  };
+  const attach=async()=>{
+    const p=await prepare({attach:true});
+    if(!library||p.state!=='enabled')return publicStatus(p);
+    return runSync(p,{all:true,attach:true});
+  };
   // Provider adapters implement the same sync contract. Never fall back to
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
-  async function sync({bookIds,signal,all=false}={}){
-    const prepared=await prepare({signal});
-    if(prepared.state!=='enabled')return publicStatus(prepared);
-    try{return {...await providers[prepared.mode]({...prepared,bookIds,signal,all}),mode:prepared.mode};}
+  async function sync(options={}){
+    const prepared=await prepare({signal:options.signal});
+    if(prepared.state!=='enabled'){
+      if(library&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
+      return publicStatus(prepared);
+    }
+    return runSync(prepared,options);
+  }
+  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false}={}){
+    try{
+      let catalog={};
+      if(library&&bookIds===undefined){
+        catalog=await librarySync(prepared,{signal,consent,attach});
+        if(catalog.accountChanged)return {state:'account-changed',mode:prepared.mode};
+      }else if(library){
+        const status=await library.status(prepared.userId);
+        if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
+        catalog=status;
+      }
+      const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all});
+      if(progress.state!=='enabled')return {...progress,mode:prepared.mode};
+      return {...progress,mode:prepared.mode,
+        ...(catalog.consentRequired!==undefined?{consentRequired:catalog.consentRequired}:{}),
+        lastSyncAt:Math.max(progress.lastSyncAt||0,catalog.lastSyncAt||0)||null,
+        batchSize:(progress.batchSize||0)+(catalog.batchSize||0)};
+    }
     catch(error){
+      if(error.code==='signed-out')return {state:'signed-out'};
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
       if(cfg?.userId===prepared.userId&&(await credential())?.token===prepared.c.token)

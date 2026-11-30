@@ -165,7 +165,7 @@ export async function fetchNativeSnapshot(url,keys,fetcher=fetch){
 }
 
 export function progressKeys(books){
-  return new Set(books.filter(b=>b.tracked&&recordKind(b)==='pdf').map(b=>edgePdfRecordId(b.url)));
+  return new Set(books.filter(b=>b.tracked&&b.url&&recordKind(b)==='pdf').map(b=>edgePdfRecordId(b.url)));
 }
 
 function nextTimestamp(book,now){return Math.max(now,Math.min(Number.MAX_SAFE_INTEGER,(book.progress?.updatedAt??0)+1));}
@@ -173,10 +173,10 @@ function nextTimestamp(book,now){return Math.max(now,Math.min(Number.MAX_SAFE_IN
 export function applyNativeProgress(books,samples,now=Date.now()){
   // A 32-bit native key can collide. Never assign one row to two saved URLs.
   const counts=new Map();
-  for(const b of books)if(b.tracked&&recordKind(b)==='pdf'){const key=edgePdfRecordId(b.url);counts.set(key,(counts.get(key)||0)+1);}
+  for(const b of books)if(b.tracked&&b.url&&recordKind(b)==='pdf'){const key=edgePdfRecordId(b.url);counts.set(key,(counts.get(key)||0)+1);}
   let changed=false;
   const next=books.map(book=>{
-    if(!book.tracked||recordKind(book)!=='pdf')return book;
+    if(!book.tracked||!book.url||recordKind(book)!=='pdf')return book;
     const key=edgePdfRecordId(book.url),row=samples.get(key);
     if(counts.get(key)!==1)return book;
     if(row&&(!Number.isSafeInteger(row.page)||row.page<1||row.page>MAX_PAGE))return book;
@@ -224,7 +224,7 @@ export function armRestore(book,baselineKnown=true){
   return out;
 }
 export function readingUrl(book){
-  if(recordKind(book)!=='pdf'||!Number.isSafeInteger(book.progress?.page)||book.progress.page<1||book.progress.page>MAX_PAGE)return book.url;
+  if(!book.url||recordKind(book)!=='pdf'||!Number.isSafeInteger(book.progress?.page)||book.progress.page<1||book.progress.page>MAX_PAGE)return book.url;
   const url=new URL(book.url);url.hash='page='+book.progress.page;return url.href;
 }
 export function relinkLocalPdf(books,id,raw){

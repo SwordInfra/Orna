@@ -136,3 +136,9 @@ dedicated account (one row per run; maintain its quota separately).
 
 Production acceptance is not complete unless both production jobs and the
 cross-host verifier pass. Smoke/contract tests are not substitutes.
+
+## Full library synchronization
+
+The separate [library synchronization design](cloud-library.md) restores the
+catalog before syncing online PDF pages. This progress protocol itself remains
+unchanged and does not carry original URLs, titles or local paths.

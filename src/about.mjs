@@ -65,7 +65,8 @@ export function installSettings(doc = document, language, send = message => chro
       <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
       <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
       <div class="settings-cloud-actions">
-        <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读进度</button>
+        <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读记录和进度</button>
+        <button id="settings-cloud-consent" class="outline" type="button" hidden>同意并同步记录</button>
         <button id="settings-cloud-sync" class="outline" type="button" hidden>立即同步</button>
         <button id="settings-cloud-retry" class="outline" type="button" hidden>重试</button>
       </div>
@@ -102,6 +103,7 @@ export function installSettings(doc = document, language, send = message => chro
   const cloudLast = dialog.querySelector('#settings-cloud-last');
   const cloudNote = dialog.querySelector('#settings-cloud-note');
   const cloudAttach = dialog.querySelector('#settings-cloud-attach');
+  const cloudConsent = dialog.querySelector('#settings-cloud-consent');
   const cloudSync = dialog.querySelector('#settings-cloud-sync');
   const cloudRetry = dialog.querySelector('#settings-cloud-retry');
   const labels = {off:'已关闭同步',orna_cloud:'Orna Cloud',google_drive:'Google Drive',evernote:'Evernote'};
@@ -114,7 +116,7 @@ export function installSettings(doc = document, language, send = message => chro
   function resetCloudView() {
     cloudMode.textContent=t('正在获取…');
     setState('idle','正在获取…');
-    cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=true;
+    cloudConsent.hidden=cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=true;
     cloudLast.textContent=cloudNote.textContent='';
   }
   function render(result) {
@@ -127,29 +129,30 @@ export function installSettings(doc = document, language, send = message => chro
     const error=syncState==='offline'||syncState==='error';
     const note=syncState==='offline'?'请检查网络连接后重试。':syncState==='error'?'云端同步暂不可用，请重试。':
       state==='unsupported'?'当前同步模式暂不受此版本支持。':
-      state==='account-changed'&&mode==='orna_cloud'?'账号已切换，请确认是否关联本机阅读进度。':
-      state==='mode-changed'?'同步模式已变更，请刷新设置。':'';
+      state==='account-changed'&&mode==='orna_cloud'?'账号已切换，请确认是否将本机阅读记录和进度同步到当前账号。':
+      state==='mode-changed'?'同步模式已变更，请刷新设置。':result.consentRequired?'完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传 PDF 正文、本地路径或封面。':'';
     cloudNote.textContent=note?t(note):'';
     cloudNote.hidden=!note;
     cloudNote.dataset.state=error?'error':'';
     cloudLast.hidden=!(Number.isFinite(lastSyncAt)&&lastSyncAt>0);
     cloudLast.textContent=cloudLast.hidden?'':t('最近成功同步：{0}',new Date(lastSyncAt).toLocaleString());
     cloudAttach.hidden=!(state==='account-changed'&&mode==='orna_cloud');
+    cloudConsent.hidden=!(state==='enabled'&&result.consentRequired);
     cloudSync.hidden=state!=='enabled';
     cloudRetry.hidden=!(state==='unavailable'||state==='mode-changed'||(error&&state!=='enabled'&&cloudAttach.hidden));
-    cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=syncState==='syncing';
+    cloudConsent.disabled=cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=syncState==='syncing';
   }
   async function refreshCloudMode(type='status') {
     if(!dialog.open)return;
     if(type==='snapshot'&&(mutating||busy)){snapshotPending=true;return;}
     if(mutating)return;
-    const isAction=type==='sync'||type==='attach';
+    const isAction=type==='sync'||type==='attach'||type==='consent';
     if(isAction)mutating=true;
     busy=true;
     const id=++requestId;
     if(isAction){
       setState('syncing','正在同步…');
-      cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=true;
+      cloudConsent.disabled=cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=true;
     }
     try{
       const result=await send({namespace:'orna-cloud',type});
@@ -167,6 +170,7 @@ export function installSettings(doc = document, language, send = message => chro
     }
   }
   cloudAttach.addEventListener('click',()=>refreshCloudMode('attach'));
+  cloudConsent.addEventListener('click',()=>refreshCloudMode('consent'));
   cloudSync.addEventListener('click',()=>refreshCloudMode('sync'));
   cloudRetry.addEventListener('click',()=>refreshCloudMode());
   entry.addEventListener('click',()=>refreshCloudMode());

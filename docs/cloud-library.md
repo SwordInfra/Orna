@@ -1,0 +1,71 @@
+# Orna Cloud library synchronization
+
+Implementation of [#66](https://github.com/SwordInfra/Orna/issues/66), part of
+[#64](https://github.com/SwordInfra/Orna/issues/64). Backend contract:
+[SwordLab library API](https://github.com/SwordInfra/swordlab-website/blob/main/docs/orna-library.md).
+
+Orna Cloud now syncs the reading catalog as well as online PDF page progress.
+If the account already consented, a fresh device can restore the catalog
+without pre-enrolling any URLs. Local-only mode remains independent.
+
+## Data and consent
+
+The first full catalog sync requires a one-time account-wide confirmation:
+saved online PDF/web URLs, titles, category IDs/names, reading status,
+creation time and local PDF descriptors (UUID and optional content hash) are
+stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
+application-layer encryption, PDF bytes, covers, native database, browsing
+history or local absolute paths are uploaded. The record list and Settings
+expose the consent action. Progress-only synchronization continues until the
+user confirms. Already-consented accounts are restored automatically.
+
+Local PDFs restored on another device appear as unlinked records, with a
+manual relink action. Their original paths remain device-local. Automatic
+file fingerprint discovery and local PDF progress cross-device synchronization
+remain Phase 4 work; a manually linked file is not content-verified yet.
+Reading-duration/open-count statistics and covers remain local.
+
+## Protocol
+
+`cloud-library.mjs` is invoked in the serialized background queue before the
+existing independent `progress/pull` and `progress/push` operations. It uses
+the authenticated account ID and canonical record identity to compute the
+backend library key. It tracks the account, sequence cursor, confirmed
+revisions/payloads, explicit deletion intents and in-flight mutation IDs in
+`ornaCloudLibraryV1`. Category UUID migration preserves local assignments.
+The backend is authoritative for concurrent metadata revisions. Pull pages
+are committed together with their cursor; a push response never advances the
+pull cursor. A fresh or locally cleared catalog pulls/restores instead of
+creating tombstones. Only explicit deletes at an observed revision propagate.
+Retries preserve mutation identity; ambiguous responses reconcile by pulling.
+A later edit after an ambiguous push is not silently lost. Existing online
+PDF local IDs, native page state and linked local paths survive remote
+metadata updates.
+
+On a confirmed mode change, pending mutations/deletion intents are discarded;
+Off never contacts library endpoints. An explicit account attachment is
+required to associate an existing device's local records and progress with
+a different account; no automatic cross-account upload occurs. Account
+credentials are rechecked before requests and storage commits.
+
+Full catalog pulls happen on login, startup, installation/update, periodic
+alarm, record list refresh, explicit changes (coalesced), reconnect and Sync
+now. Remote pages are pulled after restoring the catalog. The record list
+renders storage changes without reopening PDFs. A local read-only native
+snapshot still supplies new page observations and Off-mode progress.
+Cloud progress CAS and its native restore guards are unchanged.
+
+Each request has a bounded batch of 20. The backend limits accounts to 5,000
+catalog rows including tombstones. Browser-local storage has its own quota;
+a failed write or interrupted sync is reported and retried, not represented
+as successful deletion. Local backups keep the existing v4 format unless
+a cloud local PDF identity is present, in which case v5 preserves unlinked
+descriptors and local identity. Imports still accept earlier versions.
+
+## Verification
+
+Unit and mocked background tests cover empty-device restore (including more
+than one page of results), consent, metadata edits, category and record
+deletion, offline/lost-response retries, conflict handling, account and
+mode isolation, local PDF path privacy, backup/relink and post-restore
+page pull. Independent-host production acceptance remains tracked by #64.

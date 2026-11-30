@@ -58,9 +58,10 @@ function validateRecord(book, version = BACKUP_VERSION) {
   const kind = book.kind ?? 'pdf';
   assert(['pdf', 'web'].includes(kind) && (version !== 1 || kind === 'pdf'), '记录类型无效');
   const descriptor = describeRecordUrl(book.url, kind);
-  const url = descriptor?.url;
-  assert(url && url.length <= 4096, '记录地址无效');
-  assert(book.type === classifyPdfUrl(url), 'PDF 来源类型无效');
+  const unlinked=version>=5&&book.type==='local'&&kind==='pdf'&&book.url===''&&typeof book.cloudLocalId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(book.cloudLocalId);
+  const url = unlinked?'':descriptor?.url;
+  assert((unlinked||url) && url.length <= 4096, '记录地址无效');
+  assert(unlinked||book.type === classifyPdfUrl(url), 'PDF 来源类型无效');
   const record = {
     id: string(book.id, '记录 ID', 200),
     tracked: true,
@@ -74,6 +75,7 @@ function validateRecord(book, version = BACKUP_VERSION) {
     readSeconds: nonNegative(book.readSeconds, '阅读时长'),
     openCount: nonNegative(book.openCount, '打开次数')
   };
+  if(version>=5&&book.type==='local'&&typeof book.cloudLocalId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(book.cloudLocalId))record.cloudLocalId=book.cloudLocalId;
   assert(kind === 'pdf' || book.progress === undefined, '网页不支持 PDF 阅读进度');
   const progress = validProgress(book.progress, version);
   if (progress) record.progress = progress;
@@ -90,7 +92,7 @@ function validateRecord(book, version = BACKUP_VERSION) {
 export function inspectBackup(raw) {
   assert(raw && typeof raw === 'object' && !Array.isArray(raw), '文件不是有效的 Orna 备份');
   assert(raw.format === BACKUP_FORMAT, '这不是 Orna 记录备份文件');
-  assert([1, 2, 3, BACKUP_VERSION].includes(raw.schemaVersion), '不支持此备份版本');
+  assert([1, 2, 3, BACKUP_VERSION, 5].includes(raw.schemaVersion), '不支持此备份版本');
   assert(Array.isArray(raw.records) && raw.records.length <= MAX_RECORDS, '阅读记录数量不合法');
   assert(Array.isArray(raw.categories) && raw.categories.length <= MAX_CATEGORIES, '类别数量不合法');
   const categoryIds = new Set();
@@ -109,12 +111,13 @@ export function inspectBackup(raw) {
   return { records: raw.records.length, categories: raw.categories.length };
 }
 export function createBackup(data, at = new Date().toISOString()) {
+  const version=(data.books||[]).some(b=>b.tracked&&b.type==='local'&&b.cloudLocalId)?5:BACKUP_VERSION;
   const snapshot = {
     format: BACKUP_FORMAT,
-    schemaVersion: BACKUP_VERSION,
+    schemaVersion: version,
     exportedAt: at,
     categories: (data.shelves || []).map(validateCategory),
-    records: (data.books || []).filter(book => book.tracked === true).map(book => validateRecord(book))
+    records: (data.books || []).filter(book => book.tracked === true).map(book => validateRecord(book,version))
   };
   inspectBackup(snapshot);
   return snapshot;
@@ -166,7 +169,8 @@ export function mergeBackup(current, incoming) {
   for (const raw of incoming.records) {
     const imported = validateRecord(raw, incoming.schemaVersion);
     imported.shelfId = categoryIdMap.get(imported.shelfId) || 'reading';
-    const index = webUrls.get(normalizeWebUrl(imported.url))
+    const linkedIndex=imported.cloudLocalId?books.findIndex(b=>b.type==='local'&&(b.cloudLocalId===imported.cloudLocalId||b.id===imported.cloudLocalId)):-1;
+    const index = linkedIndex>=0?linkedIndex:webUrls.get(normalizeWebUrl(imported.url))
       ?? pdfUrls.get(normalizePdfUrl(imported.url, {allowSuffixlessOnline: true}));
     if (index !== undefined) {
       existingRecords++;
@@ -175,6 +179,8 @@ export function mergeBackup(current, incoming) {
       // reading metadata. Reimports are safe and idempotent.
       books[index] = {
         ...previous,
+        ...(!previous.url&&imported.url?{url:imported.url}:{}),
+        ...(!previous.cloudLocalId&&imported.cloudLocalId?{cloudLocalId:imported.cloudLocalId}:{}),
         firstOpenedAt: Math.min(previous.firstOpenedAt, imported.firstOpenedAt),
         lastOpenedAt: Math.max(previous.lastOpenedAt, imported.lastOpenedAt),
         readSeconds: Math.max(previous.readSeconds, imported.readSeconds),
