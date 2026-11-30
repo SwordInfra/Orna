@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCloudLibrary,LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {ACCOUNT_KEY} from '../src/account-client.mjs';
+const clone=structuredClone;
+const category={id:crypto.randomUUID(),name:'Books'};
+const book=(url,extra={})=>({id:crypto.randomUUID(),tracked:true,kind:'pdf',type:'online',url,title:'Book',shelfId:category.id,firstOpenedAt:1,lastOpenedAt:1,openCount:1,readSeconds:0,...extra});
+const base=()=>({books:[],shelves:[{id:'reading',name:'未分类'}]});
+function fixture(){
+  const accounts=new Map();let fail=false, lose=false;
+  const calls=[];
+  const request=async(user,op,body)=>{
+    calls.push({user,op,body:clone(body)});
+    if(fail)throw Error('offline');
+    const server=accounts.get(user)||{consent:false,seq:0,rows:new Map()};accounts.set(user,server);
+    if(op==='consent'){server.consent=true;return {version:1};}
+    if(!server.consent)return {consentRequired:true};
+    if(op==='list'){
+      const rows=[...server.rows.values()].filter(r=>r.sequence>body.after).sort((a,b)=>a.sequence-b.sequence);
+      const records=rows.slice(0,20);return clone({records,next_cursor:records.at(-1)?.sequence??body.after,has_more:rows.length>20});
+    }
+    const results=body.changes.map(c=>{
+      const old=server.rows.get(c.key);
+      if((old?.revision||0)!==c.base_revision||(!old&&c.payload===null))return {key:c.key,status:'conflict',record:old||null};
+      const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10};
+      server.rows.set(c.key,record);return {key:c.key,status:'applied',record};
+    });
+    if(lose){lose=false;throw Error('response lost');}
+    return clone({results});
+  };
+  function device(initial=base()){
+    const data={...clone(initial),[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+    const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,clone(data[k])])),set:async patch=>Object.assign(data,clone(patch))};
+    const client=createCloudLibrary(storage);
+    const sync=(options={})=>client.sync({userId:'a',mode:'orna_cloud',active:async()=>true,request:(op,body)=>request('a',op,body),...options});
+    async function remove(id){const books=data.books.filter(b=>b.id!==id);await storage.set({books,...await client.deletionPatch({books:data.books.filter(b=>b.id===id)})});}
+    return {data,client,sync,remove};
+  }
+  return {device,calls,accounts,setFail:v=>fail=v,lose:()=>lose=true};
+}
+test('consent once per account, fresh empty installation restores complete paginated catalog without uploads or paths',async()=>{
+  const f=fixture(),pdf=book('https://example.test/a.pdf'),web=book('https://example.test/article',{kind:'web'}),local=book('file:///private/secret.pdf',{type:'local'});
+  const a=f.device({books:[pdf,web,local,...Array.from({length:23},(_,i)=>book('https://example.test/'+i+'.pdf'))],shelves:[...base().shelves,category]});
+  assert.equal((await a.sync()).consentRequired,true);
+  assert.ok(!f.calls.some(c=>c.op==='push'));
+  await a.sync({consent:true});
+  const b=f.device();
+  await b.sync();
+  assert.equal(b.data.books.length,26);
+  assert.equal(b.data.shelves.find(c=>c.id===category.id).name,'Books');
+  assert.equal(b.data.books.find(b=>b.type==='local').url,'');
+  assert.equal(b.data.books.find(b=>b.type==='local').cloudLocalId,local.id);
+  assert.ok(!JSON.stringify(f.calls).includes('file:///private'));
+  assert.ok(f.calls.filter(c=>c.op==='list').length>=3);
+  const pushes=f.calls.filter(c=>c.op==='push').length;
+  await b.sync();assert.equal(f.calls.filter(c=>c.op==='push').length,pushes);
+});
+test('rename, status, category and delete converge; empty local storage without delete intent restores, not tombstones',async()=>{
+  const f=fixture(),pdf=book('https://example.test/a.pdf'),a=f.device({books:[pdf],shelves:[...base().shelves,category]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books[0].title='Renamed';a.data.books[0].readingStatus='finished';a.data.shelves[1].name='Renamed category';
+  await a.sync();await b.sync();
+  assert.equal(b.data.books[0].title,'Renamed');assert.equal(b.data.books[0].readingStatus,'finished');assert.equal(b.data.shelves[1].name,'Renamed category');
+  b.data.books=[];await b.sync();assert.equal(b.data.books.length,1);
+  await a.remove(pdf.id);await a.sync();await b.sync();assert.equal(b.data.books.length,0);
+  assert.ok([...f.accounts.get('a').rows.values()].some(r=>r.payload===null));
+  const c=f.device();await c.sync();assert.equal(c.data.books.length,0);
+});
+test('offline retry and lost response do not duplicate; remote revision wins competing local edits; account/mode isolation',async()=>{
+  const f=fixture(),pdf=book('https://example.test/a.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books[0].title='Offline edit';f.setFail(true);
+  await assert.rejects(a.sync());f.setFail(false);f.lose();
+  await assert.rejects(a.sync());await a.sync();await b.sync();
+  assert.equal(b.data.books[0].title,'Offline edit');
+  a.data.books[0].title='A';b.data.books[0].title='B';await a.sync();await b.sync();assert.equal(b.data.books[0].title,'A');
+  const count=f.calls.length;
+  await a.sync({mode:'off'});assert.equal(f.calls.length,count);
+  await a.sync({userId:'b'});assert.equal(f.calls.length,count);
+  assert.equal(a.data[LIBRARY_KEY].userId,'a');
+});
+test('remote apply preserves local IDs, native progress and linked paths; delete journal survives failed request',async()=>{
+  const f=fixture(),pdf=book('https://example.test/a.pdf',{progress:{version:2,page:12,updatedAt:5}}),a=f.device({books:[pdf],shelves:base().shelves});
+  await a.sync({consent:true});const other={...pdf,id:crypto.randomUUID(),progress:{version:2,page:99,updatedAt:6}},b=f.device({books:[other],shelves:base().shelves});
+  await b.sync();assert.equal(b.data.books[0].id,other.id);assert.equal(b.data.books[0].progress.page,99);
+  await a.remove(pdf.id);f.setFail(true);await assert.rejects(a.sync());f.setFail(false);
+  await a.sync();await b.sync();assert.equal(b.data.books.length,0);
+});
+
+test('local placeholders can be relinked and safely exported/imported without leaking device paths',async()=>{
+  const f=fixture(),local=book('file:///a/private.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  const placeholder=b.data.books[0];
+  const {relinkLocalPdf,progressKeys,applyNativeProgress}=await import('../src/native-progress.mjs');
+  assert.equal(progressKeys([placeholder]).size,0);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
+  const {createBackup,mergeBackup}=await import('../src/backup.mjs');
+  const backup=createBackup(b.data);assert.equal(backup.schemaVersion,5);assert.equal(backup.records[0].url,'');
+  assert.equal(mergeBackup(base(),backup).books[0].cloudLocalId,local.id);
+  b.data.books=relinkLocalPdf(b.data.books,placeholder.id,'/b/private.pdf');
+  await b.sync();await a.sync();
+  assert.equal(a.data.books[0].url,'file:///a/private.pdf');assert.equal(b.data.books[0].url,'file:///b/private.pdf');
+  assert.ok(!JSON.stringify(f.calls).includes('file:///'));
+});
+test('delete after ambiguous first upload is propagated; local off-mode deletion is not',async()=>{
+  const f=fixture(),pdf=book('https://example.test/delete.pdf'),a=f.device({books:[pdf],shelves:base().shelves});
+  f.lose();await assert.rejects(a.sync({consent:true}));await a.remove(pdf.id);await a.sync();
+  const b=f.device();await b.sync();assert.equal(b.data.books.length,0);
+  a.data.books.push(book('https://example.test/off.pdf'));await a.sync();await a.sync({mode:'off'});
+  await a.remove(a.data.books[0].id);await a.sync();
+  assert.equal(a.data.books.length,1);
+});
+
+test('category deletion propagates and moves dependent records to Uncategorized',async()=>{
+  const f=fixture(),pdf=book('https://example.test/categorized.pdf'),a=f.device({books:[pdf],shelves:[...base().shelves,category]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  const patch=await a.client.deletionPatch({shelves:[category]});
+  Object.assign(a.data,patch,{shelves:base().shelves,books:a.data.books.map(b=>({...b,shelfId:'reading'}))});
+  await a.sync();await b.sync();
+  assert.equal(b.data.shelves.length,1);assert.equal(b.data.books[0].shelfId,'reading');
+});
+test('credential changes during a pull prevent any local catalog writes or uploads',async()=>{
+  const f=fixture(),a=f.device({books:[book('https://example.test/a.pdf')],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});
+  let active=true;
+  await assert.rejects(b.sync({active:async()=>active,request:async(op,body)=>{
+    const row=[...f.accounts.get('a').rows.values()][0];
+    assert.equal(op,'list');active=false;return {records:[row],next_cursor:row.sequence,has_more:false};
+  }}));
+  assert.equal(b.data.books.length,0);assert.equal(b.data[LIBRARY_KEY],undefined);
+});

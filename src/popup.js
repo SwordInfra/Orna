@@ -1,3 +1,4 @@
+import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
@@ -17,6 +18,7 @@ const language = await initLocale();
 installAccountEntry();
 installAbout(document, chrome.runtime.getManifest());
 installSettings(document, language);
+installLibraryConsent();
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
@@ -140,6 +142,7 @@ async function load() {
   showRecords();
 }
 function coverFor(book, target) {
+  if(!book.url)return;
   coverObjectUrl(book).then(url => {
     if (!target.isConnected) { if (url) URL.revokeObjectURL(url); return; }
     if (!url) {
@@ -202,6 +205,7 @@ function renderRecords() {
       : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
     detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
+    if(!book.url)detail.textContent=t('本地文件待关联');
     body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('button');
     arrow.type='button';
@@ -211,6 +215,7 @@ function renderRecords() {
     row.append(cover, body, arrow);
     row.addEventListener('click',event=>{
       if(event.target.closest('.title-edit-button,.inline-title-input'))return;
+      if(!book.url){chrome.runtime.openOptionsPage();return;}
       command('open-record',{bookId:book.id}).catch(error=>{const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);});
     });
     if (recordKind(book) === 'web') renderWebFallback(book, cover);

@@ -18,6 +18,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     if(offline)throw Error('offline');
     order.push(url.split('/').at(-1));
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       assert.deepEqual(JSON.parse(options.body),{keys:[key]});
       return Response.json({records:[{key,page:86,revision:1}]});
@@ -55,6 +56,7 @@ test('background exposes automatic and manual sync outcomes without duplicate re
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       pulls++;
       if(entered){entered();await new Promise(r=>{release=r;});}
@@ -109,6 +111,7 @@ test('record-list refresh pulls remote progress without opening any PDF',async()
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async(url)=>{
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){pulls++;return Response.json({records:[{key,page:86,revision:1}]});}
     assert.fail('unexpected request '+url);
   };
@@ -126,5 +129,36 @@ test('record-list refresh pulls remote progress without opening any PDF',async()
     assert.equal(result.ok,true);
     assert.equal(pulls,1);
     assert.equal(data.books[0].progress.page,86);
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('fresh signed-in storage restores cloud catalog before pulling the PDF page',async()=>{
+  const {libraryKey}=await import('../src/cloud-library.mjs');
+  const payload={kind:'record',source:'online_pdf',url:'https://example.test/restored.pdf',local_id:null,content_hash:null,title:'Restored',category_id:null,reading_status:'reading',created_at:100};
+  const row={key:await libraryKey('user',payload),payload,revision:1,sequence:1,mutation_id:crypto.randomUUID(),updated_at:100};
+  const key=await recordKey('user',{url:payload.url,kind:'pdf',tracked:true});
+  const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const calls=[],originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    calls.push(url.split('/').slice(-2).join('/'));
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/library/list'))return Response.json({records:[row],next_cursor:1,has_more:false});
+    if(url.endsWith('/progress/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
+    assert.fail('Unexpected request '+url);
+  };
+  globalThis.chrome={
+    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,structuredClone(data[key])])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
+    alarms:{create:async()=>{},onAlarm:event()},
+    runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}
+  };
+  try{
+    await import('../src/background.js?restore-catalog');
+    const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    assert.equal((await send('sync')).syncState,'success');
+    assert.equal(data.books.length,1);assert.equal(data.books[0].title,'Restored');
+    assert.equal(data.books[0].progress.page,86);
+    assert.deepEqual(calls,['v1/settings','library/list','progress/pull']);
   }finally{globalThis.fetch=originalFetch;}
 });

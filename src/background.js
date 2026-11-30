@@ -1,8 +1,10 @@
 import {createInstalledUpdateCheck} from './installed-update.mjs';
+import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudProgress,cloudPdfUrl} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
+import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
 import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
@@ -21,7 +23,8 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const CLOUD_ALARM='orna-cloud-progress';
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome));
+const cloudLibrary=createCloudLibrary(chrome.storage.local);
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
   await ready;
   return cloudProgress.sync({bookIds});
@@ -93,7 +96,7 @@ async function renderInOffscreen(book) {
 }
 
 function scheduleCover(book, { force = false } = {}) {
-  if (!book?.tracked) return Promise.resolve();
+  if (!book?.tracked||!book.url) return Promise.resolve();
   const web = recordKind(book) === 'web';
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
   const job = coverQueue.catch(() => {}).then(async () => {
@@ -140,6 +143,14 @@ function scheduleCover(book, { force = false } = {}) {
   return job;
 }
 
+// Cloud-restored records need locally generated covers, just like enrollments.
+chrome.storage.onChanged?.addListener((changes,area)=>{
+  if(area!=='local'||!changes.books)return;
+  const old=new Map((changes.books.oldValue||[]).map(b=>[b.id,b.url]));
+  for(const book of changes.books.newValue||[]){
+    if(book.tracked&&book.url&&old.get(book.id)!==book.url)scheduleCover(book).catch(console.error);
+  }
+});
 chrome.permissions.onAdded.addListener(() => {
   // When the user explicitly enables optional website access, retry
   // previously enrolled records without depending on the popup remaining open.
@@ -248,6 +259,7 @@ async function handleAction(message) {
       const {books:initial=[]}=await chrome.storage.local.get('books');
       const existing=initial.find(b=>b.id===message.bookId&&b.tracked);
       if(!existing)throw Error('记录不存在。');
+      if(!existing.url)throw Error('请先重新关联本地 PDF。');
       // A live reader is authoritative: do not reload, jump to a stored
       // page or arm a restore merely because the user switches back to it.
       if(await focusOpenRecord(existing))return {opened:true};
@@ -279,7 +291,7 @@ async function handleAction(message) {
       const {books=[]}=await chrome.storage.local.get('books');
       const next=relinkLocalPdf(books,message.bookId,message.path);
       if(next!==books)await chrome.storage.local.set({books:next});
-      return {updated:true};
+      return {updated:true,book:next.find(b=>b.id===message.bookId)};
     }
     case 'export-backup': {
       const progress=await refreshNativeProgress();
@@ -317,11 +329,12 @@ async function handleAction(message) {
     }
     case 'remove-book': {
       const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+      const deletion=await cloudLibrary.deletionPatch({books:books.filter(b=>b.id===message.bookId)});
       const nextStatuses = { ...coverStatuses };
       delete nextStatuses[message.bookId];
       await chrome.storage.local.set({
         books: books.filter(b => b.id !== message.bookId),
-        coverStatuses: nextStatuses
+        coverStatuses: nextStatuses,...deletion
       });
       return { removed: true };
     }
@@ -364,7 +377,8 @@ async function handleAction(message) {
     case 'delete-category': {
       const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
       const next = deleteCategory(shelves, books, message.shelfId);
-      await chrome.storage.local.set({ shelves: next.shelves, books: next.books });
+      const deletion=await cloudLibrary.deletionPatch({shelves:shelves.filter(s=>s.id===message.shelfId)});
+      await chrome.storage.local.set({ shelves: next.shelves, books: next.books,...deletion });
       return { moved: next.moved };
     }
     case 'create-category': {
@@ -429,11 +443,19 @@ chrome.runtime.onInstalled.addListener(details => {
   if(details.reason==='install'||details.reason==='update')syncCloudFallback().catch(()=>{});
 });
 
+const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup','relink-local-pdf']);
+let libraryTimer=null;
+async function scheduleLibrarySync(){
+  if(!(await chrome.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY])return;
+  if(libraryTimer!==null)clearTimeout(libraryTimer);
+  libraryTimer=setTimeout(()=>{libraryTimer=null;syncCloudFallback().catch(()=>{});},500);
+}
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   serialWrite(() => handleAction(message))
     .then(result => {
       sendResponse({ ok: true, ...result });
+      if(libraryMutations.has(message.type))scheduleLibrarySync().catch(()=>{});
       if (result.book) {
         scheduleCover(result.book).catch(console.error);
         if(recordKind(result.book)==='pdf')serialWrite(async()=>{
@@ -494,10 +516,12 @@ async function readingTick() {
 let manualCloudSync=null;
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  if(!['status','snapshot','attach','sync'].includes(message.type))return false;
+  if(!['status','snapshot','attach','sync','consent'].includes(message.type))return false;
   let result;
   if(message.type==='snapshot'||(message.type==='status'&&cloudProgress.isSyncing())){
     result=cloudProgress.snapshot();
+  }else if(message.type==='consent'){
+    result=serialWrite(async()=>{await ready;try{return await cloudProgress.sync({all:true,consent:true,signal:AbortSignal.timeout(15000)});}catch{return cloudProgress.snapshot();}});
   }else if(message.type==='sync'){
     // Coalesce clicks across popup/library and do not queue a duplicate
     // behind an active automatic batch. The monitor publishes its outcome.
@@ -524,4 +548,4 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }
 });
 
-installAccountBackground();
+installAccountBackground(chrome,()=>syncCloudFallback().catch(()=>{}));

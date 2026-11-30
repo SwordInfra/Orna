@@ -1,3 +1,4 @@
+import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
@@ -28,6 +29,7 @@ installAccountEntry();
 const addToast = createToast(document);
 installAbout(document, chrome.runtime.getManifest());
 installSettings(document, language);
+installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());
@@ -394,8 +396,8 @@ function recordRow(book) {
   }));
   const origin = text('div', 'source-meta', '');
   origin.append(text('span', 'source-tag', t(recordLabel(book))));
-  const file = text('span', 'file-origin', book.url);
-  file.title = book.url;
+  const file = text('span', 'file-origin', book.url||t('本地文件待关联'));
+  file.title = book.url||t('本地文件待关联');
   origin.append(file);
   description.append(origin);
   const meta = text('div', 'record-meta', '');
@@ -433,8 +435,10 @@ function recordRow(book) {
   right.append(categoryMount);
   const actions = text('div', 'row-actions', '');
   const open = text('button', 'primary small-button', isWeb ? t('打开网页') : t('继续阅读'));
+  if(!book.url)open.textContent=t('重新关联 PDF');
   open.type = 'button';
   open.addEventListener('click', async () => {
+    if(!book.url){openRelink(book);return;}
     try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
   });
@@ -458,6 +462,7 @@ function recordRow(book) {
   return row;
 }
 function renderCover(book, target) {
+  if(!book.url)return;
   const token = renderToken;
   const status = state.coverStatuses[book.id];
   const isCurrent = () => target.isConnected && token === renderToken;
