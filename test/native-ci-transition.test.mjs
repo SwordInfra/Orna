@@ -23,3 +23,24 @@ test('new DMG contains native app only and uses independent version',()=>{
   assert.doesNotMatch(read('scripts/release-version.mjs'),/manifest\.json/);
   assert.match(read('installer/macos/version.txt').trim(),/^\d+\.\d+\.\d+$/);
 });
+
+test('native installer compile flags are safe for macOS Bash 3.2 in release and preview builds', async()=>{
+  const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {execFileSync}=await import('node:child_process');
+  const dir=await mkdtemp(join(tmpdir(),'orna-native-flags-'));
+  try{
+    await writeFile(join(dir,'xcrun'),'#!/bin/sh\nif [ "$1" = "--sdk" ]; then echo /mock/sdk; else printf "%s\\n" "$@"; fi\n',{mode:0o755});
+    const compile=mode=>execFileSync('bash',['installer/macos/scripts/compile-installer.sh','arm64',join(dir,'installer')],{
+      encoding:'utf8',env:{...process.env,PATH:dir+':'+process.env.PATH,RELEASE_BUILD:mode}
+    }).trim().split('\n');
+    const release=compile('1'),preview=compile('0');
+    assert.deepEqual(release.slice(0,6),['swiftc','-O','-target','arm64-apple-macosx12.0','-sdk','/mock/sdk']);
+    assert.deepEqual(preview.slice(0,8),['swiftc','-O','-D','ORNA_PREVIEW','-target','arm64-apple-macosx12.0','-sdk','/mock/sdk']);
+    assert.deepEqual(preview.slice(8),release.slice(6));
+    assert.ok(!release.includes('ORNA_PREVIEW'));
+    assert.match(read('installer/macos/scripts/build-macos.sh'),/compile-installer\.sh/);
+    assert.doesNotMatch(read('installer/macos/scripts/build-macos.sh'),/PREVIEW\[@\]/);
+  }finally{await rm(dir,{recursive:true,force:true})}
+});

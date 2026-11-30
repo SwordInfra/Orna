@@ -116,12 +116,21 @@ jobs:
           NOTARY_KEYCHAIN_PROFILE: orna-ci
           NOTARY_KEYCHAIN: ${{ runner.temp }}/orna-signing.keychain-db
         run: |
+          set -euo pipefail
           bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/release"
+          version=$(cat installer/macos/version.txt)
           if [[ "$RELEASE_BUILD" == 1 ]]; then
-            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg --verify-only
+            dmg="$RUNNER_TEMP/release/Orna-Installer-$version.dmg"
+          else
+            dmg="$RUNNER_TEMP/release/Orna-Installer-$version-test.dmg"
           fi
-          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/release/*.dmg "$RUNNER_TEMP/fixture/payload"
-          "$RUNNER_TEMP/installer-tests" "$RUNNER_TEMP"/release/*.dmg "$RUNNER_TEMP/fixture/extension.zip" "$RUNNER_TEMP/fixture/payload"
+          # Never attempt verification of an unmatched wildcard after a failed build.
+          test -s "$dmg"
+          if [[ "$RELEASE_BUILD" == 1 ]]; then
+            bash installer/macos/scripts/publish-r2.sh "$dmg" --verify-only
+          fi
+          bash installer/macos/scripts/test-macos-install.sh "$dmg" "$RUNNER_TEMP/fixture/payload"
+          "$RUNNER_TEMP/installer-tests" "$dmg" "$RUNNER_TEMP/fixture/extension.zip" "$RUNNER_TEMP/fixture/payload"
       - uses: actions/upload-artifact@v4
         with:
           name: verified-native-installer
