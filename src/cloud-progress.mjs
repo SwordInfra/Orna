@@ -57,8 +57,22 @@ export function createCloudProgress(browser,fetcher=fetch){
     }else if(cfg.mode!==mode||cfg.settingsUpdatedAt!==updatedAt){
       // A legacy local opt-in or changed provider must never reuse a revision
       // from a different mode. First pull after reactivation reconciles remote.
+      const updates={};
+      if(mode==='off'){
+        const {books=[]}=await storage.get('books');
+        const ids=new Set(Object.values(cfg.known||{}).map(k=>k.bookId));
+        const next=books.map(book=>{
+          if(!book.nativeProgressRestore||(!ids.has(book.id)&&book.nativeProgressRestoreSource!=='cloud')||book.nativeProgressRestoreSource==='import')return book;
+          const result={...book};
+          delete result.nativeProgressRestore;
+          delete result.nativeProgressRestoreSource;
+          delete result.nativeProgressSample;
+          return result;
+        });
+        if(next.some((b,i)=>b!==books[i]))updates.books=next;
+      }
       cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},cursor:0,lastSyncAt:null};
-      await storage.set({[CLOUD_KEY]:cfg});
+      await storage.set({[CLOUD_KEY]:cfg,...updates});
     }
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
     return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};
@@ -69,10 +83,10 @@ export function createCloudProgress(browser,fetcher=fetch){
   // Provider adapters implement the same sync contract. Never fall back to
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
-  async function sync({bookIds,signal}={}){
+  async function sync({bookIds,signal,all=false}={}){
     const prepared=await prepare({signal});
     if(prepared.state!=='enabled')return publicStatus(prepared);
-    try{return {...await providers[prepared.mode]({...prepared,bookIds,signal}),mode:prepared.mode};}
+    try{return {...await providers[prepared.mode]({...prepared,bookIds,signal,all}),mode:prepared.mode};}
     catch(error){
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
@@ -82,13 +96,27 @@ export function createCloudProgress(browser,fetcher=fetch){
     }
   }
   // Caller serializes all library and sync mutations using the background queue.
-  async function syncOrnaCloud({cfg,c,userId,bookIds,signal}){
+  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false}){
     const {books=[]}=await storage.get('books');
     const entries=(await Promise.all(books.map(async b=>({book:b,key:await recordKey(userId,b)})))).filter(e=>e.key);
     const counts=new Map();
     for(const {key} of entries)counts.set(key,(counts.get(key)||0)+1);
     const eligible=entries.filter(e=>counts.get(e.key)===1).sort((a,b)=>a.key.localeCompare(b.key));
     if(!eligible.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
+    if(all&&bookIds===undefined){
+      let batchSize=0,lastSyncAt=cfg.lastSyncAt||null;
+      // Keep each request bounded, but reconcile the entire library on a
+      // user-visible refresh. Commit each successful batch before the next.
+      for(let i=0;i<eligible.length;i+=20){
+        const result=await syncOrnaCloud({cfg,c,userId,bookIds:eligible.slice(i,i+20).map(e=>e.book.id),signal});
+        if(result.state!=='enabled')return result;
+        batchSize+=result.batchSize;
+        lastSyncAt=result.lastSyncAt;
+        cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+        if(!cfg||cfg.userId!==userId)return {state:'signed-out'};
+      }
+      return {state:'enabled',lastSyncAt,batchSize};
+    }
     const start=(cfg.cursor||0)%eligible.length;
     const targets=bookIds===undefined?null:new Set(bookIds);
     const batch=targets?eligible.filter(e=>targets.has(e.book.id)).slice(0,20):eligible.slice(start,start+20);
@@ -103,14 +131,14 @@ export function createCloudProgress(browser,fetcher=fetch){
     const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
       if(book.progress?.page!==r.page){
-        const next={...book,progress:{version:2,page:r.page,updatedAt:Math.max(Date.now(),(book.progress?.updatedAt||0)+1)},nativeProgressRestore:'pending'};
+        const next={...book,progress:{version:2,page:r.page,updatedAt:Math.max(Date.now(),(book.progress?.updatedAt||0)+1)},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
         delete next.nativeProgressSample;
         replacements.set(book.id,next);
       }else if(authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page){
         // Equal stored pages do not prove that the local reader has
         // observed this page. Protect against the next stale native sample.
         // Preserve an existing pending/armed restore across repeated pulls.
-        replacements.set(book.id,{...book,nativeProgressRestore:'pending'});
+        replacements.set(book.id,{...book,nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'});
       }
       known[key]={bookId:book.id,page:r.page,revision:r.revision};
     };

@@ -100,3 +100,31 @@ test('background exposes automatic and manual sync outcomes without duplicate re
     assert.equal(pulls,3);
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test('record-list refresh pulls remote progress without opening any PDF',async()=>{
+  const book={id:'unopened',tracked:true,kind:'pdf',type:'online',url:'https://example.test/unopened.pdf',progress:{version:2,page:5,updatedAt:1}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const key=await recordKey('user',book);
+  let pulls=0;
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url)=>{
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/pull')){pulls++;return Response.json({records:[{key,page:86,revision:1}]});}
+    assert.fail('unexpected request '+url);
+  };
+  globalThis.chrome={
+    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,data[key]])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    permissions:{onAdded:event(),contains:async()=>false},
+    extension:{isAllowedFileSchemeAccess:async()=>false},
+    alarms:{create:async()=>{},onAlarm:event()},
+    runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async()=>assert.fail('opened a tab')}
+  };
+  try{
+    await import('../src/background.js?cloud-unopened');
+    const result=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'refresh-native-progress'},{},resolve));
+    assert.equal(result.ok,true);
+    assert.equal(pulls,1);
+    assert.equal(data.books[0].progress.page,86);
+  }finally{globalThis.fetch=originalFetch;}
+});
