@@ -40,10 +40,8 @@ INSTALLER="$WORK/image/Orna Installer.app"
 mkdir -p "$INSTALLER/Contents/MacOS" "$INSTALLER/Contents/Resources" "$INSTALLER/Contents/Helpers"
 /usr/bin/ditto "$APP" "$INSTALLER/Contents/Helpers/Orna.app"
 cp "$APP/Contents/Resources/Orna.icns" "$INSTALLER/Contents/Resources/Orna.icns"
-PREVIEW=()
-if [[ "${RELEASE_BUILD:-0}" != 1 ]]; then PREVIEW=(-D ORNA_PREVIEW); fi
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O "${PREVIEW[@]}" -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/Installer/main.swift" -o "$WORK/setup-$ARCH"
+  bash "$ROOT/scripts/compile-installer.sh" "$ARCH" "$WORK/setup-$ARCH"
 done
 xcrun lipo -create "$WORK/setup-arm64" "$WORK/setup-x86_64" -output "$INSTALLER/Contents/MacOS/OrnaInstaller"
 xcrun lipo "$INSTALLER/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
