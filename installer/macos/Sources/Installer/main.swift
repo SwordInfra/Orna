@@ -29,7 +29,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 374),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let target: URL
-    let folder = ExtensionInstaller.destination()
+    let folder: URL
     let manifest: ExtensionManifest
     private let heading = NSTextField(labelWithString: "")
     private let version = NSTextField(labelWithString: "")
@@ -43,7 +43,9 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private var showSetup = false
     private var needsReload = false
     private var installedUpdate = false
-    init(target: URL, manifest: ExtensionManifest) {
+    private var setup: SetupWindow?
+    init(target: URL, manifest: ExtensionManifest, folder: URL = ExtensionInstaller.destination()) {
+        self.folder = folder
         self.target = target
         self.manifest = manifest
         super.init()
@@ -135,29 +137,60 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             status.stringValue = error.localizedDescription; status.textColor = .systemRed
         }
     }
+    private func openManager() {
+        guard !busy else { return }
+        busy = true
+        primary.isEnabled = false
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        if installer.needsBrowserSetup(at: folder) { config.arguments = ["--setup"] }
+        else if installedUpdate { config.arguments = ["--updated"] }
+        NSWorkspace.shared.openApplication(at: target, configuration: config) { _, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    self.busy = false; self.primary.isEnabled = true
+                    self.status.stringValue = error.localizedDescription; self.status.textColor = .systemRed
+                } else { NSApplication.shared.terminate(nil) }
+            }
+        }
+    }
+    private func presentSetup() {
+        if setup == nil {
+            setup = SetupWindow(version: manifest.version, folder: folder) { [weak self] in
+                self?.openManager()
+            }
+        }
+        setup?.window.makeKeyAndOrderFront(nil)
+    }
+    private func finishInstallation(_ installed: String, configure: Bool) {
+        complete = true
+        showSetup = configure
+        needsReload = !configure
+        installedUpdate = needsReload
+        heading.stringValue = configure ? "Set up your browser" : "Installation complete"
+        version.stringValue = "Orna \(installed)"
+        status.stringValue = configure ? "Enable Developer mode and drag Orna into your browser." : "Reload Orna to finish the update."
+        status.textColor = .secondaryLabelColor
+        primary.title = configure ? "Set up browser" : "Reload Browser Extension"
+        primary.isEnabled = true
+        secondary.title = "Open Orna"
+        if configure { presentSetup() }
+    }
+    func verifyFirstInstallUI() throws -> Bool {
+        guard intent == .install else { throw InstallFailure(message: "Expected a first installation.") }
+        let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
+        let installed = try deploy(application: target, extensionFolder: folder)
+        finishInstallation(installed, configure: configure)
+        return primary.title == "Set up browser" && primary.isEnabled &&
+            setup?.window.isVisible == true && setup?.verifyUI() == true
+    }
     @objc private func performAction() {
         guard !busy else { return }
-        if complete && needsReload {
-            BrowserReload.open()
-            return
-        }
+        if complete && showSetup { presentSetup(); return }
+        if complete && needsReload { BrowserReload.open(); return }
         if !complete { refresh() }
         if complete || intent == .open || intent == .newer {
-            busy = true
-            primary.isEnabled = false
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            if showSetup { config.arguments = ["--setup"] }
-            else if installedUpdate { config.arguments = ["--updated"] }
-            NSWorkspace.shared.openApplication(at: target, configuration: config) { _, error in
-                DispatchQueue.main.async {
-                    if let error = error {
-                        self.busy = false; self.primary.isEnabled = true
-                        self.status.stringValue = error.localizedDescription; self.status.textColor = .systemRed
-                    }
-                    else { NSApplication.shared.terminate(nil) }
-                }
-            }
+            openManager()
             return
         }
         guard primary.isEnabled, [.install, .update, .repair].contains(intent) else { return }
@@ -166,7 +199,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             status.textColor = .systemRed
             return
         }
-        showSetup = intent == .install && !FileManager.default.fileExists(atPath: folder.path)
+        showSetup = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
         let target = self.target, folder = self.folder
         busy = true
         heading.stringValue = intent == .update ? "Updating Orna…" : "Installing Orna…"
@@ -183,15 +216,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 self.secondary.isEnabled = true
                 switch result {
                 case .success(let installed):
-                    self.complete = true
-                    self.heading.stringValue = "Installation complete"
-                    self.version.stringValue = "Orna \(installed)"
-                    self.needsReload = !self.showSetup
-                    self.installedUpdate = self.needsReload
-                    self.status.stringValue = self.showSetup ? "" : "Reload Orna to finish the update."
-                    self.status.textColor = .secondaryLabelColor
-                    self.primary.title = self.needsReload ? "Reload Browser Extension" : "Open Orna"; self.primary.isEnabled = true
-                    self.secondary.title = self.needsReload ? "Open Orna" : "Done"
+                    self.finishInstallation(installed, configure: self.showSetup)
                 case .failure(let error):
                     self.refresh()
                     self.status.stringValue = error.localizedDescription
@@ -202,10 +227,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     @objc private func close() {
         guard !busy else { return }
-        if complete && needsReload {
-            needsReload = false
-            performAction()
-        } else { NSApplication.shared.terminate(nil) }
+        if complete { openManager() }
+        else { NSApplication.shared.terminate(nil) }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
     func windowWillClose(_ notification: Notification) { NSApplication.shared.terminate(nil) }
@@ -216,8 +239,20 @@ app.setActivationPolicy(.regular)
 app.activate(ignoringOtherApps: true)
 do {
     let manifest = try installer.manifest(at: payload)
+    if args.count == 3 && args[0] == "--setup-smoke" {
+        let target = URL(fileURLWithPath: args[1])
+        let folder = URL(fileURLWithPath: args[2])
+        let controller = InstallerWindow(target: target, manifest: manifest, folder: folder)
+        controller.window.makeKeyAndOrderFront(nil)
+        guard try controller.verifyFirstInstallUI() else { throw InstallFailure(message: "Missing first-install browser setup window or drag source.") }
+        print("PASS: first-install completion displays browser setup and drag source")
+        exit(0)
+    }
     let target = try ExtensionInstaller.applicationDestination()
     let controller = InstallerWindow(target: target, manifest: manifest)
     controller.window.makeKeyAndOrderFront(nil)
     withExtendedLifetime(controller) { app.run() }
-} catch { NSAlert(error: error).runModal(); exit(1) }
+} catch {
+    if args.first == "--setup-smoke" { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
+    NSAlert(error: error).runModal(); exit(1)
+}

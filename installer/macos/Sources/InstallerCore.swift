@@ -37,6 +37,12 @@ enum InstallerBrowser: CaseIterable {
 }
 enum InstallIntent: String { case install, update, open, newer, repair, blocked }
 
+enum ManagerLaunch: Equatable {
+    case manage(URL, String)
+    case openInstalled(URL)
+    case installRequired
+}
+
 struct ExtensionInstaller {
     let fm = FileManager.default
     static func destination(in home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
@@ -80,6 +86,45 @@ struct ExtensionInstaller {
         try fm.createDirectory(at: personal, withIntermediateDirectories: true)
         return personal.appendingPathComponent("Orna.app")
     }
+    static func managerCandidates(in home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [URL(fileURLWithPath: "/Applications/Orna.app"), home.appendingPathComponent("Applications/Orna.app")]
+    }
+
+    // Gatekeeper can run a valid installed app from an AppTranslocation
+    // directory. Never update or uninstall the transient running bundle.
+    func managerLaunch(source: URL, candidates: [URL]) throws -> ManagerLaunch {
+        let version = try applicationVersion(at: source)
+        let manifest = try self.manifest(at: source.appendingPathComponent("Contents/Resources/Extension"))
+        guard manifest.version == version else { throw InstallFailure(message: "Invalid Orna application version.") }
+        let valid = candidates.compactMap { candidate -> (URL, String)? in
+            guard (try? rejectLink(candidate)) != nil,
+                  let v = try? applicationVersion(at: candidate),
+                  let embedded = try? self.manifest(at: candidate.appendingPathComponent("Contents/Resources/Extension")),
+                  embedded.version == v, embedded.key == manifest.key else { return nil }
+            return (candidate, v)
+        }
+        let path = source.resolvingSymlinksInPath().standardizedFileURL.path
+        if let direct = valid.first(where: { $0.0.resolvingSymlinksInPath().standardizedFileURL.path == path }) {
+            return .manage(direct.0, direct.1)
+        }
+        // Prefer the highest installed version if both locations exist.
+        guard let installed = valid.max(by: { compare($0.1, $1.1) < 0 }) else { return .installRequired }
+        return installed.1 == version ? .manage(installed.0, installed.1) : .openInstalled(installed.0)
+    }
+    static func setupMarker(for folder: URL) -> URL {
+        folder.deletingLastPathComponent().appendingPathComponent("browser-setup-complete")
+    }
+    func needsBrowserSetup(at folder: URL) -> Bool {
+        !fm.fileExists(atPath: Self.setupMarker(for: folder).path)
+    }
+    func shouldPresentBrowserSetup(intent: InstallIntent, folder: URL) -> Bool {
+        intent == .install || needsBrowserSetup(at: folder)
+    }
+    func completeBrowserSetup(at folder: URL) throws {
+        try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("1\n".utf8).write(to: Self.setupMarker(for: folder), options: .atomic)
+    }
+
     // Preserve compatibility with the hidden root app in older updater packages.
     func makeVisible(_ app: URL) throws {
         #if canImport(Darwin)
@@ -154,6 +199,7 @@ struct ExtensionInstaller {
         var leftovers: [String] = []
         if removeRuntime {
             do { try fm.removeItem(at: extBackup) } catch { leftovers.append(extBackup.path) }
+            try? fm.removeItem(at: Self.setupMarker(for: extensionFolder))
         }
         do { try fm.removeItem(at: appBackup) } catch { leftovers.append(appBackup.path) }
         if !leftovers.isEmpty {
