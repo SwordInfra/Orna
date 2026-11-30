@@ -37,6 +37,10 @@ Both My Records interfaces provide All / Unread / Reading / Finished views, with
 
 Webpages immediately receive an offline editorial cover (domain-stable palette, title and domain). Optional website access enables the background renderer to look for Open Graph/Twitter images, then article images, then a site icon. Suitable images are composed into a small locally cached JPEG in the same IndexedDB as PDF covers. Unavailable images, declined permission, private or dynamically rendered pages keep the offline design, without errors or repeated prompts. Only explicitly saved links are processed; requests omit credentials and do not follow redirects. Existing and imported records receive the offline design automatically; previously authorized sources are enriched in the background. The original records and backup format are unchanged.
 
+## Direct distribution
+
+- [Independent extension release and migration (Linux)](docs/extension-release.md)
+
 ## Install as an unpacked extension
 
 1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.
