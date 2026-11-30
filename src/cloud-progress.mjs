@@ -100,12 +100,17 @@ export function createCloudProgress(browser,fetcher=fetch){
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
     const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(eligible.filter(e=>cfg.known?.[e.key]?.bookId===e.book.id).map(e=>[e.key,cfg.known[e.key]]));
     const replacements=new Map(), changes=[];
-    const accept=(entry,r)=>{
+    const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
       if(book.progress?.page!==r.page){
         const next={...book,progress:{version:2,page:r.page,updatedAt:Math.max(Date.now(),(book.progress?.updatedAt||0)+1)},nativeProgressRestore:'pending'};
         delete next.nativeProgressSample;
         replacements.set(book.id,next);
+      }else if(authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page){
+        // Equal stored pages do not prove that the local reader has
+        // observed this page. Protect against the next stale native sample.
+        // Preserve an existing pending/armed restore across repeated pulls.
+        replacements.set(book.id,{...book,nativeProgressRestore:'pending'});
       }
       known[key]={bookId:book.id,page:r.page,revision:r.revision};
     };
@@ -113,7 +118,7 @@ export function createCloudProgress(browser,fetcher=fetch){
       const {book,key}=entry,r=remote.get(key),previous=known[key],page=book.progress?.page;
       // Initial attach or a newer cloud version: server wins. Only actual
       // local page changes against the observed revision are candidates.
-      if(r&&(!previous||previous.revision!==r.revision)){accept(entry,r);continue;}
+      if(r&&(!previous||previous.revision!==r.revision)){accept(entry,r,{authoritative:true});continue;}
       if(r&&(!validPage(page)||page===r.page)){accept(entry,r);continue;}
       if(!validPage(page))continue;
       changes.push({key,page,base_revision:r?.revision||0,device_id:cfg.deviceId,mutation_id:crypto.randomUUID()});
@@ -128,7 +133,7 @@ export function createCloudProgress(browser,fetcher=fetch){
         if(!entry||!changes.some(c=>c.key===result.key)||!['applied','conflict','quota'].includes(result.status))throw Error('Invalid cloud response');
         if(result.status==='quota')throw Error('Cloud progress quota reached');
         if(!validRemote(result.record)||result.record.key!==result.key)throw Error('Invalid cloud response');
-        accept(entry,result.record);
+        accept(entry,result.record,{authoritative:result.status==='conflict'});
       }
     }
     if(!await active())return {state:'signed-out'};

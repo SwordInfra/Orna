@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
+import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from '../src/native-progress.mjs';
+
+const PDF_URL='https://example.test/book.pdf?q=1';
+const credential=token=>({token,expiresAt:Date.now()+60000});
+const page=n=>({version:2,page:n,updatedAt:100});
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+
+// Independent stores and credentials, shared deterministic CAS service.
+// D1 SQL and auth are independently exercised in swordlab-website.
+function setup(){
+  const tokens=new Map([['a'.repeat(43),'u'],['b'.repeat(43),'u'],['c'.repeat(43),'v']]);
+  const modes=new Map([['u',{sync_mode:'orna_cloud',updated_at:1}],['v',{sync_mode:'orna_cloud',updated_at:1}]]);
+  const rows=new Map(), mutations=[], requests=[];
+  const setMode=(user,sync_mode)=>modes.set(user,{sync_mode,updated_at:modes.get(user).updated_at+1});
+  const server=async(path,opts)=>{
+    const user=tokens.get(opts.headers.Authorization.slice(7));
+    if(!user)return new Response(null,{status:401});
+    const op=path.split('/').at(-1), body=opts.body?JSON.parse(opts.body):null;
+    requests.push({user,op,body});
+    if(op==='settings')return Response.json({user_id:user,...modes.get(user)});
+    if(modes.get(user).sync_mode!=='orna_cloud')return new Response(null,{status:409});
+    const rowKey=key=>user+':'+key;
+    if(op==='pull')return Response.json({records:body.keys.map(k=>rows.get(rowKey(k))).filter(Boolean)});
+    assert.equal(op,'push');
+    return Response.json({results:body.changes.map(change=>{
+      const {key,page,base_revision,device_id,mutation_id}=change;
+      const k=rowKey(key);let record=rows.get(k);
+      if((record?.revision??0)===base_revision&&record?.mutation_id!==mutation_id){
+        record={key,page,revision:base_revision+1,device_id,mutation_id,updated_at:mutations.length+1};
+        rows.set(k,record);mutations.push({user,...record});
+      }
+      const applied=record?.mutation_id===mutation_id&&record.device_id===device_id&&record.page===page&&record.revision===base_revision+1;
+      return {key,status:applied?'applied':'conflict',record};
+    })});
+  };
+  function device(name,token,n){
+    const book={id:name,tracked:true,kind:'pdf',type:'online',url:PDF_URL+(name==='B'?'#page=2':''),...(n===undefined?{}:{progress:page(n)})};
+    const data={books:[book],[ACCOUNT_KEY]:credential(token.repeat(43))};
+    const local={get:async key=>Object.fromEntries((Array.isArray(key)?key:[key]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
+    const fault={offline:false,before:null,after:null};
+    const client=createCloudProgress({storage:{local}},async(path,opts)=>{
+      if(fault.offline)throw Error('offline');
+      await fault.before?.(path,opts);
+      const res=await server(path,opts);
+      await fault.after?.(path,opts);
+      return res;
+    });
+    const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]));};
+    const open=()=>{const b=data.books[0];data.books=[armRestore(b)];return readingUrl(b);};
+    return {data,client,fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:n=>{data.books[0].progress=page(n);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
+  }
+  const A=device('A','a',10), B=device('B','b');
+  return {A,B,rows,mutations,requests,setMode,tokens,device,latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
+}
+test('two devices resume, reverse and never upload stale native restore samples',async()=>{
+  const s=setup(),{A,B}=s;
+  A.sample(100,1);await A.client.sync();
+  await B.client.sync();assert.equal(B.page,100);
+  B.sample(12,1);assert.equal(B.page,100);
+  assert.equal(new URL(B.open()).hash,'#page=100');
+  B.sample(12,1);await B.client.sync();
+  assert.equal(s.mutations.length,1);
+  B.sample(100,2);await B.client.sync();
+  assert.equal(s.mutations.length,1,'restore is not a mutation');
+  B.sample(80,3);await B.client.sync();
+  await A.client.sync();assert.equal(A.page,80);
+  A.sample(100,1);await A.client.sync();
+  assert.equal((await s.latest()).page,80);
+  assert.equal(s.mutations.length,2);
+  assert.notEqual(A.data[CLOUD_KEY].deviceId,B.data[CLOUD_KEY].deviceId);
+  assert.ok(!JSON.stringify(s.requests).includes(PDF_URL));
+});
+test('equal initial local and remote page still protects against an unobserved stale native snapshot',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(100);await A.client.sync();
+  B.setPage(100);await B.client.sync();
+  B.sample(12,1);await B.client.sync();
+  assert.equal(B.page,100);
+  assert.equal((await s.latest()).page,100);
+  assert.equal(s.mutations.length,1);
+});
+test('delayed competing CAS write loses; never replay it against a newer revision',async()=>{
+  const s=setup(),{A,B}=s;
+  await A.client.sync();await B.client.sync();
+  A.setPage(100);B.setPage(80);
+  const arrived=deferred(),release=deferred();
+  B.fault.before=async path=>{if(path.endsWith('/push')){arrived.resolve();await release.promise;}};
+  const late=B.client.sync();await arrived.promise;
+  try{await A.client.sync();}finally{release.resolve();}
+  await late;
+  assert.equal(B.page,100);assert.equal((await s.latest()).revision,2);
+  await B.client.sync();assert.equal(s.mutations.length,2);
+});
+test('lost successful push response is reconciled without a duplicate revision',async()=>{
+  const s=setup(),{A,B}=s;
+  await A.client.sync();await B.client.sync();
+  A.setPage(90);
+  A.fault.after=async path=>{if(path.endsWith('/push'))throw Error('lost response');};
+  await assert.rejects(A.client.sync(),/lost response/);
+  assert.equal(A.page,90);assert.equal((await s.latest()).revision,2);
+  A.fault.after=null;await A.client.sync();await B.client.sync();
+  assert.equal(B.page,90);assert.equal(s.mutations.length,2);
+});
+test('offline changes upload if revision unchanged but yield to concurrent confirmed remote revision',async()=>{
+  const s=setup(),{A,B}=s;
+  await A.client.sync();await B.client.sync();
+  A.fault.offline=true;A.setPage(30);
+  await assert.rejects(A.client.sync(),/offline/);assert.equal(A.page,30);
+  A.fault.offline=false;await A.client.sync();await B.client.sync();
+  assert.equal(B.page,30);
+  A.fault.offline=true;A.setPage(40);
+  await assert.rejects(A.client.sync(),/offline/);
+  B.setPage(65);await B.client.sync();
+  A.fault.offline=false;await A.client.sync();
+  assert.equal(A.page,65);await A.client.sync();
+  assert.deepEqual(s.mutations.map(r=>r.page),[10,30,65]);
+});
+test('disabled mode, expiry and account switching never silently send old account progress',async()=>{
+  const s=setup(),{A,B}=s;
+  await A.client.sync();await B.client.sync();
+  s.setMode('u','off');A.setPage(90);
+  assert.equal((await A.client.sync()).state,'disabled');
+  assert.equal((await B.client.sync()).state,'disabled');
+  s.setMode('u','orna_cloud');await A.client.sync();assert.equal(A.page,10);
+  const before=s.requests.length;
+  A.data[ACCOUNT_KEY].expiresAt=0;
+  assert.equal((await A.client.sync()).state,'signed-out');
+  assert.equal(s.requests.length,before);
+  A.login('c');
+  assert.equal((await A.client.sync()).state,'account-changed');
+  assert.equal(await s.latest('v'),undefined);
+  await A.client.attach();await A.client.sync();
+  assert.equal((await s.latest('v')).page,10);
+  A.setPage(20);await A.client.sync();await B.client.sync();
+  assert.equal(B.page,10);assert.equal((await s.latest()).page,10);
+  assert.equal((await s.latest('v')).page,20);
+});
+test('matching native baseline on initial reconciliation permits continued reading without reopening',async()=>{
+  const s=setup(),{A,B}=s;
+  A.sample(100,1);await A.client.sync();
+  B.sample(100,1);await B.client.sync();
+  assert.equal(B.data.books[0].nativeProgressRestore,undefined);
+  B.sample(101,2);await B.client.sync();
+  assert.equal((await s.latest()).page,101);
+});
+test('matching remote page must not repeatedly reset an already armed restore',async()=>{
+  const s=setup(),{A,B}=s;
+  A.sample(100,1);await A.client.sync();
+  B.setPage(100);await B.client.sync();
+  B.sample(12,1);
+  B.open();
+  assert.equal(B.data.books[0].nativeProgressRestore,'armed');
+  await B.client.sync();
+  assert.equal(B.data.books[0].nativeProgressRestore,'armed');
+  B.sample(101,2);await B.client.sync();
+  assert.equal((await s.latest()).page,101);
+});
+test('credential change during pull prevents old response applying or pushing',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(100);await A.client.sync();
+  B.setPage(12);
+  B.fault.after=async path=>{if(path.endsWith('/pull'))B.login('c');};
+  assert.equal((await B.client.sync()).state,'signed-out');
+  assert.equal(B.page,12);
+  assert.equal((await B.client.sync()).state,'account-changed');
+  assert.equal(s.mutations.length,1);
+  assert.equal(await s.latest('v'),undefined);
+});

@@ -2,8 +2,8 @@
 
 The first version synchronizes the current page of explicitly saved online PDFs
 with identical normalized URLs, not library contents. Each device must already
-have the record. Local PDF and webpage progress, third-party cloud storage and
-native Chrome progress capture are follow-ups. No document or plaintext URL
+have the record. Local PDFs and webpages are outside the synchronization scope.
+Third-party cloud storage and native Chrome progress capture are separate work. No document or plaintext URL
 leaves the browser via this service.
 
 A signed-in user explicitly chooses a sync mode in the SwordLab Orna settings
@@ -37,11 +37,23 @@ explicit refresh/close; Chromium exposes no direct native PDF page-change
 event. The service worker can suspend, so the periodic alarm is retained as
 a durable fallback; local progress remains in storage. Only changed page
 numbers are pushed. Local PDFs and ordinary webpages remain local.
-An initial match or conflicting revision uses the server's confirmed page.
-Subsequent navigation can go forward or backward. Applying a remote page sets
-the native progress restore guard so a stale Edge database sample cannot undo
-the remote page. Local metadata and cloud revision bookkeeping are committed
-together. On network failure local data remains unchanged and later ticks retry.
+An initial match, newly observed revision or conflicting push uses the server's
+confirmed page, not the maximum page or client clock. Subsequent navigation can
+go forward or backward. Applying a different remote page sets the native
+progress restore guard. Even an equal stored page needs this guard if a new
+authoritative revision is observed and the native reader has not sampled that
+page. A matching native baseline needs no additional guard; repeated pulls
+preserve an existing pending or armed restore. This prevents a stale Edge
+snapshot from undoing a cloud page. Local metadata and cloud revision
+bookkeeping are committed together. On network failure local data remains
+unchanged and later ticks retry. Offline changes can upload if the cloud
+revision is unchanged; otherwise the confirmed remote page wins. A lost push
+response is reconciled on the next pull without advancing the revision again.
+The two-device regression suite (test/cloud-multi-device.test.mjs) uses
+independent client stores and credentials against a shared CAS service model,
+including delayed writes, lost responses, offline/reconnect, native restore
+samples and account changes. Server D1 SQL/auth tests live in swordlab-website;
+physical-device acceptance is still required.
 The extension never opens or changes a reader tab as a side effect of sync.
 
 Protocol: authenticated POST /api/orna/v1/progress/pull and /push, SHA-256
