@@ -5,10 +5,14 @@ export const CLOUD_KEY='ornaCloudProgressV1';
 const API='https://swordlab.dev/api/orna/v1/';
 const validPage=n=>Number.isSafeInteger(n)&&n>=1&&n<=10000000;
 const keyPattern=/^[A-Za-z0-9_-]{43}$/;
-export async function recordKey(userId,book){
-  if(!book.tracked||recordKind(book)!=='pdf')return null;
+export function cloudPdfUrl(book){
+  if(!book?.tracked||recordKind(book)!=='pdf')return null;
   const url=normalizePdfUrl(book.url,{allowSuffixlessOnline:true});
-  if(!url||!/^https?:/.test(url))return null;
+  return url&&/^https?:/.test(url)?url:null;
+}
+export async function recordKey(userId,book){
+  const url=cloudPdfUrl(book);
+  if(!url)return null;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['orna-progress-v1',userId,url])));
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 }
@@ -21,8 +25,8 @@ export function createCloudProgress(browser,fetcher=fetch){
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
     return c&&keyPattern.test(c.token||'')&&c.expiresAt>Date.now()?c:null;
   };
-  async function request(path,token,body){
-    const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  async function request(path,token,body,signal){
+    const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
     if(res.status===401)return null;
     if(res.status===409&&path.startsWith('progress/')){
       const error=new Error('Cloud mode changed');error.code='mode-changed';throw error;
@@ -30,18 +34,18 @@ export function createCloudProgress(browser,fetcher=fetch){
     if(!res.ok)throw Error('Cloud sync unavailable');
     return res.json();
   }
-  async function settings(c){
+  async function settings(c,signal){
     if(!c)return null;
-    const result=await request('settings',c.token);
+    const result=await request('settings',c.token,undefined,signal);
     if(!result)return null;
     if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string')throw Error('Invalid sync settings');
     return result;
   }
   const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});
-  async function prepare({attach=false}={}){
+  async function prepare({attach=false,signal}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
-    const remote=await settings(c);
+    const remote=await settings(c,signal);
     if(!remote||(await credential())?.token!==c.token)return {state:'signed-out'};
     const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
     let cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
@@ -65,10 +69,10 @@ export function createCloudProgress(browser,fetcher=fetch){
   // Provider adapters implement the same sync contract. Never fall back to
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
-  async function sync(){
-    const prepared=await prepare();
+  async function sync({bookIds,signal}={}){
+    const prepared=await prepare({signal});
     if(prepared.state!=='enabled')return publicStatus(prepared);
-    try{return {...await providers[prepared.mode](prepared),mode:prepared.mode};}
+    try{return {...await providers[prepared.mode]({...prepared,bookIds,signal}),mode:prepared.mode};}
     catch(error){
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
@@ -78,17 +82,20 @@ export function createCloudProgress(browser,fetcher=fetch){
     }
   }
   // Caller serializes all library and sync mutations using the background queue.
-  async function syncOrnaCloud({cfg,c,userId}){
+  async function syncOrnaCloud({cfg,c,userId,bookIds,signal}){
     const {books=[]}=await storage.get('books');
     const entries=(await Promise.all(books.map(async b=>({book:b,key:await recordKey(userId,b)})))).filter(e=>e.key);
     const counts=new Map();
     for(const {key} of entries)counts.set(key,(counts.get(key)||0)+1);
     const eligible=entries.filter(e=>counts.get(e.key)===1).sort((a,b)=>a.key.localeCompare(b.key));
     if(!eligible.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null};
-    const start=(cfg.cursor||0)%eligible.length, batch=eligible.slice(start,start+20);
+    const start=(cfg.cursor||0)%eligible.length;
+    const targets=bookIds===undefined?null:new Set(bookIds);
+    const batch=targets?eligible.filter(e=>targets.has(e.book.id)).slice(0,20):eligible.slice(start,start+20);
+    if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null};
     const active=async()=>(await credential())?.token===c.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===userId;
     if(!await active())return {state:'signed-out'};
-    const pulled=await request('progress/pull',c.token,{keys:batch.map(e=>e.key)});
+    const pulled=await request('progress/pull',c.token,{keys:batch.map(e=>e.key)},signal);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
     const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(eligible.filter(e=>cfg.known?.[e.key]?.bookId===e.book.id).map(e=>[e.key,cfg.known[e.key]]));
@@ -113,7 +120,7 @@ export function createCloudProgress(browser,fetcher=fetch){
     }
     if(changes.length){
       if(!await active())return {state:'signed-out'};
-      const pushed=await request('progress/push',c.token,{changes});
+      const pushed=await request('progress/push',c.token,{changes},signal);
       if(!pushed)return {state:'signed-out'};
       if(!Array.isArray(pushed.results)||pushed.results.length!==changes.length||new Set(pushed.results.map(r=>r.key)).size!==changes.length)throw Error('Invalid cloud response');
       for(const result of pushed.results){
@@ -126,7 +133,7 @@ export function createCloudProgress(browser,fetcher=fetch){
     }
     if(!await active())return {state:'signed-out'};
     const lastSyncAt=Date.now();
-    await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:(start+batch.length)%eligible.length,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
+    await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%eligible.length,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
     return {state:'enabled',lastSyncAt};
   }
   return {status,attach,sync};

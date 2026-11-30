@@ -24,8 +24,19 @@ cascades; contact SwordLab for deletion requests. No end-to-end encryption claim
 an account-scoped URL hash can be guessed for known URLs.
 
 The background queue serializes progress synchronization with library writes.
-A two-minute alarm processes up to 20 saved PDFs per tick, rotating through the
-library; Sync now processes the next batch. Only changed page numbers are pushed.
+Startup, network recovery (when the worker is awake), and a two-minute
+fallback alarm reconcile up to 20 saved online PDFs per batch, rotating through
+the library; Sync now processes the next batch. Adding an online PDF schedules
+a targeted sync; Continue reading first reconciles the selected record (even
+outside the current rotating batch), with a five-second cloud request deadline
+and local fallback. An already open reader is focused without navigation.
+Captured native page changes trigger a two-second debounce, then targeted
+sync in batches of 20; closing a tab triggers a native snapshot and flush.
+Edge native page capture still depends on the 30-second sampling alarm or
+explicit refresh/close; Chromium exposes no direct native PDF page-change
+event. The service worker can suspend, so the periodic alarm is retained as
+a durable fallback; local progress remains in storage. Only changed page
+numbers are pushed. Local PDFs and ordinary webpages remain local.
 An initial match or conflicting revision uses the server's confirmed page.
 Subsequent navigation can go forward or backward. Applying a remote page sets
 the native progress restore guard so a stale Edge database sample cannot undo

@@ -73,3 +73,20 @@ test('new account requires explicit device attachment before uploading local rec
   assert.equal((await s.client.sync()).state,'account-changed');assert.equal(s.getRemote(),null);
   await s.client.attach();await s.client.sync();assert.equal(s.getRemote().page,12);
 });
+
+test('targeted sync immediately pulls one selected PDF outside the rotating batch',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');
+  const target={...book(),id:'target',url:'https://example.test/target.pdf'};
+  delete target.progress;
+  s.data.books=[...Array.from({length:50},(_,i)=>({...book(),id:'other'+i,url:'https://example.test/other'+i+'.pdf'})),target];
+  const key=await recordKey('a',target);
+  s.setRemote({key,page:86,revision:2});
+  await s.client.sync({bookIds:['target']});
+  assert.deepEqual(s.calls.find(([p])=>p.endsWith('/pull'))[1],{keys:[key]});
+  assert.equal(s.data.books.at(-1).progress.page,86);
+  assert.equal(s.data[CLOUD_KEY].cursor,0);
+  const before=s.calls.length;
+  await s.client.sync({bookIds:['missing']});
+  assert.equal(s.calls.slice(before).filter(([p])=>p.includes('/progress/')).length,0);
+});

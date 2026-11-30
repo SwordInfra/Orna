@@ -1,4 +1,5 @@
-import {createCloudProgress} from './cloud-progress.mjs';
+import {createCloudProgress,cloudPdfUrl} from './cloud-progress.mjs';
+import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
@@ -18,6 +19,14 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
 const cloudProgress=createCloudProgress(chrome);
+const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
+  await ready;
+  return cloudProgress.sync({bookIds});
+}));
+async function syncCloudFallback(){
+  await cloudLifecycle.flush();
+  return serialWrite(async()=>{await ready;return cloudProgress.sync();});
+}
 const coverJobs = new Map();
 let offscreenOpening = null;
 let coverQueue = Promise.resolve();
@@ -212,7 +221,10 @@ async function refreshNativeProgress() {
       const next={...book};delete next.nativeProgressSample;return next;
     }):books;
     const next=applyNativeProgress(baseline,samples);
-    if(next!==books)await chrome.storage.local.set({books:next});
+    if(next!==books){
+      await chrome.storage.local.set({books:next});
+      cloudLifecycle.mark(changedOnlineIds(books,next));
+    }
     return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
   }catch(error){
     return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
@@ -230,7 +242,19 @@ async function handleAction(message) {
       // A live reader is authoritative: do not reload, jump to a stored
       // page or arm a restore merely because the user switches back to it.
       if(await focusOpenRecord(existing))return {opened:true};
-      const refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress():{sampled:false};
+      let refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress():{sampled:false};
+      if(cloudPdfUrl(existing)){
+        // Resolve this document immediately, not whichever batch the
+        // periodic cursor happens to select. Cloud failure is non-fatal.
+        try{await cloudProgress.sync({bookIds:[existing.id],signal:AbortSignal.timeout(5000)});}
+        catch{/* Continue using the last locally saved page. */}
+        // A cloud restore discards the old native sample; establish the
+        // destination baseline again before arming the reader.
+        const {books:current=[]}=await chrome.storage.local.get('books');
+        const restored=current.find(b=>b.id===existing.id);
+        if(restored?.nativeProgressRestore==='pending'&&restored.nativeProgressSample===undefined)
+          refreshed=await refreshNativeProgress();
+      }
       const {books=[]}=await chrome.storage.local.get('books');
       const book=books.find(b=>b.id===message.bookId&&b.tracked);
       if(!book)throw Error('记录不存在。');
@@ -393,6 +417,7 @@ async function addBook(input, shelfId) {
 
 chrome.runtime.onInstalled.addListener(details => {
   serialWrite(async () => { await ready; await openWelcomeOnInstall(details); }).catch(console.error);
+  if(details.reason==='install'||details.reason==='update')syncCloudFallback().catch(()=>{});
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -402,7 +427,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse({ ok: true, ...result });
       if (result.book) {
         scheduleCover(result.book).catch(console.error);
-        if(recordKind(result.book)==='pdf')serialWrite(refreshNativeProgress).catch(()=>{});
+        if(recordKind(result.book)==='pdf')serialWrite(async()=>{
+          await refreshNativeProgress();
+          if(cloudPdfUrl(result.book))await cloudProgress.sync({bookIds:[result.book.id]});
+        }).catch(()=>{});
       }
       if (message.type === 'import-backup') {
         chrome.storage.local.get('books').then(({books = []}) => {
@@ -420,6 +448,15 @@ chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try { await updateKnownTab(await chrome.tabs.get(tabId)); } catch { /* tab closed */ }
 });
+// Chromium exposes no native PDF page-change event. Sample after tab close
+// and on the existing reading alarm; only changed online pages are queued.
+chrome.tabs.onRemoved?.addListener(()=>{
+  serialWrite(async()=>{await ready;await refreshNativeProgress();})
+    .then(()=>cloudLifecycle.flush()).catch(()=>{});
+});
+chrome.runtime.onStartup?.addListener(()=>{syncCloudFallback().catch(()=>{});});
+// Best effort when the worker is alive; the alarm retries if it was suspended.
+globalThis.addEventListener?.('online',()=>{syncCloudFallback().catch(()=>{});});
 
 async function readingTick() {
   await ready;
@@ -453,7 +490,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if(alarm.name===CLOUD_ALARM)serialWrite(async()=>{await ready;await cloudProgress.sync();}).catch(()=>{});
+  if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error);
