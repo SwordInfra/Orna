@@ -60,6 +60,10 @@ export function installSettings(doc = document, language, send = message => chro
       <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
       <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
       <p id="settings-cloud-note" class="settings-cloud-note" hidden></p>
+      <div class="settings-cloud-actions">
+        <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读进度</button>
+        <button id="settings-cloud-sync" class="outline" type="button" hidden>立即同步</button>
+      </div>
     </section>
     <div class="about-links">
       <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
@@ -90,36 +94,49 @@ export function installSettings(doc = document, language, send = message => chro
   bindDialog(entry, dialog);
   const cloudMode = dialog.querySelector('#settings-cloud-mode');
   const cloudNote = dialog.querySelector('#settings-cloud-note');
+  const cloudAttach = dialog.querySelector('#settings-cloud-attach');
+  const cloudSync = dialog.querySelector('#settings-cloud-sync');
   const labels = {off:'已关闭同步',orna_cloud:'Orna Cloud',google_drive:'Google Drive',evernote:'Evernote'};
   let requestId = 0;
-  async function refreshCloudMode() {
-    if (!dialog.open) return;
+  let mutating = false;
+  async function refreshCloudMode(type = 'status') {
+    if (!dialog.open || mutating) return;
+    const isAction = type !== 'status';
+    if(isAction)mutating=true;
     const id = ++requestId;
     cloudMode.textContent = t('正在获取…');
     cloudNote.hidden = true;
+    cloudAttach.hidden = cloudSync.hidden = true;
     try {
-      const result = await send({namespace:'orna-cloud',type:'status'});
+      const result = await send({namespace:'orna-cloud',type});
       if (!dialog.open || id !== requestId) return;
       if (!result?.ok) throw new Error('Cloud settings unavailable');
       if (result.state === 'signed-out') {
         cloudMode.textContent = t('尚未登录');
         return;
       }
-      if (!['enabled','disabled','unsupported','account-changed'].includes(result.state)) throw new Error('Cloud settings unavailable');
+      if (!['enabled','disabled','unsupported','account-changed','mode-changed'].includes(result.state)) throw new Error('Cloud settings unavailable');
       cloudMode.textContent = t(Object.hasOwn(labels,result.mode) ? labels[result.mode] : '未知模式');
+      cloudAttach.hidden = !(result.state === 'account-changed' && result.mode === 'orna_cloud');
+      cloudSync.hidden = result.state !== 'enabled';
       const note = result.state === 'unsupported' ? '当前同步模式暂不受此版本支持。' :
-        result.state === 'account-changed' && result.mode === 'orna_cloud' ? '账号已切换，请确认是否关联本机阅读进度。' : '';
-      if (note) {
-        cloudNote.textContent = t(note);
+        result.state === 'account-changed' && result.mode === 'orna_cloud' ? '账号已切换，请确认是否关联本机阅读进度。' :
+        result.state === 'mode-changed' ? '同步模式已变更，请刷新设置。' : '';
+      if (note || (result.state === 'enabled' && result.lastSyncAt)) {
+        cloudNote.textContent = note ? t(note) : t('最近同步：{0}', new Date(result.lastSyncAt).toLocaleString());
         cloudNote.hidden = false;
       }
     } catch {
       if (!dialog.open || id !== requestId) return;
       cloudMode.textContent = t('暂不可用');
+    } finally {
+      if(isAction){mutating=false;if(dialog.open && id!==requestId)void refreshCloudMode();}
     }
   }
-  entry.addEventListener('click', refreshCloudMode);
-  doc.defaultView?.addEventListener('focus', refreshCloudMode);
+  cloudAttach.addEventListener('click',()=>refreshCloudMode('attach'));
+  cloudSync.addEventListener('click',()=>refreshCloudMode('sync'));
+  entry.addEventListener('click', () => refreshCloudMode());
+  doc.defaultView?.addEventListener('focus', () => refreshCloudMode());
   dialog.addEventListener('close', () => { ++requestId; });
   return dialog;
 }

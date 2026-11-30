@@ -3,9 +3,7 @@ await initLocale();
 const $=id=>document.getElementById(id);
 const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry'),status=$('account-status');
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
-let busy=false,cloudBusy=false;
-const cloudCard=$('cloud-card'), cloudStatus=$('cloud-status');
-const cloudAttach=$('cloud-attach'),cloudSync=$('cloud-sync'),cloudRefresh=$('cloud-refresh');
+let busy=false;
 const errorMessages={
   access_redirect:'账号服务返回了访问认证跳转，请联系 SwordLab 支持。',
   access_denied:'账号服务拒绝了访问，请重试或联系支持。',
@@ -24,30 +22,31 @@ function setStatus(message,tone='info'){
   status.textContent=t(message);status.dataset.tone=tone;
 }
 function showError(code){setStatus(Object.hasOwn(errorMessages,code)?errorMessages[code]:'登录未完成，请重试。','error');}
-async function cloudAction(type){
-  if(cloudBusy||cloudCard.hidden)return;
-  cloudBusy=true;
-  for(const button of [cloudAttach,cloudSync,cloudRefresh])button.disabled=true;
-  try{
-    const result=await chrome.runtime.sendMessage({namespace:'orna-cloud',type});
-    if(!result?.ok)throw Error('Cloud unavailable');
-    const enabled=result.state==='enabled';
-    cloudAttach.hidden=result.state!=='account-changed'||result.mode!=='orna_cloud';cloudSync.hidden=!enabled;
-    cloudStatus.textContent=enabled?(result.lastSyncAt?'Orna Cloud · '+t('最近同步：{0}',new Date(result.lastSyncAt).toLocaleString()):'Orna Cloud · '+t('同步已开启')):result.state==='account-changed'?t('账号已切换，请确认是否关联本机阅读进度。'):result.state==='unsupported'?t('当前同步模式暂不受此版本支持。'):result.state==='mode-changed'?t('同步模式已变更，请刷新设置。'):result.state==='signed-out'?t('尚未登录'):t('同步未开启');
-  }catch{cloudAttach.hidden=true;cloudSync.hidden=true;cloudStatus.textContent=t('云端同步暂不可用，请重试。');}
-  finally{cloudBusy=false;for(const button of [cloudAttach,cloudSync,cloudRefresh])button.disabled=false;}
+async function returnToRecords(signedIn=false){
+  const url=chrome.runtime.getURL('src/library.html');
+  const destination=url+(signedIn?'#signed-in':'#records');
+  const current=await chrome.tabs.getCurrent();
+  if(!current?.id){window.location.replace(destination);return;}
+  const existing=(await chrome.tabs.query({})).find(tab=>tab.url?.split('#')[0]===url&&tab.id!==current.id);
+  if(existing){
+    await chrome.tabs.update(existing.id,{active:true,url:destination});
+    await chrome.windows.update(existing.windowId,{focused:true});
+    await chrome.tabs.remove(current.id);
+  }else await chrome.tabs.update(current.id,{url:destination});
 }
-cloudAttach.onclick=()=>cloudAction('attach');
-cloudSync.onclick=()=>cloudAction('sync');
-cloudRefresh.onclick=()=>cloudAction('status');
-window.addEventListener('focus',()=>cloudAction('status'));
+$('account-back').addEventListener('click',event=>{
+  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+  event.preventDefault();
+  returnToRecords().catch(()=>window.location.replace($('account-back').href));
+});
 function render(result){
   const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
   $('account-profile').hidden=!signedIn;
   $('account-name').textContent=signedIn?result.user.name:'';
   $('account-email').textContent=signedIn?result.user.email:'';
   login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
-  cloudCard.hidden=!signedIn;if(signedIn)cloudAction('status');
+  $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
+  $('account-website').hidden=!signedIn;
   if(unavailable&&result.error)showError(result.error);
   else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
@@ -59,6 +58,10 @@ async function action(type){
     const result=await send(type);
     if(!result?.ok)throw Object.assign(new Error('Account request failed'),{code:result?.error});
     render(result);
+    if(type==='login'&&result.state==='signed-in'){
+      // Login completion returns to the library; ordinary Account visits stay here.
+      try{await returnToRecords(true);}catch{window.location.replace($('account-back').href+'#signed-in');}
+    }
     if(result.revoked===false)setStatus('已在本机退出，但远端会话撤销失败。','error');
   }catch(error){
     if(type==='login'){render({state:'signed-out'});showError(error.code);}

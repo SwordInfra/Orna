@@ -360,6 +360,9 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .settings-cloud-row { margin-top:11px; font-size:13px; color:var(--muted); }
 .settings-cloud-row strong { color:var(--ink); font-weight:500; text-align:right; overflow-wrap:anywhere; }
 .settings-cloud-note { margin:8px 0 0; font-size:11px; color:var(--muted); }
+.settings-cloud-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:10px; }
+.settings-cloud-actions:not(:has(button:not([hidden]))) { display:none; }
+.settings-cloud-actions button { font-size:12px; padding:6px 10px; white-space:normal; }
 
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
@@ -568,15 +571,28 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 /* Shared SwordLab account — optional, separate from local reading records. */
 .account-header-actions{display:flex;align-items:center;gap:8px}
 .account-entry{white-space:nowrap;font-size:12px;padding:6px 10px}
-.account-main{display:grid;place-items:center;padding:36px 18px;min-height:calc(100vh - 90px)}
-.account-card{width:min(100%,420px);padding:30px;border:1px solid var(--line,#ddd);border-radius:16px;background:var(--card);box-shadow:0 8px 30px #2713440a}
-.account-card h1{font-size:26px;margin:12px 0 8px}
-.account-card .wide{margin:8px 0}
-#account-status[data-tone="error"]{color:#a61c2f;background:#fff1f2;border:1px solid #e8b8bf;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
-#account-status[data-tone="success"]{color:var(--success)}
-#account-profile{display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:10px;background:var(--bg);overflow-wrap:anywhere}
-#account-profile[hidden]{display:none}
-.account-note{font-size:12px;line-height:1.6;border-top:1px solid var(--line,#ddd);padding-top:16px;margin:20px 0 0;color:var(--muted)}
-.account-website{display:block;text-align:center;margin-top:16px;font-size:13px;color:var(--accent)}
+ .account-page .site-header{padding:18px 24px}
+.account-back{color:var(--accent-dark);font-size:12px;font-weight:600;text-decoration:none}
+.account-back:hover,.account-website:hover{text-decoration:underline}
+.account-main{width:min(100%,460px);margin:0 auto;padding:38px 20px 45px}
+.account-main h1{font-size:25px;letter-spacing:-.5px;line-height:1.2;margin:0 0 20px}
+.account-card{padding:25px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}
+.account-identity{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#account-profile{display:flex;align-items:center;gap:14px;flex:1;min-width:0}
+#account-avatar{display:grid;place-items:center;width:52px;height:52px;flex:0 0 52px;border-radius:50%;background:var(--accent-pale);color:var(--accent-dark);font-size:23px;font-weight:600}
+.account-profile-details{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+#account-name{font-size:18px;font-weight:700}
+#account-email{font-size:12px;color:var(--muted)}
+#account-status{margin:0;color:var(--muted);font-size:13px}
+#account-status[data-tone="error"]{flex:0 0 100%;color:#a61c2f;background:#fff1f2;border:1px solid #e8b8bf;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+#account-status[data-tone="success"]{color:var(--success);font-size:11px;white-space:nowrap}
+#account-status[data-tone="success"]::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px}
+.account-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:23px;padding-top:17px}
+.account-actions:has(> :not([hidden])){min-height:35px}
+.account-actions:not(:has(> :not([hidden]))){display:none}
+.account-actions button{font-size:12px;padding:8px 14px}
+.account-actions #account-logout{color:var(--ink)}
+.account-website{margin-right:auto;color:var(--accent-dark);font-size:13px;font-weight:600;text-decoration:none}
+@media(max-width:380px){.account-main{padding:28px 14px}.account-card{padding:18px}.account-page .site-header{padding:15px 14px}}
 
 @media (max-width: 480px) { .site-header { gap:8px; flex-wrap:wrap; } .library-about-entry { gap:5px; } }
