@@ -101,3 +101,35 @@ protection, disable and request privacy. A JSON evidence artifact records the
 browser/build versions, measured capture and resume durations and case results.
 This is repeatable Linux browser acceptance, not two physical hosts, production
 D1 verification, or macOS acceptance. Unit tests cover additional CAS races.
+
+## Independent-host production release acceptance
+
+The independent-host workflow is deliberately separate from the one-runner
+regression. Its PR smoke job launches real Edge on two distinct GitHub-hosted
+Ubuntu VMs and verifies different Linux kernel boot identities (hostnames may be identical); it tests
+native capture only and must not be counted as production synchronization.
+
+For production, create a dedicated verified SwordLab test account with
+Orna Cloud enabled. Store its email and password as environment secrets
+`ORNA_TEST_EMAIL` and `ORNA_TEST_PASSWORD` in the repository's
+`orna-production-acceptance` environment. Restrict that environment to main
+and preferably require approval. Run **Independent Linux hosts acceptance**
+manually on main. PR jobs never receive these secrets. The workflow does not
+require a D1 admin token and does not change production auth or schema.
+
+The two concurrent jobs each use a fresh browser/profile and independently
+authenticate via the normal web sign-in and extension PKCE exchange.
+Only the disposable payload pre-grants the SwordLab optional host permission;
+all application JS and production URLs are unchanged. Each run uses a
+distinct URL of a public PDF with a run-specific query parameter.
+A navigates to page 7 in the real viewer and uploads native progress;
+B observes that committed row through the production API, enrolls the same
+PDF, restores page 7, reads back to page 3 and uploads it. A then restores
+page 3. The verifier asserts distinct Linux boot and installation identities,
+same test account and matching production revision evidence. No profile,
+credential or backup is copied between runners; artifacts contain only test
+evidence. Test sessions are revoked after execution. Progress remains in the
+dedicated account (one row per run; maintain its quota separately).
+
+Production acceptance is not complete unless both production jobs and the
+cross-host verifier pass. Smoke/contract tests are not substitutes.
