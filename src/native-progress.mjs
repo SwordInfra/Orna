@@ -194,13 +194,13 @@ export function applyNativeProgress(books,samples,now=Date.now()){
       // matching page confirms recovery; otherwise require a changed row
       // relative to a successful pre-open snapshot (null means no row).
       if(row?.page===book.progress?.page){
-        changed=true;const out={...book,nativeProgressSample:row};delete out.nativeProgressRestore;return out;
+        changed=true;const out={...book,nativeProgressSample:row};delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
       }
       if(previous===undefined)return observe();
       if(!row||same)return book;
       changed=true;
       const out={...book,nativeProgressSample:row,progress:{version:2,page:row.page,updatedAt:nextTimestamp(book,now)}};
-      delete out.nativeProgressRestore;return out;
+      delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
     }
     if(!row||same)return book;
     changed=true;
@@ -214,7 +214,7 @@ export function markImportedProgress(previous,next){
   return next.map(b=>{
     const p=old.get(b.id);
     if(recordKind(b)!=='pdf'||!b.progress||(p?.progress&&b.progress.updatedAt<=p.progress.updatedAt))return b;
-    const out={...b,nativeProgressRestore:'pending'};delete out.nativeProgressSample;return out;
+    const out={...b,nativeProgressRestore:'pending',nativeProgressRestoreSource:'import'};delete out.nativeProgressSample;return out;
   });
 }
 export function armRestore(book,baselineKnown=true){

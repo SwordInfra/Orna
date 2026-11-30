@@ -90,3 +90,37 @@ test('targeted sync immediately pulls one selected PDF outside the rotating batc
   await s.client.sync({bookIds:['missing']});
   assert.equal(s.calls.slice(before).filter(([p])=>p.includes('/progress/')).length,0);
 });
+
+test('full refresh reconciles all saved online PDFs including unopened records beyond the first batch',async()=>{
+  const token='a'.repeat(43);
+  const books=Array.from({length:47},(_,i)=>({...book(),id:'b'+i,url:'https://example.test/b'+i+'.pdf'}));
+  const rows=new Map(await Promise.all(books.map(async b=>{const key=await recordKey('a',b);return [key,{key,page:86,revision:2}];})));
+  const data={books,[ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
+  const local={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
+  let pulls=0;
+  const client=createCloudProgress({storage:{local}},async(path,opts)=>{
+    if(path.endsWith('/settings'))return Response.json({user_id:'a',sync_mode:'orna_cloud',updated_at:1});
+    assert.ok(path.endsWith('/pull'),'stale native progress must not push');
+    pulls++;
+    const {keys}=JSON.parse(opts.body);
+    assert.ok(keys.length<=20);
+    return Response.json({records:keys.map(k=>rows.get(k))});
+  });
+  await client.sync({all:true});
+  assert.equal(pulls,3);
+  assert.ok(data.books.every(b=>b.progress.page===86&&b.nativeProgressRestore==='pending'));
+});
+
+test('disabling cloud releases the cloud restore guard so local native progress becomes authoritative',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');
+  const key=await recordKey('a',s.data.books[0]);
+  s.setRemote({key,page:86,revision:2});
+  await s.client.sync();
+  assert.equal(s.data.books[0].nativeProgressRestore,'pending');
+  s.setMode('off');
+  await s.client.sync();
+  const {applyNativeProgress,edgePdfRecordId}=await import('../src/native-progress.mjs');
+  const next=applyNativeProgress(s.data.books,new Map([[edgePdfRecordId(url),{page:12,stamp:1}]]));
+  assert.equal(next[0].progress.page,12);
+});

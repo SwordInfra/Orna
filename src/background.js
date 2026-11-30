@@ -28,7 +28,7 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
 }));
 async function syncCloudFallback(){
   await cloudLifecycle.flush();
-  return serialWrite(async()=>{await ready;return cloudProgress.sync();});
+  return serialWrite(async()=>{await ready;return cloudProgress.sync({all:true});});
 }
 const coverJobs = new Map();
 let offscreenOpening = null;
@@ -236,8 +236,14 @@ async function refreshNativeProgress() {
 async function handleAction(message) {
   await ready;
   switch (message.type) {
-    case 'refresh-native-progress':
-      return refreshNativeProgress();
+    case 'refresh-native-progress': {
+      const native=await refreshNativeProgress();
+      // Listing records must reconcile remote pages even if the local Edge
+      // database is inaccessible or none of the PDF tabs are open.
+      try{const result=await cloudProgress.sync({all:true,signal:AbortSignal.timeout(15000)});if(result.state==='disabled')return refreshNativeProgress();}
+      catch{/* Local records remain usable offline; the cloud monitor reports failure. */}
+      return native;
+    }
     case 'open-record': {
       const {books:initial=[]}=await chrome.storage.local.get('books');
       const existing=initial.find(b=>b.id===message.bookId&&b.tracked);
@@ -499,7 +505,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
       else manualCloudSync=serialWrite(async()=>{
         await ready;
-        try{return await cloudProgress.sync({signal:AbortSignal.timeout(15000)});}
+        try{return await cloudProgress.sync({all:true,signal:AbortSignal.timeout(15000)});}
         catch{return cloudProgress.snapshot();}
       }).finally(()=>{manualCloudSync=null;});
     }

@@ -25,10 +25,10 @@ an account-scoped URL hash can be guessed for known URLs.
 
 The background queue serializes progress synchronization with library writes.
 Startup, network recovery (when the worker is awake), and a two-minute
-fallback alarm reconcile up to 20 saved online PDFs per batch, rotating through
-the library; Sync now processes the next batch. Adding an online PDF schedules
+fallback alarm, record-list refresh and Sync now reconcile all saved online PDFs
+in requests of up to 20 records each. Adding an online PDF schedules
 a targeted sync; Continue reading first reconciles the selected record (even
-outside the current rotating batch), with a five-second cloud request deadline
+outside any other batch), with a five-second cloud request deadline
 and local fallback. An already open reader is focused without navigation.
 Captured native page changes trigger a two-second debounce, then targeted
 sync in batches of 20; closing a tab triggers a native snapshot and flush.
@@ -54,6 +54,9 @@ independent client stores and credentials against a shared CAS service model,
 including delayed writes, lost responses, offline/reconnect, native restore
 samples and account changes. Server D1 SQL/auth tests live in swordlab-website;
 physical-device acceptance is still required.
+A record list refresh pulls cloud pages even for unopened PDFs. Turning sync off
+releases cloud restore guards (not explicit backup-import guards) so the next
+read-only native sample becomes authoritative again.
 The extension never opens or changes a reader tab as a side effect of sync.
 Edge owns its internal Pdf/pdfSQLite database: Orna reads byte snapshots only,
 never modifies the database or its journal/WAL, and restores pages through
@@ -72,8 +75,8 @@ one-way digest of the current login credential, so a worker restart retains
 the last result without exposing another account's status. No URL, raw
 credential, or exception message is displayed or uploaded by diagnostics.
 The cached state is informational only: each sync still checks the current
-server setting and authenticated identity. Sync now processes one bounded
-batch, with a 15-second cloud request deadline; simultaneous manual requests
+server setting and authenticated identity. Sync now processes the entire library in bounded
+batches, with a 15-second overall cloud request deadline; simultaneous manual requests
 share one operation, and a request during an active automatic batch observes
 that batch rather than starting a duplicate. Network failure preserves local
 reading and the previous success time; later attempts can recover.
