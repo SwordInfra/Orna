@@ -22,8 +22,16 @@ checks its Ed25519 signature-bound SHA-256 and size, verifies the disk image
 and application code signature, then replaces the companion and extension.
 The two directory replacements are individually atomic; on a caught error
 during the second replacement, the first is rolled back. An interrupted
-installation can be retried. The app restarts and asks you to reload the
-extension in each browser profile. Do not uninstall the extension: the fixed
+installation can be retried. The app restarts with a visible Reload Browser Extension action. The installer
+also presents this action as the primary completion step for upgrades.
+Starting with 0.0.8, a direct-distribution extension checks a local installed
+version marker on its existing reading alarm and requests its own reload once
+per newer version. An older extension without this watcher needs one manual
+reload. If automatic reload cannot complete, use the app's reload action
+to open the browser's Extensions page and click Reload on Orna. The updater
+never force-quits browsers or modifies browser profiles. The companion checks
+for updates on launch and exposes Check for Updates, Reload Browser Extension,
+and Uninstall in both the window and app menu. Do not uninstall the extension: the fixed
 extension ID and location preserve browser data and credentials.
 
 Uninstall is available from the companion window. By default it removes only

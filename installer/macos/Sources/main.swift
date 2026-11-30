@@ -130,6 +130,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     let application: URL
     let version: String
     private let status = NSTextField(wrappingLabelWithString: "Check for the latest version.")
+    private let reloadButton = NSButton(title: "Reload Browser Extension", target: nil, action: nil)
+    private let updateHeading = NSTextField(labelWithString: "Software Update")
     private let action = NSButton(title: "Check for updates", target: nil, action: nil)
     private var release: UpdateRelease?
     private var busy = false
@@ -139,13 +141,13 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     init(application: URL, version: String) {
         self.application = application
         self.version = version
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 490),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 520),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Orna"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 490))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 520))
         window.contentView = content
         func label(_ title: String, _ frame: NSRect, size: CGFloat = 13, bold: Bool = false, centered: Bool = false) {
             let text = NSTextField(labelWithString: title)
@@ -162,29 +164,33 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             content.addSubview(b)
             return b
         }
-        let icon = NSImageView(frame: NSRect(x: 184, y: 386, width: 72, height: 72))
+        let icon = NSImageView(frame: NSRect(x: 184, y: 424, width: 72, height: 72))
         icon.image = NSApplication.shared.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         content.addSubview(icon)
-        label("Orna", NSRect(x: 24, y: 348, width: 392, height: 34), size: 25, bold: true, centered: true)
-        label("Version \(version)", NSRect(x: 24, y: 323, width: 392, height: 20), centered: true)
-        let updateBox = NSBox(frame: NSRect(x: 24, y: 219, width: 392, height: 92))
-        updateBox.boxType = .custom
-        updateBox.cornerRadius = 12
-        updateBox.borderColor = .separatorColor
-        updateBox.fillColor = .controlBackgroundColor
-        updateBox.contentViewMargins = .zero
-        content.addSubview(updateBox)
-        status.frame = NSRect(x: 12, y: 47, width: 368, height: 36)
+        label("Orna", NSRect(x: 24, y: 386, width: 392, height: 34), size: 25, bold: true, centered: true)
+        label("Version \(version)", NSRect(x: 24, y: 361, width: 392, height: 20), centered: true)
+        // Attach controls directly to the window content. Do not rely on
+        // NSBox's implicit content-view sizing for essential actions.
+        updateHeading.frame = NSRect(x: 24, y: 328, width: 392, height: 20)
+        updateHeading.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(updateHeading)
+        status.frame = NSRect(x: 24, y: 287, width: 392, height: 36)
         status.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        status.alignment = .center
+        status.alignment = .left
         status.textColor = .secondaryLabelColor
-        updateBox.contentView?.addSubview(status)
+        content.addSubview(status)
         action.target = self
         action.action = #selector(updateAction)
         action.bezelStyle = .rounded
-        action.frame = NSRect(x: 12, y: 9, width: 368, height: 30)
-        updateBox.contentView?.addSubview(action)
+        action.bezelColor = NSColor(srgbRed: 0.44, green: 0.31, blue: 0.79, alpha: 1)
+        action.frame = NSRect(x: 24, y: 253, width: 392, height: 32)
+        content.addSubview(action)
+        reloadButton.target = self
+        reloadButton.action = #selector(reloadBrowser)
+        reloadButton.bezelStyle = .rounded
+        reloadButton.frame = NSRect(x: 24, y: 213, width: 392, height: 30)
+        content.addSubview(reloadButton)
         label("Browsers", NSRect(x: 24, y: 190, width: 200, height: 20), bold: true)
         for (index, browser) in InstallerBrowser.allCases.enumerated() {
             let y = CGFloat(151 - 40 * index)
@@ -204,25 +210,63 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         _ = button("Set up browser", NSRect(x: 24, y: 64, width: 155, height: 30), #selector(showSetup))
         uninstallButton.target = self
         uninstallButton.action = #selector(uninstall)
-        uninstallButton.bezelStyle = .inline
+        uninstallButton.bezelStyle = .rounded
         uninstallButton.contentTintColor = .systemRed
-        uninstallButton.frame = NSRect(x: 305, y: 64, width: 111, height: 30)
+        uninstallButton.frame = NSRect(x: 261, y: 64, width: 155, height: 30)
         content.addSubview(uninstallButton)
         label("SwordLab · swordlab.dev", NSRect(x: 24, y: 18, width: 392, height: 20), size: 11, centered: true)
+        configureMenu()
         window.center()
+    }
+    private func configureMenu() {
+        let menu = NSMenu()
+        let root = NSMenuItem()
+        menu.addItem(root)
+        let items = NSMenu(title: "Orna")
+        root.submenu = items
+        for (title, selector) in [("Check for Updates…", #selector(checkForUpdates)), ("Reload Browser Extension…", #selector(reloadBrowser)), ("Uninstall Orna…", #selector(uninstall))] {
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            item.target = self
+            items.addItem(item)
+        }
+        items.addItem(.separator())
+        items.addItem(withTitle: "Quit Orna", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        NSApplication.shared.mainMenu = menu
+    }
+    func verifyUI() -> Bool {
+        guard let content = window.contentView else { return false }
+        let controls = [action, reloadButton, uninstallButton]
+        let required = ["Check for updates", "Reload Browser Extension", "Uninstall…"]
+        let menuTitles = NSApplication.shared.mainMenu?.items.first?.submenu?.items.map(\.title) ?? []
+        return zip(controls, required).allSatisfy { pair in
+            let (button, title) = pair
+            return button.title == title && button.superview === content && !button.isHidden && button.isEnabled &&
+            content.bounds.contains(button.frame) && button.target === self && button.action != nil
+        } && ["Check for Updates…", "Reload Browser Extension…", "Uninstall Orna…"].allSatisfy(menuTitles.contains)
+    }
+    @objc func checkForUpdates() {
+        guard !busy else { return }
+        release = nil
+        action.title = "Check for updates"
+        updateAction()
+    }
+    @objc func reloadBrowser() {
+        guard !busy else { return }
+        BrowserReload.open()
     }
     private func setStatus(_ message: String, error: Bool = false, success: Bool = false) {
         status.stringValue = message
         status.textColor = error ? .systemRed : success ? .systemGreen : .secondaryLabelColor
     }
     func showUpdated() {
-        setStatus("Orna is updated. Reload it in your browser.", success: true)
+        setStatus("Orna is updated. If your browser still shows an old version, reload it below.", success: true)
     }
     @objc func updateAction() {
         guard !busy else { return }
         busy = true
         action.isEnabled = false
         uninstallButton.isEnabled = false
+        reloadButton.isEnabled = false
         let selected = release
         setStatus(selected == nil ? "Checking for updates…" : "Downloading and installing…")
         let installedApp = application
@@ -233,6 +277,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
                 self.busy = false
                 self.action.isEnabled = true
                 self.uninstallButton.isEnabled = true
+                self.reloadButton.isEnabled = true
             }
             do {
                 let client = try UpdateClient()
@@ -332,6 +377,12 @@ app.activate(ignoringOtherApps: true)
 if let iconURL = Bundle.main.resourceURL?.appendingPathComponent("Extension/src/assets/icon-128.png"), let icon = NSImage(contentsOf: iconURL) {
     app.applicationIconImage = icon
 }
+if args == ["--ui-smoke"] {
+    let manager = CompanionWindow(application: sourceApp, version: "0.0.0")
+    guard manager.verifyUI() else { fputs("Missing or clipped manager controls\n", stderr); exit(1) }
+    print("PASS: visible update, reload and uninstall controls and menu")
+    exit(0)
+}
 do {
     let candidates = [URL(fileURLWithPath: "/Applications/Orna.app"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Orna.app")]
     guard let target = candidates.first(where: { $0.resolvingSymlinksInPath().standardizedFileURL.path == sourceApp.resolvingSymlinksInPath().standardizedFileURL.path }) else {
@@ -349,6 +400,7 @@ do {
     manager.window.makeKeyAndOrderFront(nil)
     if args.contains("--setup") { manager.showSetup() }
     if args.contains("--updated") { manager.showUpdated() }
+    else { manager.checkForUpdates() }
     withExtendedLifetime(manager) { app.run() }
 } catch {
     NSAlert(error: error).runModal()

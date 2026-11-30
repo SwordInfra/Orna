@@ -16,6 +16,7 @@ if (id !== (await readFile(join(root,'installer/macos/extension-id.txt'),'utf8')
 const manifest = JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));
 if (manifest.key && manifest.key !== key) throw new Error('Unexpected manifest key');
 await writeFile(join(output,'manifest.json'), JSON.stringify({...manifest,key},null,2)+'\n');
+await writeFile(join(output,'installed-version.json'), JSON.stringify({version:manifest.version})+'\n');
 async function copyRuntime(dir) {
   for (const entry of await readdir(join(root,dir),{withFileTypes:true})) {
     const path = join(dir,entry.name);
