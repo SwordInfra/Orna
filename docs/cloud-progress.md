@@ -55,6 +55,28 @@ including delayed writes, lost responses, offline/reconnect, native restore
 samples and account changes. Server D1 SQL/auth tests live in swordlab-website;
 physical-device acceptance is still required.
 The extension never opens or changes a reader tab as a side effect of sync.
+Edge owns its internal Pdf/pdfSQLite database: Orna reads byte snapshots only,
+never modifies the database or its journal/WAL, and restores pages through
+normal reader navigation.
+
+## Sync status and recovery
+
+Settings displays the provider separately from the sync state. Status covers
+not yet synced, syncing, last batch synced, offline, failed, disabled, signed
+out, and device attachment. The last successful sync time means the last
+successful nonempty batch (up to 20 records), not that every saved PDF is
+up to date. An empty batch does not clear a previous failure or advance the
+success timestamp. Automatic sync attempts publish the same safe status as
+manual requests. The browser stores diagnostic state locally, scoped to a
+one-way digest of the current login credential, so a worker restart retains
+the last result without exposing another account's status. No URL, raw
+credential, or exception message is displayed or uploaded by diagnostics.
+The cached state is informational only: each sync still checks the current
+server setting and authenticated identity. Sync now processes one bounded
+batch, with a 15-second cloud request deadline; simultaneous manual requests
+share one operation, and a request during an active automatic batch observes
+that batch rather than starting a duplicate. Network failure preserves local
+reading and the previous success time; later attempts can recover.
 
 Protocol: authenticated POST /api/orna/v1/progress/pull and /push, SHA-256
 base64url of UTF-8 JSON.stringify(["orna-progress-v1", userId, normalizedPdfUrl]).

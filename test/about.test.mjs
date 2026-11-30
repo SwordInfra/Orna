@@ -158,3 +158,38 @@ test('Settings shows the authoritative sync mode and links to Orna product manag
   assert.equal(calls.length,before);
   setLocale('zh-CN');
 });
+
+test('Cloud Sync keeps mode visible while retrying and reports batch success or failure safely',async()=>{
+  const {setLocale}=await import('../src/i18n.mjs');setLocale('en');
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  let response={ok:true,state:'enabled',mode:'orna_cloud',lastSyncAt:null,syncState:'never'}, release, calls=[];
+  const dialog=installSettings(doc,undefined,async message=>{
+    calls.push(message.type);
+    if(message.type==='sync')return new Promise(r=>{release=r;});
+    return response;
+  });
+  dialog.showModal=()=>{dialog.open=true;};
+  const flush=()=>new Promise(r=>setTimeout(r,0));
+  doc.querySelector('#open-settings').click();await flush();
+  const mode=dialog.querySelector('#settings-cloud-mode'),status=dialog.querySelector('#settings-cloud-status'),sync=dialog.querySelector('#settings-cloud-sync'),note=dialog.querySelector('#settings-cloud-note');
+  assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(status.textContent,'Not yet synced');
+  sync.click();sync.click();
+  assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(status.textContent,'Syncing…');assert.equal(sync.disabled,true);
+  assert.deepEqual(calls,['status','sync']);
+  release({ok:true,state:'enabled',mode:'orna_cloud',lastSyncAt:100,syncState:'offline'});await flush();
+  assert.equal(status.textContent,'Offline');
+  assert.equal(sync.disabled,false);assert.equal(sync.hidden,false);
+  assert.match(note.textContent,/Check your connection/);
+  assert.match(dialog.querySelector('#settings-cloud-last').textContent,/Last successful sync/);
+  sync.click();release({ok:true,state:'enabled',mode:'orna_cloud',lastSyncAt:200,syncState:'success'});await flush();
+  assert.equal(status.textContent,'Last batch synced');
+  assert.equal(note.hidden,true);
+  assert.doesNotMatch(dialog.textContent,/Up to date/);
+  response={ok:true,state:'enabled',mode:'orna_cloud',lastSyncAt:200,syncState:'error'};
+  doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));await flush();
+  assert.equal(status.textContent,'Sync failed');
+  assert.equal(status.dataset.state,'error');
+  setLocale('zh-CN');
+});

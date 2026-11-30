@@ -1,3 +1,5 @@
+import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
+import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { t, localizeStatic, getLanguagePreference } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
@@ -59,10 +61,13 @@ export function installSettings(doc = document, language, send = message => chro
     <section class="settings-cloud" aria-labelledby="settings-cloud-title">
       <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
       <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
-      <p id="settings-cloud-note" class="settings-cloud-note" hidden></p>
+      <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
+      <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
+      <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
       <div class="settings-cloud-actions">
         <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读进度</button>
         <button id="settings-cloud-sync" class="outline" type="button" hidden>立即同步</button>
+        <button id="settings-cloud-retry" class="outline" type="button" hidden>重试</button>
       </div>
     </section>
     <div class="about-links">
@@ -93,51 +98,90 @@ export function installSettings(doc = document, language, send = message => chro
   dialog.addEventListener('close', () => { picker.close(); error.hidden = true; });
   bindDialog(entry, dialog);
   const cloudMode = dialog.querySelector('#settings-cloud-mode');
+  const cloudState = dialog.querySelector('#settings-cloud-status');
+  const cloudLast = dialog.querySelector('#settings-cloud-last');
   const cloudNote = dialog.querySelector('#settings-cloud-note');
   const cloudAttach = dialog.querySelector('#settings-cloud-attach');
   const cloudSync = dialog.querySelector('#settings-cloud-sync');
+  const cloudRetry = dialog.querySelector('#settings-cloud-retry');
   const labels = {off:'已关闭同步',orna_cloud:'Orna Cloud',google_drive:'Google Drive',evernote:'Evernote'};
-  let requestId = 0;
-  let mutating = false;
-  async function refreshCloudMode(type = 'status') {
-    if (!dialog.open || mutating) return;
-    const isAction = type !== 'status';
+  const states = {never:'尚未同步',success:'最近批次已同步',syncing:'正在同步…',offline:'离线',error:'同步失败'};
+  let requestId = 0, busy = false, mutating = false, snapshotPending = false;
+  function setState(key,label) {
+    cloudState.dataset.state=key;
+    cloudState.textContent=t(label);
+  }
+  function resetCloudView() {
+    cloudMode.textContent=t('正在获取…');
+    setState('idle','正在获取…');
+    cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=true;
+    cloudLast.textContent=cloudNote.textContent='';
+  }
+  function render(result) {
+    const {state,mode,lastSyncAt}=result;
+    const syncState=result.syncState||(state==='enabled'?(lastSyncAt?'success':'never'):'idle');
+    cloudMode.textContent=t(state==='signed-out'?'尚未登录':Object.hasOwn(labels,mode)?labels[mode]:state==='unavailable'?'暂不可用':'未知模式');
+    const label=Object.hasOwn(states,syncState)?states[syncState]:
+      ({disabled:'同步未开启','signed-out':'尚未登录',unsupported:'暂不支持','account-changed':'需要关联设备','mode-changed':'模式已变更',unavailable:'暂不可用'})[state]||'暂不可用';
+    setState(syncState,label);
+    const error=syncState==='offline'||syncState==='error';
+    const note=syncState==='offline'?'请检查网络连接后重试。':syncState==='error'?'云端同步暂不可用，请重试。':
+      state==='unsupported'?'当前同步模式暂不受此版本支持。':
+      state==='account-changed'&&mode==='orna_cloud'?'账号已切换，请确认是否关联本机阅读进度。':
+      state==='mode-changed'?'同步模式已变更，请刷新设置。':'';
+    cloudNote.textContent=note?t(note):'';
+    cloudNote.hidden=!note;
+    cloudNote.dataset.state=error?'error':'';
+    cloudLast.hidden=!(Number.isFinite(lastSyncAt)&&lastSyncAt>0);
+    cloudLast.textContent=cloudLast.hidden?'':t('最近成功同步：{0}',new Date(lastSyncAt).toLocaleString());
+    cloudAttach.hidden=!(state==='account-changed'&&mode==='orna_cloud');
+    cloudSync.hidden=state!=='enabled';
+    cloudRetry.hidden=!(state==='unavailable'||state==='mode-changed'||(error&&state!=='enabled'&&cloudAttach.hidden));
+    cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=syncState==='syncing';
+  }
+  async function refreshCloudMode(type='status') {
+    if(!dialog.open)return;
+    if(type==='snapshot'&&(mutating||busy)){snapshotPending=true;return;}
+    if(mutating)return;
+    const isAction=type==='sync'||type==='attach';
     if(isAction)mutating=true;
-    const id = ++requestId;
-    cloudMode.textContent = t('正在获取…');
-    cloudNote.hidden = true;
-    cloudAttach.hidden = cloudSync.hidden = true;
-    try {
-      const result = await send({namespace:'orna-cloud',type});
-      if (!dialog.open || id !== requestId) return;
-      if (!result?.ok) throw new Error('Cloud settings unavailable');
-      if (result.state === 'signed-out') {
-        cloudMode.textContent = t('尚未登录');
-        return;
-      }
-      if (!['enabled','disabled','unsupported','account-changed','mode-changed'].includes(result.state)) throw new Error('Cloud settings unavailable');
-      cloudMode.textContent = t(Object.hasOwn(labels,result.mode) ? labels[result.mode] : '未知模式');
-      cloudAttach.hidden = !(result.state === 'account-changed' && result.mode === 'orna_cloud');
-      cloudSync.hidden = result.state !== 'enabled';
-      const note = result.state === 'unsupported' ? '当前同步模式暂不受此版本支持。' :
-        result.state === 'account-changed' && result.mode === 'orna_cloud' ? '账号已切换，请确认是否关联本机阅读进度。' :
-        result.state === 'mode-changed' ? '同步模式已变更，请刷新设置。' : '';
-      if (note || (result.state === 'enabled' && result.lastSyncAt)) {
-        cloudNote.textContent = note ? t(note) : t('最近同步：{0}', new Date(result.lastSyncAt).toLocaleString());
-        cloudNote.hidden = false;
-      }
-    } catch {
-      if (!dialog.open || id !== requestId) return;
-      cloudMode.textContent = t('暂不可用');
-    } finally {
-      if(isAction){mutating=false;if(dialog.open && id!==requestId)void refreshCloudMode();}
+    busy=true;
+    const id=++requestId;
+    if(isAction){
+      setState('syncing','正在同步…');
+      cloudAttach.disabled=cloudSync.disabled=cloudRetry.disabled=true;
+    }
+    try{
+      const result=await send({namespace:'orna-cloud',type});
+      if(!dialog.open||id!==requestId)return;
+      if(!result?.ok)throw Error('Cloud settings unavailable');
+      render(result);
+    }catch{
+      if(dialog.open&&id===requestId)render({state:'unavailable',syncState:'error'});
+    }finally{
+      if(isAction)mutating=false;
+      if(id===requestId){
+        busy=false;
+        if(snapshotPending&&dialog.open){snapshotPending=false;void refreshCloudMode('snapshot');}
+      }else if(isAction&&dialog.open)void refreshCloudMode();
     }
   }
   cloudAttach.addEventListener('click',()=>refreshCloudMode('attach'));
   cloudSync.addEventListener('click',()=>refreshCloudMode('sync'));
-  entry.addEventListener('click', () => refreshCloudMode());
-  doc.defaultView?.addEventListener('focus', () => refreshCloudMode());
-  dialog.addEventListener('close', () => { ++requestId; });
+  cloudRetry.addEventListener('click',()=>refreshCloudMode());
+  entry.addEventListener('click',()=>refreshCloudMode());
+  doc.defaultView?.addEventListener('focus',()=>refreshCloudMode());
+  // Background progress updates are local diagnostics; snapshot requests
+  // never initiate another network sync or settings fetch.
+  (doc.defaultView?.chrome||globalThis.chrome)?.storage?.onChanged?.addListener((changes,area)=>{
+    if(area!=='local'||!dialog.open)return;
+    if(changes[ACCOUNT_KEY]){
+      // Remove the previous credential's mode and timestamps immediately.
+      ++requestId;busy=false;snapshotPending=false;resetCloudView();
+      void refreshCloudMode();
+    }else if(changes[CLOUD_STATUS_KEY])void refreshCloudMode('snapshot');
+  });
+  dialog.addEventListener('close',()=>{++requestId;busy=false;snapshotPending=false;resetCloudView();});
   return dialog;
 }
 

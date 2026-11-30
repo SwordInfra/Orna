@@ -88,11 +88,11 @@ export function createCloudProgress(browser,fetcher=fetch){
     const counts=new Map();
     for(const {key} of entries)counts.set(key,(counts.get(key)||0)+1);
     const eligible=entries.filter(e=>counts.get(e.key)===1).sort((a,b)=>a.key.localeCompare(b.key));
-    if(!eligible.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null};
+    if(!eligible.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const start=(cfg.cursor||0)%eligible.length;
     const targets=bookIds===undefined?null:new Set(bookIds);
     const batch=targets?eligible.filter(e=>targets.has(e.book.id)).slice(0,20):eligible.slice(start,start+20);
-    if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null};
+    if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const active=async()=>(await credential())?.token===c.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===userId;
     if(!await active())return {state:'signed-out'};
     const pulled=await request('progress/pull',c.token,{keys:batch.map(e=>e.key)},signal);
@@ -139,7 +139,7 @@ export function createCloudProgress(browser,fetcher=fetch){
     if(!await active())return {state:'signed-out'};
     const lastSyncAt=Date.now();
     await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%eligible.length,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
-    return {state:'enabled',lastSyncAt};
+    return {state:'enabled',lastSyncAt,batchSize:batch.length};
   }
   return {status,attach,sync};
 }

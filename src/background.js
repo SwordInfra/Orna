@@ -1,4 +1,5 @@
 import {createCloudProgress,cloudPdfUrl} from './cloud-progress.mjs';
+import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
 import {focusOpenRecord} from './open-record.mjs';
@@ -18,7 +19,7 @@ import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
-const cloudProgress=createCloudProgress(chrome);
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
   await ready;
   return cloudProgress.sync({bookIds});
@@ -482,11 +483,29 @@ async function readingTick() {
   });
 }
 
+let manualCloudSync=null;
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  if(!['status','attach','sync'].includes(message.type))return false;
-  serialWrite(async()=>{await ready;return cloudProgress[message.type]();})
-    .then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
+  if(!['status','snapshot','attach','sync'].includes(message.type))return false;
+  let result;
+  if(message.type==='snapshot'||(message.type==='status'&&cloudProgress.isSyncing())){
+    result=cloudProgress.snapshot();
+  }else if(message.type==='sync'){
+    // Coalesce clicks across popup/library and do not queue a duplicate
+    // behind an active automatic batch. The monitor publishes its outcome.
+    if(!manualCloudSync){
+      if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
+      else manualCloudSync=serialWrite(async()=>{
+        await ready;
+        try{return await cloudProgress.sync({signal:AbortSignal.timeout(15000)});}
+        catch{return cloudProgress.snapshot();}
+      }).finally(()=>{manualCloudSync=null;});
+    }
+    result=result||manualCloudSync;
+  }else{
+    result=serialWrite(async()=>{await ready;return cloudProgress[message.type]();});
+  }
+  result.then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
