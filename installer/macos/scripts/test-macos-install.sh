@@ -21,11 +21,17 @@ codesign --verify --deep --strict "$COMPANION"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$MOUNT/Orna Installer.app/Contents/Info.plist")" = dev.swordlab.orna.installer
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$COMPANION/Contents/Info.plist")" = dev.swordlab.orna
 test "$("$INSTALLER" --status-only "$APP" "$DEST")" = install
+# Clean installation must actually install and present the browser setup panel.
+FRESH_APP="$ROOT/Fresh/Applications/Orna.app"
+FRESH_DEST="$ROOT/Fresh/Extension"
+"$INSTALLER" --setup-smoke "$FRESH_APP" "$FRESH_DEST"
+diff -qr "$PAYLOAD" "$FRESH_DEST"
+codesign --verify --deep --strict "$FRESH_APP"
 # Legacy extension already exists: first install of the app is still Install.
 mkdir -p "$(dirname "$DEST")"
 ditto "$PAYLOAD" "$DEST"
 test "$("$INSTALLER" --status-only "$APP" "$DEST")" = install
-"$INSTALLER" --install-only "$APP" "$DEST"
+"$INSTALLER" --setup-smoke "$APP" "$DEST"
 diff -qr "$PAYLOAD" "$DEST"
 diff -qr "$PAYLOAD" "$APP/Contents/Resources/Extension"
 codesign --verify --deep --strict "$APP"
@@ -41,6 +47,11 @@ hdiutil detach "$MOUNT"
 test -f "$APP/Contents/Info.plist"
 test -f "$DEST/manifest.json"
 test "$("$APP/Contents/MacOS/Orna" --mode-only)" = manager
-"$APP/Contents/MacOS/Orna" --ui-smoke
+"$APP/Contents/MacOS/Orna" --ui-smoke "$APP"
+# Simulate App Translocation: launch identical code from another bundle path.
+COPY="$ROOT/Translocated/Orna.app"
+mkdir -p "$(dirname "$COPY")"
+ditto "$APP" "$COPY"
+"$COPY/Contents/MacOS/Orna" --ui-smoke "$APP"
 diff -qr "$PAYLOAD" "$DEST"
 codesign --verify --deep --strict "$APP"

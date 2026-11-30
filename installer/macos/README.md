@@ -12,11 +12,15 @@ A hidden root companion copy maintains compatibility with 0.0.4's updater. The c
 ~/Applications/Orna.app if the shared Applications directory is not writable.
 The extension remains at ~/Library/Application Support/SwordLab/Orna/Extension.
 
-On first installation, use Set up browser to open the Chrome or Edge Extensions
-page. Enable Developer mode and drag the extension folder onto the page, or
-use Load unpacked and paste its path. The DMG can then be ejected.
+On first installation, the installer automatically opens the browser setup panel.
+Choose Chrome or Edge to open its Extensions page. Enable Developer mode and drag the extension folder onto the page, or
+use Load unpacked and paste its path. Click Done after adding Orna. Closing the
+setup window without Done leaves setup pending, so the permanent app offers it
+again. The DMG can then be ejected.
 
-Open the installed Orna.app from Applications or Spotlight. Check for updates
+Open the installed Orna.app from Applications or Spotlight. If macOS launches a
+translocated copy, Orna resolves the matching permanent installed bundle and
+operates on it rather than the transient copy. Check for updates
 loads the signed release feed; Update now downloads the corresponding DMG,
 checks its Ed25519 signature-bound SHA-256 and size, verifies the disk image
 and application code signature, then replaces the companion and extension.
