@@ -32,6 +32,8 @@ jobs:
         run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
       - name: Build test DMG
         run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/preview"
+      - name: Verify installation from the mounted DMG
+        run: bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
       - uses: actions/upload-artifact@v4
         with:
           name: orna-macos-test-dmg

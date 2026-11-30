@@ -5,9 +5,9 @@ import { JSDOM } from 'jsdom';
 import { installAbout, installSettings } from '../src/about.mjs';
 
 const json = async path => JSON.parse(await readFile(path,'utf8'));
-test('first store release is 0.0.1 in manifest and npm metadata without changing the existing extension ID',async()=>{
+test('release version is valid and consistent in manifest and npm metadata without changing the existing extension ID',async()=>{
   const [manifest,pkg,lock]=await Promise.all(['manifest.json','package.json','package-lock.json'].map(json));
-  assert.equal(manifest.version,'0.0.1');
+  assert.match(manifest.version,/^\d+\.\d+\.\d+$/);
   assert.equal(pkg.version,manifest.version);
   assert.equal(lock.version,manifest.version);
   assert.equal(lock.packages[''].version,manifest.version);
