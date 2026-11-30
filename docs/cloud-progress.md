@@ -133,3 +133,23 @@ dedicated account (one row per run; maintain its quota separately).
 
 Production acceptance is not complete unless both production jobs and the
 cross-host verifier pass. Smoke/contract tests are not substitutes.
+
+### Browser restart acceptance
+
+The independent-host workflow also checks graceful browser exit, SIGKILL of
+the browser process group, and offline reading followed by browser restart.
+It relaunches Edge in the same real profile, requires a different browser
+PID, and verifies that the record identity, persisted page and (production
+only) extension credential and device ID survive without reinjection.
+The A/B production round trip now requires A's process to have exited while
+the remote row is still at revision 1, then observes B's revision 2 before
+restarting A. A must open the actual native viewer at page 3.
+
+A loopback CONNECT proxy forwards TLS unchanged to the approved public PDF
+and production service. During offline tests it rejects new connections
+and destroys existing tunnels, while a separate Node API observer remains
+online. B captures page 5 offline after syncing page 7 on an isolated test
+PDF URL, restarts with the network still blocked, confirms that production
+remains at page 7, and reconnects; production must then reach page 5 with
+exactly one additional revision. The verifier requires all restart evidence.
+No production app code or browser database is modified by these tests.

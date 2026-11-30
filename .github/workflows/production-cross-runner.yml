@@ -4,7 +4,8 @@ on:
     paths:
       - 'test/production-cross-runner.mjs'
       - 'test/production-cloud-auth*.mjs'
-      - 'test/verify-cross-runner.mjs'
+      - 'test/verify-cross-runner*.mjs'
+      - 'test/edge-network-proxy*.mjs'
       - '.github/workflows/production-cross-runner.yml'
       - '.github/actions/prepare-edge/**'
   workflow_dispatch:
@@ -24,7 +25,7 @@ jobs:
       - uses: ./.github/actions/prepare-edge
         with:
           role: ${{ matrix.role }}
-      - name: Verify independent native capture (no production credentials)
+      - name: Verify independent native capture and restart (no production credentials)
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: smoke
