@@ -35,6 +35,8 @@ enum InstallerBrowser: CaseIterable {
         }
     }
 }
+enum InstallIntent: String { case install, update, open, newer, repair, blocked }
+
 struct ExtensionInstaller {
     let fm = FileManager.default
     static func destination(in home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
@@ -78,11 +80,87 @@ struct ExtensionInstaller {
         try fm.createDirectory(at: personal, withIntermediateDirectories: true)
         return personal.appendingPathComponent("Orna.app")
     }
-    private func rejectLink(_ url: URL) throws {
+    // Preserve compatibility with the hidden root app in older updater packages.
+    func makeVisible(_ app: URL) throws {
+        #if canImport(Darwin)
+        var attributes = stat()
+        if lstat(app.path, &attributes) == 0 && (attributes.st_flags & UInt32(UF_HIDDEN)) != 0 {
+            guard chflags(app.path, attributes.st_flags & ~UInt32(UF_HIDDEN)) == 0 else {
+                throw InstallFailure(message: "Could not make Orna visible in Applications.")
+            }
+        }
+        #endif
+    }
+    func rejectLink(_ url: URL) throws {
         if (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil {
             throw InstallFailure(message: "Installation path is a symbolic link.")
         }
     }
+    func intent(incoming: String, key: String, application: URL, extensionFolder: URL) throws -> InstallIntent {
+        try rejectLink(application)
+        try rejectLink(extensionFolder)
+        let installed = fm.fileExists(atPath: application.path)
+        let extensionManifest: ExtensionManifest? = fm.fileExists(atPath: extensionFolder.path) ? try manifest(at: extensionFolder) : nil
+        if let ext = extensionManifest, ext.key != key {
+            throw InstallFailure(message: "The installed extension belongs to a different distribution.")
+        }
+        if !installed {
+            if let ext = extensionManifest, compare(ext.version, incoming) > 0 { return .blocked }
+            return .install
+        }
+        let current = try applicationVersion(at: application)
+        let embedded = try manifest(at: application.appendingPathComponent("Contents/Resources/Extension"))
+        guard embedded.key == key, embedded.version == current else {
+            throw InstallFailure(message: "The installed application is not a matching Orna release.")
+        }
+        if compare(current, incoming) > 0 { return .newer }
+        if let ext = extensionManifest, compare(ext.version, incoming) > 0 { return .blocked }
+        if compare(current, incoming) < 0 { return .update }
+        if extensionManifest?.version != current { return .repair }
+        return .open
+    }
+
+    // Only the owned app bundle and optional extension runtime are removed.
+    // Browser profiles, local storage and cloud data are never traversed.
+    func uninstall(application: URL, extensionFolder: URL, removeExtension: Bool,
+                   beforeApplicationRemoval: () throws -> Void = {}) throws {
+        let parent = extensionFolder.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let lock = open(parent.appendingPathComponent(".install.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw InstallFailure(message: "Cannot open installation lock.") }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw InstallFailure(message: "Another Orna operation is running.") }
+        try rejectLink(application)
+        if removeExtension { try rejectLink(extensionFolder) }
+        _ = try applicationVersion(at: application)
+        let embedded = try manifest(at: application.appendingPathComponent("Contents/Resources/Extension"))
+        let removeRuntime = removeExtension && fm.fileExists(atPath: extensionFolder.path)
+        if removeRuntime {
+            let ext = try manifest(at: extensionFolder)
+            guard ext.key == embedded.key else { throw InstallFailure(message: "The extension belongs to a different distribution.") }
+        }
+        let extBackup = parent.appendingPathComponent(".orna-uninstall-" + UUID().uuidString)
+        let appBackup = application.deletingLastPathComponent().appendingPathComponent(".orna-uninstall-" + UUID().uuidString + ".app")
+        if removeRuntime { try fm.moveItem(at: extensionFolder, to: extBackup) }
+        do {
+            try beforeApplicationRemoval()
+            try fm.moveItem(at: application, to: appBackup)
+        } catch {
+            if removeRuntime { try fm.moveItem(at: extBackup, to: extensionFolder) }
+            throw error
+        }
+        // The uninstall has committed. Clean up only the two private staged copies.
+        // If cleanup fails, report their paths instead of silently losing track.
+        var leftovers: [String] = []
+        if removeRuntime {
+            do { try fm.removeItem(at: extBackup) } catch { leftovers.append(extBackup.path) }
+        }
+        do { try fm.removeItem(at: appBackup) } catch { leftovers.append(appBackup.path) }
+        if !leftovers.isEmpty {
+            throw InstallFailure(message: "Orna was removed, but cleanup is incomplete: " + leftovers.joined(separator: ", "))
+        }
+    }
+
     // After a swap, the stage holds the previous installation for rollback.
     private func exchange(_ stage: URL, _ destination: URL) throws {
         #if canImport(Darwin)
@@ -136,6 +214,7 @@ struct ExtensionInstaller {
             let staged = appParent.appendingPathComponent(".orna-stage-\(UUID().uuidString).app")
             appStage = staged
             try fm.copyItem(at: companion, to: staged)
+            try makeVisible(staged)
             let embedded = try manifest(at: staged.appendingPathComponent("Contents/Resources/Extension"))
             guard try applicationVersion(at: staged) == incoming.version, embedded.version == incoming.version, embedded.key == incoming.key else {
                 throw InstallFailure(message: "Invalid staged Orna application.")

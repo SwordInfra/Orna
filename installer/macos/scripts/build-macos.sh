@@ -31,14 +31,14 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/main.swift" -o "$WORK/installer-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
 done
-xcrun lipo -create "$WORK/installer-arm64" "$WORK/installer-x86_64" -output "$APP/Contents/MacOS/OrnaInstaller"
-xcrun lipo "$APP/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
+xcrun lipo -create "$WORK/manager-arm64" "$WORK/manager-x86_64" -output "$APP/Contents/MacOS/Orna"
+xcrun lipo "$APP/Contents/MacOS/Orna" -verify_arch arm64 x86_64
 python3 - "$APP/Contents/Info.plist" "$VERSION" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],'wb') as f:
-    plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna',CFBundleName='Orna',CFBundleExecutable='OrnaInstaller',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
+    plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna',CFBundleName='Orna',CFBundleExecutable='Orna',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
 PY
 if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   : "${MACOS_SIGN_IDENTITY:?Developer ID Application identity required}"
@@ -47,6 +47,29 @@ if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
 else
   codesign --force --sign - "$APP"
 fi
+INSTALLER="$WORK/image/Orna Installer.app"
+mkdir -p "$INSTALLER/Contents/MacOS" "$INSTALLER/Contents/Resources" "$INSTALLER/Contents/Helpers"
+/usr/bin/ditto "$APP" "$INSTALLER/Contents/Helpers/Orna.app"
+cp "$APP/Contents/Resources/Orna.icns" "$INSTALLER/Contents/Resources/Orna.icns"
+for ARCH in arm64 x86_64; do
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/Installer/main.swift" -o "$WORK/setup-$ARCH"
+done
+xcrun lipo -create "$WORK/setup-arm64" "$WORK/setup-x86_64" -output "$INSTALLER/Contents/MacOS/OrnaInstaller"
+xcrun lipo "$INSTALLER/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
+python3 - "$INSTALLER/Contents/Info.plist" "$VERSION" <<'PYPLIST'
+import plistlib,sys
+with open(sys.argv[1],'wb') as f:
+    plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna.installer',CFBundleName='Orna Installer',CFBundleExecutable='OrnaInstaller',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
+PYPLIST
+if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$INSTALLER"
+else
+  codesign --force --sign - "$INSTALLER"
+fi
+codesign --verify --deep --strict --verbose=2 "$INSTALLER"
+# Keep the root app accessible by exact path for older updaters; Finder shows
+# only the installer. The installed copy clears the hidden flag.
+chflags hidden "$APP"
 if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
   DMG="$OUT/Orna-Installer-$VERSION.dmg"
 else

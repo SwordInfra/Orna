@@ -1,7 +1,14 @@
 # Orna Installer for macOS
 
 Orna.app supports macOS 12+ (Intel and Apple silicon). Open the DMG and
-choose Install. The companion is copied to /Applications/Orna.app, or
+launch Orna Installer.app. The installer has its own bundle ID and executable;
+the companion does not execute installation logic. Choose Install if the
+companion is missing (even when the legacy extension exists), Update only if
+an older companion exists, Open Orna if the same or a newer version exists,
+or Repair if the same version has missing/outdated extension files.
+Install/Update/Repair display progress and completion in the same window.
+Open Orna explicitly launches the installed application; Done closes the installer.
+A hidden root companion copy maintains compatibility with 0.0.4's updater. The companion is copied to /Applications/Orna.app, or
 ~/Applications/Orna.app if the shared Applications directory is not writable.
 The extension remains at ~/Library/Application Support/SwordLab/Orna/Extension.
 
@@ -19,6 +26,15 @@ installation can be retried. The app restarts and asks you to reload the
 extension in each browser profile. Do not uninstall the extension: the fixed
 extension ID and location preserve browser data and credentials.
 
+Uninstall is available from the companion window. By default it removes only
+Orna.app and leaves the browser extension working. Select "Also remove browser
+extension files" to remove the managed extension directory too. Neither action
+deletes browser profiles, reading storage or cloud records directly. Removing
+the extension through Chrome/Edge may delete its local records; export a backup
+first. Browser registration is managed by the browser, not by Orna.app.
+The uninstall serializes with updates and rolls back staged file moves if the
+application cannot be removed.
+
 The updater uses the public, cookie-free assets.swordlab.dev origin, not the
 Access-protected account site. The private R2 bucket is exposed only through
 the signed update feed and immutable release paths. The pinned update key in
@@ -30,7 +46,7 @@ invalid packages, redirects and downgrades.
 
 The macOS workflow builds a non-production DMG on PRs, mounts it, runs the
 actual bundled installer with `--install-only`, checks the installed app,
-same-version repair and runtime after DMG ejection, and exercises a verified
+legacy migration, same-version open/repair, independent executable identities and runtime after DMG ejection, and exercises a verified
 DMG upgrade plus signature, tamper, and rollback tests.
 On every push to main the workflow also runs the complete extension validation.
 Only after both jobs succeed, the serialized production release job compares the

@@ -1,37 +1,11 @@
 import AppKit
 import Foundation
 
-// The browser always loads the permanent extension directory, never the DMG.
 let destination = ExtensionInstaller.destination()
 let installer = ExtensionInstaller()
 let sourceApp = Bundle.main.bundleURL
-func deploy(to application: URL, extensionFolder: URL = destination) throws -> String {
-    let payload = sourceApp.appendingPathComponent("Contents/Resources/Extension")
-    return try installer.install(payload: payload, destination: extensionFolder,
-                                 companion: sourceApp, applicationDestination: application)
-}
-
-// Exercise the actual bundled executable without a GUI on isolated CI paths.
 let args = Array(CommandLine.arguments.dropFirst())
-if args.first == "--install-only" {
-    do {
-        let application: URL
-        let extensionFolder: URL
-        if args.count == 3 {
-            application = URL(fileURLWithPath: args[1])
-            extensionFolder = URL(fileURLWithPath: args[2])
-        } else if args.count == 1 {
-            application = try ExtensionInstaller.applicationDestination()
-            extensionFolder = destination
-        } else { throw InstallFailure(message: "Invalid installation arguments.") }
-        let version = try deploy(to: application, extensionFolder: extensionFolder)
-        print("Installed Orna \(version)")
-        exit(0)
-    } catch {
-        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
-        exit(1)
-    }
-}
+if args == ["--mode-only"] { print("manager"); exit(0) }
 
 final class ExtensionDragView: NSView, NSDraggingSource {
     let folder: URL
@@ -160,17 +134,18 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     private var release: UpdateRelease?
     private var busy = false
     private var setup: SetupWindow?
+    private let uninstallButton = NSButton(title: "Uninstall…", target: nil, action: nil)
 
     init(application: URL, version: String) {
         self.application = application
         self.version = version
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 450),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 490),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Orna"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 450))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 490))
         window.contentView = content
         func label(_ title: String, _ frame: NSRect, size: CGFloat = 13, bold: Bool = false, centered: Bool = false) {
             let text = NSTextField(labelWithString: title)
@@ -187,13 +162,13 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             content.addSubview(b)
             return b
         }
-        let icon = NSImageView(frame: NSRect(x: 184, y: 346, width: 72, height: 72))
+        let icon = NSImageView(frame: NSRect(x: 184, y: 386, width: 72, height: 72))
         icon.image = NSApplication.shared.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         content.addSubview(icon)
-        label("Orna", NSRect(x: 24, y: 308, width: 392, height: 34), size: 25, bold: true, centered: true)
-        label("Version \(version)", NSRect(x: 24, y: 283, width: 392, height: 20), centered: true)
-        let updateBox = NSBox(frame: NSRect(x: 24, y: 179, width: 392, height: 92))
+        label("Orna", NSRect(x: 24, y: 348, width: 392, height: 34), size: 25, bold: true, centered: true)
+        label("Version \(version)", NSRect(x: 24, y: 323, width: 392, height: 20), centered: true)
+        let updateBox = NSBox(frame: NSRect(x: 24, y: 219, width: 392, height: 92))
         updateBox.boxType = .custom
         updateBox.cornerRadius = 12
         updateBox.borderColor = .separatorColor
@@ -210,9 +185,9 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         action.bezelStyle = .rounded
         action.frame = NSRect(x: 12, y: 9, width: 368, height: 30)
         updateBox.contentView?.addSubview(action)
-        label("Browsers", NSRect(x: 24, y: 150, width: 200, height: 20), bold: true)
+        label("Browsers", NSRect(x: 24, y: 190, width: 200, height: 20), bold: true)
         for (index, browser) in InstallerBrowser.allCases.enumerated() {
-            let y = CGFloat(111 - 40 * index)
+            let y = CGFloat(151 - 40 * index)
             let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID)
             if let installed = installed {
                 let browserIcon = NSImageView(frame: NSRect(x: 24, y: y, width: 27, height: 27))
@@ -226,18 +201,28 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
                                 browser == .chrome ? #selector(openChrome) : #selector(openEdge))
             manage.isEnabled = installed != nil
         }
-        _ = button("Set up browser", NSRect(x: 24, y: 32, width: 155, height: 30), #selector(showSetup))
-        label("SwordLab · swordlab.dev", NSRect(x: 190, y: 38, width: 226, height: 20), size: 11, centered: true)
+        _ = button("Set up browser", NSRect(x: 24, y: 64, width: 155, height: 30), #selector(showSetup))
+        uninstallButton.target = self
+        uninstallButton.action = #selector(uninstall)
+        uninstallButton.bezelStyle = .inline
+        uninstallButton.contentTintColor = .systemRed
+        uninstallButton.frame = NSRect(x: 305, y: 64, width: 111, height: 30)
+        content.addSubview(uninstallButton)
+        label("SwordLab · swordlab.dev", NSRect(x: 24, y: 18, width: 392, height: 20), size: 11, centered: true)
         window.center()
     }
     private func setStatus(_ message: String, error: Bool = false, success: Bool = false) {
         status.stringValue = message
         status.textColor = error ? .systemRed : success ? .systemGreen : .secondaryLabelColor
     }
+    func showUpdated() {
+        setStatus("Orna is updated. Reload it in your browser.", success: true)
+    }
     @objc func updateAction() {
         guard !busy else { return }
         busy = true
         action.isEnabled = false
+        uninstallButton.isEnabled = false
         let selected = release
         setStatus(selected == nil ? "Checking for updates…" : "Downloading and installing…")
         let installedApp = application
@@ -247,6 +232,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             defer {
                 self.busy = false
                 self.action.isEnabled = true
+                self.uninstallButton.isEnabled = true
             }
             do {
                 let client = try UpdateClient()
@@ -281,7 +267,41 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     }
     @objc func openChrome() { openBrowser(.chrome) }
     @objc func openEdge() { openBrowser(.edge) }
+    @objc func uninstall() {
+        guard !busy else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Uninstall Orna?"
+        alert.informativeText = "Keep your browser data, or export a backup before removing the extension."
+        alert.addButton(withTitle: "Uninstall")
+        alert.addButton(withTitle: "Cancel")
+        let checkbox = NSButton(checkboxWithTitle: "Also remove browser extension files", target: nil, action: nil)
+        checkbox.state = .off
+        checkbox.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = checkbox
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try installer.uninstall(application: application, extensionFolder: destination, removeExtension: checkbox.state == .on)
+            let done = NSAlert()
+            done.messageText = "Orna uninstalled"
+            if checkbox.state == .on { done.informativeText = "Remove the inactive extension in your browser if needed." }
+            done.runModal()
+            NSApplication.shared.terminate(nil)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+            if !FileManager.default.fileExists(atPath: application.path) {
+                NSAlert(error: error).runModal()
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
     @objc func showSetup() {
+        guard !busy else { return }
+        do {
+            if !FileManager.default.fileExists(atPath: destination.path) {
+                _ = try installer.install(payload: sourceApp.appendingPathComponent("Contents/Resources/Extension"), destination: destination)
+            }
+        } catch { setStatus(error.localizedDescription, error: true); return }
         if setup == nil { setup = SetupWindow(version: version, folder: destination) }
         setup?.window.makeKeyAndOrderFront(nil)
     }
@@ -313,33 +333,22 @@ if let iconURL = Bundle.main.resourceURL?.appendingPathComponent("Extension/src/
     app.applicationIconImage = icon
 }
 do {
-    let target = try ExtensionInstaller.applicationDestination()
-    let installed = sourceApp.resolvingSymlinksInPath().standardizedFileURL == target.resolvingSymlinksInPath().standardizedFileURL
-    if !installed {
-        let confirm = NSAlert()
-        let updating = FileManager.default.fileExists(atPath: target.path) || FileManager.default.fileExists(atPath: destination.path)
-        confirm.messageText = updating ? "Update Orna?" : "Install Orna?"
-        confirm.addButton(withTitle: updating ? "Update" : "Install")
-        confirm.addButton(withTitle: "Cancel")
-        guard confirm.runModal() == .alertFirstButtonReturn else { exit(0) }
-        _ = try deploy(to: target)
-        restartOrna(at: target, setup: !updating, updated: updating)
+    let candidates = [URL(fileURLWithPath: "/Applications/Orna.app"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Orna.app")]
+    guard let target = candidates.first(where: { $0.resolvingSymlinksInPath().standardizedFileURL.path == sourceApp.resolvingSymlinksInPath().standardizedFileURL.path }) else {
+        let alert = NSAlert()
+        alert.messageText = "Open Orna from Applications"
+        alert.informativeText = "Use Orna Installer to install the app."
+        alert.runModal()
         exit(0)
     }
+    try installer.rejectLink(target)
     let version = try installer.applicationVersion(at: sourceApp)
-    // A Finder copy of the app may precede the first extension installation.
-    if !FileManager.default.fileExists(atPath: destination.path) {
-        _ = try installer.install(payload: sourceApp.appendingPathComponent("Contents/Resources/Extension"), destination: destination)
-    }
+    // 0.0.4's updater may have copied the hidden flag from the DMG root.
+    try installer.makeVisible(target)
     let manager = CompanionWindow(application: target, version: version)
     manager.window.makeKeyAndOrderFront(nil)
     if args.contains("--setup") { manager.showSetup() }
-    if args.contains("--updated") {
-        let alert = NSAlert()
-        alert.messageText = "Orna is updated"
-        alert.informativeText = "Reload Orna in Chrome or Edge."
-        alert.runModal()
-    }
+    if args.contains("--updated") { manager.showUpdated() }
     withExtendedLifetime(manager) { app.run() }
 } catch {
     NSAlert(error: error).runModal()
