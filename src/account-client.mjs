@@ -5,6 +5,18 @@ const API=ORIGIN+'/api/orna/v1/account/';
 const pattern=/^[A-Za-z0-9_-]{43}$/;
 const base64url=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
+const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited']);
+export const accountErrorCode=error=>errorCodes.has(error?.code)?error.code:'authorization_failed';
+const accountError=code=>Object.assign(new Error(code),{code});
+async function readJSON(response){
+  try{return await response.json();}catch{throw accountError('invalid_response');}
+}
+function responseError(response){
+  if(response.status===401||response.status===403)return accountError('access_denied');
+  if(response.status===429)return accountError('rate_limited');
+  if(response.status>=500)return accountError('service_unavailable');
+  return accountError('invalid_response');
+}
 export async function createAuthorization(clientId,redirect){
   const state=random(),verifier=random();
   const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
@@ -39,7 +51,12 @@ export function createAccountClient(browser,fetcher=fetch){
     const headers={};
     if(token)headers.Authorization='Bearer '+token;
     if(body!==undefined)headers['Content-Type']='application/json';
-    return fetcher(API+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+    let response;
+    try{response=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});}
+    catch{throw accountError('network_error');}
+    // Never follow redirects or send a credential to another origin.
+    if(response.type==='opaqueredirect'||(response.status>=300&&response.status<400))throw accountError('access_redirect');
+    return response;
   }
   async function status(){
     const saved=await serial(credential);
@@ -51,34 +68,39 @@ export function createAccountClient(browser,fetcher=fetch){
         await serial(async()=>{if((await credential())?.token===saved.token)await storage.remove(ACCOUNT_KEY);});
         return {state:'signed-out'};
       }
-      if(!response.ok)return {state:'unavailable'};
-      const {user}=await response.json();
-      if(!user||typeof user.id!=='string'||typeof user.name!=='string'||typeof user.email!=='string')return {state:'unavailable'};
+      if(!response.ok)throw responseError(response);
+      const {user}=await readJSON(response)||{};
+      if(!user||typeof user.id!=='string'||typeof user.name!=='string'||typeof user.email!=='string')throw accountError('invalid_response');
       if((await serial(credential))?.token!==saved.token)return {state:'signed-out'};
       return {state:'signed-in',user:{id:user.id,name:user.name,email:user.email}};
-    }catch{return {state:'unavailable'};}
+    }catch(error){return {state:'unavailable',error:accountErrorCode(error)};}
   }
   function signIn(){
     if(pending)return pending;
     const current=++generation;
     pending=(async()=>{
       const auth=await createAuthorization(browser.runtime.id,browser.identity.getRedirectURL('swordlab'));
-      const callback=await browser.identity.launchWebAuthFlow({url:auth.url,interactive:true});
-      const code=parseCallback(callback,auth);
+      let callback;
+      try{callback=await browser.identity.launchWebAuthFlow({url:auth.url,interactive:true});}
+      catch(error){throw accountError(/user did not approve|user (?:cancelled|canceled|closed)/i.test(error?.message||'')?'authorization_cancelled':'authorization_failed');}
+      if(!callback)throw accountError('authorization_cancelled');
+      let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
       const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}});
-      if(!response.ok)throw new Error('Authorization failed');
-      const data=await response.json();
-      if(data.token_type!=='Bearer'||!pattern.test(data.access_token||'')||!Number.isFinite(data.expires_at)||data.expires_at<=Date.now())throw new Error('Invalid credential');
+      if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
+      const data=await readJSON(response);
+      if(data?.token_type!=='Bearer'||!pattern.test(data.access_token||'')||!Number.isFinite(data.expires_at)||data.expires_at<=Date.now())throw accountError('invalid_response');
       const result=await serial(async()=>{
         if(current!==generation)return {accepted:false};
         const previous=await credential();
         await storage.set({[ACCOUNT_KEY]:{token:data.access_token,expiresAt:data.expires_at}});
         return {accepted:true,previous};
-      });
+      }).catch(()=>{throw accountError('storage_error');});
       if(!result.accepted){await request('logout',{token:data.access_token,body:{}}).catch(()=>{});return {state:'signed-out'};}
       const {previous}=result;
       if(previous&&previous.token!==data.access_token)await request('logout',{token:previous.token,body:{}}).catch(()=>{});
-      return status();
+      const resultStatus=await status();
+      if(resultStatus.state==='signed-out'&&current===generation)throw accountError('invalid_grant');
+      return resultStatus;
     })().finally(()=>{pending=null;});
     return pending;
   }

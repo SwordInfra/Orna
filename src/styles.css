@@ -572,6 +572,8 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .account-card{width:min(100%,420px);padding:30px;border:1px solid var(--line,#ddd);border-radius:16px;background:var(--card);box-shadow:0 8px 30px #2713440a}
 .account-card h1{font-size:26px;margin:12px 0 8px}
 .account-card .wide{margin:8px 0}
+#account-status[data-tone="error"]{color:#a61c2f;background:#fff1f2;border:1px solid #e8b8bf;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+#account-status[data-tone="success"]{color:var(--success)}
 #account-profile{display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:10px;background:var(--bg);overflow-wrap:anywhere}
 #account-profile[hidden]{display:none}
 .account-note{font-size:12px;line-height:1.6;border-top:1px solid var(--line,#ddd);padding-top:16px;margin:20px 0 0;color:var(--muted)}

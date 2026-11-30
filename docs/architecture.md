@@ -77,6 +77,15 @@ Both record interfaces call the same serialized background open-record action. T
 
 ## Optional shared SwordLab account
 
+The extension account API is authenticated by short-lived PKCE authorization
+codes and opaque bearer credentials, not website cookies. Cloudflare Access
+must not redirect the extension's `/api/orna/v1/` endpoints to an interactive
+login page. Keep the website's own Access policy intact and scope any public
+endpoint exception to the extension APIs only. A token request without a valid
+grant must return JSON 400, and an account query without a token must return
+JSON 401. The client refuses redirects and reports a localized error category
+without exposing credentials or callback parameters.
+
 - `identity.launchWebAuthFlow` opens the SwordLab-hosted account page. An
   explicit sign-in requests the narrowly scoped optional `https://swordlab.dev/*`
   host permission. No broad host grant, password handling or account requests

@@ -54,3 +54,22 @@ test('logout during authorization prevents a late credential from being retained
   assert.equal(revoked,true);
   assert.deepEqual(storage,{});
 });
+
+test('login exposes safe failure categories for Access redirects, invalid grants, network and browser callbacks',async()=>{
+  const browser=()=>({runtime:{id},identity:{getRedirectURL:()=>redirect,launchWebAuthFlow:async({url})=>redirect+'?state='+new URL(url).searchParams.get('state')+'&code='+'c'.repeat(43)},storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}}});
+  for(const [fetcher,code] of [
+    [async()=>new Response(null,{status:302,headers:{location:'https://example.test/private'}}),'access_redirect'],
+    [async()=>({type:'opaqueredirect',status:0,ok:false}),'access_redirect'],
+    [async()=>Response.json({error:'invalid_grant'},{status:400}),'invalid_grant'],
+    [async()=>Response.json({error:'unavailable'},{status:503}),'service_unavailable'],
+    [async()=>{throw new TypeError('sensitive network details');},'network_error'],
+    [async()=>new Response('<html>login</html>',{status:200}),'invalid_response']
+  ]){
+    const client=createAccountClient(browser(),async(url,options)=>{assert.equal(options.redirect,'manual');return fetcher();});
+    await assert.rejects(client.signIn(),{code});
+  }
+  const rejected=browser();rejected.identity.launchWebAuthFlow=async()=>{throw new Error('The user did not approve access.');};
+  await assert.rejects(createAccountClient(rejected).signIn(),{code:'authorization_cancelled'});
+  const invalid=browser();invalid.identity.launchWebAuthFlow=async()=>redirect+'?state=bad';
+  await assert.rejects(createAccountClient(invalid).signIn(),{code:'invalid_callback'});
+});

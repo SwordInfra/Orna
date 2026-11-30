@@ -1,4 +1,4 @@
-import {createAccountClient} from './account-client.mjs';
+import {createAccountClient,accountErrorCode} from './account-client.mjs';
 export function installAccountBackground(browser=chrome){
   const client=createAccountClient(browser);
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
@@ -7,7 +7,7 @@ export function installAccountBackground(browser=chrome){
     if(sender.id!==browser.runtime.id||!sender.url?.startsWith(browser.runtime.getURL('src/')))return false;
     const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut'}[message.type];
     if(!method)return false;
-    client[method]().then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
+    client[method]().then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
     return true;
   });
 }
