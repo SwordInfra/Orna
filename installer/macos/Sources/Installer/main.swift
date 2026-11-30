@@ -41,6 +41,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private var busy = false
     private var complete = false
     private var showSetup = false
+    private var needsReload = false
+    private var installedUpdate = false
     init(target: URL, manifest: ExtensionManifest) {
         self.target = target
         self.manifest = manifest
@@ -135,6 +137,10 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     @objc private func performAction() {
         guard !busy else { return }
+        if complete && needsReload {
+            BrowserReload.open()
+            return
+        }
         if !complete { refresh() }
         if complete || intent == .open || intent == .newer {
             busy = true
@@ -142,6 +148,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
             if showSetup { config.arguments = ["--setup"] }
+            else if installedUpdate { config.arguments = ["--updated"] }
             NSWorkspace.shared.openApplication(at: target, configuration: config) { _, error in
                 DispatchQueue.main.async {
                     if let error = error {
@@ -179,10 +186,12 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                     self.complete = true
                     self.heading.stringValue = "Installation complete"
                     self.version.stringValue = "Orna \(installed)"
-                    self.status.stringValue = self.showSetup ? "" : "Reload Orna in your browser."
+                    self.needsReload = !self.showSetup
+                    self.installedUpdate = self.needsReload
+                    self.status.stringValue = self.showSetup ? "" : "Reload Orna to finish the update."
                     self.status.textColor = .secondaryLabelColor
-                    self.primary.title = "Open Orna"; self.primary.isEnabled = true
-                    self.secondary.title = "Done"
+                    self.primary.title = self.needsReload ? "Reload Browser Extension" : "Open Orna"; self.primary.isEnabled = true
+                    self.secondary.title = self.needsReload ? "Open Orna" : "Done"
                 case .failure(let error):
                     self.refresh()
                     self.status.stringValue = error.localizedDescription
@@ -191,7 +200,13 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             }
         }
     }
-    @objc private func close() { if !busy { NSApplication.shared.terminate(nil) } }
+    @objc private func close() {
+        guard !busy else { return }
+        if complete && needsReload {
+            needsReload = false
+            performAction()
+        } else { NSApplication.shared.terminate(nil) }
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
     func windowWillClose(_ notification: Notification) { NSApplication.shared.terminate(nil) }
 }

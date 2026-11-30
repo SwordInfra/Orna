@@ -1,3 +1,4 @@
+import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createCloudProgress,cloudPdfUrl} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
@@ -18,6 +19,7 @@ import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
+const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const CLOUD_ALARM='orna-cloud-progress';
 const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
@@ -512,8 +514,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
-    readingTick().catch(console.error);
-    serialWrite(async()=>{await ready;await refreshNativeProgress();}).catch(console.error);
+    readingTick().catch(console.error).then(()=>serialWrite(async()=>{await ready;try{await refreshNativeProgress();}finally{await checkInstalledUpdate();}})).catch(console.error);
   }
 });
 

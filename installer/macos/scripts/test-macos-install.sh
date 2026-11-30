@@ -41,5 +41,6 @@ hdiutil detach "$MOUNT"
 test -f "$APP/Contents/Info.plist"
 test -f "$DEST/manifest.json"
 test "$("$APP/Contents/MacOS/Orna" --mode-only)" = manager
+"$APP/Contents/MacOS/Orna" --ui-smoke
 diff -qr "$PAYLOAD" "$DEST"
 codesign --verify --deep --strict "$APP"
