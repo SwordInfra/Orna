@@ -31,7 +31,7 @@ for ARCH in arm64 x86_64; do
   xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/main.swift" -o "$WORK/installer-$ARCH"
 done
 xcrun lipo -create "$WORK/installer-arm64" "$WORK/installer-x86_64" -output "$APP/Contents/MacOS/OrnaInstaller"
-xcrun lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/OrnaInstaller"
+xcrun lipo "$APP/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
 python3 - "$APP/Contents/Info.plist" "$VERSION" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],'wb') as f:
