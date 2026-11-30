@@ -9,6 +9,7 @@
     "test:browser": "node test/browser-covers.mjs && node test/browser-progress.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.25.12",
     "jsdom": "^26.1.0",
     "pdfjs-dist": "^6.5.438",
     "playwright": "1.65.1"

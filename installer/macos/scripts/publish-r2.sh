@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${CLOUDFLARE_API_TOKEN:?R2 API token required}"
+: "${CLOUDFLARE_ACCOUNT_ID:?Cloudflare account ID required}"
+DMG=${1:?Signed DMG required}
+NAME=$(basename "$DMG")
+[[ $NAME =~ ^Orna-Installer-[0-9]+(\.[0-9]+){0,3}\.dmg$ && -f "$DMG" ]]
+xcrun stapler validate "$DMG"
+spctl --assess --type open --context context:primary-signature "$DMG"
+(cd "$(dirname "$DMG")" && shasum -a 256 -c "$NAME.sha256")
+BUCKET=swordlab-downloads
+HASH=$(shasum -a 256 "$DMG" | cut -d ' ' -f1)
+KEY="orna/macos/releases/$HASH/$NAME"
+put() {
+  npx --yes wrangler@4.169.1 r2 object put "$BUCKET/$1" --remote --file "$2" --content-type "$3" --cache-control "$4" --content-disposition "$5"
+}
+put "$KEY" "$DMG" application/x-apple-diskimage 'public, max-age=31536000, immutable' "attachment; filename=$NAME"
+put "$KEY.sha256" "$DMG.sha256" text/plain 'public, max-age=31536000, immutable' "attachment; filename=$NAME.sha256"
+# A single object switches the current release only after versioned objects exist.
+put orna/macos/latest.dmg "$DMG" application/x-apple-diskimage 'no-store' "attachment; filename=$NAME"

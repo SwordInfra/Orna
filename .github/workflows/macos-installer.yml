@@ -1,0 +1,92 @@
+name: macOS installer
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Sign, notarize and publish to R2 (main only)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: orna-macos-${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'release' || github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test test/installer-payload.test.mjs
+      - name: Test native installer core
+        run: |
+          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
+          "$RUNNER_TEMP/installer-tests"
+      - name: Prepare extension payload
+        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
+      - name: Build test DMG
+        run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orna-macos-test-dmg
+          path: ${{ runner.temp }}/preview/*
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
+      - name: Configure Developer ID and notarization
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE:?Missing Developer ID certificate}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Missing certificate password}"
+          : "${APPLE_ID:?Missing Apple ID}"
+          : "${APPLE_TEAM_ID:?Missing team ID}"
+          : "${APPLE_APP_PASSWORD:?Missing notarization password}"
+          keychain="$RUNNER_TEMP/orna-signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          xcrun notarytool store-credentials orna-ci --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
+      - name: Build signed release
+        env:
+          RELEASE_BUILD: '1'
+          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+          NOTARY_KEYCHAIN_PROFILE: orna-ci
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/orna-signing.keychain-db
+        run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/release"
+      - name: Publish signed installer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg
+      - name: Delete temporary signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security delete-keychain "$RUNNER_TEMP/orna-signing.keychain-db" || true

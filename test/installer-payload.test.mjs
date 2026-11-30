@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createPublicKey, createHash } from 'node:crypto';
+
+test('installer payload has pinned ID, only runtime files and no source maps', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orna-payload-'));
+  try {
+    const output = join(root, 'extension');
+    execFileSync(process.execPath, ['scripts/build-installer-payload.mjs', output]);
+    assert.deepEqual((await readdir(output)).sort(), ['_locales', 'manifest.json', 'src', 'vendor']);
+    const manifest = JSON.parse(await readFile(join(output, 'manifest.json')));
+    const original = JSON.parse(await readFile('manifest.json'));
+    assert.equal(manifest.version, original.version);
+    assert.equal(original.key, undefined, 'store builds must not use direct distribution ID');
+    const key = Buffer.from(manifest.key, 'base64');
+    assert.equal(createPublicKey({key, format:'der', type:'spki'}).asymmetricKeyType, 'rsa');
+    const id = createHash('sha256').update(key).digest('hex').slice(0, 32).replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c,16)));
+    assert.equal(id, (await readFile('installer/macos/extension-id.txt', 'utf8')).trim());
+    const paths = await readdir(output, { recursive: true });
+    assert.ok(paths.every(p => !/\.(map|pem|p12|key|ts)$/.test(p)));
+    assert.ok(paths.includes('src/background.js') && paths.includes('vendor/wasm/openjpeg.wasm'));
+    const built = await readFile(join(output,'src/background.js'),'utf8');
+    assert.ok(built.length < (await readFile('src/background.js','utf8')).length);
+    assert.doesNotMatch(built, /sourceMappingURL/);
+    execFileSync(process.execPath,['--input-type=module','--check'],{input:built});
+  } finally { await rm(root, {recursive:true, force:true}); }
+});
