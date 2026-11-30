@@ -23,3 +23,5 @@ jobs:
         run: npx playwright install --with-deps --no-shell chromium
       - name: Run real extension PDF cover regression
         run: npm run test:browser
+      - name: Verify direct distribution payload and upgrade
+        run: node test/browser-installer.mjs

@@ -150,3 +150,7 @@ The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
 
 Orna Cloud (opt-in): see [progress sync design](docs/cloud-progress.md).
+
+## Direct distribution on macOS
+
+See [Orna Installer](installer/macos/README.md) for the permanent installation directory, upgrade behavior, and signed R2 release workflow.
