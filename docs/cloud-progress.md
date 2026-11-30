@@ -8,7 +8,7 @@ leaves the browser via this service.
 
 A signed-in user explicitly chooses a sync mode in the SwordLab Orna settings
 page (https://swordlab.dev/console/orna/). Mode is an Orna product-specific preference for the signed-in user, not a separate
-browser preference. Off is the default; Orna Cloud is the only implemented
+browser preference. The extension Settings dialog displays the current mode, refreshes when opened or focused, and links to the Orna product console for changes. Off is the default; Orna Cloud is the only implemented
 provider. Google Drive and Evernote are future options. The extension reads
 GET /api/orna/v1/settings using its existing bearer token at every cycle and
 dispatches through a provider adapter registry. No setting or network error
