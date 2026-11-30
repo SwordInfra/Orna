@@ -85,3 +85,19 @@ server revision CAS and a random mutation UUID. The server bounds requests and
 account storage. A rejected stale revision is not automatically replayed over
 a newer remote page. Deploy backend schema and API before enabling the feature
 in released builds; verify real two-device restoration and offline behavior.
+
+## Linux native Edge acceptance in GitHub Actions
+
+The [Linux Edge Cloud acceptance workflow](../.github/workflows/linux-edge-cloud.yml)
+runs on a GitHub-hosted Ubuntu runner with Microsoft Edge stable, two distinct
+standard Linux home/profile directories and a shared local HTTP service that
+implements the cloud CAS contract. The production installer payload is built
+and a disposable copy points only the sync API at that test service. Synthetic
+credentials are test-only; the browser's native PDF UI writes its real database,
+and the extension discovers and reads it normally. The test never writes
+pdfSQLite or supplies fake page samples. It asserts actual viewer page numbers,
+forward/reverse cross-profile restore, simulated API outage/retry, idle-device
+protection, disable and request privacy. A JSON evidence artifact records the
+browser/build versions, measured capture and resume durations and case results.
+This is repeatable Linux browser acceptance, not two physical hosts, production
+D1 verification, or macOS acceptance. Unit tests cover additional CAS races.
