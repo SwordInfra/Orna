@@ -20,9 +20,10 @@ print(m['version'])
 PY
 )
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
-APP="$WORK/image/Orna Installer.app"
+APP="$WORK/image/Orna.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /usr/bin/ditto "$PAYLOAD" "$APP/Contents/Resources/Extension"
+cp "$ROOT/update-public-key.txt" "$APP/Contents/Resources/UpdatePublicKey.txt"
 mkdir "$WORK/Orna.iconset"
 for SIZE in 16 32 128 256 512; do
   sips -z "$SIZE" "$SIZE" "$PAYLOAD/src/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
@@ -30,14 +31,14 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/main.swift" -o "$WORK/installer-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/main.swift" -o "$WORK/installer-$ARCH"
 done
 xcrun lipo -create "$WORK/installer-arm64" "$WORK/installer-x86_64" -output "$APP/Contents/MacOS/OrnaInstaller"
 xcrun lipo "$APP/Contents/MacOS/OrnaInstaller" -verify_arch arm64 x86_64
 python3 - "$APP/Contents/Info.plist" "$VERSION" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],'wb') as f:
-    plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna.installer',CFBundleName='Orna Installer',CFBundleExecutable='OrnaInstaller',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
+    plistlib.dump(dict(CFBundleIdentifier='dev.swordlab.orna',CFBundleName='Orna',CFBundleExecutable='OrnaInstaller',CFBundlePackageType='APPL',CFBundleIconFile='Orna.icns',CFBundleVersion=sys.argv[2],CFBundleShortVersionString=sys.argv[2],LSMinimumSystemVersion='12.0',NSHighResolutionCapable=True),f)
 PY
 if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   : "${MACOS_SIGN_IDENTITY:?Developer ID Application identity required}"
