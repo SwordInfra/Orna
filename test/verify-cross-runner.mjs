@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+const [dir,mode]=process.argv.slice(2);
+const [a,b]=await Promise.all(['A','B'].map(async role=>JSON.parse(await readFile(join(dir,'cross-runner-'+role+'.json'),'utf8'))));
+assert.equal(a.role,'A');assert.equal(b.role,'B');
+for(const r of [a,b]){
+  assert.equal(r.result,'passed');
+  assert.equal(r.mode,mode);
+  assert.match(r.boot,/^[0-9a-f]{64}$/);
+  assert.match(r.host,/^[0-9a-f]{64}$/);
+}
+assert.equal(a.run,b.run);assert.equal(a.attempt,b.attempt);assert.equal(a.version,b.version);
+assert.notEqual(a.boot,b.boot,'different Linux boot identities required');
+assert.notEqual(a.host,b.host,'different runner host identities required');
+if(mode==='production'){
+  assert.match(a.account,/^[0-9a-f]{64}$/);
+  assert.equal(a.account,b.account);
+  assert.deepEqual(a.first,b.first);assert.deepEqual(a.reverse,b.reverse);
+  assert.equal(a.first.page,7);assert.equal(a.reverse.page,3);
+  assert.equal(a.first.revision,1);assert.ok(a.reverse.revision>a.first.revision);
+  assert.notEqual(a.first.deviceId,a.reverse.deviceId);
+  assert.ok(a.cases.some(c=>c.name==='A restores B page 3 from production'));
+  assert.ok(b.cases.some(c=>c.name==='B restores A page 7 from production'));
+  console.log('PASS: independent hosts, production authenticated D1 round trip A7 → B7 → B3 → A3');
+}else{
+  assert.ok(a.cases.some(c=>c.name==='native online PDF capture'));
+  assert.ok(b.cases.some(c=>c.name==='native online PDF capture'));
+  console.log('PASS: independent Linux hosts and real native PDF capture; NOT production sync acceptance');
+}

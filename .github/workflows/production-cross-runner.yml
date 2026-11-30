@@ -1,0 +1,96 @@
+name: Independent Linux hosts acceptance
+on:
+  pull_request:
+    paths:
+      - 'test/production-cross-runner.mjs'
+      - 'test/production-cloud-auth*.mjs'
+      - 'test/verify-cross-runner.mjs'
+      - '.github/workflows/production-cross-runner.yml'
+      - '.github/actions/prepare-edge/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-edge
+        with:
+          role: ${{ matrix.role }}
+      - name: Verify independent native capture (no production credentials)
+        env:
+          ORNA_ROLE: ${{ matrix.role }}
+          ORNA_ACCEPTANCE_MODE: smoke
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+        run: node test/production-cross-runner.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-smoke-${{ matrix.role }}
+          path: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+          if-no-files-found: error
+  verify-smoke:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: independent-smoke-*
+          path: evidence
+          merge-multiple: true
+      - run: node test/verify-cross-runner.mjs evidence smoke
+  production:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: orna-production-acceptance
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-edge
+        with:
+          role: ${{ matrix.role }}
+      - name: Verify production Orna Cloud between independent hosts
+        env:
+          ORNA_ROLE: ${{ matrix.role }}
+          ORNA_ACCEPTANCE_MODE: production
+          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
+          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+        run: |
+          test -n "$ORNA_TEST_EMAIL" && test -n "$ORNA_TEST_PASSWORD" || { echo 'Configure dedicated acceptance account environment secrets'; exit 1; }
+          node test/production-cross-runner.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-production-${{ matrix.role }}
+          path: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+          if-no-files-found: warn
+  verify-production:
+    needs: production
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: independent-production-*
+          path: evidence
+          merge-multiple: true
+      - run: node test/verify-cross-runner.mjs evidence production

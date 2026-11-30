@@ -1,0 +1,33 @@
+name: Prepare isolated Linux Edge
+description: Install dependencies and create a disposable standard Edge home
+inputs:
+  role:
+    required: true
+    description: A or B
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - name: Install Microsoft Edge stable
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v microsoft-edge-stable >/dev/null; then
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/orna-edge.gpg >/dev/null
+          echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/orna-edge.gpg] https://packages.microsoft.com/repos/edge stable main' | sudo tee /etc/apt/sources.list.d/orna-edge.list
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends microsoft-edge-stable
+        fi
+        microsoft-edge-stable --version
+    - name: Prepare native profile home
+      env:
+        ROLE: ${{ inputs.role }}
+      shell: bash
+      run: |
+        [[ "$ROLE" == A || "$ROLE" == B ]]
+        sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "/home/orna-ci-${ROLE,,}"
