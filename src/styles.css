@@ -358,6 +358,9 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .settings-cloud-heading a { font-size:12px; color:var(--accent-dark); text-decoration:none; }
 .settings-cloud-heading a:hover { text-decoration:underline; }
 .settings-cloud-row { margin-top:11px; font-size:13px; color:var(--muted); }
+.settings-cloud-provider { display:inline-flex; align-items:center; gap:5px; min-width:0; }
+.settings-cloud-provider img, .library-consent img { flex:none; }
+.settings-cloud-provider img[hidden] { display:none; }
 .settings-cloud-row strong { color:var(--ink); font-weight:500; text-align:right; overflow-wrap:anywhere; }
 .settings-cloud-note { margin:8px 0 0; font-size:11px; color:var(--muted); }
 #settings-cloud-status[data-state="syncing"] { color:var(--accent-dark); }

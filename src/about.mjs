@@ -60,7 +60,7 @@ export function installSettings(doc = document, language, send = message => chro
     <p id="language-error" class="language-error" role="alert" hidden></p>
     <section class="settings-cloud" aria-labelledby="settings-cloud-title">
       <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
-      <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
+      <div class="settings-cloud-row"><span>同步模式</span><span class="settings-cloud-provider"><img id="settings-cloud-logo" src="assets/orna-cloud.svg" width="18" height="18" alt="" hidden><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></span></div>
       <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
       <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
       <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
@@ -98,6 +98,7 @@ export function installSettings(doc = document, language, send = message => chro
   doc.addEventListener('ui-language-preference-change', event => picker.select(event.detail));
   dialog.addEventListener('close', () => { picker.close(); error.hidden = true; });
   bindDialog(entry, dialog);
+  const cloudLogo = dialog.querySelector('#settings-cloud-logo');
   const cloudMode = dialog.querySelector('#settings-cloud-mode');
   const cloudState = dialog.querySelector('#settings-cloud-status');
   const cloudLast = dialog.querySelector('#settings-cloud-last');
@@ -114,6 +115,7 @@ export function installSettings(doc = document, language, send = message => chro
     cloudState.textContent=t(label);
   }
   function resetCloudView() {
+    cloudLogo.hidden=true;
     cloudMode.textContent=t('正在获取…');
     setState('idle','正在获取…');
     cloudConsent.hidden=cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=true;
@@ -122,6 +124,7 @@ export function installSettings(doc = document, language, send = message => chro
   function render(result) {
     const {state,mode,lastSyncAt}=result;
     const syncState=result.syncState||(state==='enabled'?(lastSyncAt?'success':'never'):'idle');
+    cloudLogo.hidden=state==='signed-out'||mode!=='orna_cloud';
     cloudMode.textContent=t(state==='signed-out'?'尚未登录':Object.hasOwn(labels,mode)?labels[mode]:state==='unavailable'?'暂不可用':'未知模式');
     const label=Object.hasOwn(states,syncState)?states[syncState]:
       ({disabled:'同步未开启','signed-out':'尚未登录',unsupported:'暂不支持','account-changed':'需要关联设备','mode-changed':'模式已变更',unavailable:'暂不可用'})[state]||'暂不可用';

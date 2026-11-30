@@ -16,6 +16,7 @@ test('records banner requires explicit consent and disappears for an already-con
   const panel=installLibraryConsent(document,api);
   const flush=()=>new Promise(r=>setTimeout(r,0));
   await flush();assert.equal(panel.hidden,false);assert.deepEqual(calls,['snapshot']);
+  assert.equal(panel.querySelector('img').getAttribute('src'),'assets/orna-cloud.svg');
   panel.querySelector('button').click();await flush();
   assert.ok(calls.includes('consent'));assert.equal(panel.hidden,true);
   result={ok:true,state:'signed-out'};listener({[ACCOUNT_KEY]:{}},'local');assert.equal(panel.hidden,true);await flush();

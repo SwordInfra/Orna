@@ -161,3 +161,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 ## Direct distribution on macOS
 
 Install Orna.app once, then use Check for updates in Applications to upgrade the app and extension. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
+
+## Orna Cloud brand asset
+
+Use [orna-cloud.svg](src/assets/orna-cloud.svg) for the Orna Cloud service mark in all extension interfaces. The SVG is bundled for offline use and must remain byte-identical to [the website master](https://github.com/SwordInfra/swordlab-website/blob/main/public/assets/orna-cloud.svg). Do not replace the Orna product/app icon. The mark is adapted from Lucide under ISC (notice embedded in SVG).

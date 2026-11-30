@@ -118,6 +118,7 @@ test('Settings shows the authoritative sync mode and links to Orna product manag
   doc.querySelector('#open-settings').click();
   await flush();
   assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,false);
   assert.deepEqual(calls,[{namespace:'orna-cloud',type:'status'}]);
   const sync=dialog.querySelector('#settings-cloud-sync'),attach=dialog.querySelector('#settings-cloud-attach');
   assert.equal(sync.hidden,false);
@@ -128,15 +129,18 @@ test('Settings shows the authoritative sync mode and links to Orna product manag
   doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
   await flush();
   assert.equal(mode.textContent,'Off');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,true);
   assert.equal(sync.hidden,true);assert.equal(attach.hidden,true);
   response={ok:true,state:'unsupported',mode:'google_drive'};
   doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
   await flush();
   assert.equal(mode.textContent,'Google Drive');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,true);
   response={ok:true,state:'account-changed',mode:'orna_cloud'};
   doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
   await flush();
   assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,false);
   assert.equal(attach.hidden,false);
   assert.equal(sync.hidden,true);
   response={ok:true,state:'enabled',mode:'orna_cloud'};
@@ -173,9 +177,11 @@ test('Cloud Sync keeps mode visible while retrying and reports batch success or 
   doc.querySelector('#open-settings').click();await flush();
   const mode=dialog.querySelector('#settings-cloud-mode'),status=dialog.querySelector('#settings-cloud-status'),sync=dialog.querySelector('#settings-cloud-sync'),note=dialog.querySelector('#settings-cloud-note');
   assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,false);
   assert.equal(status.textContent,'Not yet synced');
   sync.click();sync.click();
   assert.equal(mode.textContent,'Orna Cloud');
+  assert.equal(dialog.querySelector('#settings-cloud-logo').hidden,false);
   assert.equal(status.textContent,'Syncing…');assert.equal(sync.disabled,true);
   assert.deepEqual(calls,['status','sync']);
   release({ok:true,state:'enabled',mode:'orna_cloud',lastSyncAt:100,syncState:'offline'});await flush();
@@ -192,4 +198,14 @@ test('Cloud Sync keeps mode visible while retrying and reports batch success or 
   assert.equal(status.textContent,'Sync failed');
   assert.equal(status.dataset.state,'error');
   setLocale('zh-CN');
+});
+
+test('Settings uses the canonical purple Orna Cloud mark and hides it for other providers',async()=>{
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  const settings=installSettings(doc);
+  assert.equal(settings.querySelector('#settings-cloud-logo').getAttribute('src'),'assets/orna-cloud.svg');
+  assert.equal(settings.querySelector('#settings-cloud-logo').hidden,true);
+  const svg=await readFile('src/assets/orna-cloud.svg','utf8');
+  assert.match(svg,/stroke="#8050C4"/);
+  assert.match(svg,/M17\.5 19H9a7 7 0 1 1 6\.71-9h1\.79a4\.5 4\.5 0 1 1 0 9Z/);
 });
