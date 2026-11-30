@@ -21,7 +21,10 @@ KEY="orna/macos/releases/$HASH/$NAME"
 put() {
   npx --yes wrangler@4.169.1 r2 object put "$BUCKET/$1" --remote --file "$2" --content-type "$3" --cache-control "$4" --content-disposition "$5"
 }
+FEED=$(mktemp); trap 'rm -f "$FEED"' EXIT
+node "$(dirname "$0")/../../../scripts/sign-update.mjs" "$DMG" "$FEED"
 put "$KEY" "$DMG" application/x-apple-diskimage 'public, max-age=31536000, immutable' "attachment; filename=$NAME"
 put "$KEY.sha256" "$DMG.sha256" text/plain 'public, max-age=31536000, immutable' "attachment; filename=$NAME.sha256"
-# A single object switches the current release only after versioned objects exist.
+# Publish the signed feed before the website latest pointer so a failure is retryable.
+put orna/macos/update.json "$FEED" application/json 'no-store' 'inline'
 put orna/macos/latest.dmg "$DMG" application/x-apple-diskimage 'no-store' "attachment; filename=$NAME"

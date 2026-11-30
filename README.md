@@ -156,4 +156,4 @@ Orna Cloud (opt-in): see [progress sync design](docs/cloud-progress.md).
 
 ## Direct distribution on macOS
 
-See [Orna Installer](installer/macos/README.md) for the permanent installation directory, upgrade behavior, and signed R2 release workflow.
+Install Orna.app once, then use Check for updates in Applications to upgrade the app and extension. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
