@@ -48,38 +48,49 @@ try fm.createSymbolicLink(at: link, withDestinationURL: dest)
 do { _ = try installer.install(payload: second, destination: link); fatalError("Expected symlink rejection") } catch { }
 print("PASS: install, update, stale file removal, downgrade, key change and symlink rejection")
 
-// Companion and extension updates commit as one operation; a second swap failure
+// First installation may commit independent companion and extension versions together; a second swap failure
 // must leave both old versions installed.
 func companion(_ name: String, _ version: String, _ payload: URL) throws -> URL {
     let app = root.appendingPathComponent(name + ".app")
     let resources = app.appendingPathComponent("Contents/Resources")
     try fm.createDirectory(at: resources, withIntermediateDirectories: true)
-    try fm.copyItem(at: payload, to: resources.appendingPathComponent("Extension"))
+    try Data((try installer.manifest(at: payload).key!).utf8).write(to: resources.appendingPathComponent("ExtensionPublicKey.txt"))
     try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "dev.swordlab.orna", "CFBundleShortVersionString": version], format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
     return app
 }
-let app1 = try companion("one", "1.0.0", first)
-let app2 = try companion("two", "1.1.0", second)
+let app1 = try companion("one", "5.0.0", first)
+let app2 = try companion("two", "5.1.0", second)
 let appDest = root.appendingPathComponent("Applications/Orna.app")
 let extDest = root.appendingPathComponent("paired/Extension")
 _ = try installer.install(payload: first, destination: extDest, companion: app1, applicationDestination: appDest)
-precondition((try! installer.applicationVersion(at: appDest)) == "1.0.0")
+precondition((try! installer.applicationVersion(at: appDest)) == "5.0.0")
 do {
     _ = try installer.install(payload: second, destination: extDest, companion: app2, applicationDestination: appDest, beforeApplicationCommit: { throw InstallFailure(message: "Simulated companion failure") })
     fatalError("Expected rollback")
 } catch { }
 precondition((try! installer.manifest(at: extDest)).version == "1.0.0")
-precondition((try! installer.applicationVersion(at: appDest)) == "1.0.0")
+precondition((try! installer.applicationVersion(at: appDest)) == "5.0.0")
 _ = try installer.install(payload: second, destination: extDest, companion: app2, applicationDestination: appDest)
-precondition((try! installer.applicationVersion(at: appDest)) == "1.1.0")
+precondition((try! installer.applicationVersion(at: appDest)) == "5.1.0")
 precondition((try! installer.manifest(at: extDest)).version == "1.1.0")
 do { _ = try installer.install(payload: first, destination: extDest, companion: app1, applicationDestination: appDest); fatalError("Expected downgrade rejection") } catch { }
 print("PASS: paired companion install, update and rollback")
 
+// Native-only upgrades must not replace, downgrade, or read the extension files.
+let independentApp = try companion("native-only", "5.2.0", first)
+try installer.installApplication(companion: independentApp, destination: appDest, extensionFolder: extDest)
+precondition((try! installer.applicationVersion(at: appDest)) == "5.2.0")
+precondition((try! installer.manifest(at: extDest)).version == "1.1.0")
+do {
+    try installer.installApplication(companion: app2, destination: appDest, extensionFolder: extDest)
+    fatalError("Expected native downgrade rejection")
+} catch { }
+precondition(!fm.fileExists(atPath: appDest.appendingPathComponent("Contents/Resources/Extension").path))
+print("PASS: independent native-only updates")
 let signingKey = Curve25519.Signing.PrivateKey()
 let verifier = try UpdateVerifier(publicKey: signingKey.publicKey.rawRepresentation)
-func envelope(_ version: String, _ hash: String, _ size: Int64, _ key: Curve25519.Signing.PrivateKey) throws -> Data {
-    let bytes = try JSONSerialization.data(withJSONObject: ["version": version, "sha256": hash, "size": size])
+func envelope(_ version: String, _ hash: String, _ size: Int64, _ key: Curve25519.Signing.PrivateKey, kind: String = "installer") throws -> Data {
+    let bytes = try JSONSerialization.data(withJSONObject: ["kind": kind, "version": version, "sha256": hash, "size": size])
     return try JSONSerialization.data(withJSONObject: ["payload": bytes.base64EncodedString(), "signature": key.signature(for: bytes).base64EncodedString()])
 }
 let sample = root.appendingPathComponent("sample.dmg")
@@ -98,24 +109,56 @@ try Data("tamper!".utf8).write(to: sample)
 do { try verifier.verify(file: sample, release: parsed); fatalError("Expected corrupt download rejection") } catch { }
 print("PASS: update signature, version, URL, length and digest validation")
 
-if CommandLine.arguments.count == 3 {
+if CommandLine.arguments.count == 4 {
     let dmg = URL(fileURLWithPath: CommandLine.arguments[1])
-    let realPayload = URL(fileURLWithPath: CommandLine.arguments[2])
+    let zip = URL(fileURLWithPath: CommandLine.arguments[2])
+    let realPayload = URL(fileURLWithPath: CommandLine.arguments[3])
     let realManifest = try installer.manifest(at: realPayload)
     let oldPayload = try payload("old-real-payload", "0.0.1", realManifest.key!)
     let oldApp = try companion("old-real", "0.0.1", oldPayload)
     let realApp = root.appendingPathComponent("Actual/Orna.app")
     let realExtension = root.appendingPathComponent("Actual/Extension")
     _ = try installer.install(payload: oldPayload, destination: realExtension, companion: oldApp, applicationDestination: realApp)
+    let updater = try UpdateClient(publicKey: signingKey.publicKey.rawRepresentation)
+    let zipBytes = try Data(contentsOf: zip, options: [.mappedIfSafe])
+    let zipHash = SHA256.hash(data: zipBytes).map { String(format: "%02x", $0) }.joined()
+    let zipEnvelope = try envelope(realManifest.version, zipHash, Int64(zipBytes.count), signingKey, kind: "extension")
+    let extensionRelease = try verifier.release(from: zipEnvelope, kind: .extensionPackage)
+    // The signed archive parser must fail even if malformed bytes were signed.
+    let expectedPaths = try ExtensionArchive.paths(in: zipBytes)
+    precondition(expectedPaths.contains("manifest.json"))
+    var corrupt = zipBytes
+    corrupt[0] = 0
+    do { _ = try ExtensionArchive.paths(in: corrupt); fatalError("Accepted invalid local header") } catch { }
+    let eocd = zipBytes.count - 22
+    let central = (0..<4).reduce(0) { $0 | Int(zipBytes[eocd + 16 + $1]) << ($1 * 8) }
+    var unsafeMode = zipBytes
+    unsafeMode[central + 41] = 0xa1 // symbolic link, not a regular file
+    do { _ = try ExtensionArchive.paths(in: unsafeMode); fatalError("Accepted symbolic link") } catch { }
+    var unsafePath = zipBytes
+    unsafePath[central + 46] = 46
+    unsafePath[30] = 46 // matching local and central name, hidden/traversal prefix
+    do { _ = try ExtensionArchive.paths(in: unsafePath); fatalError("Accepted hidden path") } catch { }
+    do { _ = try updater.installExtensionVerified(file: zip, release: extensionRelease, extensionFolder: realExtension, expectedKey: "ZGVm"); fatalError("Accepted wrong identity") } catch { }
+    precondition((try! installer.manifest(at: realExtension)).version == "0.0.1")
+    let freshApp = root.appendingPathComponent("Fresh/Orna.app")
+    let freshExtension = root.appendingPathComponent("Fresh/Extension")
+    _ = try updater.installExtensionVerified(file: zip, release: extensionRelease, extensionFolder: freshExtension, expectedKey: realManifest.key!, companion: oldApp, applicationDestination: freshApp)
+    precondition((try! installer.manifest(at: freshExtension)).version == realManifest.version)
+    precondition((try! installer.applicationVersion(at: freshApp)) == "0.0.1")
+    do { _ = try verifier.release(from: zipEnvelope); fatalError("Accepted extension as native update") } catch { }
+    _ = try updater.installExtensionVerified(file: zip, release: extensionRelease, extensionFolder: realExtension, expectedKey: realManifest.key!)
+    precondition((try! installer.manifest(at: realExtension)).version == realManifest.version)
+    precondition((try! installer.applicationVersion(at: realApp)) == "0.0.1")
     let bytes = try Data(contentsOf: dmg, options: [.mappedIfSafe])
     let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    let realRelease = try verifier.release(from: envelope(realManifest.version, hash, Int64(bytes.count), signingKey))
-    let updater = try UpdateClient(publicKey: signingKey.publicKey.rawRepresentation)
+    let nativeVersion = try String(contentsOfFile: "installer/macos/version.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    let realRelease = try verifier.release(from: envelope(nativeVersion, hash, Int64(bytes.count), signingKey))
     _ = try updater.installVerified(file: dmg, release: realRelease, installedApp: realApp, extensionFolder: realExtension)
-    precondition((try! installer.applicationVersion(at: realApp)) == realManifest.version)
+    precondition((try! installer.applicationVersion(at: realApp)) == nativeVersion)
     precondition((try! installer.manifest(at: realExtension)).version == realManifest.version)
     do { _ = try updater.installVerified(file: dmg, release: realRelease, installedApp: realApp, extensionFolder: realExtension); fatalError("Expected stale update rejection") } catch { }
-    print("PASS: verified real DMG upgrades the companion and extension")
+    print("PASS: real signed ZIP and DMG update independently")
 }
 
 // Installation intent depends on the companion, not merely legacy extension files.
@@ -127,13 +170,13 @@ func intent(_ version: String) throws -> InstallIntent {
 precondition((try! intent("1.0.0")) == .install)
 _ = try installer.install(payload: first, destination: stateExt)
 precondition((try! intent("1.1.0")) == .install)
-precondition((try! intent("0.9.0")) == .blocked)
+precondition((try! intent("0.9.0")) == .install)
 _ = try installer.install(payload: first, destination: stateExt, companion: app1, applicationDestination: stateApp)
-precondition((try! intent("1.0.0")) == .open)
-precondition((try! intent("1.1.0")) == .update)
-precondition((try! intent("0.9.0")) == .newer)
+precondition((try! intent("5.0.0")) == .open)
+precondition((try! intent("5.1.0")) == .update)
+precondition((try! intent("4.0.0")) == .newer)
 try fm.removeItem(at: stateExt)
-precondition((try! intent("1.0.0")) == .repair)
+precondition((try! intent("5.0.0")) == .repair)
 _ = try installer.install(payload: first, destination: stateExt)
 let profile = root.appendingPathComponent("BrowserProfile")
 try fm.createDirectory(at: profile, withIntermediateDirectories: true)
@@ -171,15 +214,15 @@ try installer.uninstall(application: stateApp, extensionFolder: stateExt, remove
 // Launch resolution must work even when LaunchServices executes a copy of
 // the installed application from an App Translocation directory.
 let installedManager = root.appendingPathComponent("ManagerTest/Applications/Orna.app")
-let translocatedManager = try companion("translocated", "1.1.0", second)
+let translocatedManager = try companion("translocated", "5.1.0", second)
 let alternate = root.appendingPathComponent("User Applications/Orna.app")
 _ = try installer.install(payload: second, destination: stateExt, companion: app2, applicationDestination: installedManager)
 _ = try installer.install(payload: first, destination: root.appendingPathComponent("alternate-extension"), companion: app1, applicationDestination: alternate)
 let installedCandidates = [alternate, installedManager]
 let direct = try installer.managerLaunch(source: installedManager, candidates: installedCandidates)
-precondition(direct == .manage(installedManager, "1.1.0"))
+precondition(direct == .manage(installedManager, "5.1.0"))
 let translocated = try installer.managerLaunch(source: translocatedManager, candidates: installedCandidates)
-precondition(translocated == .manage(installedManager, "1.1.0"))
+precondition(translocated == .manage(installedManager, "5.1.0"))
 let olderCopy = try installer.managerLaunch(source: app1, candidates: [installedManager])
 precondition(olderCopy == .openInstalled(installedManager))
 let noInstall = try installer.managerLaunch(source: translocatedManager, candidates: [])

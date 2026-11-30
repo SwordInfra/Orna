@@ -7,7 +7,7 @@ export function signedUpdate(version,sha256,size,pem,pinned){
   if(!/^\d+(?:\.\d+){2}$/.test(version)||!/^([a-f0-9]{64})$/.test(sha256)||!Number.isSafeInteger(size)||size<=0||size>536870912)throw Error('Invalid update metadata');
   const key=createPrivateKey(pem);
   if(key.asymmetricKeyType!=='ed25519'||createPublicKey(key).export({format:'der',type:'spki'}).subarray(-32).toString('base64')!==pinned.trim())throw Error('Update signing key does not match pinned public key');
-  const payload=Buffer.from(JSON.stringify({version,sha256,size}));
+  const payload=Buffer.from(JSON.stringify({kind:"installer",version,sha256,size}));
   return {payload:payload.toString('base64'),signature:sign(null,payload,key).toString('base64')};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

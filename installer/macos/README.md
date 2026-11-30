@@ -1,94 +1,78 @@
 # Orna Installer for macOS
 
-> Transitional documentation: the old bundled DMG production workflow is retired in #68. The native preview remains until the replacement online installer is ready. Legacy client upgrade compatibility is not required.
+Orna.app supports macOS 12+ on Intel and Apple silicon. Download the DMG
+from [SwordLab](https://swordlab.dev/products/orna/download/), open Orna
+Installer.app and click Install. Internet access is required: the DMG has
+only native applications, public verification keys and native assets.
+It downloads the latest signed extension ZIP from assets.swordlab.dev.
+The official page displays the extension version, not the DMG's native version.
 
-Orna.app supports macOS 12+ (Intel and Apple silicon). Open the DMG and
-launch Orna Installer.app. The installer has its own bundle ID and executable;
-the companion does not execute installation logic. Choose Install if the
-companion is missing (even when the legacy extension exists), Update only if
-an older companion exists, Open Orna if the same or a newer version exists,
-or Repair if the same version has missing/outdated extension files.
-Install/Update/Repair display progress and completion in the same window.
-Open Orna explicitly launches the installed application; Done closes the installer.
-A hidden root companion copy maintains compatibility with 0.0.4's updater. The companion is copied to /Applications/Orna.app, or
-~/Applications/Orna.app if the shared Applications directory is not writable.
-The extension remains at ~/Library/Application Support/SwordLab/Orna/Extension.
+The companion is installed at /Applications/Orna.app or ~/Applications/Orna.app
+and the extension at ~/Library/Application Support/SwordLab/Orna/Extension.
+The native app version is independent of the browser extension version.
+On first installation the setup panel offers Chrome and Edge: enable Developer
+mode, then drag the extension folder or select Load unpacked. Click Done
+after adding Orna. You can eject the DMG.
 
-On first installation, the installer automatically opens the browser setup panel.
-Choose Chrome or Edge to open its Extensions page. Enable Developer mode and drag the extension folder onto the page, or
-use Load unpacked and paste its path. Click Done after adding Orna. Closing the
-setup window without Done leaves setup pending, so the permanent app offers it
-again. The DMG can then be ejected.
+The permanent Orna.app offers Check for updates, Reload Browser Extension,
+browser setup and Uninstall. Check for updates reads the two signed release
+feeds and compares their versions independently. Extension-only updates
+download a ZIP and replace only the managed extension directory, without
+restarting the app. Native-only updates download a DMG, replace only the
+native app and restart it. Keep the browser registration and fixed extension
+ID/path to retain local reading data. The installed-version marker requests
+a reload in the direct-distribution extension; manual Reload remains available.
+Repair downloads a fresh signed extension if it is missing.
 
-Open the installed Orna.app from Applications or Spotlight. If macOS launches a
-translocated copy, Orna resolves the matching permanent installed bundle and
-operates on it rather than the transient copy. Check for updates
-loads the signed release feed; Update now downloads the corresponding DMG,
-checks its Ed25519 signature-bound SHA-256 and size, verifies the disk image
-and application code signature, then replaces the companion and extension.
-The two directory replacements are individually atomic; on a caught error
-during the second replacement, the first is rolled back. An interrupted
-installation can be retried. The app restarts with a visible Reload Browser Extension action. The installer
-also presents this action as the primary completion step for upgrades.
-Starting with 0.0.8, a direct-distribution extension checks a local installed
-version marker on its existing reading alarm and requests its own reload once
-per newer version. An older extension without this watcher needs one manual
-reload. If automatic reload cannot complete, use the app's reload action
-to open the browser's Extensions page and click Reload on Orna. The updater
-never force-quits browsers or modifies browser profiles. The companion checks
-for updates on launch and exposes Check for Updates, Reload Browser Extension,
-and Uninstall in both the window and app menu. Do not uninstall the extension: the fixed
-extension ID and location preserve browser data and credentials.
+Uninstall removes the app by default; optionally remove managed extension
+files too. Browser profiles, local reading storage and cloud records are not
+traversed. Removing the extension through Chrome/Edge can delete browser data.
+No upgrade compatibility or bridge is provided for the old bundled DMG
+architecture. Remove old native apps before installing the new architecture
+if they cannot be opened; retain the browser extension registration and
+back up records where necessary.
 
-Uninstall is available from the companion window. By default it removes only
-Orna.app and leaves the browser extension working. Select "Also remove browser
-extension files" to remove the managed extension directory too. Neither action
-deletes browser profiles, reading storage or cloud records directly. Removing
-the extension through Chrome/Edge may delete its local records; export a backup
-first. Browser registration is managed by the browser, not by Orna.app.
-The uninstall serializes with updates and rolls back staged file moves if the
-application cannot be removed.
+## Release and verification
 
-The updater uses the public, cookie-free assets.swordlab.dev origin, not the
-Access-protected account site. The private R2 bucket is exposed only through
-the signed update feed and immutable release paths. The pinned update key in
-update-public-key.txt is separate from the stable extension ID key. The
-release pipeline uses the corresponding ORNA_UPDATE_SIGNING_KEY repository
-secret (Ed25519 PKCS#8 PEM). Never replace this key without a compatible
-migration plan for existing installations. The app refuses unsigned feeds,
-invalid packages, redirects and downgrades.
+- Browser extension: manifest.json, Linux release workflow. See
+  [independent extension publishing](../../docs/extension-release.md).
+- Native installer: installer/macos/version.txt. Bump only for a native
+  release; extension changes do not change this version.
+- Native icon: installer/macos/assets/icon-128.png, independent of the
+  extension runtime assets. Update it only with a native release.
+- The pinned Ed25519 update key signs both feeds, which contain an explicit
+  kind (extension or installer), version, SHA-256 and size. The native
+  installer validates the kind, signature, exact download URL, size, hash,
+  ZIP structure and stable extension manifest key before installing.
+  Extraction rejects links, unsafe paths, ambiguous duplicates and malformed
+  local/central ZIP headers. Staging and replacement are serialized with
+  uninstall; errors leave previous installations unchanged.
+- Native-only builds use one macOS job on native source/packaging changes
+  or explicit dispatch. Preflight, test fixture packaging and R2 upload run
+  on Linux. Production publication requires a reachable, signed public
+  extension feed and archive, a higher native version, successful native tests,
+  and a verified DMG. Re-run the workflow on main with publish enabled after
+  a failed publication; never bypass verification.
+- Normal extension-only PRs and releases use zero macOS jobs. The native DMG
+  does not embed an extension or a legacy hidden root application.
+- Default production signing mode is adhoc (not Apple-notarized); select
+  MACOS_RELEASE_SIGNING=notarized to require Developer ID and notarization
+  using MACOS_CERTIFICATE, MACOS_CERTIFICATE_PASSWORD, APPLE_ID,
+  APPLE_TEAM_ID, APPLE_APP_PASSWORD and MACOS_SIGN_IDENTITY. No fallback.
+- Release uses CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and
+  ORNA_UPDATE_SIGNING_KEY. R2 remains private; only signed feeds and
+  immutable versioned artifacts are exposed. The Linux publishing job
+  uploads the macOS-verified artifact and verifies the published version.
 
-The macOS workflow builds a non-production DMG on PRs, mounts it, runs the
-actual bundled installer with `--install-only`, checks the installed app,
-legacy migration, same-version open/repair, independent executable identities and runtime after DMG ejection, and exercises a verified
-DMG upgrade plus signature, tamper, and rollback tests.
-Native preview CI now runs only for native-related changes or manual dispatch.
-The legacy bundled DMG publication job has been removed; the next production
-release will use the independent online-installer workflow in #68.
-PRs never publish.
+## Build and test
 
-The default production signing mode is `adhoc`: the application is ad-hoc
-signed, but the disk image is not Apple-notarized. macOS may require the user
-to approve opening the downloaded application. This mode requires the CLOUDFLARE_API_TOKEN repository secret (R2 write),
-CLOUDFLARE_ACCOUNT_ID repository variable and ORNA_UPDATE_SIGNING_KEY secret. Set the repository variable `MACOS_RELEASE_SIGNING` to
-`notarized` to require Developer ID signing and Apple notarization. That
-mode additionally requires MACOS_CERTIFICATE (base64 PKCS#12),
-MACOS_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD,
-and the MACOS_SIGN_IDENTITY repository variable. It never falls back to
-ad-hoc signing if Apple credentials are missing or notarization fails.
+On macOS, build a preview with:
 
-Both release modes verify the DMG and its SHA-256 checksum, validate the
-packaged installation and reject test-named artifacts before R2 publication.
-The PR build also exercises the non-notarized production package without
-uploading to R2. A failed validation leaves the previous download intact.
-The R2 bucket swordlab-downloads remains private. The website streams the single
-latest object via a dedicated public download route. Immutable content-hash
-versioned objects and checksum files are kept for release auditing. The signed
-update feed is published before the latest DMG pointer, after immutable files. The public
-download uses the latest object's Content-Disposition to display its version;
-the release job verifies that the updated R2 metadata matches the manifest.
+    bash installer/macos/scripts/build-macos.sh /tmp/orna-native-output
 
-Local payload: npm ci; node scripts/build-installer-payload.mjs /tmp/orna-extension
-(on a fresh directory). macOS build: bash installer/macos/scripts/build-macos.sh
-/tmp/orna-extension /tmp/orna-output. Test the real installer on both Mac
-architectures and Chrome/Edge before publishing a release.
+CI compiles native tests, exercises the real signed online install in a
+preview, tests local signed ZIP/DMG independent updates and tamper rejection,
+mounts the DMG, checks native signing, launch, setup and repair behavior,
+and verifies that neither the companion nor the installer carries extension
+runtime files. Preview-only fixture/smoke switches are not compiled into
+production installers.

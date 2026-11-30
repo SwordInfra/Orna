@@ -13,9 +13,10 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     let version: String
     private let status = NSTextField(wrappingLabelWithString: "Check for the latest version.")
     private let reloadButton = NSButton(title: "Reload Browser Extension", target: nil, action: nil)
+    private let versionLabel = NSTextField(labelWithString: "")
     private let updateHeading = NSTextField(labelWithString: "Software Update")
     private let action = NSButton(title: "Check for updates", target: nil, action: nil)
-    private var release: UpdateRelease?
+    private var releases: [UpdateRelease] = []
     private var busy = false
     private var setup: SetupWindow?
     private let uninstallButton = NSButton(title: "Uninstall…", target: nil, action: nil)
@@ -51,7 +52,11 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         icon.imageScaling = .scaleProportionallyUpOrDown
         content.addSubview(icon)
         label("Orna", NSRect(x: 24, y: 386, width: 392, height: 34), size: 25, bold: true, centered: true)
-        label("Version \(version)", NSRect(x: 24, y: 361, width: 392, height: 20), centered: true)
+        versionLabel.frame = NSRect(x: 24, y: 361, width: 392, height: 20)
+        versionLabel.alignment = .center
+        versionLabel.textColor = .secondaryLabelColor
+        content.addSubview(versionLabel)
+        refreshVersion()
         // Attach controls directly to the window content. Do not rely on
         // NSBox's implicit content-view sizing for essential actions.
         updateHeading.frame = NSRect(x: 24, y: 328, width: 392, height: 20)
@@ -128,7 +133,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     }
     @objc func checkForUpdates() {
         guard !busy else { return }
-        release = nil
+        releases = []
         action.title = "Check for updates"
         updateAction()
     }
@@ -140,6 +145,9 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         status.stringValue = message
         status.textColor = error ? .systemRed : success ? .systemGreen : .secondaryLabelColor
     }
+    private func refreshVersion() {
+        versionLabel.stringValue = "Extension \((try? installer.manifest(at: destination).version) ?? "not installed") · App \(version)"
+    }
     func showUpdated() {
         setStatus("Orna is updated. If your browser still shows an old version, reload it below.", success: true)
     }
@@ -149,8 +157,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         action.isEnabled = false
         uninstallButton.isEnabled = false
         reloadButton.isEnabled = false
-        let selected = release
-        setStatus(selected == nil ? "Checking for updates…" : "Downloading and installing…")
+        let selected = releases
+        setStatus(selected.isEmpty ? "Checking for updates…" : "Downloading and installing…")
         let installedApp = application
         let installedVersion = version
         Task { @MainActor [weak self] in
@@ -163,23 +171,40 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             }
             do {
                 let client = try UpdateClient()
-                if let selected = selected {
-                    let updated = try await Task.detached(priority: .userInitiated) {
-                        try await client.install(selected, installedApp: installedApp, extensionFolder: destination)
-                    }.value
-                    self.release = nil
-                    self.action.title = "Check for updates"
-                    self.setStatus("Updated to \(updated). Reload Orna in your browser.", success: true)
-                    restartOrna(at: installedApp, setup: false, updated: true)
-                } else {
-                    let available = try await client.check()
-                    if installer.compare(available.version, installedVersion) > 0 {
-                        self.release = available
-                        self.action.title = "Update now"
-                        self.setStatus("Version \(available.version) is available.", success: true)
-                    } else {
-                        self.setStatus("Orna is up to date.", success: true)
+                let key = try installer.applicationKey(at: installedApp)
+                if !selected.isEmpty {
+                    // Update the extension first; a native-only update never touches it.
+                    for item in selected where item.kind == .extensionPackage {
+                        _ = try await Task.detached(priority: .userInitiated) {
+                            try await client.installExtension(item, extensionFolder: destination, expectedKey: key)
+                        }.value
                     }
+                    self.releases = []
+                    self.action.title = "Check for updates"
+                    if let native = selected.first(where: { $0.kind == .installer }) {
+                        _ = try await Task.detached(priority: .userInitiated) {
+                            try await client.install(native, installedApp: installedApp, extensionFolder: destination)
+                        }.value
+                        restartOrna(at: installedApp, setup: false, updated: true)
+                    } else {
+                        self.setStatus("Extension updated. Reload Orna in your browser.", success: true)
+                        self.refreshVersion()
+                        if installer.needsBrowserSetup(at: destination), let manifest = try? installer.manifest(at: destination) {
+                            self.setup = SetupWindow(version: manifest.version, folder: destination)
+                            self.setup?.window.makeKeyAndOrderFront(nil)
+                        }
+                    }
+                } else {
+                    let current = try? installer.manifest(at: destination)
+                    let extensionRelease = try await client.check(kind: .extensionPackage)
+                    let nativeRelease = try await client.check(kind: .installer)
+                    var available: [UpdateRelease] = []
+                    if current == nil || installer.compare(extensionRelease.version, current!.version) > 0 { available.append(extensionRelease) }
+                    if installer.compare(nativeRelease.version, installedVersion) > 0 { available.append(nativeRelease) }
+                    self.releases = available
+                    self.action.title = available.isEmpty ? "Check for updates" : "Update now"
+                    let descriptions = available.map { ($0.kind == .installer ? "App " : "Extension ") + $0.version }
+                    self.setStatus(available.isEmpty ? "Orna is up to date." : descriptions.joined(separator: " · ") + " available.", success: true)
                 }
             } catch {
                 self.setStatus(error.localizedDescription, error: true)
@@ -224,12 +249,11 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     }
     @objc func showSetup() {
         guard !busy else { return }
-        do {
-            if !FileManager.default.fileExists(atPath: destination.path) {
-                _ = try installer.install(payload: application.appendingPathComponent("Contents/Resources/Extension"), destination: destination)
-            }
-        } catch { setStatus(error.localizedDescription, error: true); return }
-        if setup == nil { setup = SetupWindow(version: version, folder: destination) }
+        if !FileManager.default.fileExists(atPath: destination.path) {
+            setStatus("Check for updates to download the extension."); return
+        }
+        guard let manifest = try? installer.manifest(at: destination) else { setStatus("Check for updates to download the extension."); return }
+        if setup == nil { setup = SetupWindow(version: manifest.version, folder: destination) }
         setup?.window.makeKeyAndOrderFront(nil)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
@@ -256,9 +280,6 @@ func restartOrna(at url: URL, setup: Bool, updated: Bool = false) {
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 app.activate(ignoringOtherApps: true)
-if let iconURL = Bundle.main.resourceURL?.appendingPathComponent("Extension/src/assets/icon-128.png"), let icon = NSImage(contentsOf: iconURL) {
-    app.applicationIconImage = icon
-}
 do {
     let smoke = args.first == "--ui-smoke"
     let candidates = smoke && args.count == 2 ? [URL(fileURLWithPath: args[1])] : ExtensionInstaller.managerCandidates()

@@ -31,17 +31,17 @@ export function releaseDecision(candidate, current) {
 async function main() {
   const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, GITHUB_OUTPUT: output } = process.env;
   if (!token || !account) throw new Error('Missing Cloudflare release credentials');
-  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const version = (await readFile(new URL('../installer/macos/version.txt', import.meta.url), 'utf8')).trim();
   const url = new URL('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/r2/buckets/'+bucket+'/objects');
   url.searchParams.set('prefix', key);
   url.searchParams.set('include', 'httpMetadata');
   const response = await fetch(url, { headers: {Authorization: 'Bearer '+token}, signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error('R2 metadata request failed: HTTP '+response.status);
   const current = publishedVersion(await response.json());
-  const decision = releaseDecision(manifest.version, current);
-  console.log('R2 release:', current ?? 'none', 'candidate:', manifest.version, 'decision:', decision);
+  const decision = releaseDecision(version, current);
+  console.log('R2 release:', current ?? 'none', 'candidate:', version, 'decision:', decision);
   if (decision === 'stale') throw new Error('Refusing to downgrade the published installer');
-  if (process.argv.includes('--verify') && decision !== 'skip') throw new Error('Published version does not match the manifest');
+  if (process.argv.includes('--verify') && decision !== 'skip') throw new Error('Published version does not match the native version');
   if (output) await appendFile(output, 'publish='+String(decision === 'publish')+'\n');
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();
