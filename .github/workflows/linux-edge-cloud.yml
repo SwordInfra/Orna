@@ -1,0 +1,51 @@
+name: Linux Edge Cloud acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'test/linux-edge-cloud.mjs'
+      - '.github/workflows/linux-edge-cloud.yml'
+      - 'manifest.json'
+      - 'package*.json'
+      - 'scripts/build-installer-payload.mjs'
+      - 'installer/macos/extension-*.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-edge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install Microsoft Edge stable
+        run: |
+          set -euo pipefail
+          if ! command -v microsoft-edge-stable >/dev/null; then
+            curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/orna-edge.gpg >/dev/null
+            echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/orna-edge.gpg] https://packages.microsoft.com/repos/edge stable main' | sudo tee /etc/apt/sources.list.d/orna-edge.list
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends microsoft-edge-stable
+          fi
+          microsoft-edge-stable --version
+      - name: Prepare two isolated Linux home directories
+        run: |
+          sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /home/orna-ci-a /home/orna-ci-b
+      - name: Run real Edge native PDF cloud acceptance
+        env:
+          ORNA_EDGE_EXECUTABLE: /usr/bin/microsoft-edge-stable
+          ORNA_EDGE_HOME_A: /home/orna-ci-a
+          ORNA_EDGE_HOME_B: /home/orna-ci-b
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/orna-linux-edge-report.json
+        run: node test/linux-edge-cloud.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-edge-cloud-report
+          path: ${{ runner.temp }}/orna-linux-edge-report.json
+          if-no-files-found: warn

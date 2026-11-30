@@ -1,0 +1,223 @@
+// Real Edge, independent browser profiles and actual native PDF writer.
+// Only the disposable test payload's API URL/host permission are changed;
+// no production credentials, no SQLite fixtures/writes, no source checkout edits.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {recordKey} from '../src/cloud-progress.mjs';
+
+const executable=process.env.ORNA_EDGE_EXECUTABLE||'/usr/bin/microsoft-edge-stable';
+const homes=[process.env.ORNA_EDGE_HOME_A,process.env.ORNA_EDGE_HOME_B];
+assert.ok(homes.every(h=>h&&/^\/home\/orna-ci-[ab]$/.test(h))&&homes[0]!==homes[1],
+  'Use two disposable /home/orna-ci-a and /home/orna-ci-b directories');
+const temp=await mkdtemp(join(tmpdir(),'orna-edge-cloud-'));
+const payload=join(temp,'extension');
+const report={scope:'real Edge native reader; two isolated profiles on one GitHub Linux runner; local HTTP CAS contract server',version:null,edge:null,cases:[],result:'failed'};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=async(fn,label,ms=45000)=>{
+  const end=Date.now()+ms;let last;
+  while(Date.now()<end){try{const v=await fn();if(v)return v;}catch(e){last=e.message;}await sleep(500);}
+  throw Error('Timed out: '+label+(last?' ('+last+')':''));
+};
+function passed(name,details={}){report.cases.push({name,result:'pass',...details});console.log('PASS',name,JSON.stringify(details));}
+function pdf(){
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],kids=[];
+  for(let n=1;n<=20;n++){
+    const page=objects.length+1;kids.push(page+' 0 R');
+    const stream='BT /F1 28 Tf 80 700 Td (Orna CI page '+n+') Tj ET';
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(page+1)+' 0 R >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream');
+  }
+  objects[1]='<< /Type /Pages /Count 20 /Kids ['+kids.join(' ')+'] >>';
+  let content='%PDF-1.4\n';const offsets=[];
+  for(const [i,o] of objects.entries()){offsets.push(content.length);content+=(i+1)+' 0 obj\n'+o+'\nendobj\n';}
+  const pos=content.length;content+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+pos+'\n%%EOF\n';
+  return Buffer.from(content);
+}
+const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set();
+const tokens=new Map([['a'.repeat(43),'u'],['b'.repeat(43),'u']]);
+let mode='orna_cloud',modeRevision=1;
+const server=createServer(async(req,res)=>{
+  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
+  try{
+    if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':fixture.length,'cache-control':'no-store'});return res.end(fixture);}
+    if(req.method==='OPTIONS')return json({});
+    const token=req.headers.authorization?.slice(7),user=tokens.get(token);
+    if(!user)return json({error:'sign_in_required'},401);
+    if(offline.has(token))return json({error:'unavailable'},503);
+    if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:modeRevision});
+    if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
+    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16384)throw Error('oversize');}
+    const body=JSON.parse(raw);
+    if(req.url==='/api/orna/v1/progress/pull'){
+      assert.deepEqual(Object.keys(body),['keys']);
+      assert.ok(body.keys.length>=1&&body.keys.length<=20&&body.keys.every(k=>k===key));
+      return json({records:body.keys.map(k=>rows.get(k)).filter(Boolean)});
+    }
+    assert.equal(req.url,'/api/orna/v1/progress/push');
+    assert.deepEqual(Object.keys(body),['changes']);
+    assert.ok(body.changes.length>=1&&body.changes.length<=20);
+    const results=body.changes.map(c=>{
+      assert.deepEqual(Object.keys(c).sort(),['base_revision','device_id','key','mutation_id','page']);
+      assert.equal(c.key,key,'only the saved online PDF may be synchronized');
+      assert.ok(Number.isSafeInteger(c.page)&&c.page>0);
+      let r=rows.get(c.key);
+      if((r?.revision||0)===c.base_revision&&r?.mutation_id!==c.mutation_id){
+        r={key:c.key,page:c.page,revision:c.base_revision+1,device_id:c.device_id,mutation_id:c.mutation_id,updated_at:Date.now()};
+        rows.set(c.key,r);mutations.push(r);
+      }
+      return {key:c.key,status:r?.mutation_id===c.mutation_id&&r.revision===c.base_revision+1?'applied':'conflict',record:r};
+    });
+    return json({results});
+  }catch(e){errors.push(e.message);return json({error:'contract_violation'},500);}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf';
+const key=await recordKey('u',{tracked:true,kind:'pdf',url});
+let devices=[];
+async function launch(home,token){
+  const profile=join(home,'.config','microsoft-edge');
+  await mkdir(profile,{recursive:true});
+  const proc=spawn(executable,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-dev-shm-usage','--renderer-process-limit=4','--load-extension='+payload,'--window-size=1200,850','about:blank'],{env:{...process.env,HOME:home},stdio:['ignore','ignore','pipe']});
+  let stderr='';proc.stderr.on('data',c=>{stderr=(stderr+c).slice(-5000);});
+  const d={proc,profile,async stop(){
+    if(d.send)await d.send('Browser.close').catch(()=>{});
+    d.ws?.close();await d.browser?.close().catch(()=>{});
+    if(proc.exitCode===null){proc.kill();await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(3000)]);}
+  }};
+  devices.push(d);
+  const port=await wait(async()=>{if(proc.exitCode!==null)throw Error(stderr);return (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];},'Edge CDP port',30000);
+  const info=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();
+  d.browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+  d.ws=new WebSocket(info.webSocketDebuggerUrl);
+  await new Promise((r,j)=>{d.ws.onopen=r;d.ws.onerror=j;});
+  let id=0;const pending=new Map();
+  d.ws.onmessage=e=>{const x=JSON.parse(e.data);if(pending.has(x.id)){const [r,j,t]=pending.get(x.id);clearTimeout(t);pending.delete(x.id);x.error?j(Error(x.error.message)):r(x.result);}};
+  d.send=(method,params={},sessionId)=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout '+method));},5000);pending.set(n,[r,j,t]);d.ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));});
+  const ext=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker');
+  d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
+  await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
+  await d.lib.waitForSelector('#category-filter .category-trigger');
+  assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
+  // Test identity only. Do not inject or mutate any reading progress.
+  await d.lib.evaluate(token=>chrome.storage.local.set({swordlabAccountCredential:{token,expiresAt:Date.now()+900000}}),token);
+  d.token=token;
+  return d;
+}
+async function call(d,namespace,type,params={}){
+  const result=await d.lib.evaluate(({namespace,type,params})=>chrome.runtime.sendMessage({namespace,type,...params}),{namespace,type,params});
+  assert.equal(result.ok,true,result.error);return result;
+}
+const command=(d,type,params)=>call(d,'weblibrary',type,params);
+async function sync(d){
+  const result=await call(d,'orna-cloud','sync');
+  if(result.syncState!=='syncing')return result;
+  return wait(async()=>{
+    const state=await call(d,'orna-cloud','snapshot');
+    return state.syncState!=='syncing'&&state;
+  },'in-flight cloud batch');
+}
+const book=d=>d.lib.evaluate(url=>chrome.storage.local.get('books').then(x=>x.books.find(b=>b.url===url)),url);
+async function viewerPage(d){
+  const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
+  if(!target)return null;
+  let sid;
+  try{
+    sid=(await d.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+    const v=await d.send('Runtime.evaluate',{expression:'document.querySelector("#pageselector")?.value',returnByValue:true},sid);
+    return Number(v.result.value)||null;
+  }finally{if(sid)await d.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
+}
+async function turn(d,tab,delta,check){
+  await tab.bringToFront();await tab.mouse.move(600,500);await tab.mouse.wheel(0,delta);
+  return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'native PDF page changed');
+}
+async function capture(d,p){
+  const start=Date.now();
+  await d.lib.bringToFront();
+  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
+  const discovered=await d.lib.evaluate(()=>chrome.storage.local.get('nativeProgressDb').then(x=>x.nativeProgressDb));
+  assert.equal(discovered,pathToFileURL(join(d.profile,'Default','Pdf','pdfSQLite')).href,'must discover own native database');
+  assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
+  return Date.now()-start;
+}
+async function resume(d,p){
+  const b=await book(d),start=Date.now();
+  await command(d,'open-record',{bookId:b.id});
+  const tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);
+  await wait(async()=>await viewerPage(d)===p,'actual Edge reader restored p'+p);
+  return {tab,ms:Date.now()-start};
+}
+try{
+  report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
+  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+  report.version=manifest.version;
+  manifest.host_permissions.push('http://127.0.0.1/*');
+  await writeFile(manifestPath,JSON.stringify(manifest));
+  const clientPath=join(payload,'src','cloud-progress.mjs'),client=await readFile(clientPath,'utf8');
+  const endpoint='https://swordlab.dev/api/orna/v1/';
+  assert.equal(client.split(endpoint).length,2,'only replace exact API endpoint in disposable payload');
+  await writeFile(clientPath,client.replace(endpoint,origin+'/api/orna/v1/'));
+  const A=await launch(homes[0],'a'.repeat(43));
+  const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
+  await wait(()=>viewerPage(A),'A native reader');
+  const first=await turn(A,aTab,6800,p=>p>=5&&p<18);
+  await command(A,'enroll-link',{url,title:'Orna CI fixture'});
+  const captureMs=await capture(A,first),syncStart=Date.now();
+  assert.equal((await sync(A)).syncState,'success');
+  await wait(()=>rows.get(key)?.page===first,'A cloud upload');
+  passed('A actual native capture and cloud upload',{page:first,captureMs,syncMs:Date.now()-syncStart});
+  await aTab.close();
+  const B=await launch(homes[1],'b'.repeat(43));
+  await command(B,'enroll-link',{url,title:'Same fixture'});
+  const restored=await resume(B,first);
+  passed('B actual native reader resumes A page',{page:first,resumeMs:restored.ms});
+  const lower=await turn(B,restored.tab,-4800,p=>p<first);
+  const reverseMs=await capture(B,lower);
+  await sync(B);await wait(()=>rows.get(key)?.page===lower,'B backward upload');
+  const aAgain=await resume(A,lower);
+  passed('backward reading converges across devices',{page:lower,captureMs:reverseMs,resumeMs:aAgain.ms});
+  await restored.tab.close();
+  offline.add(A.token);
+  const next=await turn(A,aAgain.tab,5500,p=>p>lower);
+  await capture(A,next);
+  assert.equal((await sync(A)).syncState,'error');
+  assert.equal(rows.get(key).page,lower);
+  assert.equal((await book(A)).progress.page,next);
+  offline.delete(A.token);await sync(A);
+  await wait(()=>rows.get(key)?.page===next,'retry after API outage');
+  await sync(B);
+  assert.equal((await book(B)).progress.page,next);
+  await command(B,'refresh-native-progress');await sync(B);
+  assert.equal(rows.get(key).page,next,'idle B cannot overwrite A');
+  passed('API outage, retry and idle stale snapshot guard',{page:next});
+  mode='off';modeRevision++;
+  assert.equal((await sync(A)).state,'disabled');
+  assert.equal((await sync(B)).state,'disabled');
+  assert.equal(rows.get(key).page,next);
+  passed('disabled mode preserves remote record');
+  mode='orna_cloud';modeRevision++;
+  const local=join(temp,'local-only.pdf');
+  await writeFile(local,fixture);
+  await command(A,'enroll-link',{url:pathToFileURL(local).href,title:'Local only'});
+  await sync(A);
+  assert.equal(rows.size,1);
+  assert.equal(errors.length,0,errors.join('; '));
+  const ids=new Set(mutations.map(m=>m.device_id));
+  assert.equal(ids.size,2,'independent device IDs');
+  passed('strict progress request schema, local PDF exclusion and separate device identities',{mutations:mutations.length});
+  report.result='passed';
+}catch(e){
+  report.error=e.message;throw e;
+}finally{
+  for(const d of devices.reverse())await d.stop().catch(()=>{});
+  await new Promise(r=>server.close(r));
+  if(process.env.ORNA_EDGE_REPORT)await writeFile(process.env.ORNA_EDGE_REPORT,JSON.stringify(report,null,2)+'\n');
+  console.log(JSON.stringify(report,null,2));
+  await rm(temp,{recursive:true,force:true});
+}
