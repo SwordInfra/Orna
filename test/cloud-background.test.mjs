@@ -46,3 +46,57 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.deepEqual(order,['https://example.test/a.pdf#page=86']);
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test('background exposes automatic and manual sync outcomes without duplicate requests',async()=>{
+  const online={id:'online',tracked:true,kind:'pdf',type:'online',url:'https://example.test/a.pdf'};
+  const data={books:[online],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const key=await recordKey('user',online);
+  let pulls=0,fail=false,release,entered;
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/pull')){
+      pulls++;
+      if(entered){entered();await new Promise(r=>{release=r;});}
+      if(fail)throw Error('private error');
+      assert.deepEqual(JSON.parse(options.body),{keys:[key]});
+      return Response.json({records:[{key,page:86,revision:1}]});
+    }
+    assert.fail('unexpected network request '+url);
+  };
+  globalThis.chrome={
+    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,data[key]])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    permissions:{onAdded:event(),contains:async()=>false},
+    extension:{isAllowedFileSchemeAccess:async()=>false},
+    alarms:{create:async()=>{},onAlarm:event()},
+    runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}
+  };
+  try{
+    await import('../src/background.js?cloud-status');
+    const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    assert.equal((await send('status')).syncState,'never');
+    const inFlight=new Promise(r=>{entered=r;});
+    const first=send('sync'),second=send('sync');
+    await inFlight;
+    assert.equal((await send('snapshot')).syncState,'syncing');
+    assert.equal((await send('status')).syncState,'syncing');
+    release();entered=null;
+    const result=await first;assert.equal(result.syncState,'success');
+    assert.deepEqual(await second,result);assert.equal(pulls,1);
+    fail=true;
+    const failed=await send('sync');
+    assert.equal(failed.syncState,'error');
+    assert.equal(failed.lastSyncAt,result.lastSyncAt);
+    assert.ok(!JSON.stringify(failed).includes('private error'));
+    assert.equal((await send('status')).syncState,'error');
+    fail=false;
+    chrome.alarms.onAlarm.emit({name:'orna-cloud-progress'});
+    for(let i=0;i<50;i++){
+      if((await send('snapshot')).syncState==='success')break;
+      await new Promise(r=>setTimeout(r,10));
+    }
+    assert.equal((await send('snapshot')).syncState,'success');
+    assert.equal(pulls,3);
+  }finally{globalThis.fetch=originalFetch;}
+});

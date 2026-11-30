@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCloudStatus,CLOUD_STATUS_KEY} from '../src/cloud-status.mjs';
+import {ACCOUNT_KEY} from '../src/account-client.mjs';
+
+function setup(){
+  const data={[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+60000}};
+  const local={get:async key=>Object.fromEntries((Array.isArray(key)?key:[key]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
+  let result={state:'enabled',mode:'orna_cloud',lastSyncAt:null}, failure=null, offline=false, hook;
+  let calls=0;
+  const client={status:async()=>result,attach:async()=>result,sync:async()=>{calls++;await hook?.();if(failure)throw failure;return result;}};
+  const create=()=>createCloudStatus({storage:{local}},client,{isOffline:()=>offline});
+  return {data,monitor:create(),create,result:v=>result=v,fail:v=>failure=v,offline:v=>offline=v,hook:v=>hook=v,calls:()=>calls};
+}
+test('never synced, successful batch, failure persists across worker restart and retry recovers',async()=>{
+  const s=setup();
+  assert.equal((await s.monitor.status()).syncState,'never');
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100});
+  await s.monitor.sync();
+  assert.deepEqual(await s.monitor.snapshot(),{state:'enabled',mode:'orna_cloud',lastSyncAt:100,syncState:'success'});
+  s.fail(Error('secret URL or token'));s.offline(true);
+  await assert.rejects(s.monitor.sync());
+  const restarted=s.create();
+  assert.deepEqual(await restarted.status(),{state:'enabled',mode:'orna_cloud',lastSyncAt:100,syncState:'offline'});
+  assert.ok(!JSON.stringify(s.data[CLOUD_STATUS_KEY]).includes('secret'));
+  s.fail(null);s.offline(false);s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:200});
+  await restarted.sync();
+  assert.equal((await restarted.snapshot()).syncState,'success');
+  assert.equal((await restarted.snapshot()).lastSyncAt,200);
+});
+test('syncing is observable and concurrent manual calls share a single batch',async()=>{
+  const s=setup();await s.monitor.status();
+  let release,started;
+  const entered=new Promise(r=>started=r);
+  s.hook(()=>{started();return new Promise(r=>release=r);});
+  const first=s.monitor.sync(),second=s.monitor.sync();
+  await entered;
+  assert.equal((await s.monitor.snapshot()).syncState,'syncing');
+  release();await Promise.all([first,second]);
+  assert.equal(s.calls(),1);
+});
+test('signed out or switched credentials never expose cached status of another account',async()=>{
+  const s=setup();s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100});await s.monitor.sync();
+  s.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+60000};
+  assert.equal((await s.monitor.snapshot()).lastSyncAt,null);
+  s.data[ACCOUNT_KEY].expiresAt=0;
+  assert.equal((await s.monitor.snapshot()).state,'signed-out');
+});
+test('disabled mode resets success; a partial batch is not a global up-to-date claim',async()=>{
+  const s=setup();s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100});await s.monitor.sync();
+  s.result({state:'disabled',mode:'off',lastSyncAt:null});
+  assert.deepEqual(await s.monitor.status(),{state:'disabled',mode:'off',lastSyncAt:null,syncState:'idle'});
+});
+test('empty targeted or periodic batch does not hide a previous failure',async()=>{
+  const s=setup();s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:1});
+  await s.monitor.sync();
+  s.fail(Error('network'));await assert.rejects(s.monitor.sync());
+  s.fail(null);s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:0});
+  assert.equal((await s.monitor.sync()).syncState,'error');
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:1});
+  assert.equal((await s.monitor.sync()).syncState,'success');
+});
