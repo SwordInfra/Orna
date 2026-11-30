@@ -787,7 +787,7 @@ try {
   await page.locator('#open-about').click();
   const about=page.locator('#about-dialog');
   await about.waitFor({state:'visible'});
-  assert.equal(await about.locator('.about-version').textContent(),'VERSION 0.0.1');
+  assert.equal(await about.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
   assert.equal(await about.locator('.about-details dd').first().textContent(),'SwordLab');
   assert.equal(await about.locator('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
   const docLinks=await about.locator('[data-about-document]').evaluateAll(nodes=>nodes.map(node=>node.href));
@@ -809,7 +809,7 @@ try {
   await aboutPopup.locator('#open-about').click();
   const smallAbout=aboutPopup.locator('#about-dialog');
   await smallAbout.waitFor({state:'visible'});
-  assert.equal(await smallAbout.locator('.about-version').textContent(),'VERSION 0.0.1');
+  assert.equal(await smallAbout.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
   assert.equal(await smallAbout.locator('#ui-language, [data-cover-authorization]').count(),0);
   await smallAbout.locator('.about-close').click();
   await aboutPopup.locator('#open-settings').click();

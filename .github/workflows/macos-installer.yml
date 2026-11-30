@@ -11,9 +11,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: orna-macos-${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'release' || github.ref }}
+  # Queue main pushes from the beginning, so a slow older validation cannot
+  # displace a newer release waiting for the production slot.
+  group: orna-macos-${{ github.event_name == 'workflow_dispatch' && !inputs.publish && github.run_id || github.ref }}
   cancel-in-progress: false
 jobs:
+  validate-release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    uses: ./.github/workflows/validate.yml
   build:
     runs-on: macos-15
     steps:
@@ -32,13 +37,18 @@ jobs:
         run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
       - name: Build test DMG
         run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/preview"
+      - name: Verify installation from the mounted DMG
+        run: bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
       - uses: actions/upload-artifact@v4
         with:
           name: orna-macos-test-dmg
           path: ${{ runner.temp }}/preview/*
   release:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    needs: [build, validate-release]
+    concurrency:
+      group: orna-macos-production
+      cancel-in-progress: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -46,9 +56,18 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
+      - name: Check whether the website needs a new release
+        id: version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/release-version.mjs
+      - if: steps.version.outputs.publish == 'true'
+        run: npm ci
+      - if: steps.version.outputs.publish == 'true'
+        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
       - name: Configure Developer ID and notarization
+        if: steps.version.outputs.publish == 'true'
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -74,6 +93,7 @@ jobs:
           security list-keychains -d user -s "$keychain"
           xcrun notarytool store-credentials orna-ci --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$keychain"
       - name: Build signed release
+        if: steps.version.outputs.publish == 'true'
         env:
           RELEASE_BUILD: '1'
           MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
@@ -81,12 +101,21 @@ jobs:
           NOTARY_KEYCHAIN: ${{ runner.temp }}/orna-signing.keychain-db
         run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/release"
       - name: Publish signed installer
+        if: steps.version.outputs.publish == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg
+        run: |
+          set -euo pipefail
+          # Recheck production immediately before switching the public download.
+          export GITHUB_OUTPUT="$RUNNER_TEMP/release-recheck"
+          node scripts/release-version.mjs
+          if grep -qx 'publish=true' "$GITHUB_OUTPUT"; then
+            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg
+          fi
+          node scripts/release-version.mjs --verify
       - name: Delete temporary signing material
-        if: always()
+        if: always() && steps.version.outputs.publish == 'true'
         run: |
           rm -f "$RUNNER_TEMP/cert.p12"
           security delete-keychain "$RUNNER_TEMP/orna-signing.keychain-db" || true

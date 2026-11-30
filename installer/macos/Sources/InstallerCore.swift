@@ -14,8 +14,32 @@ struct ExtensionManifest: Decodable {
     let key: String?
     let manifest_version: Int
 }
+enum InstallerBrowser: CaseIterable {
+    case chrome, edge
+    var bundleID: String {
+        switch self {
+        case .chrome: return "com.google.Chrome"
+        case .edge: return "com.microsoft.edgemac"
+        }
+    }
+    var extensionsURL: URL {
+        switch self {
+        case .chrome: return URL(string: "chrome://extensions/")!
+        case .edge: return URL(string: "edge://extensions/")!
+        }
+    }
+    var name: String {
+        switch self {
+        case .chrome: return "Chrome"
+        case .edge: return "Edge"
+        }
+    }
+}
 struct ExtensionInstaller {
     let fm = FileManager.default
+    static func destination(in home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/Application Support/SwordLab/Orna/Extension", isDirectory: true)
+    }
     func manifest(at root: URL) throws -> ExtensionManifest {
         let m = try JSONDecoder().decode(ExtensionManifest.self, from: Data(contentsOf: root.appendingPathComponent("manifest.json")))
         guard m.manifest_version == 3, m.version.range(of: #"^[0-9]+(\.[0-9]+){0,3}$"#, options: .regularExpression) != nil,
