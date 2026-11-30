@@ -106,7 +106,7 @@ D1 verification, or macOS acceptance. Unit tests cover additional CAS races.
 
 The independent-host workflow is deliberately separate from the one-runner
 regression. Its PR smoke job launches real Edge on two distinct GitHub-hosted
-Ubuntu VMs and verifies different host and Linux boot identities; it tests
+Ubuntu VMs and verifies different Linux kernel boot identities (hostnames may be identical); it tests
 native capture only and must not be counted as production synchronization.
 
 For production, create a dedicated verified SwordLab test account with
@@ -125,7 +125,7 @@ distinct URL of a public PDF with a run-specific query parameter.
 A navigates to page 7 in the real viewer and uploads native progress;
 B observes that committed row through the production API, enrolls the same
 PDF, restores page 7, reads back to page 3 and uploads it. A then restores
-page 3. The verifier asserts distinct host/boot and installation identities,
+page 3. The verifier asserts distinct Linux boot and installation identities,
 same test account and matching production revision evidence. No profile,
 credential or backup is copied between runners; artifacts contain only test
 evidence. Test sessions are revoked after execution. Progress remains in the

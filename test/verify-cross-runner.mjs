@@ -12,7 +12,9 @@ for(const r of [a,b]){
 }
 assert.equal(a.run,b.run);assert.equal(a.attempt,b.attempt);assert.equal(a.version,b.version);
 assert.notEqual(a.boot,b.boot,'different Linux boot identities required');
-assert.notEqual(a.host,b.host,'different runner host identities required');
+// Hosted VMs may share a default hostname. The kernel boot ID is per boot;
+// the two GitHub-hosted matrix jobs have independently provisioned VMs.
+console.log('Host labels:',a.host===b.host?'same default hostname':'different hostnames');
 if(mode==='production'){
   assert.match(a.account,/^[0-9a-f]{64}$/);
   assert.equal(a.account,b.account);
