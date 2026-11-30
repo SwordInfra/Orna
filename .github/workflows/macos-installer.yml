@@ -33,14 +33,16 @@ jobs:
         run: bash installer/macos/scripts/test-release-policy.sh
       - name: Test native installer core
         run: |
-          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
+          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests"
       - name: Prepare extension payload
         run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
       - name: Build test DMG
         run: bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/extension" "$RUNNER_TEMP/preview"
       - name: Verify installation from the mounted DMG
-        run: bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
+        run: |
+          bash installer/macos/scripts/test-macos-install.sh "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
+          "$RUNNER_TEMP/installer-tests" "$RUNNER_TEMP"/preview/*.dmg "$RUNNER_TEMP/extension"
       - name: Verify non-notarized production package
         env:
           RELEASE_BUILD: '1'
@@ -124,6 +126,7 @@ jobs:
       - name: Publish production installer
         if: steps.version.outputs.publish == 'true'
         env:
+          ORNA_UPDATE_SIGNING_KEY: ${{ secrets.ORNA_UPDATE_SIGNING_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
