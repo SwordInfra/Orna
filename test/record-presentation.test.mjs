@@ -54,13 +54,17 @@ test('PDF metadata is independent of cover failure; stale metadata is ignored',(
   assert.equal(createRecordMetadata(d,{...withCount,url:'https://example.org/other.pdf'},failed).querySelector('.record-progress-percent'),null);
 });
 
-test('uploaded local PDF is shown as online, without exposing its original path',()=>{
+test('local PDF keeps its source type and local path independently of cloud storage',()=>{
   const local={...book,tracked:true,type:'local',url:'file:///Users/private/book.pdf',cloudLocalId:crypto.randomUUID()};
   const stored={status:'stored',title:local.title};
-  const meta=createRecordMetadata(doc(),local,{},{pdfStorageStatus:stored});
-  assert.equal(meta.querySelector('.source-tag').textContent,'在线 PDF');
-  assert.equal(meta.querySelector('.file-origin').textContent,'Orna Cloud');
-  assert.equal(meta.querySelector('.pdf-cloud-icon').dataset.status,'stored');
-  assert.ok(!meta.textContent.includes('file:///'));
-  assert.equal(createRecordMetadata(doc(),local,{},{pdfStorageStatus:{status:'uploading',title:local.title}}).querySelector('.source-tag').textContent,'本地 PDF');
+  for(const status of [undefined,{status:'uploading',title:local.title},stored,{status:'error',title:local.title}]){
+    const meta=createRecordMetadata(doc(),local,{},{pdfStorageStatus:status});
+    assert.equal(meta.querySelector('.source-tag').textContent,'本地 PDF');
+    assert.equal(meta.querySelector('.file-origin').textContent,local.url);
+    if(status)assert.equal(meta.querySelector('.pdf-cloud-icon').dataset.status,status.status);
+  }
+  const restored=createRecordMetadata(doc(),{...local,url:''},{},{pdfStorageStatus:stored});
+  assert.equal(restored.querySelector('.source-tag').textContent,'本地 PDF');
+  assert.equal(restored.querySelector('.file-origin').textContent,'Orna Cloud');
+  assert.equal(restored.querySelector('.pdf-cloud-icon').dataset.status,'stored');
 });

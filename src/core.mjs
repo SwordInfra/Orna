@@ -51,16 +51,16 @@ export function findTrackedRecord(books, raw) {
   return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)
     || books.find(b => b.tracked === true && recordKind(b) === 'pdf' && pdf && b.url === pdf);
 }
-// A confirmed private cloud copy is an online PDF for presentation, while
-// retaining the original local catalog identity and offline source internally.
+// Storage availability is independent of the original record source.
+// A local PDF remains local even when a private cloud copy exists.
 export function cloudStoredLocal(book,status){
   return recordKind(book)==='pdf'&&book.type==='local'&&status?.status==='stored';
 }
-export function recordSource(book,status){
-  return recordKind(book)==='web'?'web':book.type==='local'&&!cloudStoredLocal(book,status)?'local':'online';
+export function recordSource(book){
+  return recordKind(book)==='web'?'web':book.type==='local'?'local':'online';
 }
-export function recordLabel(book,status) {
-  return {web:'网页',local:'本地 PDF',online:'在线 PDF'}[recordSource(book,status)];
+export function recordLabel(book) {
+  return {web:'网页',local:'本地 PDF',online:'在线 PDF'}[recordSource(book)];
 }
 export function deriveRecordTitle(tab, descriptor) {
   if (descriptor.kind === 'pdf') return deriveBookTitle(tab, descriptor.url);

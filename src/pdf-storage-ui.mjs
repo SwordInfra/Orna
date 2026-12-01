@@ -51,7 +51,7 @@ export function createRecordUrlGroup(doc,book,entry,t=s=>s,onRetry=()=>{}){
   const icon=createPdfCloudIcon(doc,book,entry,t,onRetry);
   if(icon)group.append(icon);
   const file=doc.createElement('span');file.className='file-origin';
-  file.textContent=cloudStoredLocal(book,entry)?'Orna Cloud':book.url||t('本地文件待关联');file.title=file.textContent;
+  file.textContent=book.url||(cloudStoredLocal(book,entry)?'Orna Cloud':t('本地文件待关联'));file.title=file.textContent;
   group.append(file);
   return group;
 }

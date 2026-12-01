@@ -438,5 +438,18 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(urls.at(-1),signed+'#page=86');
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
     assert.ok(data.books[0].cloudReader.path);
+    // The original device retains its local file, even after a successful
+    // cloud read and a subsequent logout or expired account session.
+    const originalPath='file:///tmp/original.pdf';
+    data.books[0].url=originalPath;
+    for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
+      data[ACCOUNT_KEY]=credential;
+      globalThis.fetch=async()=>assert.fail('signed-out local read must not request cloud services');
+      const opened=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+      assert.equal(opened.ok,true,opened.error);
+      assert.equal(urls.at(-1),originalPath+'#page=86');
+      assert.equal(data.books[0].type,'local');
+      assert.equal(data.books[0].cloudLocalId,localId);
+    }
   }finally{globalThis.fetch=originalFetch;}
 });

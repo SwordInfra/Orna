@@ -470,7 +470,7 @@ function recordRow(book) {
   });
   const more = createReadingStatusMenu(document,book,{
     categoryMount,
-    onRelink:!isWeb&&book.type==='local'&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id])?()=>openRelink(book):undefined,
+    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
     onRemove: async () => {
       if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});

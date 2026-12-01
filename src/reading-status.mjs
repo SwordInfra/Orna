@@ -28,11 +28,11 @@ export function readingStatusCounts(books) {
   }
   return counts;
 }
-export function filterReadingRecords(books, {readingView='all',category='all',source='all',search='',pdfStorageStatuses={}} = {}) {
+export function filterReadingRecords(books, {readingView='all',category='all',source='all',search=''} = {}) {
   const term = search.trim().toLocaleLowerCase();
   return books.filter(book => book.tracked === true &&
     (readingView === 'all' || getReadingStatus(book) === readingView) &&
     (category === 'all' || book.shelfId === category) &&
-    (source === 'all' || recordSource(book,pdfStorageStatuses[book.id])===source) &&
+    (source === 'all' || recordSource(book)===source) &&
     (!term || (book.title + ' ' + book.url).toLocaleLowerCase().includes(term)));
 }

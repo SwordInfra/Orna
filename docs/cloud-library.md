@@ -18,7 +18,7 @@ application-layer encryption is used. Library metadata synchronization itself do
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 
-Local PDFs restored on another device without an archive appear as unlinked records with a manual relink action. When Sync local PDFs is enabled and the archive is confirmed, they appear as online PDFs and open directly from the private cloud copy at the synced page. Their original paths remain device-local. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
+Local PDFs restored on another device without an archive appear as unlinked records with a manual relink action. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. Their original paths remain device-local. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
 Reading-duration/open-count statistics and covers remain local.
 
 ## Protocol

@@ -233,7 +233,7 @@ function renderRecords() {
     const coverLabel = coverStatus?.state === 'rendering' ? t(' · 封面生成中')
       : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
-    detail.textContent = `${t(recordLabel(book,pdfStorageStatuses[book.id]))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
+    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
     if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))detail.textContent=t('本地文件待关联');
     const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryPdfStorage);
     if(cloudIcon)detail.append(' ',cloudIcon);
