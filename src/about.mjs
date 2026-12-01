@@ -1,3 +1,4 @@
+import { extensionSettingsUrl } from './browser/identity.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
@@ -171,8 +172,7 @@ export function installSettings(doc = document, language, send = message => chro
       } catch { fileAccess.disabled = false; }
     };
     fileAccess.addEventListener('click', async () => {
-      const scheme = /\bEdg\//.test(doc.defaultView.navigator.userAgent) ? 'edge' : 'chrome';
-      await api.tabs.create({url:scheme+'://extensions/?id='+encodeURIComponent(api.runtime.id)}).catch(console.error);
+      await api.tabs.create({url:extensionSettingsUrl(api.runtime.id,doc.defaultView.navigator.userAgent)}).catch(console.error);
     });
     entry.addEventListener('click',refreshFileAccess);
     doc.defaultView?.addEventListener('focus',refreshFileAccess);
