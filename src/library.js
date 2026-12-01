@@ -1,4 +1,4 @@
-import {createPdfCloudIcon,readPdfStorageStatuses} from './pdf-storage-ui.mjs';
+import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation} from './settings-navigation.mjs';
@@ -421,7 +421,7 @@ function recordRow(book) {
   file.title = book.url||t('本地文件待关联');
   const urlGroup=text('span','source-url-group','');
   urlGroup.append(file);
-  const cloudIcon=createPdfCloudIcon(document,book,state.pdfStorageStatuses[book.id],t);
+  const cloudIcon=createPdfCloudIcon(document,book,state.pdfStorageStatuses[book.id],t,retryPdfStorage);
   if(cloudIcon)urlGroup.append(cloudIcon);
   origin.append(urlGroup);
   description.append(origin);

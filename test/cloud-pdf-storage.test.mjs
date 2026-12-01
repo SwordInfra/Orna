@@ -16,12 +16,13 @@ async function setup(){
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64);
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
-  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false;
+  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
   const browser={storage:{local:{get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))}},permissions:{contains:async()=>allowed}};
   const api=createPdfStorage(browser,async(url,options)=>{
     requests.push([url,options.method,options.headers?.Authorization]);
     if(url===book.url){
       assert.equal(options.credentials,'omit');assert.equal(options.headers?.Authorization,undefined);
+      if(hold)await hold;
       if(oversize)return new Response('%PDF-',{headers:{'Content-Length':String(1024**3+1)}});
       return sourceError?new Response('html'):sourceSize?new Response(Object.assign(new Uint8Array(sourceSize),new TextEncoder().encode('%PDF-'))):new Response('%PDF-1.7 test');
     }
@@ -35,7 +36,7 @@ async function setup(){
     if(url===path+'/open-direct')return Response.json({url:direct});
     assert.fail('unexpected URL '+url);
   });
-  return {api,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true};
+  return {api,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -106,4 +107,34 @@ test('files larger than 1 GiB are rejected before upload and not repeatedly down
   const f=await setup();f.oversize();await f.api.configure(settings);await f.api.sync();
   const state=(await f.api.snapshot()).records.book;assert.equal(state.reason,'too_large');assert.equal(f.parts.length,0);
   await f.api.sync();assert.equal(f.requests.filter(r=>r[0]===book.url).length,1);
+});
+
+test('yellow cloud manual retry bypasses backoff and coalesces repeated clicks with an active transfer',async()=>{
+  const f=await setup();f.fail();await f.api.configure(settings);await f.api.sync();
+  assert.equal((await f.api.snapshot()).records.book.status,'error');
+  f.recover();
+  let release;f.hold(new Promise(r=>release=r));
+  assert.equal((await f.api.retry(book.id)).accepted,true);
+  assert.equal((await f.api.retry(book.id)).accepted,false);
+  assert.equal((await f.api.snapshot()).records.book.status,'uploading');
+  release();await f.api.sync();
+  assert.equal((await f.api.snapshot()).records.book.status,'stored');
+  assert.equal(f.requests.filter(r=>r[0]===book.url).length,2);
+  assert.equal((await f.api.retry(book.id)).accepted,false);
+});
+test('only the yellow cloud is a keyboard-accessible retry button',async()=>{
+  const {document}=new JSDOM('').window;let calls=0;
+  const icon=createPdfCloudIcon(document,book,{status:'error',title:book.title},s=>s,()=>{calls++;});
+  assert.equal(icon.tagName,'BUTTON');assert.match(icon.title,/重试/);icon.click();assert.equal(calls,1);
+  const active=createPdfCloudIcon(document,book,{status:'uploading',title:book.title},s=>s,()=>{calls++;});
+  assert.equal(active.dataset.status,'uploading');active.click();assert.equal(calls,1);
+});
+
+test('a failed manual retry exposes the yellow error again and can be retried',async()=>{
+  const f=await setup();f.fail();await f.api.configure(settings);await f.api.sync();
+  assert.equal((await f.api.retry(book.id)).accepted,true);await f.api.sync();
+  assert.equal((await f.api.snapshot()).records.book.status,'error');
+  assert.equal((await f.api.retry(book.id)).accepted,true);await f.api.sync();
+  assert.equal((await f.api.snapshot()).records.book.status,'error');
+  assert.equal(f.requests.filter(r=>r[0]===book.url).length,3);
 });

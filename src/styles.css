@@ -728,3 +728,8 @@ html:has(> body.library #view-settings:not([hidden])) { overflow:hidden; }
   .settings-nav svg { width:14px; height:14px; flex-basis:14px; }
   .settings-page .settings-card { padding:14px 16px; }
 }
+
+button.pdf-cloud-icon{border:0;padding:0;cursor:pointer;min-width:0;border-radius:0;box-shadow:none}
+.pdf-cloud-icon[data-status="uploading"]{color:#8050c4;cursor:default;animation:pdf-cloud-pulse 1.25s ease-in-out infinite}
+@keyframes pdf-cloud-pulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.pdf-cloud-icon[data-status="uploading"]{animation:none}}

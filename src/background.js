@@ -534,8 +534,9 @@ async function readingTick() {
 }
 
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-  if(message?.namespace!=='orna-pdf-storage'||message.type!=='snapshot'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  pdfStorage.snapshot().then(({records})=>reply({ok:true,records}),()=>reply({ok:false}));
+  if(message?.namespace!=='orna-pdf-storage'||!['snapshot','retry'].includes(message.type)||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
+  if(message.type==='retry')pdfStorage.retry(message.bookId).then(result=>reply({ok:true,...result}),()=>reply({ok:false}));
+  else pdfStorage.snapshot().then(({records})=>reply({ok:true,records}),()=>reply({ok:false}));
   return true;
 });
 let manualCloudSync=null;

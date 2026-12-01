@@ -7,3 +7,5 @@ Original URL remains the record identity and default native reader URL. Console 
 The server owns the object key and current catalog title. See the SwordLab backend online PDF storage protocol. Turning off Store online PDFs pauses storage and cloud reading, retaining existing archives until Cloud Sync is disabled or the record is deleted.
 
 Each failed part can retry within its active upload. A restarted browser/extension currently restarts the transfer; persistent multipart resume across process restarts is not implemented. Deploy the backend signing configuration before publishing this extension version.
+
+Click a yellow cloud icon in the library or popup to manually retry the corresponding PDF, bypassing the backoff. Uploading/queued records show a purple pulsing cloud; repeat clicks do not create a second transfer.

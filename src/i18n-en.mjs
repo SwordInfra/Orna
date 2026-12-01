@@ -2,6 +2,8 @@
 export const EN = Object.freeze({
   "PDF 已存储到云端":"PDF stored in cloud",
   "PDF 云存储失败":"PDF cloud storage failed",
+  "PDF 云存储失败，点击重试":"PDF cloud storage failed. Click to retry.",
+  "PDF 正在上传":"Uploading PDF",
   "PDF 尚未存储到云端":"PDF not stored in cloud",
   "登录": "Sign in",
   "登录成功": "Signed in successfully",
