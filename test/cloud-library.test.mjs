@@ -190,3 +190,18 @@ test('CAS conflict preserves independent local rename for retry against the new 
     assert.equal(d.data.books[0].readingStatus,'finished');
   }
 });
+
+test('PDF metadata is restored on a fresh profile and advances independently of catalog revision',async()=>{
+  const f=fixture(),pdf=book('https://example.test/metadata.pdf'),a=f.device({books:[pdf],shelves:base().shelves});
+  await a.sync({consent:true});
+  const server=f.accounts.get('a'),row=[...server.rows.values()][0];
+  row.pdf_metadata={page_count:300,cover_id:crypto.randomUUID()};row.sequence=++server.seq;
+  const b=f.device();await b.sync();
+  assert.deepEqual(b.data.books[0].pdfMetadata,{url:pdf.url,pageCount:300});
+  assert.equal(b.data.books[0].cloudPdfMetadata.coverId,row.pdf_metadata.cover_id);
+  row.pdf_metadata={page_count:300,cover_id:crypto.randomUUID()};row.sequence=++server.seq;
+  await b.sync();
+  assert.equal(b.data.books[0].cloudPdfMetadata.coverId,row.pdf_metadata.cover_id);
+  assert.equal(server.rows.size,1);
+  assert.equal(row.revision,1);
+});

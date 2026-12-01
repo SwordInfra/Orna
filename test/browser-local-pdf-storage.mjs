@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 // Worker, D1 migrations and R2 multipart binding. Only network transport is
 // routed to isolated Miniflare; browser file access and extension code are real.
 import {chromium} from 'playwright';
+import {waitForAsync} from './browser-wait.mjs';
 assert.equal(process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS,'1','Enable service worker network interception');
 import {mkdtemp,writeFile,readFile,rm,cp,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -21,7 +22,7 @@ const temp=await mkdtemp(join(tmpdir(),'orna-local-flow-'));
 let ctx;
 try{
 const db=await mf.getD1Database('AUTH_DB'),bucket=await mf.getR2Bucket('ORNA_STORAGE');
-for(const name of ['0001_auth','0002_extension','0003_orna_progress','0004_orna_settings','0005_orna_library','0006_orna_pdf_storage','0007_orna_online_pdf_preference','0008_orna_pdf_objects','0009_orna_pdf_generation','0010_orna_pdf_storage_usage']){
+for(const name of ['0001_auth','0002_extension','0003_orna_progress','0004_orna_settings','0005_orna_library','0006_orna_pdf_storage','0007_orna_online_pdf_preference','0008_orna_pdf_objects','0009_orna_pdf_generation','0010_orna_pdf_storage_usage','0011_orna_pdf_metadata']){
  const sql=(await readFile(join(site,'migrations/auth/'+name+'.sql'),'utf8')).replace(/^--.*$/gm,'');
  for(const stmt of sql.split(/;\s*(?=\n(?:CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\b|$)/).map(s=>s.trim()).filter(Boolean))await db.prepare(stmt).run();
 }
@@ -105,6 +106,19 @@ assert.ok(added.ok&&added.book?.type==='local');
 await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000});
 console.log('cloud status',await command('orna-cloud','status'));
 console.log('manual sync',await command('orna-cloud','sync'));
+// Even with full local PDF archival disabled, both metadata fields are
+// populated from the real browser's cover renderer.
+async function waitMetadata(n){
+  for(let i=0;i<120;i++){
+    const count=await db.prepare('SELECT COUNT(*) AS n FROM orna_pdf_metadata WHERE user_id=? AND page_count=1 AND cover_key IS NOT NULL').bind(user).first();
+    if(count.n===n)return;
+    await new Promise(r=>setTimeout(r,250));
+  }
+  throw Error('PDF metadata did not reach D1/R2');
+}
+await waitMetadata(1);
+assert.equal((await bucket.list({prefix:'covers/'+user+'/'})).objects.length,1);
+console.log('PASS page count and cover stored even before PDF archive enabled');
 // One local PDF was registered while its file-storage opt-in was off.
 // Model the settings alarm firing after a server-side toggle, without manually
 // sending a full sync command or waiting for the independent two-minute alarm.
@@ -161,10 +175,19 @@ const saved=await db.prepare('SELECT payload FROM orna_library WHERE user_id=? A
 const sourceUrls=saved.results.map(row=>JSON.parse(row.payload)).filter(p=>p.source==='local_pdf').map(p=>p.url).sort();
 assert.deepEqual(sourceUrls,[fileUrl,fileUrl2].sort());
 console.log('PASS new local PDF uploaded automatically after login');
+await waitMetadata(2);
+// Seed actual progress through the authenticated service, not local cache.
+const {recordKey}=await import('../src/cloud-progress.mjs');
+const sourceBook=await page.evaluate(async id=>(await chrome.storage.local.get('book:'+id))['book:'+id],added.book.id);
+const progressKey=await recordKey(user,sourceBook);
+const progress=await req('progress/push','POST',{changes:[{key:progressKey,page:1,base_revision:0,device_id:crypto.randomUUID(),mutation_id:crypto.randomUUID()}]});
+assert.equal(progress.status,200);assert.equal((await progress.json()).results[0].status,'applied');
 
 // A fresh browser profile has no extension state at all. Recover only
 // from the private cloud catalog, with the original local files still present.
 await ctx.close();
+await rm(pdf);await rm(pdf2);
+const restoreCallStart=calls.length;
 ctx=await launch('fresh-profile');
 await routeBackend(ctx);
 page=await openLibrary(ctx);
@@ -177,4 +200,21 @@ assert.deepEqual(restoredBooks.filter(b=>b.type==='local').map(b=>b.url).sort(),
 assert.ok(restoredBooks.every(b=>b.cloudLocalId&&b.url===b.cloudSourceUrl));
 assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,2,'restoring metadata does not reupload');
 console.log('PASS empty extension storage restores both local file URLs from cloud');
+assert.ok(restoredBooks.every(b=>b.pdfMetadata?.pageCount===1&&b.cloudPdfMetadata?.coverId));
+const progressBook=restoredBooks.find(b=>b.url===fileUrl);
+assert.equal(progressBook.progress.page,1);
+await page.locator('[data-record-id="'+progressBook.id+'"] .record-progress-percent').filter({hasText:'100%'}).waitFor();
+for(const b of restoredBooks){
+ const blob=await waitForAsync(page,async id=>{
+   const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id];
+   if(status?.state!=='ready')return false;
+   const cache=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
+   const blob=await cache.getCoverBlob(id);
+   return blob&&{size:blob.size,type:blob.type};
+ },b.id,{timeout:30000});
+ assert.ok(blob.size>0&&blob.type==='image/jpeg');
+}
+assert.ok(calls.filter(c=>c.method==='GET'&&c.op.startsWith('pdf-metadata/')&&c.op.endsWith('/cover')&&c.status===200).length>=2);
+assert.equal(calls.slice(restoreCallStart).filter(c=>c.op.endsWith('/open-direct')).length,0,'restoring thumbnails must not request original PDF URLs');
+console.log('PASS both fresh-profile covers and page counts recovered from D1/R2 with original PDF files deleted');
 }finally{await ctx?.close();await mf.dispose();await rm(temp,{recursive:true,force:true});}

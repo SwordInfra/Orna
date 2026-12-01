@@ -58,6 +58,10 @@ async function validateRow(user,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
   if(p&&await libraryKey(user,p)!==row.key)throw Error('Invalid library identity');
+  const m=row.pdf_metadata;
+  if(m!==undefined&&(!p||p.kind!=='record'||p.source==='web'||!m||
+    !(m.page_count===null||Number.isSafeInteger(m.page_count)&&m.page_count>0&&m.page_count<=10000000)||
+    !(m.cover_id===null||uuid(m.cover_id))))throw Error('Invalid PDF metadata');
   return {...row,payload:p};
 }
 async function entries(user,books,shelves){
@@ -118,6 +122,12 @@ export function createCloudLibrary(storage){
     }
     if(page.consentRequired){state.consentRequired=true;await save();return {consentRequired:true};}
     state.consentRequired=false;
+    if(page.pdf_metadata_supported===true&&!state.metadataSupported){
+      // A legacy client may have consumed metadata-only sequence updates.
+      // Replay once on upgrade without losing CAS baselines or pending edits.
+      if(state.cursor>0){state.cursor=0;page=await call('list',{after:0});}
+      state.metadataSupported=true;
+    }
 
     // Migrate legacy custom IDs once, preserving relationships and local book IDs.
     const remap=new Map();
@@ -167,6 +177,17 @@ export function createCloudLibrary(storage){
         local.set(row.key,{id,payload:p});
       }
     };
+    function applyMetadata(row){
+      const m=row.pdf_metadata;if(!m)return;
+      const entry=local.get(row.key);if(!entry)return;
+      books=books.map(b=>{
+        if(b.id!==entry.id||recordKind(b)!=='pdf')return b;
+        const cloudPdfMetadata={userId,pageCount:m.page_count,coverId:m.cover_id};
+        const next={...b,cloudPdfMetadata};
+        if(m.page_count)next.pdfMetadata={url:b.url,pageCount:m.page_count};
+        return equal(b,next)?b:next;
+      });
+    }
     let count=0;
     while(true){
       if(!Array.isArray(page.records)||page.records.length>20||!counter(page.next_cursor)||page.next_cursor<state.cursor||typeof page.has_more!=='boolean'||(page.has_more&&!page.records.length))throw Error('Invalid library page');
@@ -184,7 +205,8 @@ export function createCloudLibrary(storage){
           if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
           delete state.pending[row.key];
           state.known[row.key]=row;
-        }
+        }else if(row.revision===previous.revision&&row.sequence>previous.sequence){state.known[row.key]=row;}
+        if(state.known[row.key]?.revision===row.revision)applyMetadata(row);
         count++;
       }
       if(page.next_cursor!==cursor)throw Error('Invalid library cursor');
@@ -200,7 +222,7 @@ export function createCloudLibrary(storage){
     // catalog unless there is an explicit, revision-bound delete intent.
     local=await entries(userId,books,shelves);
     for(const row of Object.values(state.known)){
-      if(row.payload&&!local.has(row.key)&&!state.deletes[row.key])apply(row);
+      if(row.payload&&!local.has(row.key)&&!state.deletes[row.key]){apply(row);applyMetadata(row);}
     }
     // A category may have been deleted remotely while records still reference it.
     const shelfIds=new Set(shelves.map(s=>s.id));
@@ -242,6 +264,7 @@ export function createCloudLibrary(storage){
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload))))throw Error('Invalid library write response');
         if(result.status==='conflict')apply(row,{mergeLocal:change.payload!==null});
         state.known[row.key]=row;
+        applyMetadata(row);
         if(row.payload?.source==='local_pdf'&&row.payload.url){
           books=books.map(b=>b.cloudLocalId===row.payload.local_id&&b.type==='local'?{...b,cloudSourceUrl:row.payload.url}:b);
         }
