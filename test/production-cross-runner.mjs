@@ -167,10 +167,10 @@ async function acceptLibraryStorage(d){
     assert.equal(saved.pdf.kind,'pdf');assert.equal(saved.article.kind,'web');
     passed(brand+' saved PDF and web records');
     await call(d,'orna-cloud','consent');
-    await poll(()=>stored(saved.pdf.id),'Edge archive stored');
+    await poll(()=>stored(saved.pdf.id),brand+' archive stored');
     report.file=await pdfEvidence(url);
     passed(brand+' observed R2 stored');
-    const updated=await poll(async()=>{const s=await snapshot();return s?.pdf.title===renamed&&s;},'Chrome reverse rename');
+    const updated=await poll(async()=>{const s=await snapshot();return s?.pdf.title===renamed&&s;},peer+' reverse rename');
     report.records=metadata(updated);
     passed(brand+' received '+peer+' rename');
   }else{
@@ -178,7 +178,7 @@ async function acceptLibraryStorage(d){
     assert.equal(restored.pdf.title,pdfTitle);assert.equal(restored.article.title,webTitle);
     assert.equal(restored.pdf.kind,'pdf');assert.equal(restored.article.kind,'web');
     passed(brand+' restored records without enrollment');
-    await poll(()=>stored(restored.pdf.id),'Chrome sees stored archive');
+    await poll(()=>stored(restored.pdf.id),brand+' sees stored archive');
     await command(d,'open-record',{bookId:restored.pdf.id});
     const alias=(await book(d)).cloudReader;
     assert.ok(alias?.path,'cloud reader must bind R2 to original record');
@@ -195,7 +195,14 @@ async function acceptLibraryStorage(d){
     }
     assert.equal((await book(d)).url,url,'archive must not replace source URL');
     passed(brand+' opened native reader from R2');
-    await command(d,'rename-record',{bookId:restored.pdf.id,title:renamed});
+    // Drain reader-close background work before issuing the metadata edit.
+    // Validate the local mutation independently of the network round trip.
+    await sync(d);
+    const current=await book(d);
+    assert.equal(current.id,restored.pdf.id,'native reader must preserve record identity');
+    await command(d,'rename-record',{bookId:current.id,title:renamed});
+    assert.equal((await book(d)).title,renamed,'local rename must persist before cloud sync');
+    passed(brand+' local rename persisted');
     await poll(async()=>{const s=await snapshot();return s?.pdf.title===renamed&&s;},'renamed metadata saved');
     report.records=metadata(await snapshot());
     passed(brand+' published record rename');
@@ -221,6 +228,7 @@ async function accept(d){
   }
   if(production){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId});
+    if(scenario==='library_storage'){session.pdfPolicy=await session.ensureOnlinePdfStorage();passed('production PDF storage settings verified');}
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
     await d.lib.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token:session.token,expiresAt:session.expiresAt});
     report.account=digest(session.userId);
