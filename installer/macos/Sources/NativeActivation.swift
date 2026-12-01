@@ -18,17 +18,21 @@ enum NativeActivation {
         let path = browser == .chrome ? "Library/Application Support/Google/Chrome/NativeMessagingHosts" : "Library/Application Support/Microsoft Edge/NativeMessagingHosts"
         return home.appendingPathComponent(path).appendingPathComponent(name + ".json")
     }
-    static func register(application: URL) throws {
+    static func register(application: URL, browsers: [InstallerBrowser] = InstallerBrowser.allCases) throws {
         let path = application.appendingPathComponent("Contents/MacOS/Orna").path
         let data = try JSONSerialization.data(withJSONObject: [
             "name": name, "description": "Orna update activation", "path": path,
             "type": "stdio", "allowed_origins": [origin]
         ], options: [.sortedKeys])
-        for browser in InstallerBrowser.allCases {
+        var failures: [String] = []
+        for browser in browsers {
             let url = hostManifest(browser)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            do {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch { failures.append(browser.name + ": " + error.localizedDescription) }
         }
+        if !failures.isEmpty { throw InstallFailure(message: failures.joined(separator: "; ")) }
     }
     static func unregister(application: URL) {
         let path = application.appendingPathComponent("Contents/MacOS/Orna").path

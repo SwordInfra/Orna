@@ -14,7 +14,7 @@ struct ExtensionManifest: Decodable {
     let key: String?
     let manifest_version: Int
 }
-enum InstallerBrowser: CaseIterable {
+enum InstallerBrowser: CaseIterable, Hashable {
     case chrome, edge
     var bundleID: String {
         switch self {
@@ -114,20 +114,6 @@ struct ExtensionInstaller {
         guard let installed = valid.max(by: { compare($0.1, $1.1) < 0 }) else { return .installRequired }
         return installed.1 == version ? .manage(installed.0, installed.1) : .openInstalled(installed.0)
     }
-    static func setupMarker(for folder: URL) -> URL {
-        folder.deletingLastPathComponent().appendingPathComponent("browser-setup-complete")
-    }
-    func needsBrowserSetup(at folder: URL) -> Bool {
-        !fm.fileExists(atPath: Self.setupMarker(for: folder).path)
-    }
-    func shouldPresentBrowserSetup(intent: InstallIntent, folder: URL) -> Bool {
-        intent == .install || needsBrowserSetup(at: folder)
-    }
-    func completeBrowserSetup(at folder: URL) throws {
-        try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("1\n".utf8).write(to: Self.setupMarker(for: folder), options: .atomic)
-    }
-
     // Installed application bundles must be visible in Applications.
     func makeVisible(_ app: URL) throws {
         #if canImport(Darwin)
@@ -197,7 +183,7 @@ struct ExtensionInstaller {
         var leftovers: [String] = []
         if removeRuntime {
             do { try fm.removeItem(at: extBackup) } catch { leftovers.append(extBackup.path) }
-            try? fm.removeItem(at: Self.setupMarker(for: extensionFolder))
+            try? fm.removeItem(at: parent.appendingPathComponent("browser-setup-complete"))
         }
         do { try fm.removeItem(at: appBackup) } catch { leftovers.append(appBackup.path) }
         if !leftovers.isEmpty {

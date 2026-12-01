@@ -10,9 +10,16 @@ The official page displays the extension version, not the DMG's native version.
 The companion is installed at /Applications/Orna.app or ~/Applications/Orna.app
 and the extension at ~/Library/Application Support/SwordLab/Orna/Extension.
 The native app version is independent of the browser extension version.
-On first installation the setup panel offers Chrome and Edge: enable Developer
-mode, then drag the extension folder or select Load unpacked. Click Done
-after adding Orna. You can eject the DMG.
+On first installation, Orna opens one multi-browser setup wizard. Choose one
+or more installed browsers; each card independently detects Developer mode,
+the pinned extension ID registered at the managed folder, and a matching
+Native Messaging runtime-version acknowledgement. When a step is satisfied,
+the next step becomes active automatically. Enable Developer mode, then drag
+the extension folder or select Load unpacked as instructed. Open Orna is
+enabled only when all selected browsers are verified. Set up later (or close
+the wizard) preserves the application, files and any configured browsers;
+unfinished browsers remain available via Set up or Activate in the Mac App.
+You can eject the DMG.
 
 The permanent Orna.app automatically checks for updates on launch. The
 compact window contains Software Update, Browsers and a collapsed Advanced
@@ -22,8 +29,16 @@ confirmation sheet defaults to Cancel. Both native windows share a full-height
 36 pt primary button and 32 pt secondary setup buttons instead of relying on
 AppKit’s fixed-height rounded bezel. Native UI smoke checks sample rendered
 pixels in light/dark mode and upload real-window content snapshots in CI.
-First installation offers inline browser
-selection, a setup guide with a drag source, or Set up later.
+The browser section lists only installed supported browsers. Manage is shown
+for verified registrations, Set up for missing/unverified registrations, and
+Activate for registered extensions without a matching runtime acknowledgement.
+Native upgrades do not re-open the setup wizard. A closed browser is shown as
+last verified, not currently active. Browser detection uses read-only standard
+Chrome and Edge profile preferences (last-used or already registered profile);
+unknown or unreadable configuration is not assumed to be installed. No
+browser preference is modified. Custom user-data directories and per-profile
+installation selection are not supported in this release. The previous global
+browser-setup-complete marker is no longer consulted.
 
 Extension-only updates download a signed ZIP and replace only the managed
 extension directory. Native-only updates replace the app and restart it.
