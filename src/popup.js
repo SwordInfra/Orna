@@ -19,7 +19,7 @@ import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from '.
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
-import { shouldRecoverCover } from './cover-state.mjs';
+import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const theme = await initTheme();
@@ -175,6 +175,11 @@ function coverFor(book, target) {
         command('recover-cover', { bookId: book.id }).catch(console.warn);
       }
       return;
+    }
+    const status=coverStatuses[book.id];
+    if(status?.state==='ready'&&shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)})&&!coverAttempts.has(book.id)){
+      coverAttempts.add(book.id);
+      command('recover-cover',{bookId:book.id,missing:false}).catch(console.warn);
     }
     usedCoverUrls.add(url);
     const img = document.createElement('img');

@@ -11,3 +11,8 @@ test('interrupted and pre-fix cover jobs can recover; new failures do not spin',
   assert.equal(shouldRecoverCover({state: 'ready'}, {missing: true}), true);
   assert.equal(shouldRecoverCover({state: 'permission-required'}), true);
 });
+
+test('legacy cached thumbnails missing a total are parsed once',()=>{
+  assert.equal(shouldRecoverCover({state:'ready',rendererVersion:2},{missingPageCount:true}),true);
+  assert.equal(shouldRecoverCover({state:'ready',rendererVersion:COVER_RENDERER_VERSION},{missingPageCount:true}),false);
+});

@@ -24,7 +24,7 @@ import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss,
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
-import { shouldRecoverCover } from './cover-state.mjs';
+import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   coverObjectUrl,
@@ -516,7 +516,7 @@ function renderCover(book, target) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        if (!await canRenderCover(book.url)) {
+        if (state.pdfStorageStatuses[book.id]?.status!=='stored' && !await canRenderCover(book.url)) {
           if (book.url.startsWith('file:')) {
             $('#records-status').textContent = t('请在浏览器扩展详情中开启「允许访问文件网址」。');
           } else {
@@ -537,8 +537,13 @@ function renderCover(book, target) {
 
   };
   coverObjectUrl(book).then(blobUrl => {
-    if (blobUrl) showBlob(blobUrl);
-    else fallback();
+    if (blobUrl) {
+      showBlob(blobUrl);
+      if(isCurrent()&&status?.state==='ready'&&shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)})&&!coverAttempts.has(book.id)){
+        coverAttempts.add(book.id);
+        command('recover-cover',{bookId:book.id,missing:false}).catch(console.warn);
+      }
+    } else fallback();
   }).catch(() => fallback());
 }
 chrome.storage.onChanged.addListener((changes, area) => {

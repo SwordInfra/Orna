@@ -4,11 +4,11 @@
  * This module runs exclusively in an extension document, never in a web page.
  */
 import { getDocument, GlobalWorkerOptions } from '../vendor/pdf.mjs';
+import {readPdfData} from './cover-transfer.mjs';
 
 GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.mjs');
 const DATABASE = 'weblibrary-covers';
 const STORE = 'covers';
-const MAX_BYTES = 96 * 1024 * 1024;
 const SCALE_MAX = { width: 126, height: 170 };
 
 function openDatabase() {
@@ -53,63 +53,25 @@ export async function canRenderCover(url) {
   const origin = parsed.protocol + '//' + parsed.hostname + '/*';
   return chrome.permissions.contains({ origins: [origin] });
 }
-async function readPdfData(url) {
-  const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 20000);
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      credentials: 'include',
-      redirect: 'follow'
-    });
-    if (!response.ok) throw new Error('文件读取失败 (' + response.status + ')');
-    if (Number(response.headers.get('content-length') || 0) > MAX_BYTES) {
-      throw new Error('PDF 体积过大，暂不生成封面');
-    }
-    if (!response.body) {
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength > MAX_BYTES) throw new Error('PDF 体积过大');
-      return new Uint8Array(bytes);
-    }
-    const chunks = [];
-    let total = 0;
-    const reader = response.body.getReader();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.byteLength;
-        if (total > MAX_BYTES) throw new Error('PDF 体积过大，暂不生成封面');
-        chunks.push(value);
-      }
-    } finally { await reader.cancel().catch(() => {}); }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return bytes;
-  } finally { clearTimeout(deadline); }
-}
-
 function canvasJpeg(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('封面编码失败')), 'image/jpeg', 0.72);
   });
 }
 const jobs = new Map();
-export async function ensureCover(book, { permissionChecked = false, onPageCount } = {}) {
+export async function ensureCover(book, { permissionChecked = false, onPageCount, onProgress, needPageCount = false, sourceUrl = book.url, cloudSource = false } = {}) {
   if (book?.kind === 'web') throw new Error('网页无需生成 PDF 封面');
   if (!book?.tracked || !book.id) throw new Error('只支持已添加的记录');
   if (jobs.has(book.id)) return jobs.get(book.id);
   const job = (async () => {
     const saved = await getCoverBlob(book.id);
-    if (saved) return saved;
+    if (saved && !needPageCount) return saved;
     // Offscreen documents have chrome.runtime only, so the service worker
     // validates the required site/file permission BEFORE dispatching work.
     if (!permissionChecked && !await canRenderCover(book.url)) {
       throw new Error('未授权读取 PDF；请在「设置 → 访问权限」中授权，或开启本地文件访问权限。');
     }
-    const data = await readPdfData(book.url);
+    const data = await readPdfData(sourceUrl,{onProgress,credentials:cloudSource?'omit':'include'});
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
     const task = getDocument({
       data, isEvalSupported: false, useSystemFonts: true,
@@ -123,6 +85,7 @@ export async function ensureCover(book, { permissionChecked = false, onPageCount
     try {
       pdf = await task.promise;
       onPageCount?.(pdf.numPages);
+      if (saved) return saved;
       const page = await pdf.getPage(1);
       const viewport = page.getViewport({ scale: 1 });
       const scale = Math.min(SCALE_MAX.width / viewport.width, SCALE_MAX.height / viewport.height, 1);

@@ -300,6 +300,7 @@ export const EN = Object.freeze({
   "第 {0} 页": "Page {0}",
   "封面渲染进程尚未就绪": "Cover renderer is not ready",
   "第一页封面渲染失败": "First-page cover rendering failed",
+  "PDF 下载停滞超时": "PDF download stalled",
   "封面生成超时": "Cover generation timed out",
   "当前标签页不支持收藏，请打开网页或 PDF。": "This tab cannot be saved. Open a webpage or PDF.",
   "页面已变化，请刷新后重试。": "The page has changed. Refresh and try again.",

@@ -45,3 +45,11 @@ test('English labels and selected menu icons match approved design',()=>{
     assert.ok(more.querySelector('.danger .menu-action-icon'));
   }finally{setLocale('zh-CN');}
 });
+
+test('PDF metadata is independent of cover failure; stale metadata is ignored',()=>{
+  const d=doc();
+  const failed={state:'error'};
+  const withCount={...book,pdfMetadata:{url:book.url,pageCount:616}};
+  assert.equal(createRecordMetadata(d,withCount,failed).querySelector('.record-progress-percent').textContent,'21%');
+  assert.equal(createRecordMetadata(d,{...withCount,url:'https://example.org/other.pdf'},failed).querySelector('.record-progress-percent'),null);
+});
