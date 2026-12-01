@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
+      - 'test/chrome-file-chooser-portal.py'
       - '.github/workflows/linux-chrome-native.yml'
       - 'manifest.json'
       - 'package*.json'

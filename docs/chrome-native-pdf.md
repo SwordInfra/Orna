@@ -12,9 +12,11 @@ rendering, require debugger permissions, or alter Chrome's native profile.
   the viewer updates its current page from its internal viewport.
 - [Chrome extension installation change](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY/m/S0ET5wPjCAAJ):
   official Chrome 137+ does not support the command-line unpacked-extension
-  installation flag. The CI harness uses the documented [CDP Extensions
-  domain](https://chromedevtools.github.io/devtools-protocol/tot/Extensions/)
-  in a disposable profile, not in shipped code.
+  installation flag. The CI harness invokes Chrome’s own Load unpacked
+  flow in a disposable profile. A test-only XDG FileChooser responder
+  supplies the package directory inside an isolated D-Bus session;
+  Chrome performs the actual installation and retains registration after
+  restart. CDP is used only by the test driver, not in shipped code.
 
 A PDF URL fragment is a requested starting position, not evidence that the
 user read that page. Do not infer current progress from it. Chrome's adapter
@@ -33,6 +35,23 @@ pages and relevant names in the isolated profile. The test driver alone
 uses CDP to observe the viewer; the actual extension never gets that
 privilege. Test PDFs are generated locally. This is not yet a claim about
 all operating systems or a production cloud acceptance result.
+
+### Verified result
+
+[CI run 46572087473](https://github.com/SwordInfra/Orna/actions/runs/46572087473)
+passed with Google Chrome 158.0.8127.36 and Orna 0.0.20.
+
+- The distribution package installs as an enabled unpacked extension and
+  remains enabled after a browser restart without reinstalling.
+- Scrolling from page 6 to page 8 leaves the tab URL at `#page=6`.
+- Reopening without a fragment starts at page 1, including after restart.
+- Local and online PDFs honor explicit page fragments. Imported page 7
+  is restored through Orna and preserved with its records after restart.
+- The disposable profile contained no PDF-named persistence paths in the
+  scan; this is not proof that every Chrome version lacks native storage.
+
+This verifies installation, storage retention and resume, not automatic
+capture of current Chrome PDF pages.
 
 Workflow: [.github/workflows/linux-chrome-native.yml](../.github/workflows/linux-chrome-native.yml).
 Remaining #86 work: review the real-browser report, verify authentication
