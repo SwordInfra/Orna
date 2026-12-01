@@ -294,19 +294,23 @@ try {
   // Seed legacy statuses, then restart the actual persistent extension profile.
   const legacyIds = ['legacy-stuck', 'legacy-error', 'legacy-cache-missing'];
   await page.evaluate(async ({origin, legacyIds}) => {
-    const {books, coverStatuses} = await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['coverStatuses']));
+    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+    const store=createRecordStore(chrome.storage.local);
+    const {books,coverStatuses}=await store.list(['coverStatuses']);
     const records = legacyIds.map((id, index) => ({
       ...books[0], id, title: id, url: origin + '/old' + index + '.pdf'
     }));
-    await chrome.storage.local.set({
-      books: [...books, ...records, {
-        ...books[0], id:'legacy-web', kind:'web', type:'online', title:'Legacy web article', url:origin + '/article-legacy'
-      }],
+    await store.replace([...books, ...records, {
+      ...books[0], id:'legacy-web', kind:'web', type:'online', title:'Legacy web article', url:origin + '/article-legacy'
+    }], {
       coverStatuses: {...coverStatuses,
         [legacyIds[0]]: {state:'rendering'},
         [legacyIds[1]]: {state:'error', error:'old failure'},
         [legacyIds[2]]: {state:'ready'}}
-    });
+    },books);
+    const persisted=await store.get(legacyIds[0]);
+    if(persisted?.id!==legacyIds[0])throw Error('Cover recovery fixture was not persisted');
+    if((await chrome.storage.local.get('books')).books!==undefined)throw Error('Obsolete array layout');
   }, {origin, legacyIds});
   await context.close();
   context = undefined;
