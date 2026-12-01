@@ -112,6 +112,13 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
+async function enableDeveloperMode(){
+  const settings=await newTab('chrome://extensions/');
+  await wait(()=>evaluate(settings.sessionId,'typeof chrome.developerPrivate?.updateProfileConfiguration==="function"'),'Chrome extension settings');
+  await evaluate(settings.sessionId,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})');
+  await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getProfileConfiguration().then(c=>c.inDeveloperMode===true)'),'developer mode enabled');
+  await closeTab(settings.targetId);
+}
 async function grantFiles(id){
   const settings=await newTab('chrome://extensions/?id='+id);
   await wait(()=>evaluate(settings.sessionId,'typeof chrome.developerPrivate?.updateExtensionConfiguration==="function"'),'Chrome extension settings');
@@ -127,6 +134,7 @@ try{
   chrome=launch();
   const version=await chrome.send('Browser.getVersion');report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
+  await enableDeveloperMode();
   assert.equal((await chrome.send('Extensions.loadUnpacked',{path:payload})).id,id);
   let lib=await openLibrary(id);
   assert.equal(await evaluate(lib.sessionId,'typeof chrome.pdfViewerPrivate'),'undefined');
@@ -177,6 +185,13 @@ try{
   const names=await readdir(join(profile,'Default'),{recursive:true});
   report.pdfNamedPaths=names.filter(n=>/pdf|view.recovery/i.test(n)).slice(0,100);
   chrome=launch();await chrome.send('Browser.getVersion');
+  // Do not reinstall on restart: verify the existing registration first.
+  const manager=await newTab('chrome://extensions/');
+  await wait(()=>evaluate(manager.sessionId,'typeof chrome.developerPrivate?.getExtensionsInfo==="function"'),'extension manager after restart');
+  const registration=await evaluate(manager.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+')||null)');
+  report.restartRegistration=registration?{state:registration.state,disableReasons:registration.disableReasons,location:registration.location}:null;
+  assert.equal(registration?.state,'ENABLED',JSON.stringify(report.restartRegistration));
+  await closeTab(manager.targetId);
   lib=await openLibrary(id);
   assert.equal((await getBooks(lib)).length,3);
   assert.equal((await findBook(lib,online.id)).progress.page,7);
