@@ -73,7 +73,7 @@ function createProgressIndex(){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
-export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,onSettingsInvalidated=()=>{}}={}){
+export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,onSettingsInvalidated=()=>{}}={}){
   const storage=browser.storage.local;
   const records=createRecordStore(storage);
   const progressIndex=createProgressIndex();
@@ -201,6 +201,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,on
         catalog=await librarySync(prepared,{signal,consent,attach});
         if(catalog.accountChanged)return {state:'account-changed',mode:prepared.mode};
         if(pdfStorage&&!catalog.consentRequired)void pdfStorage.sync().catch(()=>{});
+        if(pdfMetadata&&!catalog.consentRequired)void pdfMetadata.sync().catch(()=>{});
       }else if(library){
         const status=await library.status(prepared.userId);
         if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
