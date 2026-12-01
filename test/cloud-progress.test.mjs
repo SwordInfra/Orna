@@ -151,3 +151,65 @@ test('read-only foreground sync pulls a remote page or defers the local push wit
   await s.client.sync({bookIds:['local'],pullOnly:true});
   assert.equal(s.data.books[0].progress.page,27);
 });
+
+test('targeted progress reuses account-scoped key index across cloned snapshots and invalidates changed identities',async()=>{
+  const s=setup();s.setMode('orna_cloud');
+  const selected=book();
+  const key=await recordKey('a',selected);
+  s.setRemote({key,page:86,revision:2});
+  s.data.books=[selected,...Array.from({length:100},(_,i)=>({...book(),id:'other'+i,url:'https://example.test/'+i+'.pdf'}))];
+  const subtle=crypto.subtle,original=subtle.digest;
+  let hashes=0;
+  subtle.digest=function(...args){hashes++;return original.apply(this,args);};
+  const sync=()=>s.client.sync({bookIds:['local'],pullOnly:true});
+  const pulls=()=>s.calls.filter(([p])=>p.endsWith('/pull')).length;
+  try{
+    await sync();assert.equal(s.data.books[0].progress.page,86);
+    hashes=0;
+    s.data.books[0]={...s.data.books[0],title:'Renamed',progress:{version:2,page:87,updatedAt:200}};
+    await sync();
+    assert.equal(hashes,0,'unchanged catalog identity must not be rehashed');
+    assert.equal(s.data.books[0].progress.page,87,'dirty local progress is retained');
+    // A duplicate normalized URL excludes both records, not just the target.
+    s.data.books.push({...selected,id:'duplicate',url:selected.url+'#page=9'});
+    let before=pulls();await sync();assert.equal(pulls(),before);
+    s.data.books.pop();await sync();assert.equal(pulls(),before+1);
+    // Replacing a local ID must not carry a former record's CAS baseline.
+    s.data.books[0]={...selected,id:'replacement'};
+    await s.client.sync({bookIds:['replacement'],pullOnly:true});
+    assert.equal(s.data[CLOUD_KEY].known[key].bookId,'replacement');
+    assert.equal(s.data.books[0].progress.page,86);
+    s.data.books.reverse();
+    hashes=0;await s.client.sync({bookIds:['replacement'],pullOnly:true});
+    assert.equal(hashes,0,'reordering does not require new hashes');
+    s.setUser('b');s.setRemote(null);
+    await s.client.attach();
+    hashes=0;await s.client.sync({bookIds:['replacement'],pullOnly:true});
+    assert.ok(hashes>0,'new account must build its own keys');
+    hashes=0;await s.client.sync({bookIds:['replacement'],pullOnly:true});
+    assert.equal(hashes,0,'new account reuses only its own index');
+    assert.ok(s.data[CLOUD_KEY].known[await recordKey('b',selected)]);
+    assert.ok(!s.data[CLOUD_KEY].known[key]);
+  }finally{subtle.digest=original;}
+});
+
+test('index excludes distinct URLs that hash to a colliding key and rebuilds when eligibility changes',async()=>{
+  const s=setup();s.setMode('orna_cloud');
+  const a=book(),b={...book(),id:'other',url:'https://example.test/other.pdf'};
+  s.data.books=[a,b];
+  const subtle=crypto.subtle,original=subtle.digest;
+  subtle.digest=async()=>new Uint8Array(32).buffer;
+  try{
+    const key=await recordKey('a',a);
+    s.setRemote({key,page:86,revision:2});
+    const sync=()=>s.client.sync({bookIds:[a.id],pullOnly:true});
+    const pulls=()=>s.calls.filter(([p])=>p.endsWith('/pull')).length;
+    await sync();assert.equal(pulls(),0);
+    s.data.books[1].tracked=false;
+    await sync();assert.equal(pulls(),1);assert.equal(s.data.books[0].progress.page,86);
+    s.data.books[1].tracked=true;
+    await sync();assert.equal(pulls(),1);
+    s.data.books[1].kind='web';
+    await sync();assert.equal(pulls(),2);
+  }finally{subtle.digest=original;}
+});

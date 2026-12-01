@@ -43,3 +43,33 @@ Storage read time overlaps the business stages. The warm source path performs 26
 4. Collect production authenticated API and R2 data-plane timings separately with a dedicated test account, and actual browser measurements on user devices. Do not interpret synthetic 100 ms delays as a production network baseline.
 
 See [Cloud progress](cloud-progress.md) for the resume consistency requirements.
+
+## Indexed progress lookup (0.0.24)
+
+The provider keeps an in-memory, account-scoped index of immutable record
+identities and SHA-256 keys. It validates the latest catalog identity snapshot,
+reuses hashes for unchanged URLs, excludes all records with colliding keys,
+and selects requested IDs directly. Full refresh uses the same index and
+lazily sorts eligible keys for rotating batches. Page values and revisions
+are not cached by this index: each new cloud-enabled online reader still
+pulls the authoritative remote revision and reads the current local page.
+A worker restart or a different account builds a fresh index. The current
+storage model still clones the whole catalog and requires an O(N) identity
+check; only warm selected-entry lookup is indexed. No persistent schema or
+server migration is needed.
+
+Same 13-case harness, 30 samples per case, no injected API delay, comparison
+with the 0.0.22 baseline above:
+
+| Records | Before P50 | After P50 | Before P95 | After P95 | After progress P50 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 2.2 | 1.9 | 3.5 | 3.8 | 1 |
+| 100 | 9.6 | 4.6 | 16.0 | 6.2 | 3 |
+| 1000 | 65.5 | 28.4 | 106.4 | 34.2 | 14 |
+| 5000 | 337.3 | 153.3 | 370.3 | 218.0 | 71 |
+
+At 5000 records, storage reads alone take 107.2 ms P50, versus 105.3 ms in
+the previous baseline. This is why the 20 ms end-to-end target is not yet
+met. Further work should reduce full-array storage reads and writes before
+claiming constant-time opens. Cold-index construction is outside these warm
+measurements; the API count and revision reconciliation are unchanged.
