@@ -197,13 +197,31 @@ test('retry changes the icon state to uploading immediately and restores the err
 
 test('local PDF is uploaded only under local opt-in and restored without a local path',async()=>{
   const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
-  const {api,data,requests}=await setup(local);
+  const {api,data,requests,deny}=await setup(local);
   await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:false});
   await api.sync();assert.equal(requests.length,0);
   await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
   await api.sync();assert.equal((await api.snapshot()).records[local.id].status,'stored');
   assert.equal(requests.filter(r=>r[1]==='PUT').length,1);
+  assert.ok(requests.filter(r=>r[0]!==local.url).every(r=>!r[0].includes('private')));
+  await api.configure({...settings,store_online_pdfs:true,sync_local_pdfs:true});
+  assert.equal((await api.snapshot()).records[local.id].status,'stored','online switch must not reset local archive state');
+  deny(); // A second device has no local file access.
+  data.books=[{...local,url:''}];await api.sync();
+  assert.equal((await api.snapshot()).records[local.id].status,'stored');
+  assert.equal(requests.filter(r=>r[0]===local.url).length,1);
   assert.match((await api.open({...local,url:''})).url,/r2\.cloudflarestorage\.com/);
   await api.configure({...settings,store_online_pdfs:true,sync_local_pdfs:false});
   assert.equal(await api.open({...local,url:''}),null);
+});
+
+test('local archive requires file permission and never reads the file before consent',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const {api,data,requests,deny}=await setup(local);
+  await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
+  data[LIBRARY_KEY].consentRequired=true;await api.sync();
+  assert.equal(requests.length,0);
+  data[LIBRARY_KEY].consentRequired=false;deny();await api.sync();
+  assert.equal((await api.snapshot()).records[local.id].status,'missing');
+  assert.equal(requests.filter(r=>r[0]===local.url||r[1]==='PUT').length,0);
 });
