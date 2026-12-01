@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Orna",
-  "version": "0.0.37",
+  "version": "0.0.39",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -31,7 +31,8 @@
     "https://*/*"
   ],
   "host_permissions": [
-    "file:///*"
+    "file:///*",
+    "https://232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"

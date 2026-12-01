@@ -35,6 +35,7 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     const settings=await (await request('/api/orna/v1/settings',{bearer:true})).json();
     if(!user?.id||settings.user_id!==user.id||settings.sync_mode!=='orna_cloud')throw Error('Acceptance account must be verified and have Orna Cloud enabled');
     return {token,expiresAt:result.expires_at,userId:user.id,close,
+      pdfPolicy:{online:settings.store_online_pdfs===true,preference:settings.online_pdf_preference==='cloud'?'cloud':'source'},
       async pull(key){const {records}=await (await request('/api/orna/v1/progress/pull',{body:{keys:[key]},bearer:true})).json();return records?.find(r=>r.key===key)||null;}};
   }catch(e){await close();throw e;}
 }

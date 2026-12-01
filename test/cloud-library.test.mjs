@@ -18,6 +18,7 @@ function fixture(){
     if(op==='consent'){server.consent=true;return {version:1};}
     if(!server.consent)return {consentRequired:true};
     if(op==='list'){
+      if(body.after>server.seq)throw Object.assign(Error('Invalid cursor'),{code:'invalid_cursor'});
       const rows=[...server.rows.values()].filter(r=>r.sequence>body.after).sort((a,b)=>a.sequence-b.sequence);
       const records=rows.slice(0,20);return clone({records,next_cursor:records.at(-1)?.sequence??body.after,has_more:rows.length>20});
     }
@@ -40,7 +41,7 @@ function fixture(){
   }
   return {device,calls,accounts,setFail:v=>fail=v,lose:()=>lose=true};
 }
-test('consent once per account, fresh empty installation restores complete paginated catalog without uploads or paths',async()=>{
+test('consent once per account, fresh empty installation restores complete paginated catalog including local source URLs',async()=>{
   const f=fixture(),pdf=book('https://example.test/a.pdf'),web=book('https://example.test/article',{kind:'web'}),local=book('file:///private/secret.pdf',{type:'local'});
   const a=f.device({books:[pdf,web,local,...Array.from({length:23},(_,i)=>book('https://example.test/'+i+'.pdf'))],shelves:[...base().shelves,category]});
   assert.equal((await a.sync()).consentRequired,true);
@@ -50,9 +51,9 @@ test('consent once per account, fresh empty installation restores complete pagin
   await b.sync();
   assert.equal(b.data.books.length,26);
   assert.equal(b.data.shelves.find(c=>c.id===category.id).name,'Books');
-  assert.equal(b.data.books.find(b=>b.type==='local').url,'');
+  assert.equal(b.data.books.find(b=>b.type==='local').url,local.url);
   assert.equal(b.data.books.find(b=>b.type==='local').cloudLocalId,local.id);
-  assert.ok(!JSON.stringify(f.calls).includes('file:///private'));
+  assert.ok(JSON.stringify(f.calls).includes('file:///private/secret.pdf'));
   assert.ok(f.calls.filter(c=>c.op==='list').length>=3);
   const pushes=f.calls.filter(c=>c.op==='push').length;
   await b.sync();assert.equal(f.calls.filter(c=>c.op==='push').length,pushes);
@@ -89,19 +90,20 @@ test('remote apply preserves local IDs, native progress and linked paths; delete
   await a.sync();await b.sync();assert.equal(b.data.books.length,0);
 });
 
-test('local placeholders can be relinked and safely exported/imported without leaking device paths',async()=>{
+test('restored local source paths survive backup and a device-specific relink does not overwrite the source',async()=>{
   const f=fixture(),local=book('file:///a/private.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves}),b=f.device();
   await a.sync({consent:true});await b.sync();
   const placeholder=b.data.books[0];
   const {relinkLocalPdf,progressKeys,applyNativeProgress}=await import('../src/native-progress.mjs');
-  assert.equal(progressKeys([placeholder]).size,0);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
+  assert.equal(placeholder.url,local.url);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
   const {createBackup,mergeBackup}=await import('../src/backup.mjs');
-  const backup=createBackup(b.data);assert.equal(backup.schemaVersion,5);assert.equal(backup.records[0].url,'');
+  const backup=createBackup(b.data);assert.equal(backup.schemaVersion,5);assert.equal(backup.records[0].url,local.url);
   assert.equal(mergeBackup(base(),backup).books[0].cloudLocalId,local.id);
   b.data.books=relinkLocalPdf(b.data.books,placeholder.id,'/b/private.pdf');
   await b.sync();await a.sync();
   assert.equal(a.data.books[0].url,'file:///a/private.pdf');assert.equal(b.data.books[0].url,'file:///b/private.pdf');
-  assert.ok(!JSON.stringify(f.calls).includes('file:///'));
+  assert.ok(!JSON.stringify(f.calls).includes('file:///b/private.pdf'));
+  assert.equal([...f.accounts.get('a').rows.values()].find(r=>r.payload?.source==='local_pdf').payload.url,local.url);
 });
 test('delete after ambiguous first upload is propagated; local off-mode deletion is not',async()=>{
   const f=fixture(),pdf=book('https://example.test/delete.pdf'),a=f.device({books:[pdf],shelves:base().shelves});
@@ -129,4 +131,34 @@ test('credential changes during a pull prevent any local catalog writes or uploa
     assert.equal(op,'list');active=false;return {records:[row],next_cursor:row.sequence,has_more:false};
   }}));
   assert.equal(b.data.books.length,0);assert.equal(b.data[LIBRARY_KEY],undefined);
+});
+
+test('remote reset while offline does not strand existing local PDFs behind an invalid cursor',async()=>{
+  const f=fixture(),local=[book('file:///private/a.pdf',{type:'local',progress:{version:2,page:12,updatedAt:5}}),book('file:///private/b.pdf',{type:'local',progress:{version:2,page:42,updatedAt:6}})];
+  const a=f.device({books:local,shelves:[...base().shelves,category]});
+  await a.sync({consent:true,settingsUpdatedAt:1});
+  await a.sync({settingsUpdatedAt:1}); // advance persisted cursor
+  assert.ok(a.data[LIBRARY_KEY].cursor>0);
+  const before=structuredClone(a.data.books);
+  f.accounts.set('a',{consent:true,seq:0,rows:new Map()});
+  await a.sync({settingsUpdatedAt:2});
+  assert.deepEqual(a.data.books.map(b=>[b.id,b.url,b.progress]),before.map(b=>[b.id,b.url,b.progress]));
+  const rows=[...f.accounts.get('a').rows.values()].filter(r=>r.payload?.source==='local_pdf');
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(r=>r.payload.url).sort(),local.map(b=>b.url).sort());
+  await a.sync({settingsUpdatedAt:2});
+  assert.equal(a.data.books.length,2);
+});
+
+test('legacy cloud local record with null URL is backfilled without changing identity',async()=>{
+  const f=fixture(),local=book('file:///private/legacy.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves});
+  await a.sync({consent:true});await a.sync();
+  const server=f.accounts.get('a'),row=[...server.rows.values()][0];
+  row.payload.url=null;row.revision++;row.sequence=++server.seq;row.mutation_id=crypto.randomUUID();
+  const b=f.device();await b.sync();
+  assert.equal(b.data.books[0].url,'');
+  await a.sync();await b.sync();
+  assert.equal(b.data.books[0].url,local.url);
+  assert.equal(b.data.books[0].cloudLocalId,local.id);
+  assert.equal(server.rows.size,1);
 });
