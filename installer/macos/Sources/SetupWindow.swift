@@ -84,7 +84,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         label("2. Enable Developer mode, then drag the folder below", y: 165, bold: true)
         drag.frame = NSRect(x: 24, y: 85, width: 432, height: 72)
         content.addSubview(drag)
-        label("Or click Load unpacked, press ⌘⇧G and paste the folder path.\nUpdating? Click Reload on your existing Orna; do not remove it.", y: 44, height: 36, size: 11)
+        label("Or click Load unpacked, press ⌘⇧G and paste the folder path.\nKeep your existing Orna registration to preserve your data.", y: 44, height: 36, size: 11)
         _ = button("Show in Finder", x: 24, y: 12, width: 142, action: #selector(revealFolder))
         _ = button("Copy folder path", x: 174, y: 12, width: 142, action: #selector(copyFolderPath))
         _ = button("Done", x: 362, y: 12, width: 94, action: #selector(done))

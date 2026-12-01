@@ -1,3 +1,4 @@
+import {browserKind} from './browser/identity.mjs';
 // Only direct-distribution builds have a pinned manifest key and a local
 // version marker. Never consult a network URL or load remote code.
 const valid=v=>typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){2,3}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
@@ -10,23 +11,45 @@ function newer(next,current){
   }
   return false;
 }
-export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch){
+export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now=Date.now}={}){
   let checking=false;
-  const stamp='ornaDirectReloadAttempt';
-  return async function check(){
-    if(checking)return false;
+  const stamp='ornaDirectReloadAttempt', budget='ornaDirectReloadBudget';
+  return async function check(signal){
+    if(checking||signal?.aborted)return false;
     const manifest=browser.runtime.getManifest?.();
     if(!manifest?.key)return false;
     checking=true;
     try{
-      const response=await fetcher(browser.runtime.getURL('installed-version.json'),{cache:'no-store',redirect:'error'});
-      if(!response.ok)return false;
-      const {version}=await response.json();
+      let version, generation="";
+      // The native host is optional, direct-distribution only, and reports the actual
+      // running version before returning the verified local installation version.
+      if(manifest.permissions?.includes('nativeMessaging')){
+        try{
+          if((await browser.runtime.getPlatformInfo()).os==='mac'){
+            const key='ornaNativeActivationProfile';
+            let profile=(await browser.storage.local.get(key))[key];
+            if(typeof profile!=='string'||!/^[-a-f0-9]{36}$/.test(profile)){
+              profile=crypto.randomUUID();await browser.storage.local.set({[key]:profile});
+            }
+            const response=await browser.runtime.sendNativeMessage('dev.swordlab.orna',{version:manifest.version,browser:browserKind(),profile});
+            if(valid(response?.version)){version=response.version;generation=typeof response.generation==="string"?response.generation:"";}
+          }
+        }catch{/* An older app or missing host must not prevent marker-based activation. */}
+      }
+      if(!version){
+        const response=await fetcher(browser.runtime.getURL('installed-version.json'),{cache:'no-store',redirect:'error'});
+        if(!response.ok)return false;
+        ({version}=await response.json());
+      }
       if(!newer(version,manifest.version))return false;
       const attempt=manifest.version+'->'+version;
-      if((await browser.storage.local.get(stamp))[stamp]===attempt)return false;
-      // Persist before reload; a stale Chromium registration must not loop.
-      await browser.storage.local.set({[stamp]:attempt});
+      const previous=(await browser.storage.local.get(budget))[budget];
+      const same=previous?.attempt===attempt&&(previous.generation||"")===generation;
+      const count=same?previous.count:0;
+      if(signal?.aborted||count>=3||(same&&now()-previous.at<60000))return false;
+      // Persist a bounded retry budget before reload; keep the legacy probe for diagnostics.
+      await browser.storage.local.set({[stamp]:attempt,[budget]:{attempt,generation,count:count+1,at:now()}});
+      if(signal?.aborted)return false;
       browser.runtime.reload();
       return true;
     }catch{return false;}
