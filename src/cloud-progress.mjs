@@ -1,9 +1,9 @@
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
+import {validPage,pageProgress} from './pdf-progress.mjs';
 
 export const CLOUD_KEY='ornaCloudProgressV1';
 const API='https://swordlab.dev/api/orna/v1/';
-const validPage=n=>Number.isSafeInteger(n)&&n>=1&&n<=10000000;
 const keyPattern=/^[A-Za-z0-9_-]{43}$/;
 export function cloudPdfUrl(book){
   if(!book?.tracked||recordKind(book)!=='pdf')return null;
@@ -172,7 +172,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
       if(book.progress?.page!==r.page){
-        const next={...book,progress:{version:2,page:r.page,updatedAt:Math.max(Date.now(),(book.progress?.updatedAt||0)+1)},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
+        const next={...book,progress:pageProgress(book.progress,r.page),nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
         delete next.nativeProgressSample;
         replacements.set(book.id,next);
       }else if(authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page){

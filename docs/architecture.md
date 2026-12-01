@@ -20,8 +20,13 @@ it can still open saved pages and use cloud records. Standard Chromium APIs
 remain shared and unwrapped. The background owns serialization and cloud
 synchronization, not browser-private discovery or record-key derivation.
 
-Further progress-model normalization with the Orna-owned reader is tracked in
-[#85](https://github.com/SwordInfra/Orna/issues/85). Native Chrome capability
+`src/pdf-progress.mjs` owns portable progress validation and page updates for
+native capture, backup import/export and cloud reconciliation. Existing
+version 1 (detailed legacy position) and version 2 (page only) remain
+compatible; page-only observations never fabricate detail or discard detail
+on an unchanged page. The cloud protocol remains page-only. Orna uses the
+browser's native PDF reader exclusively; no Orna-owned viewer is planned.
+Native Chrome capability
 investigation and dual-browser CI acceptance are tracked in
 [#86](https://github.com/SwordInfra/Orna/issues/86) and
 [#87](https://github.com/SwordInfra/Orna/issues/87).
