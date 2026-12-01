@@ -24,4 +24,5 @@ test('Edge adapter exposes the existing private key and capture operations', () 
   assert.deepEqual(next[0].progress,{version:2,page:8,updatedAt:10});
   assert.equal(typeof native.discover,'function');
   assert.equal(typeof native.read,'function');
+  assert.equal(typeof native.prepareHandoff,'function');
 });

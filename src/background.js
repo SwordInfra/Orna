@@ -151,7 +151,7 @@ chrome.storage.onChanged?.addListener((changes,area)=>{
   if(changes[ACCOUNT_KEY])serialWrite(async()=>{
     const {books=[]}=await chrome.storage.local.get('books');
     const scope=await pdfStorage.sessionScope();
-    const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
+    const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;delete out.nativeReaderKey;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
     if(next.some((b,i)=>b!==books[i]))await chrome.storage.local.set({books:next});
   }).catch(()=>{});
   if(!changes.books)return;
@@ -230,14 +230,14 @@ async function updateKnownTab(tab) {
 
 // All capture and restore writes share the existing serialized queue.
 // Profile discovery is automatic and local; failure never changes a page.
-async function refreshNativeProgress() {
+async function refreshNativeProgress(includeSamples=false) {
   const native=getBrowserAdapter().nativeProgress;
   if(!native)return {sampled:false,updated:0};
   const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
   const scope=books.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
   let activeBooks=books.map(b=>{
     if(!b.cloudReader||scope&&b.cloudReader.scope===scope)return b;
-    const out={...b};delete out.cloudReader;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;
+    const out={...b};delete out.cloudReader;delete out.nativeReaderKey;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;
   });
   if(activeBooks.every((b,i)=>b===books[i]))activeBooks=books;
   const keys=native.keys(activeBooks);
@@ -256,7 +256,7 @@ async function refreshNativeProgress() {
       await chrome.storage.local.set({books:next});
       cloudLifecycle.mark(changedOnlineIds(books,next));
     }
-    return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length};
+    return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length,...(includeSamples?{samples,sampledKeys:keys}: {})};
   }catch(error){
     return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
   }
@@ -285,7 +285,7 @@ async function handleAction(message) {
       // page or arm a restore merely because the user switches back to it.
       const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==await pdfStorage.sessionScope()?{...existing,cloudReader:undefined}:existing;
       if(await focusOpenRecord(scopedExisting))return {opened:true};
-      let refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress():{sampled:false};
+      let refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress(true):{sampled:false};
       if(cloudPdfUrl(existing)){
         // Resolve this document immediately, not whichever batch the
         // periodic cursor happens to select. Cloud failure is non-fatal.
@@ -296,7 +296,7 @@ async function handleAction(message) {
         const {books:current=[]}=await chrome.storage.local.get('books');
         const restored=current.find(b=>b.id===existing.id);
         if(restored?.nativeProgressRestore==='pending'&&restored.nativeProgressSample===undefined)
-          refreshed=await refreshNativeProgress();
+          refreshed=await refreshNativeProgress(true);
       }
       const {books=[]}=await chrome.storage.local.get('books');
       const book=books.find(b=>b.id===message.bookId&&b.tracked);
@@ -306,10 +306,15 @@ async function handleAction(message) {
       if(await focusOpenRecord(scopedBook))return {opened:true};
       const cloud=await pdfStorage.open(book);
       const target=cloud?{...book,url:cloud.url}:book;
-      const aliased=cloud?{...book,cloudReader:{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}}:book;
-      await chrome.tabs.create({url:readingUrl(target)});
-      const armed=armRestore(aliased,refreshed.sampled);
+      const native=getBrowserAdapter().nativeProgress;
+      const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
+      const aliased=alias?{...book,cloudReader:alias}:book;
+      const armed=native?native.prepareHandoff(book,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
+      // Save the destination alias/guard before opening, so a fast native
+      // viewer cannot publish an initialization row under the old identity.
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
+      try{await chrome.tabs.create({url:readingUrl(target)});}
+      catch(error){if(armed!==book)await chrome.storage.local.set({books});throw error;}
       return {opened:true};
     }
     case 'relink-local-pdf': {

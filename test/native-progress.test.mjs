@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
-import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf,fetchNativeSnapshot} from '../src/native-progress.mjs';
+import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,markImportedProgress,armRestore,prepareReaderHandoff,readingUrl,relinkLocalPdf,fetchNativeSnapshot} from '../src/native-progress.mjs';
 import {createBackup,mergeBackup} from '../src/backup.mjs';
 
 const source='file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf';
@@ -110,4 +110,34 @@ test('full library has no experimental profile configuration UI; retains local P
  assert.equal(doc.querySelector('#native-progress-settings'),null);
  assert.equal(doc.querySelector('#native-progress-dialog'),null);
  assert.ok(doc.querySelector('#relink-pdf-dialog'));
+});
+
+test('source/cloud/signed URL renewal/rename handoffs protect the canonical page from native initialization',()=>{
+  const b={...record,type:'online',url:'https://example.test/book.pdf'};
+  const signed=(name,signature)=>'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+'b'.repeat(43)+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/'+name+'.pdf?X-Amz-Signature='+signature.repeat(64);
+  const urls=[b.url,signed('book','c'),signed('book','d'),signed('renamed','e'),b.url];
+  let current={...b,progress:{version:2,page:45,updatedAt:1000},nativeProgressSample:{page:45,stamp:10}};
+  let stamp=10;
+  for(let i=1;i<urls.length;i++){
+    const previousKey=edgePdfRecordId(urls[i-1]),targetKey=edgePdfRecordId(urls[i]);
+    const old={page:current.progress.page,stamp};
+    const targetBaseline=i===urls.length-1?{page:45,stamp:10}:null;
+    const samples=new Map([[previousKey,old]]);if(targetBaseline)samples.set(targetKey,targetBaseline);
+    const before=current.progress.page;
+    current=prepareReaderHandoff(current,urls[i],i===urls.length-1?null:{path:new URL(urls[i]).origin+new URL(urls[i]).pathname,nativeKey:targetKey,scope:'scope'},samples);
+    assert.equal(current.url,b.url);
+    assert.equal(new URL(readingUrl({...current,url:urls[i]})).hash,'#page='+before);
+    current=applyNativeProgress([current],new Map([[previousKey,old],[targetKey,{page:1,stamp:++stamp}]]))[0];
+    assert.equal(current.progress.page,before);
+    current=applyNativeProgress([current],new Map([[previousKey,{page:2,stamp:++stamp}],[targetKey,{page:1,stamp:++stamp}]]))[0];
+    assert.equal(current.progress.page,before);
+    current=applyNativeProgress([current],new Map([[targetKey,{page:before,stamp:++stamp}]]))[0];
+    assert.equal(current.progress.page,before);
+    current=applyNativeProgress([current],new Map([[targetKey,{page:before+3,stamp:++stamp}]]))[0];
+    assert.equal(current.progress.page,before+3);
+    current=applyNativeProgress([current],new Map([[targetKey,{page:before-1,stamp:++stamp}]]))[0];
+    assert.equal(current.progress.page,before-1);
+  }
+  current=applyNativeProgress([current],new Map([[edgePdfRecordId(b.url),{page:1,stamp:++stamp}]]))[0];
+  assert.equal(current.progress.page,1,'genuine backward reading to page one after restore must work');
 });
