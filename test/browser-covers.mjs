@@ -439,6 +439,10 @@ try {
   await assertCentered();
   assert.equal(await page.locator('.library-tabs').isVisible(),false);
   assert.equal(await page.locator('#settings-nav').isVisible(),true);
+  const consoleLink=page.locator('#settings-cloud-manage');
+  assert.equal(await consoleLink.getAttribute('href'),'https://swordlab.dev/console/orna/');
+  assert.equal(await consoleLink.getAttribute('target'),'_blank');
+  assert.match(await consoleLink.textContent(),/Console/);
   assert.deepEqual(await page.locator('#settings-dialog > .settings-card').evaluateAll(cards=>cards.map(card=>card.id)),
     ['settings-general','settings-appearance','settings-permissions','settings-cloud','settings-backup','settings-about']);
   // A short viewport guarantees that every anchor is exercised in a real scroller.

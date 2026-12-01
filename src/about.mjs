@@ -71,7 +71,8 @@ export function installSettings(doc = document, language, send = message => chro
     </div>
     </section>
     <section id="settings-cloud" class="settings-card settings-cloud" aria-labelledby="settings-cloud-title">
-      <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
+      <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer" aria-describedby="settings-cloud-console-note">前往 Console ↗</a></div>
+      <p id="settings-cloud-console-note" class="settings-cloud-console-note">同步模式、PDF 云端存储等配置统一在 Console 中管理。</p>
       <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
       <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
       <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
