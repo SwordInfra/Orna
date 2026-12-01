@@ -20,6 +20,8 @@ Orna uses a violet brand palette derived from its purple icon. The popup, librar
 
 ## Two entry points
 
+The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation.
+
 The toolbar popup and full-page interface use two tabs:
 
 - **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. The popup defaults to a compact current-page preview, category selector and one add button. Switch to the separate URL mode using 添加其他链接. Choose ＋ 新建类别 to create a category together with enrollment. The full-page Add Record view has separate Open Pages and Add Link modes. Click Add and select a category (or create one and add atomically); saved rows stay visible during the current session to support consecutive additions. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
