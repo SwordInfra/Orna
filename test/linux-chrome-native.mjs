@@ -1,8 +1,7 @@
 // Real Google Chrome stable, using a disposable profile and the exact direct
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
-import {spawn,execFileSync,execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {spawn,execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -10,8 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-const runFile=promisify(execFile);
-const axProbe=process.env.ORNA_CHROME_AX_PROBE==='1';
+const captureProbe=process.env.ORNA_CHROME_CAPTURE_PROBE==='1';
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -47,7 +45,7 @@ async function wait(fn,label,ms=30000){
 function launch(){
   // Chrome 137+ disallows --load-extension in official builds. Use the
   // actual extensions manager's Load unpacked via the isolated XDG portal.
-  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--lang=en-US',...(axProbe?['--force-renderer-accessibility']:[]),'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
+  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--lang=en-US','--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
   p.stdio[4].setEncoding('utf8');
@@ -101,22 +99,34 @@ async function viewer(){
 async function visiblePage(label,expected){
   return wait(async()=>{const v=await viewer();return v&&(expected===undefined||v.page===expected)&&v;},label);
 }
-async function observeAccessibility(label,expected){
-  if(!axProbe)return;
-  const sample={label,expected,page:null,matches:0};
+// Research only: real extension capture, with synthetic fixture PDFs.
+// The broader host permission is added only to the disposable test payload.
+// Do not ship it or retain full screenshots.
+async function observeCapture(lib,url,label,expected){
+  if(!captureProbe)return;
+  const sample={label,expected,result:'unverified'};
   try{
-    await wait(async()=>{
-      const {stdout}=await runFile('/usr/bin/python3',['test/chrome-page-accessibility.py'],{timeout:5000});
-      const value=JSON.parse(stdout);
-      Object.assign(sample,value);
-      return value.matches===1&&value.page===expected;
-    },'OS accessibility current PDF page',15000);
-    sample.result='matched';
-  }catch(error){
-    sample.result='unverified';sample.error=error.message;
-  }
-  (report.accessibilityProbe??=[]).push(sample);
-  console.log('ACCESSIBILITY_PROBE',JSON.stringify(sample));
+    const capture=await evaluate(lib.sessionId,`(async()=>{
+      const url=${JSON.stringify(url)};
+      const matches=t=>t?.url?.split('#')[0]===url.split('#')[0];
+      const [before]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      if(!matches(before))throw Error('PDF is not the active tab');
+      const data=await chrome.tabs.captureVisibleTab(before.windowId,{format:'png'});
+      const [after]=await chrome.tabs.query({active:true,windowId:before.windowId});
+      if(after?.id!==before.id||after.url!==before.url)throw Error('active PDF changed');
+      const bitmap=await createImageBitmap(await (await fetch(data)).blob());
+      const canvas=new OffscreenCanvas(bitmap.width,Math.min(64,bitmap.height));
+      canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+      const bytes=new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer());
+      return {width:canvas.width,height:canvas.height,base64:btoa(String.fromCharCode(...bytes))};
+    })()`);
+    sample.width=capture.width;sample.height=capture.height;
+    const path=process.env.ORNA_CHROME_REPORT;
+    if(path)await writeFile(path.replace(/\.json$/,'-'+label+'.png'),Buffer.from(capture.base64,'base64'));
+    sample.result='captured-toolbar-candidate';
+  }catch(error){sample.error=error.message;}
+  (report.captureProbe??=[]).push(sample);
+  console.log('CAPTURE_PROBE',JSON.stringify(sample));
 }
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
@@ -159,6 +169,13 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  if(captureProbe){
+    const manifestPath=join(payload,'manifest.json');
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    manifest.host_permissions=[...new Set([...(manifest.host_permissions||[]),'<all_urls>'])];
+    await writeFile(manifestPath,JSON.stringify(manifest));
+    report.researchPermission='test-only <all_urls>; not production';
+  }
   const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
   await wait(async()=>{
@@ -183,10 +200,10 @@ try{
 
   let tab=await openPdf(url+'#page=6');
   assert.equal((await visiblePage('online native #page=6',6)).page,6);
-  await observeAccessibility('initial online page',6);
+  await observeCapture(lib,url,'online-page6',6);
   await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:2200},tab.sessionId);
   const turned=await wait(async()=>{const v=await viewer();return v&&v.page>6&&v;},'native scroll advances page');
-  await observeAccessibility('online after real scroll',turned.page);
+  await observeCapture(lib,url,'online-after-scroll',turned.page);
   const tabState=await evaluate(lib.sessionId,'chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.startsWith('+JSON.stringify(url)+')))');
   assert.ok(tabState);assert.equal(tabState.url,url+'#page=6','tabs URL does not report scrolling');
   const capture=await command(lib,'refresh-native-progress');
@@ -202,7 +219,7 @@ try{
 
   tab=await openPdf(localUrl+'#page=4');
   await visiblePage('local native #page=4',4);
-  await observeAccessibility('local PDF page',4);
+  await observeCapture(lib,localUrl,'local-page4',4);
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
   passed('local and online #page=N restore actual native page');
 

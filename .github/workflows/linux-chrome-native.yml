@@ -5,7 +5,6 @@ on:
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
       - 'test/chrome-file-chooser-portal.py'
-      - 'test/chrome-page-accessibility.py'
       - '.github/workflows/linux-chrome-native.yml'
       - 'manifest.json'
       - 'package*.json'
@@ -36,23 +35,19 @@ jobs:
       - name: Prepare isolated desktop and file chooser portal
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi python3-pyatspi at-spi2-core
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi
       - name: Verify real Chrome native PDF capabilities
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-native-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
-      - name: Investigate native page number via OS accessibility (non-gating research)
+      - name: Investigate extension-only PDF toolbar capture (non-gating research)
         if: success()
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
-          ORNA_CHROME_AX_PROBE: '1'
-          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-accessibility-report.json
-        run: |
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" sh -c '
-            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>" &&
-            node test/linux-chrome-native.mjs
-          '
+          ORNA_CHROME_CAPTURE_PROBE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-capture-report.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -60,5 +55,5 @@ jobs:
           name: linux-chrome-native-report
           path: |
             ${{ runner.temp }}/orna-chrome-native-report.json
-            ${{ runner.temp }}/orna-chrome-accessibility-report.json
+            ${{ runner.temp }}/orna-chrome-capture-report*
           if-no-files-found: error
