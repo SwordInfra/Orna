@@ -58,9 +58,9 @@ function launch(){
   const fail=error=>{for(const c of pending.values()){clearTimeout(c.timer);c.reject(error);}pending.clear();};
   p.on('error',fail);p.on('exit',()=>fail(Error('Chrome exited: '+stderr)));
   p.stdio[3].on('error',fail);
-  const send=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  const send=(method,params={},sessionId,timeout=10000)=>new Promise((resolve,reject)=>{
     if(p.exitCode!==null)return reject(Error('Chrome exited: '+stderr));
-    const n=++id,timer=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method));},10000);
+    const n=++id,timer=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method));},timeout);
     pending.set(n,{resolve,reject,timer});p.stdio[3].write(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})})+'\0');
   });
   return {send,async stop(){
@@ -120,21 +120,46 @@ async function installFromManager(id){
   await chrome.send('Target.activateTarget',{targetId:settings.targetId});
   // Open the genuine Chrome file chooser. X11 keyboard events select the
   // same folder a human would select; no profile preferences are patched.
-  const selection=chrome.send('Runtime.evaluate',{expression:'chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})',awaitPromise:true,returnByValue:true,userGesture:true},settings.sessionId);
+  const selection=chrome.send('Runtime.evaluate',{expression:'chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})',awaitPromise:true,returnByValue:true,userGesture:true},settings.sessionId,45000);
   selection.catch(()=>{});
   const xdo=(...args)=>execFileSync('xdotool',args,{encoding:'utf8'}).trim();
+  const chooserTitle=/extension directory|load extension|select folder|choose folder|select a folder/i;
+  const focus=()=>{try{return xdo('getwindowfocus','getwindowname');}catch{return '';}};
   const dialog=await wait(()=>{
-    const title=xdo('getwindowfocus','getwindowname');
-    return /extension directory|load extension|select folder|choose folder|select a folder/i.test(title)&&title;
-  },'native folder chooser',6000);
+    const title=focus();
+    return chooserTitle.test(title)&&title;
+  },'native folder chooser',8000);
+  const window=xdo('getwindowfocus');
   report.folderChooser=dialog;
+  xdo('windowactivate','--sync',window);
+  // GTK's location entry can navigate to a directory rather than accept it.
+  // Navigate to the parent, select the payload folder in the file list, and
+  // activate the chooser's actual Open/Select action.
   xdo('key','--clearmodifiers','ctrl+l');
-  await sleep(300);
-  xdo('type','--clearmodifiers','--delay','1',payload);
-  xdo('key','--clearmodifiers','Return');
   await sleep(500);
-  // GTK may first navigate to the folder, requiring a second acceptance.
-  if(/extension directory|load extension|select folder|choose folder|select a folder/i.test(xdo('getwindowfocus','getwindowname')))xdo('key','--clearmodifiers','Return');
+  xdo('key','--clearmodifiers','ctrl+a');
+  xdo('type','--clearmodifiers','--delay','5',temp+'/');
+  xdo('key','--clearmodifiers','Return');
+  await sleep(1000);
+  xdo('key','--clearmodifiers','Tab');
+  await sleep(300);
+  if(chooserTitle.test(focus())){
+    xdo('type','--clearmodifiers','--delay','50','extension');
+    await sleep(500);
+    await sleep(300);
+  }
+  if(chooserTitle.test(focus()))xdo('key','--clearmodifiers','alt+o');
+  await sleep(1000);
+  if(chooserTitle.test(focus())){
+    // Most GTK file choosers place the positive action bottom-right.
+    const geo=xdo('getwindowgeometry','--shell',window);
+    report.chooserGeometry=geo;
+    const w=Number(geo.match(/WIDTH=(\d+)/)?.[1]),h=Number(geo.match(/HEIGHT=(\d+)/)?.[1]);
+    if(w&&h)xdo('mousemove','--window',window,String(w-65),String(h-25),'click','1');
+    await sleep(1000);
+    if(chooserTitle.test(focus())&&w&&h)xdo('mousemove','--window',window,String(w-65),'25','click','1');
+  }
+  report.chooserAfterSelection=focus();
   const chosen=await selection;
   assert.ok(!chosen.exceptionDetails,JSON.stringify(chosen.exceptionDetails));
   assert.ok(!chosen.result.value,JSON.stringify(chosen.result.value));
