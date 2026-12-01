@@ -24,13 +24,25 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = t(READING_LABELS[status]);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink, categoryMount, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
-  trigger.textContent = '⋯';
-  trigger.setAttribute('aria-label', t('操作：{0}',book.title));
-  trigger.title = t('更多操作');
+  if(onStatus){
+    details.classList.add('record-status-menu');
+    trigger.append(createReadingStatusLabel(doc,book));
+    const chevron=doc.createElement('span');
+    chevron.className='status-chevron';
+    chevron.textContent='⌄';
+    chevron.setAttribute('aria-hidden','true');
+    trigger.append(chevron);
+    trigger.setAttribute('aria-label',t('阅读状态')+' · '+book.title+' · '+t(READING_LABELS[getReadingStatus(book)]));
+  }else{
+    details.classList.add('record-more-menu');
+    trigger.textContent='⋯';
+    trigger.setAttribute('aria-label',t('操作：{0}',book.title));
+    trigger.title=t('更多操作');
+  }
   const panel = doc.createElement('div');
   panel.className = 'reading-menu-panel';
   function addAction(label, action, data) {
@@ -39,7 +51,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
     button.textContent = label;
     if (data) {
       button.dataset.readingStatus = data;
-      if (book.readingStatus === data) button.classList.add('selected');
+      if (getReadingStatus(book) === data) button.classList.add('selected');
     }
     button.addEventListener('click', async () => {
       details.open = false;
@@ -48,14 +60,21 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
     panel.append(button);
     return button;
   }
-  for (const status of READING_STATUSES) {
-    addAction(t('标记为' + READING_LABELS[status]), () => onStatus(status), status);
+  if(onStatus)for (const status of READING_STATUSES) {
+    addAction(t(READING_LABELS[status]), () => onStatus(status), status);
+  }
+  if(categoryMount){
+    const label=doc.createElement('span');
+    label.className='move-category-label';
+    label.textContent=t('移动到类别');
+    panel.append(label,categoryMount);
+    categoryMount.addEventListener('click',()=>positionReadingMenu(details));
   }
   if(onRelink)addAction(t('重新关联 PDF'),onRelink).dataset.relinkPdf='true';
   if (onRemove) addAction(t('删除记录'), onRemove).classList.add('danger');
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { details.open = false; trigger.focus(); }
+    if (event.key === 'Escape' && !event.defaultPrevented) { details.open = false; trigger.focus(); }
   });
   details.addEventListener('toggle', () => {
     if (!details.open) return;
