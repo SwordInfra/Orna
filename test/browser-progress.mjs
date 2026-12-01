@@ -129,24 +129,26 @@ try{
  await page.locator('#backup-file').setInputFiles(backupPath);
  await page.locator('#backup-status').filter({hasText:/Restore complete|恢复完成|Restored/}).waitFor();
  await page.locator('#exit-settings').click();
- await page.locator('.pdf-reading-progress').filter({hasText:'Page 9'}).waitFor();
+ // The restored source is accessible, so wait for the actual 12-page PDF
+ // metadata as well as the imported reading page before checking stale rows.
+ await page.locator('.pdf-reading-progress').filter({hasText:/^Page 9 \/ 12$/}).waitFor();
  const saved=await send(page,'refresh-native-progress');
  assert.equal(saved.sampled,true,JSON.stringify(saved));
  assert.equal(saved.updated,0);
  await page.locator('.record-row .record-more-menu summary').click();
  assert.equal(await page.locator('[data-relink-pdf]').count(),0);
  await page.locator('.record-row .record-more-menu summary').click();
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
  updateDb(dbB,urlA,3,777);
  await send(page,'refresh-native-progress');
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
  await openAt(page,urlA+'#page=9','.cover-read');
  // Edge may not persist the restored page itself. The unchanged pre-open row
  // must not win, while a later genuine native row can be captured.
  await send(page,'refresh-native-progress');
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
  updateDb(dbB,urlA,6,779);await send(page,'refresh-native-progress');
- await page.locator('.pdf-reading-progress').filter({hasText:'Page 6'}).waitFor();
+ await page.locator('.pdf-reading-progress').filter({hasText:/^Page 6 \/ 12$/}).waitFor();
  const newBackup=await send(page,'export-backup');
  assert.equal(newBackup.backup.records[0].progress.page,6);
  assert.equal(newBackup.backup.records[0].url,urlA);
