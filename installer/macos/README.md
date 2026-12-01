@@ -14,8 +14,14 @@ On first installation, Orna opens one multi-browser setup wizard. Choose one
 or more installed browsers; each card independently detects Developer mode,
 the pinned extension ID registered at the managed folder, and a matching
 Native Messaging runtime-version acknowledgement. When a step is satisfied,
-the next step becomes active automatically. Enable Developer mode, then drag
-the extension folder or select Load unpacked as instructed. Open Orna is
+the next step becomes active automatically. After Developer mode is enabled,
+the installer opens the corresponding browser Extensions page once for that
+step and floats beside it. Drag the purple Orna folder into the real browser
+window (the arrow and browser illustration in the installer are guidance).
+The folder is a genuine file-URL drag source. The manual Load unpacked
+alternative is collapsed by default and contains instructions, Copy folder
+path and Show in Finder. The installer scrolls on smaller displays rather
+than clipping the guide. Open Orna is
 enabled only when all selected browsers are verified. Set up later (or close
 the wizard) preserves the application, files and any configured browsers;
 unfinished browsers remain available via Set up or Activate in the Mac App.

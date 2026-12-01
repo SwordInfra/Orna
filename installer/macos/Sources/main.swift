@@ -411,13 +411,13 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             setStatus("Check for updates to download the extension."); return
         }
         guard let manifest = try? installer.manifest(at: destination) else { setStatus("Check for updates to download the extension."); return }
-        if let existing = setup, existing.window.isVisible { existing.window.makeKeyAndOrderFront(nil); return }
+        if let existing = setup, existing.window.isVisible { existing.present(); return }
         do { try NativeActivation.register(application: application, browsers: visibleBrowsers) }
         catch { setStatus("Browser connection unavailable", detail: error.localizedDescription, error: true) }
         setup = SetupWindow(version: manifest.version, folder: destination, preferred: preferred,
                             onDone: { [weak self] in self?.refreshBrowserStatus() },
                             onLater: { [weak self] in self?.refreshBrowserStatus() })
-        setup?.window.makeKeyAndOrderFront(nil)
+        setup?.present()
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy || activationTarget != nil }
     func windowWillClose(_ notification: Notification) { timer?.invalidate(); NSApplication.shared.terminate(nil) }

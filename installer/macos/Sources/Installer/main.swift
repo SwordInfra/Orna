@@ -209,7 +209,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                             onDone: { [weak self] in self?.openManager() },
                             onLater: { [weak self] in self?.openManager() })
         window.orderOut(nil)
-        setup?.window.makeKeyAndOrderFront(nil)
+        setup?.present()
     }
     private func finishInstallation(_ installed: String, configure: Bool) {
         complete = true
@@ -234,12 +234,14 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         var states: [InstallerBrowser: BrowserSetupState.Status] = [:]
         let initial = BrowserSetupState.Status(developer: .disabled, registration: .missing, profile: "Default", running: true, version: nil, verified: false)
         var deferred = false
+        var opened: [InstallerBrowser] = []
         let fixture = SetupWindow(version: installed, folder: folder, available: [.chrome, .edge],
                                   inspect: { states[$0] ?? initial },
+                                  openBrowser: { opened.append($0) },
                                   onLater: { deferred = true })
-        fixture.window.makeKeyAndOrderFront(nil)
+        fixture.present()
         return primary.title == "Open Orna" && primary.verifyRenderedHeight() && fixture.verifyUI() &&
-            fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }) && deferred
+            fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }) && deferred && opened == [.chrome, .edge, .edge]
     }
     #endif
     @objc private func performAction() {
