@@ -83,7 +83,17 @@ test('cloud icon states use the canonical solid silhouette and accessible status
     assert.ok(svg.querySelector('.cloud-spinner'));
     assert.ok(svg.querySelector('.cloud-error'));
   }
-  assert.equal(createPdfCloudIcon(document,{...book,type:'local'},null),null);
+  for(const local of [
+    {...book,type:'local',url:'file:///book.pdf'},
+    {...book,type:'local',url:'file:///book.pdf',cloudLocalId:crypto.randomUUID()},
+    {...book,type:'local',url:'',cloudLocalId:crypto.randomUUID()}
+  ]){
+    assert.equal(createPdfCloudIcon(document,local,undefined).dataset.status,'missing');
+    for(const status of ['missing','stored','error','uploading']){
+      assert.equal(createPdfCloudIcon(document,local,{status,title:local.title}).dataset.status,status);
+    }
+  }
+  assert.equal(createPdfCloudIcon(document,{...book,type:'local',tracked:false},null),null);
   assert.equal(createPdfCloudIcon(document,{...book,kind:'web'},null),null);
 });
 test('online PDF cloud status precedes the URL, with the complete URL retained for hover',()=>{
@@ -97,7 +107,15 @@ test('online PDF cloud status precedes the URL, with the complete URL retained f
     assert.equal(group.lastElementChild.textContent,longBook.url);
     assert.equal(group.lastElementChild.title,longBook.url);
   }
-  for(const other of [{...book,type:'local',url:'file:///book.pdf'},{...book,kind:'web'}]){
+  const local={...longBook,type:'local',url:'file:///Users/example/'+ 'a'.repeat(2000)+'.pdf'};
+  for(const entry of [undefined,...['missing','stored','error','uploading'].map(status=>({status,title:local.title}))]){
+    const group=createRecordUrlGroup(document,local,entry);
+    assert.equal(group.firstElementChild.className,'pdf-cloud-icon');
+    assert.equal(group.firstElementChild.dataset.status,entry?.status||'missing');
+    assert.equal(group.lastElementChild.textContent,local.url);
+    assert.equal(group.lastElementChild.title,local.url);
+  }
+  for(const other of [{...book,kind:'web'},{...book,type:'local',tracked:false}]){
     const group=createRecordUrlGroup(document,other,null);
     assert.equal(group.children.length,1);
     assert.equal(group.firstElementChild.className,'file-origin');
