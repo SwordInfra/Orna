@@ -107,6 +107,13 @@ async function launch(home,token){
   // Test identity only. Do not inject or mutate any reading progress.
   await d.lib.evaluate(token=>chrome.storage.local.set({swordlabAccountCredential:{token,expiresAt:Date.now()+900000}}),token);
   d.token=token;
+  // The fixture injects credentials instead of running the interactive
+  // sign-in callback. Initialize settings through the real settings API,
+  // exactly as the account lifecycle does. Do not pre-pull PDF progress:
+  // the subsequent Continue reading must perform its own fresh pull.
+  const status=await call(d,'orna-cloud','status');
+  assert.equal(status.state,'enabled','fixture account settings must be ready');
+  assert.equal(status.mode,'orna_cloud');
   return d;
 }
 async function call(d,namespace,type,params={}){
@@ -150,7 +157,12 @@ async function resume(d,p){
   const b=await book(d),start=performance.now();
   const opened=await command(d,'open-record',{bookId:b.id});
   const commandMs=performance.now()-start;
-  const tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);
+  let tab;
+  try{tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);}
+  catch(error){
+    console.log('RESUME_DIAGNOSTICS',JSON.stringify({expectedPage:p,actualPage:(await book(d))?.progress?.page,timings:opened.timings,urls:d.ctx.pages().map(t=>t.url())}));
+    throw error;
+  }
   await wait(async()=>await viewerPage(d)===p,'actual Edge reader restored p'+p);
   return {tab,ms:Math.round(performance.now()-start),commandMs:Math.round(commandMs),timings:opened.timings};
 }
