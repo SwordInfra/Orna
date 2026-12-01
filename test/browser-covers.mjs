@@ -137,6 +137,10 @@ try {
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
   // The export button spans its entire outline. Only the 16px info
   // icon overlays its hit area; surrounding padding still exports.
+  await localePage.locator('#open-settings').click();
+  assert.equal(await localePage.locator('#view-records').isVisible(),false);
+  assert.equal(await localePage.locator('#view-settings').isVisible(),true);
+  assert.equal(await localePage.locator('#settings-dialog').evaluate(el=>el.matches(':modal')),false);
   const exportGroup=localePage.locator('.export-backup-group');
   const exportGeometry=await exportGroup.evaluate(el=>{
     const exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
@@ -410,12 +414,22 @@ try {
   const originalViewport=page.viewportSize();
   await page.setViewportSize({width:1280,height:720});
   const headerRects=()=>page.evaluate(()=>Object.fromEntries(
-    ['.site-header','.library-tabs','.records-intro','#reading-views','#category-filter','#search','#export-backup','#backup-info','#import-backup'].map(selector=>{
+    ['.site-header','.library-tabs','#reading-views','#category-filter','#search'].map(selector=>{
       const r=document.querySelector(selector).getBoundingClientRect();
       return [selector,[r.top,r.bottom,r.left,r.right]];
     })));
   const scroller=page.locator('#records-scroll');
   const headerBefore=await headerRects();
+  const layout=await page.evaluate(()=>{
+    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+    const content=document.querySelector('#view-records').getBoundingClientRect();
+    const filter=document.querySelector('#reading-views').getBoundingClientRect();
+    const tabs=[...document.querySelectorAll('.library-tabs .top-tab')].map(el=>el.getBoundingClientRect());
+    return {sidebar:nav.right<=content.left, vertical:tabs[0].bottom<=tabs[1].top, topGap:filter.top-content.top};
+  });
+  assert.equal(layout.sidebar,true);
+  assert.equal(layout.vertical,true);
+  assert.ok(layout.topGap<32,JSON.stringify(layout));
   const scrollBounds=await scroller.boundingBox();
   assert.ok(scrollBounds.height>180);
   await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);
@@ -442,6 +456,7 @@ try {
   assert.deepEqual(await headerRects(),headerBefore);
   // Export success has no page status. Failure is shown once and disappears.
   const statusBefore=await page.locator('#records-status').textContent();
+  await page.locator('#open-settings').click();
   const downloading=page.waitForEvent('download');
   await page.locator('#export-backup').click();
   const downloaded=await downloading;
@@ -460,6 +475,7 @@ try {
   await page.locator('#export-error').waitFor({state:'hidden',timeout:7000});
   assert.equal(await page.locator('#records-status').textContent(),statusBefore);
   await page.evaluate(()=>window.restoreExportMessage());
+  await page.locator('[data-view="records"]').click();
   if(originalViewport) await page.setViewportSize(originalViewport);
   console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and transient export error');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
@@ -1014,6 +1030,7 @@ try {
   await page.locator('#ui-language .category-trigger').click();
   await page.locator('#ui-language [data-option-id="en"]').click();
   await page.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#category-filter .category-trigger')));
+  await page.locator('[data-view="records"]').click();
   await page.locator('#category-filter .category-trigger').click();
   assert.ok(await page.locator('#category-filter .category-option').filter({hasText:'Uncategorized'}).isVisible());
   await page.locator('.category-footer-action').click();
@@ -1040,7 +1057,7 @@ try {
   await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
   assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
-  await page.locator('#settings-dialog .about-close').click();
+  await page.locator('[data-view="records"]').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
 
 

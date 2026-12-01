@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 
-test('record view keeps navigation, title and all filters outside the scrolling record region',async()=>{
+test('record view keeps sidebar navigation and all filters outside the scrolling record region',async()=>{
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
   const controls=doc.querySelector('#records-header');
   const scroll=doc.querySelector('#records-scroll');
@@ -11,13 +11,24 @@ test('record view keeps navigation, title and all filters outside the scrolling 
   assert.ok(scroll);
   assert.equal(doc.querySelector('#summary'),null,'reading-view counts replace the redundant header summary');
   assert.equal(controls.parentElement,scroll.parentElement);
-  for(const selector of ['.records-intro','#export-backup','#backup-info','#import-backup','#reading-views','#category-filter','#search','#source-filter']) {
+  for(const selector of ['#reading-views','#category-filter','#search','#source-filter']) {
     assert.ok(controls.querySelector(selector),selector);
   }
+  assert.equal(doc.querySelector('.records-intro'),null);
+  const nav=doc.querySelector('.library-tabs');
+  const settings=doc.querySelector('#view-settings');
+  assert.equal(nav.parentElement,controls.parentElement.parentElement);
+  assert.ok(settings.hidden);
+  for(const selector of ['#export-backup','#backup-info','#import-backup','#backup-file','#backup-status']) {
+    assert.ok(settings.querySelector(selector),selector);
+    assert.equal(controls.querySelector(selector),null);
+  }
+  assert.equal(doc.querySelector('#view-add .page-intro'),null);
   for(const selector of ['#records','#pagination','#records-status']) assert.ok(scroll.querySelector(selector),selector);
   assert.equal(scroll.getAttribute('tabindex'),'0');
   assert.equal(doc.querySelector('#view-add').contains(scroll),false);
   const css=await readFile('src/styles.css','utf8');
+  assert.match(css,/\.library-tabs\s*\{[^}]*flex-direction:\s*column/);
   assert.match(css,/\.records-scroll\s*\{[^}]*overflow-y:\s*auto/);
   assert.match(css,/\.records-header\s*\{[^}]*flex-shrink:\s*0/);
   const js=await readFile('src/library.js','utf8');

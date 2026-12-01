@@ -42,23 +42,33 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
 }
 
 // Shared Settings dialog for the toolbar popup and full library page.
-export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message)) {
+export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false} = {}) {
   const existing = doc.querySelector('#settings-dialog');
   if (existing) return existing;
   const entry = doc.querySelector('#open-settings');
   if (!entry) return null;
   const dialog = doc.createElement('dialog');
   dialog.id = 'settings-dialog';
-  dialog.className = 'about-dialog settings-dialog';
+  dialog.className = inline ? 'settings-dialog settings-page' : 'about-dialog settings-dialog';
   dialog.setAttribute('aria-labelledby', 'settings-title');
   dialog.innerHTML = `
     <button class="about-close" type="button" aria-label="关闭设置">×</button>
     <h2 id="settings-title">设置</h2>
+    <section class="settings-card settings-general" aria-labelledby="settings-general-title">
+    <h3 id="settings-general-title">常规</h3>
     <dl class="about-details">
       <div class="about-language-row"><dt id="ui-language-label">界面语言</dt><dd><div id="ui-language"></div></dd></div>
     </dl>
     <p id="language-error" class="language-error" role="alert" hidden></p>
-    <section class="settings-cloud" aria-labelledby="settings-cloud-title">
+    <div class="settings-item settings-local-file" hidden>
+      <div><strong>本地 PDF 访问权限</strong><p>允许读取电脑中已收藏的 PDF 文件内容</p></div>
+      <button id="settings-file-access" class="outline" type="button">去设置</button>
+    </div>
+    <div class="about-links">
+      <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
+    </div>
+    </section>
+    <section class="settings-card settings-cloud" aria-labelledby="settings-cloud-title">
       <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
       <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
       <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
@@ -71,11 +81,11 @@ export function installSettings(doc = document, language, send = message => chro
         <button id="settings-cloud-retry" class="outline" type="button" hidden>重试</button>
       </div>
     </section>
-    <div class="about-links">
-      <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
-    </div>`;
+    ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
+`;
   localizeStatic(dialog);
-  doc.body.append(dialog);
+  (inline ? doc.querySelector('#settings-mount') : doc.body).append(dialog);
+  if (inline) dialog.querySelector('.about-close').hidden = true;
   const mount = dialog.querySelector('#ui-language');
   const error = dialog.querySelector('#language-error');
   const picker = createOptionPicker(mount, {
@@ -97,7 +107,26 @@ export function installSettings(doc = document, language, send = message => chro
   if (!language) picker.setDisabled(true);
   doc.addEventListener('ui-language-preference-change', event => picker.select(event.detail));
   dialog.addEventListener('close', () => { picker.close(); error.hidden = true; });
-  bindDialog(entry, dialog);
+  if (inline) entry.addEventListener('click', () => { if (!dialog.open) dialog.show(); });
+  else bindDialog(entry, dialog);
+  const fileAccess = dialog.querySelector('#settings-file-access');
+  const api = doc.defaultView?.chrome || globalThis.chrome;
+  if (api?.extension?.isAllowedFileSchemeAccess) {
+    fileAccess.closest('.settings-local-file').hidden = false;
+    const refreshFileAccess = async () => {
+      try {
+        const allowed = await api.extension.isAllowedFileSchemeAccess();
+        fileAccess.textContent = t(allowed ? '已授权' : '去设置');
+        fileAccess.disabled = allowed;
+      } catch { fileAccess.disabled = false; }
+    };
+    fileAccess.addEventListener('click', async () => {
+      const scheme = /\bEdg\//.test(doc.defaultView.navigator.userAgent) ? 'edge' : 'chrome';
+      await api.tabs.create({url:scheme+'://extensions/?id='+encodeURIComponent(api.runtime.id)}).catch(console.error);
+    });
+    entry.addEventListener('click',refreshFileAccess);
+    doc.defaultView?.addEventListener('focus',refreshFileAccess);
+  }
   const cloudMode = dialog.querySelector('#settings-cloud-mode');
   const cloudState = dialog.querySelector('#settings-cloud-status');
   const cloudLast = dialog.querySelector('#settings-cloud-last');

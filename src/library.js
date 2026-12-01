@@ -28,7 +28,8 @@ const language = await initLocale();
 installAccountEntry();
 const addToast = createToast(document);
 installAbout(document, chrome.runtime.getManifest());
-installSettings(document, language);
+$('#open-settings').addEventListener('click', () => show('settings'));
+const settingsPage = installSettings(document, language, undefined, {inline:true});
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
@@ -93,8 +94,13 @@ function show(view) {
   });
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
-  if (view === 'records') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
-  if (view === 'records') linkForm.close();
+  $('#view-settings').hidden = view !== 'settings';
+  $('#open-settings').setAttribute('aria-pressed',String(view==='settings'));
+  if (view !== 'settings' && settingsPage.open) settingsPage.close();
+  if (view === 'settings') window.history.replaceState(null,'',window.location.pathname+window.location.search+'#settings');
+  else if (window.location.hash === '#settings') window.history.replaceState(null,'',window.location.pathname+window.location.search);
+  if (view !== 'add') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
+  if (view !== 'add') linkForm.close();
   if (view === 'add') { linkForm.refresh(state.categories); findOpenedPdfs().catch(addError); }
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
@@ -295,12 +301,12 @@ $('#backup-file').addEventListener('change', async event => {
     catch { throw new Error(t('备份 JSON 文件无法解析')); }
     const details = inspectBackup(backup);
     if (!confirm(t('即将导入 {0} 条阅读记录和 {1} 个类别。将与当前数据合并，不会删除现有记录。是否继续？',details.records,details.categories))) return;
-    $('#records-status').textContent = t('正在恢复阅读记录…');
+    $('#backup-status').textContent = t('正在恢复阅读记录…');
     const result = await command('import-backup', { backup });
     await load();
-    $('#records-status').textContent = t('恢复完成：新增 {0} 条记录、{1} 个类别；{2} 条已有记录已安全合并。',result.addedRecords,result.addedCategories,result.existingRecords);
+    $('#backup-status').textContent = t('恢复完成：新增 {0} 条记录、{1} 个类别；{2} 条已有记录已安全合并。',result.addedRecords,result.addedCategories,result.existingRecords);
   } catch (error) {
-    $('#records-status').textContent = t('导入失败：{0}',translateError(error));
+    $('#backup-status').textContent = t('导入失败：{0}',translateError(error));
   } finally {
     button.disabled = false;
     event.target.value = '';
@@ -530,6 +536,7 @@ window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){
   const hash=window.location.hash;
+  if(hash==='#settings'){$('#open-settings').click();return;}
   if(hash!=='#records'&&hash!=='#signed-in')return;
   show('records');
   if(hash==='#signed-in')addToast.success(t('登录成功'));

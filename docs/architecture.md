@@ -18,7 +18,7 @@
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
 - The service worker schedules a PDF cover after explicit PDF enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
 - `src/backup.mjs`: portable, versioned JSON export and merge; strict validation before writing, URL-based deduplication, category-ID collision handling, and preservation of newer local reading metadata.
-- `src/library.js`: explicit Export/Import Backup controls inside My Records. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single `chrome.storage.local.set({books, shelves})`.
+- `src/library.js`: explicit Export/Import Backup controls inside Settings → Backup and Restore. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single `chrome.storage.local.set({books, shelves})`.
 - `test/`: unit tests for backups and simulated background lifecycle, UI shell and category-picker tests.
 
 ## Permission and failure behavior

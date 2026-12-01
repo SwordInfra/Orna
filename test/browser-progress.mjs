@@ -110,6 +110,7 @@ try{
  await page.locator('.pdf-reading-progress').filter({hasText:'Page 8'}).waitFor();
  updateDb(dbA,urlA,9,1235);
  // The export path itself must refresh before serializing.
+ await page.locator('#open-settings').click();
  const download=page.waitForEvent('download');
  await page.locator('#export-backup').click();
  const downloaded=await download;
@@ -123,7 +124,10 @@ try{
  await seedLegacyHint(page,dbB);
  // Import the actual exported JSON, into an independent profile.
  page.on('dialog',d=>d.accept());
+ await page.locator('#open-settings').click();
  await page.locator('#backup-file').setInputFiles(backupPath);
+ await page.locator('#backup-status').filter({hasText:/Restore complete|恢复完成|Restored/}).waitFor();
+ await page.locator('[data-view="records"]').click();
  await page.locator('.pdf-reading-progress').filter({hasText:'Page 9'}).waitFor();
  const saved=await send(page,'refresh-native-progress');
  assert.equal(saved.sampled,true,JSON.stringify(saved));

@@ -33,7 +33,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   async function open() {
     if (dialog.open) return;
     const settings = doc.querySelector('#settings-dialog');
-    if (settings?.open) settings.close();
+    if (settings?.open && !settings.classList.contains('settings-page')) settings.close();
     const id = ++generation;
     enable.hidden = false;
     enable.disabled = true;
