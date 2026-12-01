@@ -22,8 +22,10 @@ The folder is a genuine file-URL drag source. The manual Load unpacked
 alternative is collapsed by default and contains instructions, Copy folder
 path and Show in Finder. The installer scrolls on smaller displays rather
 than clipping the guide. Open Orna is
-enabled only when all selected browsers are verified. Set up later (or close
-the wizard) preserves the application, files and any configured browsers;
+enabled only when all selected browsers are verified. Open Orna and Set up later
+are the only installer actions that open the Mac App. Closing the wizard exits
+the installer without opening the Mac App. Both preserve the application,
+files and any configured browsers;
 unfinished browsers remain available via Set up or Activate in the Mac App.
 You can eject the DMG.
 
@@ -52,8 +54,9 @@ The signed feeds and versions remain independent. Keep the browser registration
 and fixed extension ID/path to retain local reading data.
 
 Direct-distribution extensions independently check for activation every 30
-seconds and on startup. On macOS, the existing signed Orna executable is also
-a short-lived Native Messaging host (no daemon), registered for the pinned
+seconds and on startup. On macOS, a separately signed, headless OrnaNativeHost
+inside the app bundle is the short-lived Native Messaging host (no daemon),
+registered for the pinned
 extension ID only. It reports the managed version and records actual running
 version acknowledgements per browser/profile. Only version, browser and a random
 local profile identifier are exchanged; no PDF, record or account data. Store

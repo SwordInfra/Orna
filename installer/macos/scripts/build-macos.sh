@@ -10,7 +10,7 @@ VERSION=$(cat "$ROOT/version.txt")
 [[ $VERSION =~ ^[0-9]+(\.[0-9]+){2}$ ]]
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/image/Orna.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$ROOT/extension-public-key.txt" "$APP/Contents/Resources/ExtensionPublicKey.txt"
 cp "$ROOT/update-public-key.txt" "$APP/Contents/Resources/UpdatePublicKey.txt"
 cp "$ROOT/assets/swordlab.png" "$APP/Contents/Resources/swordlab.png"
@@ -22,9 +22,12 @@ done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
   xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/OrnaActionButton.swift" "$ROOT/Sources/BrowserSetupState.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/NativeActivation.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/NativeActivation.swift" "$ROOT/Sources/NativeHost/main.swift" -o "$WORK/host-$ARCH"
 done
 xcrun lipo -create "$WORK/manager-arm64" "$WORK/manager-x86_64" -output "$APP/Contents/MacOS/Orna"
 xcrun lipo "$APP/Contents/MacOS/Orna" -verify_arch arm64 x86_64
+xcrun lipo -create "$WORK/host-arm64" "$WORK/host-x86_64" -output "$APP/Contents/Helpers/OrnaNativeHost"
+xcrun lipo "$APP/Contents/Helpers/OrnaNativeHost" -verify_arch arm64 x86_64
 python3 - "$APP/Contents/Info.plist" "$VERSION" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],'wb') as f:
@@ -33,8 +36,10 @@ PY
 if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
   : "${MACOS_SIGN_IDENTITY:?Developer ID Application identity required}"
   : "${NOTARY_KEYCHAIN_PROFILE:?Notary keychain profile required}"
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/Helpers/OrnaNativeHost"
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
 else
+  codesign --force --sign - "$APP/Contents/Helpers/OrnaNativeHost"
   codesign --force --sign - "$APP"
 fi
 INSTALLER="$WORK/image/Orna Installer.app"
@@ -63,7 +68,7 @@ if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
 else
   DMG="$OUT/Orna-Installer-$VERSION-test.dmg"
 fi
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 rm -rf "$APP"
 hdiutil create -volname 'Orna Installer' -srcfolder "$WORK/image" -format UDZO "$DMG"
 if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then

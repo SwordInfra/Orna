@@ -260,3 +260,26 @@ for malformed in [["version":"bad","browser":"chrome","profile":activationProfil
     } catch {}
 }
 print("PASS: native activation host, version ACK, independent browser reports, retry generation and input validation")
+
+// Host registration uses the headless helper, including on migration from
+// earlier manifests, and unregisters only our own host paths.
+let hostHome = root.appendingPathComponent("NativeHostHome")
+let hostApp = root.appendingPathComponent("NativeHostFixture.app")
+let helper = hostApp.appendingPathComponent("Contents/Helpers/OrnaNativeHost")
+try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+try Data("#!/bin/sh\nexit 0\n".utf8).write(to: helper)
+try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+try NativeActivation.register(application: hostApp, browsers: [.chrome, .edge], home: hostHome)
+for browser in InstallerBrowser.allCases {
+    let hostURL = NativeActivation.hostManifest(browser, home: hostHome)
+    let host = try JSONSerialization.jsonObject(with: Data(contentsOf: hostURL)) as! [String: Any]
+    precondition(host["path"] as? String == helper.path)
+    precondition(host["allowed_origins"] as? [String] == [NativeActivation.origin])
+}
+// An older manifest is also removed if it belongs to this installation.
+let oldHostURL = NativeActivation.hostManifest(.edge, home: hostHome)
+try JSONSerialization.data(withJSONObject: ["path":hostApp.appendingPathComponent("Contents/MacOS/Orna").path,"name":NativeActivation.name]).write(to: oldHostURL)
+NativeActivation.unregister(application: hostApp, home: hostHome, root: root.appendingPathComponent("UnusedActivation"))
+precondition(!fm.fileExists(atPath: oldHostURL.path))
+precondition(!fm.fileExists(atPath: NativeActivation.hostManifest(.chrome, home: hostHome).path))
+print("PASS: dedicated native host registration and legacy cleanup")

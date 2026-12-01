@@ -133,3 +133,20 @@ test('manual drag step prominently identifies a real folder and the browser dest
   assert.match(setup,/window\.isFloatingPanel = true/);
   assert.match(setup,/NSScrollView/);
 });
+
+test('background native messaging and setup dismissal cannot implicitly open Orna manager',()=>{
+  const host=read('installer/macos/Sources/NativeActivation.swift');
+  const build=read('installer/macos/scripts/build-macos.sh');
+  const setup=read('installer/macos/Sources/SetupWindow.swift');
+  const installer=read('installer/macos/Sources/Installer/main.swift');
+  const helper=read('installer/macos/Sources/NativeHost/main.swift');
+  assert.match(host,/Contents\/Helpers\/OrnaNativeHost/);
+  assert.match(build,/Sources\/NativeHost\/main.swift/);
+  assert.doesNotMatch(helper,/import AppKit|NSApplication|NSWorkspace/);
+  assert.match(helper,/NativeActivation.run\(\)/);
+  assert.match(installer,/onDismiss:.*terminate/s);
+  assert.match(installer,/guard !busy, setup\?\.window.isVisible != true/);
+  const dismissal=setup.slice(setup.indexOf('func windowWillClose('),setup.indexOf('#if ORNA_PREVIEW',setup.indexOf('func windowWillClose(')));
+  assert.match(dismissal,/onDismiss\(\)/);
+  assert.doesNotMatch(dismissal,/onLater\(\)|onDone\(\)/);
+});

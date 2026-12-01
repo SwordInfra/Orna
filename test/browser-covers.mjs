@@ -663,45 +663,22 @@ try {
   await addPopup.close();
   await currentTab.close();
   console.log('PASS compact add popup: one target, mode switch, automatic URL type and atomic category enrollment');
-  // Open the redesigned full-page add view with real untracked browser tabs.
+  // The full-page add view has only online links and local PDF modes.
   const tabA=await context.newPage();
   await tabA.goto(origin+'/plain-full-a');
   await tabA.evaluate(()=>{document.title='Full add test A';});
-  const tabB=await context.newPage();
-  await tabB.goto(origin+'/plain-full-b');
-  await tabB.evaluate(()=>{document.title='Full add test B';});
-  await waitForAsync(page, async origin=>{
-    const tabs=await chrome.tabs.query({});
-    return tabs.some(t=>t.url===origin+'/plain-full-a'&&t.title==='Full add test A') &&
-      tabs.some(t=>t.url===origin+'/plain-full-b'&&t.title==='Full add test B');
-  },origin);
+  const tabAId=await waitForAsync(page,async url=>(await chrome.tabs.query({})).find(t=>t.url===url&&t.title==='Full add test A')?.id,origin+'/plain-full-a');
+  // Seed a named record through the retained current-tab enrollment for rename tests.
+  await page.evaluate(async ({tabId,url,shelfId})=>{
+    const result=await chrome.runtime.sendMessage({namespace:'weblibrary',type:'enroll-current',tabId,expectedUrl:url,shelfId});
+    if(!result.ok) throw new Error(result.error);
+  },{tabId:tabAId,url:origin+'/plain-full-a',shelfId:category.category.id});
   await page.bringToFront();
   await page.locator('.top-tab[data-view="add"]').click();
   assert.equal(await page.locator('#view-add #add-category-picker').count(),0);
-  assert.equal(await page.locator('#add-link-fields').isVisible(),false);
-  const rowA=page.locator('.open-pdf-row').filter({hasText:'Full add test A'});
-  const rowB=page.locator('.open-pdf-row').filter({hasText:'Full add test B'});
-  await rowA.waitFor();
-  assert.equal(await rowA.locator('.web-cover-art').count(),1);
-  await rowA.locator('summary').click();
-  await rowA.locator('[data-category-id="'+category.category.id+'"]').click();
-  await rowA.locator('summary').filter({hasText:'已添加'}).waitFor();
-  assert.equal(await page.locator('#add-toast[data-kind="success"]').isVisible(),true);
-  assert.equal(await page.locator('#add-toast [data-toast-message]').textContent(),'添加成功');
-  assert.equal(await page.locator('#view-add').isVisible(),true);
-  assert.match(await rowA.locator('small').textContent(),/AI/);
-  await rowB.locator('summary').click();
-  await rowB.locator('[data-new-category]').click();
-  await rowB.locator('input').fill('Full page category');
-  await rowB.getByRole('button',{name:'新建并添加'}).click();
-  await rowB.locator('summary').filter({hasText:'已添加'}).waitFor();
-  await waitForAsync(page, async origin=>{
-    const {books,shelves}=await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['shelves']));
-    const cat=shelves.find(c=>c.name==='Full page category');
-    return cat&&books.some(b=>b.url===origin+'/plain-full-b'&&b.shelfId===cat.id);
-  },origin);
-  await page.locator('[data-add-method="link"]').click();
-  assert.equal(await page.locator('#opened-pdfs').isVisible(),false);
+  assert.equal(await page.locator('#add-link-fields').isVisible(),true);
+  assert.deepEqual(await page.locator('[data-add-method]').evaluateAll(els=>els.map(el=>el.dataset.addMethod)),['link','local']);
+  assert.equal(await page.locator('#opened-pdfs').count(),0);
   // The category selector is independent of submission and keeps its value.
   const linkTrigger=page.locator('#link-add-menu .category-trigger');
   const linkChoices=page.locator('#link-add-menu [data-option-id]');
@@ -711,26 +688,29 @@ try {
   await linkTrigger.click();
   await page.locator('#link-add-menu .category-popover').waitFor({state:'visible'});
   assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.optionId)),[...allCategoryIds,'__new_category__']);
+  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-online-link.png')});
   const beforeEmpty=await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.map(b=>b.id));
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
   assert.match(await linkTrigger.textContent(),/AI/);
   assert.equal(await page.locator('#add-status').count(),0);
   assert.deepEqual(await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.map(b=>b.id)),beforeEmpty);
+  assert.equal(await linkSubmit.isDisabled(),true);
+  await linkInput.fill("invalid");
   await linkSubmit.click();
   assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/请输入有效的网页或 PDF 链接/);
   assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
   await page.locator('#link-new-category').fill('Invalid empty link category');
-  await linkSubmit.click();
-  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/请输入有效的网页或 PDF 链接/);
+  await linkInput.clear();
+  assert.equal(await linkSubmit.isDisabled(),true);
   assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id)),allCategoryIds);
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
   await linkInput.fill(origin+'/full-link.PDF?token=1');
   assert.equal(await page.locator('#link-kind').count(),0);
   await linkSubmit.click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
   assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
   assert.match(await linkTrigger.textContent(),/AI/);
   const resultToast=page.locator('#add-toast');
@@ -758,7 +738,7 @@ try {
   assert.equal(await resultToast.isVisible(),false);
   await linkInput.fill(origin+'/plain-consecutive-link');
   await linkInput.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
   assert.equal(await resultToast.getAttribute('data-kind'),'success');
   assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
   assert.equal(await page.locator('#add-toast').count(),1);
@@ -769,7 +749,7 @@ try {
   await page.locator('#link-new-category').fill('Link form category');
   await linkInput.fill(origin+'/plain-new-link-category');
   await linkSubmit.click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
   assert.match(await linkTrigger.textContent(),/Link form category/);
   assert.equal(await page.locator('#link-new-category').isVisible(),false);
   await waitForAsync(page,async url=>{
@@ -783,32 +763,33 @@ try {
   const browseFile=join(temp,'Browse selected PDF.PDF');
   await writeFile(browseFile,normalPdf);
   const browseUrl=pathToFileURL(browseFile).href;
-  const linkGeometry=await page.locator('.link-add-actions').evaluate(el=>Array.from(el.querySelectorAll('.category-trigger,#online-url,#browse-local-pdf,#link-submit'),child=>{
-    const r=child.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom};
-  }));
-  assert.equal(linkGeometry.length,4);
-  for(let i=1;i<linkGeometry.length;i++){
-    assert.ok(linkGeometry[i-1].right<=linkGeometry[i].left);
-    assert.ok(Math.abs(linkGeometry[0].top-linkGeometry[i].top)<3);
-  }
+  await page.locator('[data-add-method="local"]').click();
+  assert.equal(await page.locator('#link-url-field').isVisible(),false);
+  assert.equal(await page.locator('#local-pdf-empty').isVisible(),true);
+  assert.equal(await linkSubmit.isDisabled(),true);
+  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-local-pdf-empty.png')});
   const browsePagePromise=context.waitForEvent('page');
   await page.locator('#browse-local-pdf').click();
   const browsePage=await browsePagePromise;
   await browsePage.waitForURL(pathToFileURL(temp+'/').href);
   await browsePage.getByRole('link',{name:'Browse selected PDF.PDF',exact:true}).click({noWaitAfter:true});
-  await page.waitForFunction(url=>document.querySelector('#online-url').value===url,browseUrl);
+  await page.locator('#local-pdf-selection').waitFor({state:'visible'});
+  assert.equal(await page.locator('#local-pdf-name').textContent(),'Browse selected PDF.PDF');
+  assert.match(await page.locator('#local-pdf-path').textContent(),/Browse selected PDF.PDF$/);
+  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-local-pdf-selected.png')});
   assert.equal(await page.locator('#add-link-fields').isVisible(),true);
   assert.equal(await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.some(b=>b.url===url),browseUrl),false);
   await page.locator('#link-add-menu .category-trigger').click();
   await page.locator('#link-add-menu [data-option-id="reading"]').click();
   await page.locator('#link-submit').click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await page.locator('#local-pdf-empty').waitFor({state:'visible'});
+  assert.equal(await linkSubmit.isDisabled(),true);
   const browsed=await waitForAsync(page,async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.url===url),browseUrl);
   assert.equal(browsed.kind,'pdf');
   assert.equal(browsed.type,'local');
   await waitReady(browsed.id);
   await verifyCover(browsed.id);
-  console.log('PASS local PDF directory browse, URL row layout, explicit category enrollment and real cover');
+  console.log('PASS local PDF directory browse, selected file card, explicit category enrollment and real cover');
   // The new title is saved on the original record and reflected in both UIs.
   await page.locator('.top-tab[data-view="records"]').click();
   await page.locator('#search').fill('Full add test A');
@@ -854,7 +835,7 @@ try {
   await renamePopup.locator('.compact-record').filter({hasText:'Popup renamed article'}).waitFor();
   await page.locator('#search').fill('Popup renamed article');
   await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
-  await renamePopup.close(); await tabA.close(); await tabB.close();
+  await renamePopup.close(); await tabA.close();
   console.log('PASS full add and rename: category menus, consecutive enrollment, link mode, title preservation and both UIs');
   // Category management uses a fixed footer action, not a selectable category.
   await page.locator('#search').fill('');
@@ -1254,7 +1235,7 @@ try {
   await page.locator('#link-add-menu .category-trigger').click();
   await page.locator('#link-add-menu [data-option-id="reading"]').click();
   await page.locator('#link-submit').click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&!document.querySelector('#link-submit').disabled);
+  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
   await waitForAsync(page, url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['coverStatuses'])).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';

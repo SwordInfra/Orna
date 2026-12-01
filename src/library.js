@@ -15,7 +15,6 @@ import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
 import { installAbout, installSettings } from './about.mjs';
-import { createAddCategoryMenu } from './library-add-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
@@ -23,7 +22,7 @@ import {createRecordReadActions} from './record-actions.mjs';
 import {createRecordMetadata} from './record-presentation.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
-import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+import { recordKind } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
 import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
@@ -57,16 +56,13 @@ backupInfo.querySelector('[data-close-backup-info]').addEventListener('click',()
 installReadingMenuDismiss(document);
 const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
-  categories: [], records: [], knownPdfTabs: [], coverStatuses: {}, pdfStorageStatuses: {}
+  categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
 const urls = new Set();
 const categoryPickers = [];
 const coverAttempts = new Set();
 let renderToken = 0;
-let addMethod = 'tabs';
-let tabQueryVersion=0;
 let loadVersion=0,loaded=false;
-const tabMenus=[];
 
 function text(tag, className, content) {
   const element = document.createElement(tag);
@@ -103,9 +99,8 @@ function show(view) {
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
   if (view === 'settings') window.history.replaceState(null,'',window.location.pathname+window.location.search+'#settings');
   else if (window.location.hash === '#settings') window.history.replaceState(null,'',window.location.pathname+window.location.search);
-  if (view !== 'add') for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
   if (view !== 'add') linkForm.close();
-  if (view === 'add') { linkForm.refresh(state.categories); findOpenedPdfs().catch(addError); }
+  if (view === 'add') linkForm.refresh(state.categories);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
@@ -159,107 +154,50 @@ async function load() {
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
   state.coverStatuses = data.coverStatuses || {};
   state.pdfStorageStatuses=pdfStatuses||{};
-  refreshAddRows();
   linkForm.refresh(state.categories);
   categoryManager.refresh();
   render();
 }
 function addError(error) { addToast.error(translateError(error) || String(error)); }
 function setAddMethod(method) {
-  addMethod=method;
+  if(!linkForm.setMode(method)) return;
   for(const button of document.querySelectorAll('[data-add-method]')) {
     const active=button.dataset.addMethod===method;
     button.classList.toggle('active',active);
     button.setAttribute('aria-pressed',String(active));
   }
-  for(const menu of document.querySelectorAll('#view-add .add-category-menu[open]')) menu.open=false;
-  $('#opened-pdfs').hidden=method!=='tabs';
-  $('#opened-count').hidden=method!=='tabs';
-  linkForm.close();
-  $('#add-link-fields').hidden=method!=='link';
   addToast.clearError();
   if(method==='link') $('#online-url').focus();
 }
 document.querySelectorAll('[data-add-method]').forEach(button=>button.addEventListener('click',()=>setAddMethod(button.dataset.addMethod)));
-function categoryName(book) { return categoryDisplayName(state.categories.find(c=>c.id===book.shelfId)) || t('未分类'); }
-function refreshAddRows() {
-  let unsaved=0;
-  for(const {descriptor,menu,meta,base} of tabMenus) {
-    const saved=findTrackedRecord(state.records,descriptor.url);
-    menu.setSaved(Boolean(saved));
-    meta.textContent=base+(saved?' · '+categoryName(saved):'');
-    if(!saved) unsaved++;
-  }
-  $('#opened-count').textContent=tabMenus.length ? t('{0} 个尚未收藏的页面',unsaved) : '';
-}
-async function findOpenedPdfs() {
-  const version=++tabQueryVersion;
-  const [tabs,allowed]=await Promise.all([chrome.tabs.query({}),chrome.extension.isAllowedFileSchemeAccess()]);
-  if(version!==tabQueryVersion) return;
-  const target = $('#opened-pdfs');
-  target.replaceChildren();
-  tabMenus.length=0;
-  const seen=new Set();
-  for (const tab of tabs) {
-    const descriptor=describeRecordUrl(tab.url);
-    if(!descriptor||seen.has(descriptor.url)||findTrackedRecord(state.records,descriptor.url)) continue;
-    seen.add(descriptor.url);
-    const title=deriveRecordTitle(tab,descriptor);
-    const row=text('div','open-pdf-row','');
-    const icon=text('div','source-icon',descriptor.kind==='web'?'WEB':'PDF');
-    if(descriptor.kind==='web') renderWebFallback({...descriptor,title},icon);
-    const info=text('div','open-pdf-info','');
-    const heading=text('strong','',title);
-    heading.title=title;
-    const base=t(recordLabel({...descriptor,type:descriptor.url.startsWith('file:')?'local':'online'}))+' · '+
-      (descriptor.url.startsWith('file:')?t('本地文件'):new URL(descriptor.url).hostname);
-    const meta=text('small','',base);
-    info.append(heading,meta);
-    const blocked=descriptor.url.startsWith('file:')&&!allowed;
-    const menu=createAddCategoryMenu(document,{
-      getCategories:()=>state.categories,
-      canOpen:()=>!blocked,
-      onAdd:choice=>enroll('enroll-current',{tabId:tab.id,expectedUrl:descriptor.url},choice),
-      onError:addError
-    });
-    if(blocked) { menu.querySelector('summary').title=t('请在扩展详情中开启允许访问文件网址'); meta.textContent=base+t(' · 需文件访问授权'); }
-    tabMenus.push({descriptor,menu,meta,base:meta.textContent});
-    row.append(icon,info,menu);
-    target.append(row);
-  }
-  if(!tabMenus.length) target.append(text('p','empty',t('没有尚未收藏的网页或 PDF。')));
-  refreshAddRows();
-}
 const linkForm=createLinkAddForm(document,{
   getRecords:()=>state.records,
-  onAdd:(url,choice)=>enroll('enroll-link',{url},choice),
+  onAdd:(url,choice)=>enroll({url},choice),
   onError:addError,
   onClear:()=>{ addToast.clearError(); }
 });
 const localBrowser=createLocalPdfBrowser({
   onSelect(url) {
     show('add');
-    setAddMethod('link');
-    linkForm.setUrl(url);
+    if(linkForm.setLocalUrl(url)) setAddMethod('local');
   },
   onError:addError
 });
-$('#browse-local-pdf').addEventListener('click',()=>{
+for(const selector of ['#browse-local-pdf','#replace-local-pdf']) $(selector).addEventListener('click',()=>{
   linkForm.close();
   addToast.clearError();
   localBrowser.open(localPdfDirectory(state.records)).catch(addError);
 });
 
-async function enroll(type,details,choice) {
+async function enroll(details,choice) {
   addToast.clearError();
   // Enrollment never requests website access. Cover generation is background-only.
   const enrollment=choice.name!==undefined
     ? command('create-category-and-enroll',{...details,name:choice.name})
-    : command(type,{...details,shelfId:choice.shelfId});
+    : command('enroll-link',{...details,shelfId:choice.shelfId});
   const result=await enrollment;
   await load();
-  if(result.added || (type==='enroll-current' && result.category)) addToast.success(t('添加成功'));
-  else if(type==='enroll-current') addError(new Error('该记录已存在'));
+  if(result.added) addToast.success(t('添加成功'));
   return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
