@@ -41,7 +41,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     },
     alarms: { onAlarm: event(), create: async () => {} },
     tabs: {
-      onUpdated: event(), onActivated: event(),
+      onUpdated: event(), onActivated: event(), onRemoved: event(),
       create: async details => openedTabs.push(details),
       get: async id => { const tab=(visibleTabs||[currentTab]).find(t=>t.id===id);if(!tab)throw Error('No tab');return tab; },
       query: async () => visibleTabs||[currentTab],
@@ -424,6 +424,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   // Read a fixture with the real Edge schema through the background API.
   // Import must retain page 12 even though this device's database has page 8.
   const fixture=await readFile(new URL('./fixtures/edge-progress.sqlite',import.meta.url));
+  let sqliteReads=0;
   const originalFetch=globalThis.fetch;
   const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
   const profile='file:///tmp/Profile/';
@@ -442,7 +443,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       if(url===journal+'000003.log')return new Response(local.nativeProgressProfileMarker);
       assert.equal(url,profile+'Pdf/pdfSQLite');
       assert.equal(session.nativeProgressDiscovery.db,url);
-      return new Response(fixture);
+      sqliteReads++;return new Response(fixture);
     };
     const enrolled=await action('enroll-link',{url:'file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf'});
     const id=enrolled.book.id;
@@ -467,8 +468,19 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     // Reusing a live reader does not claim a new restore navigation.
     assert.equal(local.books.find(b=>b.id===id).nativeProgressRestore,'pending');
     visibleTabs=[];
-    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    const now=Date.now,readsBeforeOpen=sqliteReads;
+    // A completed capture remains usable after the old 2-second TTL.
+    Date.now=()=>now()+10000;
+    try{assert.equal((await action('open-record',{bookId:id})).ok,true);}
+    finally{Date.now=now;}
+    assert.equal(sqliteReads,readsBeforeOpen,'opening with a completed capture must not reread SQLite');
     assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
+    // A close invalidates the capture even if the queued background read
+    // has not started yet. A foreground open must collect again.
+    chrome.tabs.onRemoved.emit(202,{windowId:6,isWindowClosing:false});
+    const readsAfterClose=sqliteReads;
+    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    assert.ok(sqliteReads>readsAfterClose,'unsettled tab closure must be captured');
     assert.equal((await action('refresh-native-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
     assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,true);
