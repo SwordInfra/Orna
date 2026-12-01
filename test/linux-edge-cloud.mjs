@@ -147,11 +147,12 @@ async function capture(d,p){
   return Date.now()-start;
 }
 async function resume(d,p){
-  const b=await book(d),start=Date.now();
-  await command(d,'open-record',{bookId:b.id});
+  const b=await book(d),start=performance.now();
+  const opened=await command(d,'open-record',{bookId:b.id});
+  const commandMs=performance.now()-start;
   const tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);
   await wait(async()=>await viewerPage(d)===p,'actual Edge reader restored p'+p);
-  return {tab,ms:Date.now()-start};
+  return {tab,ms:Math.round(performance.now()-start),commandMs:Math.round(commandMs),timings:opened.timings};
 }
 try{
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
@@ -177,12 +178,12 @@ try{
   const B=await launch(homes[1],'b'.repeat(43));
   await command(B,'enroll-link',{url,title:'Same fixture'});
   const restored=await resume(B,first);
-  passed('B actual native reader resumes A page',{page:first,resumeMs:restored.ms});
+  passed('B actual native reader resumes A page',{page:first,resumeMs:restored.ms,commandMs:restored.commandMs,timings:restored.timings});
   const lower=await turn(B,restored.tab,-4800,p=>p<first);
   const reverseMs=await capture(B,lower);
   await sync(B);await wait(()=>rows.get(key)?.page===lower,'B backward upload');
   const aAgain=await resume(A,lower);
-  passed('backward reading converges across devices',{page:lower,captureMs:reverseMs,resumeMs:aAgain.ms});
+  passed('backward reading converges across devices',{page:lower,captureMs:reverseMs,resumeMs:aAgain.ms,commandMs:aAgain.commandMs,timings:aAgain.timings});
   await restored.tab.close();
   offline.add(A.token);
   const next=await turn(A,aAgain.tab,5500,p=>p>lower);

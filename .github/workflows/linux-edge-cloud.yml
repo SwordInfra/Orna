@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'test/linux-edge-cloud.mjs'
+      - 'test/benchmark-resume.mjs'
       - '.github/workflows/linux-edge-cloud.yml'
       - 'manifest.json'
       - 'package*.json'
@@ -49,3 +50,19 @@ jobs:
           name: linux-edge-cloud-report
           path: ${{ runner.temp }}/orna-linux-edge-report.json
           if-no-files-found: warn
+  resume-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Benchmark resume control path
+        run: node test/benchmark-resume.mjs > "$RUNNER_TEMP/orna-resume-benchmark.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resume-benchmark
+          path: ${{ runner.temp }}/orna-resume-benchmark.json
