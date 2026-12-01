@@ -7,11 +7,10 @@ Do not inspect document text, click, or modify the UI.
 """
 import json
 import re
-import sys
 
 import pyatspi
 
-def walk(root):
+def walk(root, diagnostics):
     stack = [root]
     count = 0
     while stack and count < 2000:
@@ -19,10 +18,14 @@ def walk(root):
         count += 1
         try:
             role = node.getRole()
+            diagnostics["visited"] += 1
             # Do not traverse the PDF document content itself.
             if role == pyatspi.ROLE_DOCUMENT_TEXT:
                 continue
-            if node.name == "Page number" and node.getState().contains(pyatspi.STATE_SHOWING):
+            if node.name.casefold() == "page number":
+                diagnostics["pageControls"] += 1
+                if not node.getState().contains(pyatspi.STATE_SHOWING):
+                    continue
                 try:
                     text = node.queryText()
                     value = text.getText(0, text.characterCount)
@@ -40,7 +43,10 @@ def walk(root):
 
 desktop = pyatspi.Registry.getDesktop(0)
 values = []
+diagnostics = {"applications": [], "visited": 0, "pageControls": 0}
 for app in desktop:
-    if app and app.name.lower() in {"google chrome", "chrome", "chromium"}:
-        values.extend(walk(app))
-print(json.dumps({"page": values[0] if len(values) == 1 else None, "matches": len(values)}))
+    if app:
+        diagnostics["applications"].append(app.name)
+        if "chrom" in app.name.casefold():
+            values.extend(walk(app, diagnostics))
+print(json.dumps({"page": values[0] if len(values) == 1 else None, "matches": len(values), "diagnostics": diagnostics}))

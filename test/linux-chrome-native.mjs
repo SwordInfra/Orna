@@ -47,7 +47,7 @@ async function wait(fn,label,ms=30000){
 function launch(){
   // Chrome 137+ disallows --load-extension in official builds. Use the
   // actual extensions manager's Load unpacked via the isolated XDG portal.
-  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--lang=en-US','--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
+  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--lang=en-US',...(axProbe?['--force-renderer-accessibility']:[]),'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
   p.stdio[4].setEncoding('utf8');
