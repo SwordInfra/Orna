@@ -1,5 +1,14 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "启用页码采集":"Enable page tracking",
+  "停止页码采集":"Stop page tracking",
+  "仅当前标签页，每30秒识别一次工具栏页码；图像不会保存或上传。":"Read the toolbar page number about every 30 seconds in this tab only. Images are never saved or uploaded.",
+  "已启用当前标签页页码采集":"Page tracking enabled for this tab.",
+  "已停止页码采集":"Page tracking stopped.",
+  "已启用采集，暂未识别到页码。":"Tracking enabled; no page number recognized yet.",
+  "当前 PDF 标签页已切换。":"The active PDF tab has changed.",
+  "请先收藏当前 PDF。":"Save this PDF first.",
+  "当前浏览器不支持此采集方式。":"This capture method is unavailable in your browser.",
   "PDF 已存储到云端":"PDF stored in cloud",
   "PDF 云存储失败":"PDF cloud storage failed",
   "PDF 云存储失败，点击重试":"PDF cloud storage failed. Click to retry.",
