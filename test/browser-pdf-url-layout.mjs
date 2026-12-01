@@ -15,16 +15,18 @@ export async function assertPdfUrlLayout(page){
       const results=[];
       for(const width of [150,260,560]){
         fixture.style.width=width+'px';
-        for(const status of ['missing','stored','uploading','error']){
+        for(const type of ['online','local'])for(const state of [undefined,'missing','stored','uploading','error']){
+          const status=state||'missing';
           const row=document.createElement('div');row.className='record-description';
           const meta=document.createElement('div');meta.className='source-meta';
-          const tag=document.createElement('span');tag.className='source-tag';tag.textContent='Online PDF';
+          const tag=document.createElement('span');tag.className='source-tag';tag.textContent=type==='local'?'Local PDF':'Online PDF';
           row.append(meta);meta.append(tag);fixture.replaceChildren(row);
-          const book={id:'layout',title:'PDF',kind:'pdf',type:'online',tracked:true,url:'https://a.co/b.pdf'};
-          const short=createRecordUrlGroup(document,book,{status,title:book.title});meta.append(short);
+          const book={id:'layout',title:'PDF',kind:'pdf',type,tracked:true,url:type==='local'?'file:///b.pdf':'https://a.co/b.pdf'};
+          const entry=state?{status,title:book.title}:undefined;
+          const short=createRecordUrlGroup(document,book,entry);meta.append(short);
           const shortX=short.firstElementChild.getBoundingClientRect().left;
-          const url='https://example.test/'+ 'a'.repeat(2048)+'.pdf';
-          const group=createRecordUrlGroup(document,{...book,url},{status,title:book.title},s=>s,()=>{retries++;return {accepted:false};});
+          const url=(type==='local'?'file:///Users/example/':'https://example.test/')+ 'a'.repeat(2048)+'.pdf';
+          const group=createRecordUrlGroup(document,{...book,url},entry,s=>s,()=>{retries++;return {accepted:false};});
           short.replaceWith(group);
           const cloud=group.firstElementChild,file=group.lastElementChild;
           const c=cloud.getBoundingClientRect(),f=file.getBoundingClientRect(),m=meta.getBoundingClientRect();
@@ -35,7 +37,7 @@ export async function assertPdfUrlLayout(page){
           const solid=getComputedStyle(cloud.querySelector('.cloud-silhouette')).fill===getComputedStyle(cloud).color;
           const stationary=getComputedStyle(cloud).animationName==='none';
           const animated=getComputedStyle(cloud.querySelector('.cloud-spinner')).animationName===(status==='uploading'?'pdf-cloud-spin':'none');
-          results.push({width,status,stable:shortX===c.left,iconWidth:c.width,iconHeight:c.height,ordered:c.right<=f.left,contained:c.left>=m.left&&f.right<=m.right+1,ellipsis:file.scrollWidth>file.clientWidth&&getComputedStyle(file).textOverflow==='ellipsis',full:file.title===url,hit,correctMark,solid,stationary,animated});
+          results.push({width,type,status,stable:shortX===c.left,iconWidth:c.width,iconHeight:c.height,ordered:c.right<=f.left,contained:c.left>=m.left&&f.right<=m.right+1,ellipsis:file.scrollWidth>file.clientWidth&&getComputedStyle(file).textOverflow==='ellipsis',full:file.title===url,hit,correctMark,solid,stationary,animated});
           if(status==='error')cloud.click();
         }
       }
@@ -43,10 +45,10 @@ export async function assertPdfUrlLayout(page){
     }finally{fixture.remove();}
   });
   for(const result of results.results){
-    const {width,status,...actual}=result;
-    assert.deepEqual(actual,{stable:true,iconWidth:18,iconHeight:18,ordered:true,contained:true,ellipsis:true,full:true,hit:true,correctMark:true,solid:true,stationary:true,animated:true},`${width}px ${status}`);
+    const {width,type,status,...actual}=result;
+    assert.deepEqual(actual,{stable:true,iconWidth:18,iconHeight:18,ordered:true,contained:true,ellipsis:true,full:true,hit:true,correctMark:true,solid:true,stationary:true,animated:true},`${width}px ${type} ${status}`);
   }
-  assert.equal(results.retries,3);
+  assert.equal(results.retries,6);
   // Capture the production icons at their actual 18px list size in both themes.
   const shots=process.env.ORNA_UI_SCREENSHOTS;
   if(shots){

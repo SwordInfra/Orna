@@ -61,7 +61,7 @@ test('local PDF keeps its source type and local path independently of cloud stor
     const meta=createRecordMetadata(doc(),local,{},{pdfStorageStatus:status});
     assert.equal(meta.querySelector('.source-tag').textContent,'本地 PDF');
     assert.equal(meta.querySelector('.file-origin').textContent,local.url);
-    if(status)assert.equal(meta.querySelector('.pdf-cloud-icon').dataset.status,status.status);
+    assert.equal(meta.querySelector('.pdf-cloud-icon').dataset.status,status?.status||'missing');
   }
   const restored=createRecordMetadata(doc(),{...local,url:''},{},{pdfStorageStatus:stored});
   assert.equal(restored.querySelector('.source-tag').textContent,'本地 PDF');
