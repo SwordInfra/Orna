@@ -21,12 +21,38 @@ function cloudStatusSvg(doc){
   node('circle',{cx:'13',cy:'16',r:'.8',fill:'#fff'},error);
   return svg;
 }
+function displayStatus(book,entry){
+  return entry&&(cloudStoredLocal(book,entry)||entry.title===book.title)&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
+}
+// Only values actually represented by the UI may invalidate a cloud icon.
+// The last check time, retry time and internal counters are scheduling data.
+const presentation=entry=>entry?JSON.stringify([entry.status,entry.title,entry.status==='missing'?entry.reason:undefined]):null;
+export function recordListDataChanged(change){
+  return Boolean(change&&JSON.stringify(change.oldValue)!==JSON.stringify(change.newValue));
+}
+export function pdfStorageUiChanged(change){
+  if(!change)return false;
+  const a=change.oldValue||{},b=change.newValue||{};
+  if(a.scope!==b.scope||a.enabled!==b.enabled||a.localEnabled!==b.localEnabled)return true;
+  const ar=a.records||{},br=b.records||{};
+  return [...new Set([...Object.keys(ar),...Object.keys(br)])].some(id=>presentation(ar[id])!==presentation(br[id]));
+}
+export function updatePdfCloudIcons(doc,books,next,previous,t=s=>s,onRetry=()=>{}){
+  const byId=new Map(books.map(book=>[book.id,book]));
+  for(const row of doc.querySelectorAll('[data-record-id]')){
+    const book=byId.get(row.dataset.recordId);
+    if(!book||presentation(next[book.id])===presentation(previous[book.id]))continue;
+    const old=row.querySelector('.pdf-cloud-icon');
+    const icon=createPdfCloudIcon(doc,book,next[book.id],t,onRetry);
+    if(old&&icon)old.replaceWith(icon);
+  }
+}
 export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
   // Local records need the indicator even before catalog enrollment or the
   // first storage status check, exactly like online PDFs.
   if(!cloudPdfUrl(book)&&!(book?.tracked&&book.type==='local'&&recordKind(book)==='pdf'))return null;
-  const status=entry&&(cloudStoredLocal(book,entry)||entry.title===book.title)&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
-  const label=t({stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
+  const status=displayStatus(book,entry);
+  const label=t(status==='missing'&&entry?.reason==='local_file_permission_required'?'本地 PDF 需要在扩展详情中开启「允许访问文件网址」。':status==='missing'&&entry?.reason==='local_file_unlinked'?'本地文件待关联':{stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
   const icon=doc.createElement(status==='error'?'button':'span');
   icon.className='pdf-cloud-icon';icon.dataset.status=status;
   icon.append(cloudStatusSvg(doc));
