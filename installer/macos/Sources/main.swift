@@ -59,6 +59,10 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     private var expanded = false
     private var browserLabels: [NSTextField] = []
     private var browserButtons: [NSButton] = []
+    private var browserSetupButtons: [OrnaActionButton] = []
+    private var browserStatuses: [InstallerBrowser: BrowserSetupState.Status] = [:]
+    private let visibleBrowsers: [InstallerBrowser]
+    private var browserOffset: CGFloat { CGFloat(44 * (2 - max(1, visibleBrowsers.count))) }
     private var releases: [UpdateRelease] = []
     private var busy = false
     private var setup: SetupWindow?
@@ -71,13 +75,15 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     init(application: URL, version: String) {
         self.application = application
         self.version = version
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 442),
+        let browsers = InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
+        self.visibleBrowsers = browsers
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 442 - CGFloat(44 * (2 - max(1, browsers.count)))),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Orna"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = ManagerContent(frame: NSRect(x: 0, y: 0, width: 440, height: 442))
+        let content = ManagerContent(frame: NSRect(x: 0, y: 0, width: 440, height: 442 - browserOffset))
         window.contentView = content
         func label(_ title: String, _ frame: NSRect, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
             let text = NSTextField(labelWithString: title)
@@ -122,8 +128,9 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         progress.style = .bar; progress.isIndeterminate = true; progress.isHidden = true
         content.addSubview(progress)
         _ = label("Browsers", NSRect(x: 24, y: 235, width: 392, height: 20), bold: true)
-        card(NSBox(), NSRect(x: 24, y: 259, width: 392, height: 90))
-        for (index, browser) in InstallerBrowser.allCases.enumerated() {
+        card(NSBox(), NSRect(x: 24, y: 259, width: 392, height: 90 - browserOffset))
+        if visibleBrowsers.isEmpty { _ = label("Install Chrome or Edge to use Orna.", NSRect(x: 38, y: 273, width: 364, height: 20), size: 12) }
+        for (index, browser) in visibleBrowsers.enumerated() {
             let y = CGFloat(267 + 44 * index)
             let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID)
             let browserIcon = NSImageView(frame: NSRect(x: 38, y: y+5, width: 27, height: 27))
@@ -140,26 +147,29 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             manage.isEnabled = installed != nil
             browserButtons.append(manage)
             content.addSubview(manage)
+            let configure = OrnaActionButton(title: "Set up", style: .primary, target: self, action: browser == .chrome ? #selector(openChrome) : #selector(openEdge))
+            configure.frame = manage.frame
+            browserSetupButtons.append(configure); content.addSubview(configure)
         }
-        _ = separator(304)
-        card(advancedCard, NSRect(x: 24, y: 365, width: 392, height: 40))
+        if visibleBrowsers.count > 1 { _ = separator(304) }
+        card(advancedCard, NSRect(x: 24, y: 365 - browserOffset, width: 392, height: 40))
         advanced.target = self; advanced.action = #selector(toggleAdvanced)
         advanced.isBordered = false; advanced.alignment = .left
         advanced.font = .systemFont(ofSize: 13, weight: .medium)
         advanced.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         advanced.imagePosition = .imageLeft
-        advanced.frame = NSRect(x: 37, y: 370, width: 366, height: 30)
+        advanced.frame = NSRect(x: 37, y: 370 - browserOffset, width: 366, height: 30)
         content.addSubview(advanced)
-        chevron.frame = NSRect(x: 386, y: 379, width: 12, height: 12)
+        chevron.frame = NSRect(x: 386, y: 379 - browserOffset, width: 12, height: 12)
         chevron.contentTintColor = .secondaryLabelColor
         content.addSubview(chevron)
-        advancedItems.append(separator(405))
-        advancedItems.append(label("Uninstall Orna", NSRect(x: 38, y: 418, width: 210, height: 18), bold: true))
-        advancedItems.append(label("Remove Orna from this Mac.", NSRect(x: 38, y: 438, width: 245, height: 18), size: 11))
+        advancedItems.append(separator(405 - browserOffset))
+        advancedItems.append(label("Uninstall Orna", NSRect(x: 38, y: 418 - browserOffset, width: 210, height: 18), bold: true))
+        advancedItems.append(label("Remove Orna from this Mac.", NSRect(x: 38, y: 438 - browserOffset, width: 245, height: 18), size: 11))
         uninstallButton.target = self; uninstallButton.action = #selector(uninstall)
-        uninstallButton.frame = NSRect(x: 281, y: 422, width: 121, height: OrnaActionButton.secondaryHeight)
+        uninstallButton.frame = NSRect(x: 281, y: 422 - browserOffset, width: 121, height: OrnaActionButton.secondaryHeight)
         content.addSubview(uninstallButton); advancedItems.append(uninstallButton)
-        footer.frame = NSRect(x: 24, y: 410, width: 392, height: 28)
+        footer.frame = NSRect(x: 24, y: 410 - browserOffset, width: 392, height: 28)
         footer.setAccessibilityLabel("SwordLab website")
         footer.toolTip = "swordlab.dev"
         content.addSubview(footer)
@@ -172,11 +182,11 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         expanded = value
         advancedItems.forEach { $0.isHidden = !value }
         advancedCard.frame.size.height = value ? 100 : 40
-        footer.frame.origin.y = value ? 470 : 410
+        footer.frame.origin.y = (value ? 470 : 410) - browserOffset
         chevron.image = NSImage(systemSymbolName: value ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
         advanced.setAccessibilityLabel(value ? "Advanced, expanded" : "Advanced, collapsed")
         if resize {
-            let target = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 440, height: value ? 502 : 442))
+            let target = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 440, height: (value ? 502 : 442) - browserOffset))
             var frame = window.frame
             frame.origin.y += frame.height - target.height
             frame.size.height = target.height
@@ -214,28 +224,28 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         refreshBrowserStatus()
     }
     private func refreshBrowserStatus() {
-        let disk = (try? installer.manifest(at: destination).version)
         let running = NSWorkspace.shared.runningApplications
         var waiting = false, confirmed = 0, pendingLaunch = false
-        for (index, browser) in InstallerBrowser.allCases.enumerated() {
-            let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID) != nil
+        var registered = 0
+        for (index, browser) in visibleBrowsers.enumerated() {
             let live = running.contains { $0.bundleIdentifier == browser.bundleID }
-            let reports = NativeActivation.reports(browser)
-            let fresh = reports.filter { Date().timeIntervalSince1970 - $0.seen < 90 }
-            let last = reports.max { $0.seen < $1.seen }
-            let text: String
-            if !installed { text = "Not installed" }
-            else if !live {
-                text = last != nil && disk != nil && last?.version != disk ? "Update on next launch" : last.map { $0.version + " · Last seen" } ?? "Not running"
-                if last != nil && last?.version != disk { pendingLaunch = true }
-            } else if !fresh.isEmpty, let disk = disk, fresh.allSatisfy({ $0.version == disk }) {
-                text = disk + " · Active"; confirmed += 1
-            } else if let old = fresh.first(where: { $0.version != disk }) {
-                text = old.version + " · Activating…"; waiting = true
-            } else {
-                text = "Awaiting version confirmation"; waiting = true
+            let setup = BrowserSetupState.inspect(browser, folder: destination, running: live)
+            browserStatuses[browser] = setup
+            browserLabels[index].stringValue = setup.summary
+            browserLabels[index].textColor = setup.verified && setup.running ? .systemGreen : .secondaryLabelColor
+            let title = setup.actionTitle
+            browserButtons[index].isHidden = title != "Manage"
+            browserSetupButtons[index].isHidden = title == "Manage"
+            browserSetupButtons[index].title = title
+            if setup.registration == .installed {
+                registered += 1
+                let oldProfileRunning = live && NativeActivation.reports(browser).contains {
+                    Date().timeIntervalSince1970 - $0.seen < 90 && $0.version != setup.version
+                }
+                if setup.verified && !oldProfileRunning { confirmed += 1 }
+                else if live { waiting = true }
+                else { pendingLaunch = true }
             }
-            browserLabels[index].stringValue = text
         }
         guard let target = activationTarget else { return }
         if waiting && Date().timeIntervalSince(activationStarted) < 200 {
@@ -248,7 +258,9 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         progress.stopAnimation(nil); progress.isHidden = true; action.isHidden = false; action.isEnabled = true
         uninstallButton.isEnabled = true; busy = false
         if waiting {
-            setStatus("Activation not confirmed", detail: "Open Manage if the browser still shows an old version.")
+            setStatus("Activation not confirmed", detail: "Open Activate if the browser still shows an old version.")
+        } else if registered == 0 {
+            setStatus("Update installed", detail: "Set up a browser to start using Orna.")
         } else if pendingLaunch || confirmed == 0 {
             setStatus("Update installed", detail: "Version " + target + " will activate on next launch.")
         } else {
@@ -327,10 +339,6 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
                         restartOrna(at: installedApp, setup: false, updated: true)
                     } else {
                         self.waitForActivation()
-                        if installer.needsBrowserSetup(at: destination), let manifest = try? installer.manifest(at: destination) {
-                            self.setup = SetupWindow(version: manifest.version, folder: destination)
-                            self.setup?.window.makeKeyAndOrderFront(nil)
-                        }
                     }
                 } else {
                     let current = try? installer.manifest(at: destination)
@@ -359,8 +367,13 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             if error != nil { DispatchQueue.main.async { self.setStatus("Could not open \(browser.name).", error: true) } }
         }
     }
-    @objc func openChrome() { if installer.needsBrowserSetup(at: destination) { showSetup() } else { openBrowser(.chrome) } }
-    @objc func openEdge() { if installer.needsBrowserSetup(at: destination) { showSetup() } else { openBrowser(.edge) } }
+    @objc func openChrome() { manageBrowser(.chrome) }
+    @objc func openEdge() { manageBrowser(.edge) }
+    private func manageBrowser(_ browser: InstallerBrowser) {
+        refreshBrowserStatus()
+        if browserStatuses[browser]?.verified == true { openBrowser(browser) }
+        else { showSetup(preferred: browser) }
+    }
     @objc func uninstall() {
         guard !busy else { return }
         let alert = NSAlert()
@@ -392,13 +405,18 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             }
         }
     }
-    @objc func showSetup() {
-        guard !busy else { return }
+    func showSetup(preferred: InstallerBrowser? = nil) {
+        guard !busy || activationTarget != nil else { return }
         if !FileManager.default.fileExists(atPath: destination.path) {
             setStatus("Check for updates to download the extension."); return
         }
         guard let manifest = try? installer.manifest(at: destination) else { setStatus("Check for updates to download the extension."); return }
-        if setup == nil { setup = SetupWindow(version: manifest.version, folder: destination) }
+        if let existing = setup, existing.window.isVisible { existing.window.makeKeyAndOrderFront(nil); return }
+        do { try NativeActivation.register(application: application, browsers: visibleBrowsers) }
+        catch { setStatus("Browser connection unavailable", detail: error.localizedDescription, error: true) }
+        setup = SetupWindow(version: manifest.version, folder: destination, preferred: preferred,
+                            onDone: { [weak self] in self?.refreshBrowserStatus() },
+                            onLater: { [weak self] in self?.refreshBrowserStatus() })
         setup?.window.makeKeyAndOrderFront(nil)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy || activationTarget != nil }
@@ -462,7 +480,7 @@ do {
         print("PASS: resolved installed app and visible manager controls and menu")
         exit(0)
     }
-    do { try NativeActivation.register(application: target) } catch { NSLog("Orna native activation registration failed: \(error.localizedDescription)") }
+    do { try NativeActivation.register(application: target, browsers: InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }) } catch { NSLog("Orna native activation registration failed: \(error.localizedDescription)") }
     manager.monitorActivation()
     manager.window.makeKeyAndOrderFront(nil)
     if args.contains("--setup") { manager.showSetup() }

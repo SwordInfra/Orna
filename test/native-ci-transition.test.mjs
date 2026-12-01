@@ -100,3 +100,20 @@ test('button verification reads explicit RGBA bytes without AppKit color convers
   assert.match(verification,/red: 255, green: 255, blue: 255/);
   assert.doesNotMatch(verification,/colorAt\(|usingColorSpace\(/);
 });
+
+test('multi-browser setup is driven by independently detected status rather than a global Done marker',()=>{
+  const core=read('installer/macos/Sources/BrowserSetupState.swift');
+  const setup=read('installer/macos/Sources/SetupWindow.swift');
+  const install=read('installer/macos/Sources/Installer/main.swift');
+  const manager=read('installer/macos/Sources/main.swift');
+  assert.match(core,/extensions.*ui.*developer_mode/);
+  assert.match(core,/Secure Preferences/);
+  assert.match(core,/NativeActivation\.reports/);
+  assert.match(setup,/selected: Set<InstallerBrowser>/);
+  assert.match(setup,/allSelectedReady/);
+  assert.match(setup,/Set up later/);
+  assert.doesNotMatch(setup,/completeBrowserSetup|withTitle: "Done"/);
+  assert.doesNotMatch(install,/primary\.title = .*"Continue"/);
+  assert.doesNotMatch(manager,/needsBrowserSetup\(/);
+  assert.match(manager,/setup\.actionTitle/);
+});

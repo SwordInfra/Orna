@@ -236,17 +236,6 @@ let linkedTarget = try installer.managerLaunch(source: translocatedManager, cand
 precondition(linkedTarget == .installRequired)
 print("PASS: installed manager launch, translocated copy, older copy and invalid targets")
 
-let setupFolder = root.appendingPathComponent("Setup/Extension")
-try fm.createDirectory(at: setupFolder, withIntermediateDirectories: true)
-precondition(installer.needsBrowserSetup(at: setupFolder))
-precondition(installer.shouldPresentBrowserSetup(intent: .install, folder: setupFolder))
-precondition(installer.shouldPresentBrowserSetup(intent: .update, folder: setupFolder))
-try installer.completeBrowserSetup(at: setupFolder)
-precondition(!installer.needsBrowserSetup(at: setupFolder))
-precondition(installer.shouldPresentBrowserSetup(intent: .install, folder: setupFolder))
-precondition(!installer.shouldPresentBrowserSetup(intent: .update, folder: setupFolder))
-print("PASS: setup is pending until explicitly completed")
-
 // Native messaging status is scoped to the browser and anonymous profile.
 let activationFolder = root.appendingPathComponent("Activation")
 let activationProfile = UUID().uuidString

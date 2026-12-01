@@ -62,13 +62,10 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private let information = NSBox()
     private let extensionVersion = NSTextField(labelWithString: "Latest available")
     private var informationItems: [NSView] = []
-    private var browserItems: [NSView] = []
-    private let purple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
     private var releaseVersion: String?
     private var intent: InstallIntent = .blocked
     private var busy = false
     private var complete = false
-    private var showSetup = false
     private var installedUpdate = false
     private var setup: SetupWindow?
     init(target: URL, nativeVersion: String, distributionKey: String, folder: URL = ExtensionInstaller.destination()) {
@@ -119,23 +116,6 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         content.addSubview(separator); informationItems.append(separator)
         informationItems.append(label("Install to", frame: NSRect(x: 46, y: 141, width: 120, height: 18)))
         informationItems.append(label(target.path.hasPrefix("/Applications/") ? "Applications" : "Your Applications", frame: NSRect(x: 166, y: 141, width: 188, height: 18), right: true, medium: true))
-        for (index, browser) in InstallerBrowser.allCases.enumerated() {
-            let y = CGFloat(162 - index * 39)
-            let box = NSBox()
-            card(box, frame: NSRect(x: 32, y: y, width: 336, height: 35)); browserItems.append(box)
-            let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID)
-            let icon = NSImageView(frame: NSRect(x: 44, y: y+7, width: 22, height: 22))
-            icon.image = application.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-            content.addSubview(icon); browserItems.append(icon)
-            browserItems.append(label(browser == .chrome ? "Google Chrome" : "Microsoft Edge", frame: NSRect(x: 77, y: y+9, width: 195, height: 18), medium: true))
-            let button = NSButton(title: "Set up", target: self, action: browser == .chrome ? #selector(setupChrome) : #selector(setupEdge))
-            button.bezelStyle = .inline; button.contentTintColor = purple
-            button.frame = NSRect(x: 281, y: y+2, width: 73, height: 32)
-            button.font = .systemFont(ofSize: 13, weight: .medium)
-            button.isEnabled = application != nil
-            content.addSubview(button); browserItems.append(button)
-        }
-        browserItems.forEach { $0.isHidden = true }
         status.frame = NSRect(x: 32, y: 88, width: 336, height: 38)
         status.alignment = .center
         status.font = .systemFont(ofSize: 12)
@@ -176,7 +156,6 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             version.stringValue = "A simple yet powerful browser-native reader."
             extensionVersion.stringValue = releaseVersion ?? "Latest available"
             informationItems.forEach { $0.isHidden = false }
-            browserItems.forEach { $0.isHidden = true }
             primary.isEnabled = true
             status.stringValue = ""
             status.textColor = .secondaryLabelColor
@@ -203,68 +182,68 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             status.stringValue = error.localizedDescription; status.textColor = .systemRed
         }
     }
-    private func openManager(skipSetup: Bool = false) {
+    private func openManager() {
         guard !busy else { return }
         busy = true
         primary.isEnabled = false
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        if skipSetup { config.arguments = ["--skip-setup"] }
-        else if installer.needsBrowserSetup(at: folder) { config.arguments = ["--setup"] }
-        else if installedUpdate { config.arguments = ["--updated"] }
+        if installedUpdate { config.arguments = ["--updated"] }
         NSWorkspace.shared.openApplication(at: target, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error = error {
                     self.busy = false; self.primary.isEnabled = true
                     self.status.stringValue = error.localizedDescription; self.status.textColor = .systemRed
+                    self.window.makeKeyAndOrderFront(nil)
                 } else { NSApplication.shared.terminate(nil) }
             }
         }
     }
-    private func presentSetup(browser: InstallerBrowser? = nil) {
-        if setup == nil {
-            setup = SetupWindow(version: (try? installer.manifest(at: folder).version) ?? "", folder: folder) { [weak self] in
-                self?.openManager()
-            }
-        }
+    private func presentSetup(version: String) {
+        let browsers = InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
+        let running = NSWorkspace.shared.runningApplications
+        if !browsers.isEmpty && browsers.allSatisfy({ browser in
+            BrowserSetupState.inspect(browser, folder: folder, running: running.contains { $0.bundleIdentifier == browser.bundleID }).verified
+        }) { return }
+        setup = SetupWindow(version: version, folder: folder,
+                            onDone: { [weak self] in self?.openManager() },
+                            onLater: { [weak self] in self?.openManager() })
+        window.orderOut(nil)
         setup?.window.makeKeyAndOrderFront(nil)
-        if let browser = browser { setup?.open(browser) }
     }
-    @objc private func setupChrome() { presentSetup(browser: .chrome) }
-    @objc private func setupEdge() { presentSetup(browser: .edge) }
     private func finishInstallation(_ installed: String, configure: Bool) {
         complete = true
-        showSetup = configure
         installedUpdate = !configure
-        heading.stringValue = configure ? "Connect your browser" : "Orna is installed"
-        version.stringValue = configure ? "Add Orna to your preferred browser." : "Everything is ready."
+        heading.stringValue = "Orna is installed"
+        version.stringValue = "Orna files are installed on your Mac."
         status.stringValue = ""
         status.textColor = .secondaryLabelColor
         extensionVersion.stringValue = installed
-        informationItems.forEach { $0.isHidden = configure }
-        browserItems.forEach { $0.isHidden = !configure }
-        primary.title = configure ? "Continue" : "Open Orna"
+        informationItems.forEach { $0.isHidden = false }
+        primary.title = "Open Orna"
         primary.isEnabled = true
-        secondary.title = configure ? "Set up later" : "Done"
+        secondary.title = "Done"
     }
     #if ORNA_PREVIEW
     func verifyFirstInstallUI(payload: URL) throws -> Bool {
         guard intent == .install else { throw InstallFailure(message: "Expected first-install intent, found \(intent).") }
         if let content = window.contentView { captureNativeUISnapshots(content, name: "installer") }
         guard primary.verifyRenderedHeight() else { throw InstallFailure(message: "Installer primary button failed rendered-height verification.") }
-        let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
         let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
-        finishInstallation(installed, configure: configure)
-        guard primary.title == "Continue", primary.isEnabled, primary.verifyRenderedHeight(), secondary.title == "Set up later",
-              browserItems.allSatisfy({ !$0.isHidden }), informationItems.allSatisfy({ $0.isHidden }) else { return false }
-        if let content = window.contentView { captureNativeUISnapshots(content, name: "installer-browser-selection") }
-        presentSetup()
-        return setup?.window.isVisible == true && setup?.verifyUI() == true
+        finishInstallation(installed, configure: true)
+        var states: [InstallerBrowser: BrowserSetupState.Status] = [:]
+        let initial = BrowserSetupState.Status(developer: .disabled, registration: .missing, profile: "Default", running: true, version: nil, verified: false)
+        var deferred = false
+        let fixture = SetupWindow(version: installed, folder: folder, available: [.chrome, .edge],
+                                  inspect: { states[$0] ?? initial },
+                                  onLater: { deferred = true })
+        fixture.window.makeKeyAndOrderFront(nil)
+        return primary.title == "Open Orna" && primary.verifyRenderedHeight() && fixture.verifyUI() &&
+            fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }) && deferred
     }
     #endif
     @objc private func performAction() {
         guard !busy else { return }
-        if complete && showSetup { presentSetup(); return }
         if !complete { refresh() }
         if complete || intent == .open || intent == .newer {
             openManager()
@@ -276,14 +255,13 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             status.textColor = .systemRed
             return
         }
-        showSetup = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
+        let configure = intent == .install || intent == .repair
         let target = self.target, folder = self.folder
         busy = true
         heading.stringValue = intent == .update ? "Updating Orna…" : "Installing Orna…"
         version.stringValue = "Downloading and verifying Orna"
         status.stringValue = "Installing browser extension"
         informationItems.forEach { $0.isHidden = true }
-        browserItems.forEach { $0.isHidden = true }
         primary.title = "Installing…"
         secondary.title = "Please keep this window open"
         secondary.frame = NSRect(x: 75, y: 10, width: 250, height: 28)
@@ -304,7 +282,10 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 self.secondary.frame = NSRect(x: 125, y: 10, width: 150, height: 28)
                 switch result {
                 case .success(let installed):
-                    self.finishInstallation(installed, configure: self.showSetup)
+                    self.finishInstallation(installed, configure: configure)
+                    do { try NativeActivation.register(application: self.target, browsers: InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }) }
+                    catch { NSLog("Native activation registration failed: %@", error.localizedDescription) }
+                    if configure { self.presentSetup(version: installed) }
                 case .failure(let error):
                     self.refresh()
                     self.status.stringValue = error.localizedDescription
@@ -315,8 +296,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     @objc private func close() {
         guard !busy else { return }
-        if complete && showSetup { openManager(skipSetup: true) }
-        else { NSApplication.shared.terminate(nil) }
+        NSApplication.shared.terminate(nil)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
     func windowWillClose(_ notification: Notification) { NSApplication.shared.terminate(nil) }
@@ -334,8 +314,8 @@ do {
         let folder = URL(fileURLWithPath: args[2])
         let controller = InstallerWindow(target: target, nativeVersion: nativeVersion, distributionKey: distributionKey, folder: folder)
         controller.window.makeKeyAndOrderFront(nil)
-        guard try controller.verifyFirstInstallUI(payload: URL(fileURLWithPath: args[3])) else { throw InstallFailure(message: "Missing first-install browser setup window or drag source.") }
-        print("PASS: first-install completion displays browser setup and drag source")
+        guard try controller.verifyFirstInstallUI(payload: URL(fileURLWithPath: args[3])) else { throw InstallFailure(message: "Multi-browser setup UI regression.") }
+        print("PASS: independent multi-browser setup gates, installation stages and deferred setup")
         exit(0)
     }
     #endif
