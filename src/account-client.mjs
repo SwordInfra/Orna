@@ -79,6 +79,7 @@ export function createAccountClient(browser,fetcher=fetch){
     if(pending)return pending;
     const current=++generation;
     pending=(async()=>{
+      if (!browser.identity?.getRedirectURL || !browser.identity?.launchWebAuthFlow) throw accountError('authorization_failed');
       const auth=await createAuthorization(browser.runtime.id,browser.identity.getRedirectURL('swordlab'));
       let callback;
       try{callback=await browser.identity.launchWebAuthFlow({url:auth.url,interactive:true});}

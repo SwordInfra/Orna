@@ -162,7 +162,8 @@ export function installSettings(doc = document, language, send = message => chro
   else bindDialog(entry, dialog);
   const fileAccess = dialog.querySelector('#settings-file-access');
   const api = doc.defaultView?.chrome || globalThis.chrome;
-  if (api?.extension?.isAllowedFileSchemeAccess) {
+  const settingsUrl=api&&extensionSettingsUrl(api.runtime?.id,doc.defaultView.navigator.userAgent);
+  if (settingsUrl&&api?.extension?.isAllowedFileSchemeAccess) {
     fileAccess.closest('.settings-local-file').hidden = false;
     const refreshFileAccess = async () => {
       try {
@@ -172,7 +173,7 @@ export function installSettings(doc = document, language, send = message => chro
       } catch { fileAccess.disabled = false; }
     };
     fileAccess.addEventListener('click', async () => {
-      await api.tabs.create({url:extensionSettingsUrl(api.runtime.id,doc.defaultView.navigator.userAgent)}).catch(console.error);
+      await api.tabs.create({url:settingsUrl}).catch(console.error);
     });
     entry.addEventListener('click',refreshFileAccess);
     doc.defaultView?.addEventListener('focus',refreshFileAccess);
