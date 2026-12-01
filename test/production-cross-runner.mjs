@@ -10,11 +10,15 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {recordKey} from '../src/cloud-progress.mjs';
 import {openProductionSession} from './production-cloud-auth.mjs';
+import {runChromeNative} from './linux-chrome-native.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
 assert.ok(['A','B'].includes(role)&&['smoke','production'].includes(mode));
 const production=mode==='production';
+const pair=process.env.ORNA_ACCEPTANCE_PAIR||'edge';
+assert.ok(['edge','mixed'].includes(pair));
+const mixedChrome=pair==='mixed'&&role==='B';
 const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
 assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
 const home='/home/orna-ci-'+role.toLowerCase();
@@ -98,6 +102,7 @@ async function capture(d,p){
 async function resume(d,p){
   const b=await book(d),start=Date.now();
   await command(d,'open-record',{bookId:b.id});
+  if(d.chrome)return {tab:await d.chrome.restored(url+'#page='+p,p),ms:Date.now()-start};
   const tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);
   await wait(async()=>await viewerPage(d)===p,'actual Edge reader restored p'+p);
   return {tab,ms:Date.now()-start};
@@ -119,18 +124,19 @@ async function selectPage(d,tab,p){
   await wait(async()=>await viewerPage(d)===p,'native page selector p'+p);
 }
 let session;
-try{
-  report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
-  const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-  report.version=manifest.version;
-  if(production){
-    // Equivalent to the user granting the optional SwordLab origin at login.
-    // Only the disposable manifest grants it; all shipped JS/API URLs unchanged.
-    manifest.host_permissions.push('https://swordlab.dev/*');
-    await writeFile(manifestPath,JSON.stringify(manifest));
+async function accept(d){
+  if(!production&&d.chrome){
+    const saved=await command(d,'enroll-link',{url,title:'Orna acceptance fixture'});
+    assert.ok(saved.book?.id);
+    const tab=await d.chrome.open(url+'#page=7',7);
+    assert.equal(await d.chrome.track(tab,saved.book,7,3),3);
+    await d.chrome.restart();
+    assert.equal((await book(d)).progress.page,3);
+    const restored=await resume(d,3);
+    await d.chrome.close(restored.tab);
+    passed('native online PDF capture',{page:3});
+    return;
   }
-  const d=await launch(home);
   if(production){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId});
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
@@ -175,17 +181,60 @@ try{
     await command(d,'enroll-link',{url,title:'Orna acceptance fixture'});
     const restored=await resume(d,7);
     passed('B restores A page 7 from production',{resumeMs:restored.ms});
-    // Capture the restored baseline before deliberate backward navigation.
-    await capture(d,7);
-    await selectPage(d,restored.tab,3);
-    const captureMs=await capture(d,3);
+    // Both drivers must observe real native page changes, never seed progress.
+    let captureMs;
+    if(d.chrome){
+      const started=Date.now();
+      assert.equal(await d.chrome.track(restored.tab,await book(d),7,3),3);
+      captureMs=Date.now()-started;
+    }else{
+      await capture(d,7);
+      await selectPage(d,restored.tab,3);
+      captureMs=await capture(d,3);
+    }
     await sync(d);
     const reverse=await wait(async()=>{const r=await getRemote();return r?.page===3&&r.revision>first.revision&&r;},'B production reverse write');
     assert.notEqual(reverse.device_id,first.device_id);
     report.reverse={page:reverse.page,revision:reverse.revision,deviceId:reverse.device_id};
     passed('B writes page 3 to production',{captureMs,revision:reverse.revision});
-    await restored.tab.close();
+    if(d.chrome){
+      await d.chrome.restart();
+      const auth=await call(d,'swordlab-account','status');
+      assert.equal(auth.state,'signed-in');
+      assert.equal(auth.user.id,session.userId);
+      assert.equal((await book(d)).progress.page,3);
+      const resumed=await resume(d,3);
+      await d.chrome.close(resumed.tab);
+      passed('Chrome restart preserves login and restores page 3');
+    }else await restored.tab.close();
   }
+}
+async function setupEdge(){
+  report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
+  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+  report.version=manifest.version;
+  if(production){
+    // Equivalent to the user granting the optional SwordLab origin at login.
+    // Only the disposable manifest grants it; all shipped JS/API URLs unchanged.
+    manifest.host_permissions.push('https://swordlab.dev/*');
+    await writeFile(manifestPath,JSON.stringify(manifest));
+  }
+  return launch(home);
+}
+try{
+  if(mixedChrome){
+    await runChromeNative({
+      prepareManifest(manifest){
+        if(production&&!manifest.host_permissions.includes('https://swordlab.dev/*'))manifest.host_permissions.push('https://swordlab.dev/*');
+      },
+      async acceptance(driver,nativeReport){
+        report.browser=driver.browser;report.version=driver.version;
+        await accept({clientId:driver.id,lib:driver,chrome:driver});
+        report.cases.push(...nativeReport.cases);
+      }
+    });
+  }else await accept(await setupEdge());
   report.result='passed';
 }catch(e){
   // Never emit raw request headers, cookies, credentials or response bodies.

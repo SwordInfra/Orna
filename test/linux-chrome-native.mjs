@@ -10,9 +10,10 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
+export async function runChromeNative({acceptance,prepareManifest}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
-const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke;
+const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -213,9 +214,9 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   }catch(error){
     console.log('VISUAL_REGISTRATION',JSON.stringify({
       expectedBook:book.id,
-      popup:await evaluate(sid,`(async()=>({status:document.querySelector('#add-status')?.textContent,button:document.querySelector('#chrome-visual-progress')?.textContent,errors:window.__visualErrors,active:await chrome.tabs.query({active:true,currentWindow:true})}))()`).catch(e=>({error:e.message})),
-      sessions:await evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions")'),
-      books:(await getBooks(lib)).map(b=>({id:b.id,url:b.url}))
+      popup:await evaluate(sid,`(async()=>({status:document.querySelector('#add-status')?.textContent,button:document.querySelector('#chrome-visual-progress')?.textContent,errors:window.__visualErrors,active:(await chrome.tabs.query({active:true,currentWindow:true})).map(t=>({id:t.id,status:t.status,active:t.active}))}))()`).catch(e=>({error:e.message})),
+      sessions:await evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).map(e=>({bookId:e.bookId,observation:e.observation})))'),
+      books:(await getBooks(lib)).map(b=>({id:b.id}))
     }));
     throw error;
   }
@@ -307,6 +308,7 @@ try{
     assert.ok(manifest.permissions.includes('activeTab'));
     assert.ok(!manifest.host_permissions.includes('<all_urls>'));
     manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    prepareManifest?.(manifest);
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.visualAcceptance='real action shortcut only; production permissions';
   }
@@ -334,7 +336,40 @@ try{
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
-  if(crossSmoke){
+  if(acceptance){
+    // Reuse the same installed real browser and visual tracking used by smoke.
+    // Generic page operations keep browser orchestration independent of auth.
+    const driver={
+      id,version:await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),browser:report.browser,
+      async evaluate(fn,arg){
+        const {result}=await chrome.send('Runtime.evaluate',{expression:'globalThis'},lib.sessionId);
+        try{
+          const call=await chrome.send('Runtime.callFunctionOn',{
+            objectId:result.objectId,functionDeclaration:'function(arg){return ('+fn.toString()+')(arg)}',
+            arguments:arg===undefined?[]:[{value:arg}],awaitPromise:true,returnByValue:true
+          },lib.sessionId);
+          if(call.exceptionDetails)throw Error('Chrome test page operation failed');
+          return call.result.value;
+        }finally{await chrome.send('Runtime.releaseObject',{objectId:result.objectId},lib.sessionId).catch(()=>{});}
+      },
+      async open(url,page){const tab=await openPdf(url);await visiblePage('actual Chrome opened page',page);return tab;},
+      async restored(url,page){
+        const opened=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url),'production resume URL');
+        await visiblePage('actual Chrome restored page',page);
+        return {targetId:opened.targetId,sessionId:await attach(opened.targetId)};
+      },
+      async track(tab,book,from,to){return enableVisualTracking(id,lib,tab,book,from,to);},
+      async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},
+      async restart(){
+        await chrome.stop();chrome=launch();
+        await chrome.send('Browser.getVersion',{},undefined,45000);
+        lib=await openLibrary(id);
+        assert.equal(await evaluate(lib.sessionId,'chrome.runtime.id'),id);
+      }
+    };
+    await acceptance(driver,report);
+    report.result='passed';
+  }else if(crossSmoke){
     const digest=v=>createHash('sha256').update(v).digest('hex');
     const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
     assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
@@ -453,3 +488,6 @@ try{
   console.log(JSON.stringify(report,null,2));
   await rm(temp,{recursive:true,force:true});
 }
+
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await runChromeNative();
