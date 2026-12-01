@@ -1,10 +1,32 @@
 import {cloudPdfUrl} from './cloud-progress.mjs';
+// Keep the canonical Orna Cloud silhouette from assets/orna-cloud.svg
+// (Lucide, ISC; attribution retained in the original asset).
+// All state layers share one 24-unit canvas; retry changes only data-status.
+function cloudStatusSvg(doc){
+  const ns='http://www.w3.org/2000/svg';
+  function node(tag,attributes,parent){
+    const el=doc.createElementNS(ns,tag);
+    for(const [name,value] of Object.entries(attributes))el.setAttribute(name,value);
+    parent?.append(el);return el;
+  }
+  const svg=node('svg',{viewBox:'0 0 24 24','aria-hidden':'true',focusable:'false'});
+  node('path',{class:'cloud-silhouette',d:'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z',fill:'currentColor',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round'},svg);
+  node('path',{class:'cloud-check',d:'M8 13.5l3.2 3.2 5.6-5.6',fill:'none',stroke:'#fff','stroke-width':'1.9','stroke-linecap':'round','stroke-linejoin':'round'},svg);
+  const spinner=node('g',{class:'cloud-spinner',fill:'none',stroke:'#fff','stroke-width':'1.6','stroke-linecap':'round','stroke-linejoin':'round'},svg);
+  node('path',{d:'M9.4 13.5a3.6 3.6 0 0 1 6.5-2.1 M15.9 13.5a3.6 3.6 0 0 1-6.5 2.1 M15.9 8.9v2.5h-2.5 M9.4 18.1v-2.5h2.5'},spinner);
+  const error=node('g',{class:'cloud-error'},svg);
+  node('circle',{cx:'13',cy:'13.5',r:'4.5',fill:'#E16B75'},error);
+  node('path',{d:'M13 11v3',stroke:'#fff','stroke-width':'1.7','stroke-linecap':'round'},error);
+  node('circle',{cx:'13',cy:'16',r:'.8',fill:'#fff'},error);
+  return svg;
+}
 export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
   if(book.type==='local'||!cloudPdfUrl(book))return null;
   const status=entry?.title===book.title&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
   const label=t({stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
   const icon=doc.createElement(status==='error'?'button':'span');
   icon.className='pdf-cloud-icon';icon.dataset.status=status;
+  icon.append(cloudStatusSvg(doc));
   if(status==='error'){
     icon.type='button';
     icon.addEventListener('click',event=>{

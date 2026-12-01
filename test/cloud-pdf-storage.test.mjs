@@ -57,7 +57,7 @@ test('opt-in and catalog consent; source never receives account bearer; archive 
   assert.equal(await api.open(book),null);
   assert.equal(data[PDF_STORAGE_KEY].records.book.status,'stored');
 });
-test('missing content permission stays grey; invalid PDF turns yellow and is never uploaded',async()=>{
+test('missing content permission stays unsynced; invalid PDF reports an error and is never uploaded',async()=>{
   const a=await setup();a.deny();await a.api.configure(settings);await a.api.sync();
   assert.equal((await a.api.snapshot()).records.book.status,'missing');
   assert.equal(a.requests.length,1);
@@ -66,11 +66,19 @@ test('missing content permission stays grey; invalid PDF turns yellow and is nev
   assert.equal(b.requests.some(r=>r[1]==='PUT'),false);
   const count=b.requests.filter(r=>r[0]===book.url).length;await b.api.sync();assert.equal(b.requests.filter(r=>r[0]===book.url).length,count);
 });
-test('cloud icon states share a single accessible outline and do not appear for local PDFs or web pages',()=>{
+test('cloud icon states use the canonical solid silhouette and accessible status marks',()=>{
   const {document}=new JSDOM('').window;
-  for(const status of ['missing','stored','error']){
+  for(const status of ['missing','stored','error','uploading']){
     const icon=createPdfCloudIcon(document,book,{status,title:book.title},s=>s);
     assert.equal(icon.dataset.status,status);assert.ok(icon.getAttribute('aria-label'));assert.ok(icon.title);
+    const svg=icon.querySelector('svg');
+    assert.equal(svg.getAttribute('aria-hidden'),'true');
+    const cloud=svg.querySelector('.cloud-silhouette');
+    assert.equal(cloud.getAttribute('d'),'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z');
+    assert.equal(cloud.getAttribute('fill'),'currentColor');
+    assert.ok(svg.querySelector('.cloud-check'));
+    assert.ok(svg.querySelector('.cloud-spinner'));
+    assert.ok(svg.querySelector('.cloud-error'));
   }
   assert.equal(createPdfCloudIcon(document,{...book,type:'local'},null),null);
   assert.equal(createPdfCloudIcon(document,{...book,kind:'web'},null),null);
@@ -127,7 +135,7 @@ test('files larger than 1 GiB are rejected before upload and not repeatedly down
   await f.api.sync();assert.equal(f.requests.filter(r=>r[0]===book.url).length,1);
 });
 
-test('yellow cloud manual retry bypasses backoff and coalesces repeated clicks with an active transfer',async()=>{
+test('failed cloud manual retry bypasses backoff and coalesces repeated clicks with an active transfer',async()=>{
   const f=await setup();f.fail();await f.api.configure(settings);await f.api.sync();
   assert.equal((await f.api.snapshot()).records.book.status,'error');
   f.recover();
@@ -140,7 +148,7 @@ test('yellow cloud manual retry bypasses backoff and coalesces repeated clicks w
   assert.equal(f.requests.filter(r=>r[0]===book.url).length,2);
   assert.equal((await f.api.retry(book.id)).accepted,false);
 });
-test('only the yellow cloud is a keyboard-accessible retry button',async()=>{
+test('only the failed cloud is a keyboard-accessible retry button',async()=>{
   const {document}=new JSDOM('').window;let calls=0;
   const icon=createPdfCloudIcon(document,book,{status:'error',title:book.title},s=>s,()=>{calls++;});
   assert.equal(icon.tagName,'BUTTON');assert.match(icon.title,/重试/);icon.click();assert.equal(calls,1);
@@ -166,4 +174,20 @@ test('signed read URLs are reused briefly, but never across preference, title or
  await f.api.configure({...settings,online_pdf_preference:'source'});assert.equal(await f.api.open(book),null);
  await f.api.configure({...settings,online_pdf_preference:'cloud'});await f.api.open(book);assert.equal(count(),3);
  f.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+100000};assert.equal(await f.api.open(book),null);
+});
+
+test('retry changes the icon state to uploading immediately and restores the error on rejection',async()=>{
+  const {document}=new JSDOM('').window;
+  let reject;
+  const icon=createPdfCloudIcon(document,book,{status:'error',title:book.title},s=>s,()=>new Promise((_,r)=>reject=r));
+  const svg=icon.firstElementChild;
+  icon.click();
+  assert.equal(icon.dataset.status,'uploading');
+  assert.equal(icon.disabled,true);
+  assert.equal(icon.firstElementChild,svg);
+  reject(new Error('offline'));
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(icon.dataset.status,'error');
+  assert.equal(icon.disabled,false);
+  assert.match(icon.title,/重试/);
 });
