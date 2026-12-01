@@ -143,6 +143,8 @@ try {
   assert.equal(await localePage.locator('#view-settings').isVisible(),true);
   assert.equal(await localePage.locator('#settings-dialog').evaluate(el=>el.matches(':modal')),false);
   const exportGroup=localePage.locator('.export-backup-group');
+  // Settings can extend below the viewport; hit-testing requires a visible row.
+  await exportGroup.scrollIntoViewIfNeeded();
   const exportGeometry=await exportGroup.evaluate(el=>{
     const exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
     const group=el.getBoundingClientRect(), a=exp.getBoundingClientRect(), b=info.getBoundingClientRect();
@@ -1047,6 +1049,7 @@ try {
   await nativeWait("document.querySelector('#about-dialog').open",Boolean);
   await nativeClick('#about-dialog .about-close');
   await nativeWait("!document.querySelector('#about-dialog').open",Boolean);
+  await nativeEval("document.querySelector('#settings-dialog .about-close').scrollIntoView({block:'nearest'})");
   await nativeClick('#settings-dialog .about-close');
   await nativeClick('[data-view="add"]');
   await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
