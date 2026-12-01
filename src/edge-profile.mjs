@@ -72,10 +72,11 @@ function userHomeHints(books,layout){
   return homes;
 }
 
-export async function findEdgeProfile({os,books=[],hint,extensionId,marker,fetcher=fetch}){
+export async function findEdgeProfile({os,books=[],hint,extensionId,marker,fetcher=fetch,signal:externalSignal}){
   const layout=HOME_LAYOUTS[os];
   if(!layout||!/^[a-p]{32}$/.test(extensionId)||typeof marker!=='string'||!marker)return null;
-  const signal=AbortSignal.timeout(6500);
+  const deadline=AbortSignal.timeout(6500);
+  const signal=externalSignal?AbortSignal.any([externalSignal,deadline]):deadline;
   const decoder=new TextDecoder();
   const checked=new Set();
   async function list(url){
@@ -137,7 +138,8 @@ export async function findEdgeProfile({os,books=[],hint,extensionId,marker,fetch
 // The positive cache is session-local: a previous run's disk path is only a
 // hint and must be proven with a fresh marker after restart. Negative
 // results are throttled. The caller serializes this with book writes.
-export async function resolveEdgeProgressDb(books,{api=chrome,userAgent=globalThis.navigator?.userAgent||'',fetcher=fetch,now=Date.now()}={}){
+export async function resolveEdgeProgressDb(books,{api=chrome,userAgent=globalThis.navigator?.userAgent||'',fetcher=fetch,now=Date.now(),signal}={}){
+  signal?.throwIfAborted();
   if(browserKind(userAgent)!=='edge'||!books.some(b=>b.tracked&&b.kind!=='web'))return null;
   if(!await api.extension.isAllowedFileSchemeAccess())return null;
   const {os}=await api.runtime.getPlatformInfo();
@@ -148,7 +150,8 @@ export async function resolveEdgeProgressDb(books,{api=chrome,userAgent=globalTh
   const {nativeProgressDb:hint}=await api.storage.local.get('nativeProgressDb');
   const marker='wl-profile-'+crypto.randomUUID();
   await api.storage.local.set({nativeProgressProfileMarker:marker});
-  const db=await findEdgeProfile({os,books,hint,extensionId:api.runtime.id,marker,fetcher});
+  const db=await findEdgeProfile({os,books,hint,extensionId:api.runtime.id,marker,fetcher,signal});
+  signal?.throwIfAborted();
   if(db){
     await api.storage.local.set({nativeProgressDb:db});
     await api.storage.session.set({nativeProgressDiscovery:{db}});

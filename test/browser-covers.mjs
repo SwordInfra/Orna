@@ -2,6 +2,7 @@
 // Only the localhost fixture origin is preauthorized in the temporary manifest.
 import { chromium } from 'playwright';
 import {waitForAsync} from './browser-wait.mjs';
+import {assertPdfUrlLayout} from './browser-pdf-url-layout.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, cp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -182,6 +183,10 @@ try {
   assert.equal(await backupHelp.isVisible(),false);
 
 
+  // The Settings header now replaces its entry button with My Records.
+  // Return through the real navigation before reopening Settings.
+  await localePage.locator('#exit-settings').click();
+  assert.equal(await localePage.locator('#view-records').isVisible(),true);
   await localePage.locator('#open-settings').click();
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   const sibling=await context.newPage();
@@ -439,6 +444,9 @@ try {
   await assertCentered();
   assert.equal(await page.locator('.library-tabs').isVisible(),false);
   assert.equal(await page.locator('#settings-nav').isVisible(),true);
+  assert.equal(await page.locator('.site-header #exit-settings').isVisible(),true);
+  assert.equal(await page.locator('#open-settings').isVisible(),false);
+  assert.equal(await page.locator('[data-account-entry]').isVisible(),false);
   const consoleLink=page.locator('#settings-cloud-manage');
   assert.equal(await consoleLink.getAttribute('href'),'https://swordlab.dev/console/orna/');
   assert.equal(await consoleLink.getAttribute('target'),'_blank');
@@ -473,7 +481,8 @@ try {
   assert.equal(await page.evaluate(()=>window.scrollY),0);
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.locator('#exit-settings').click();
-  assert.equal(await page.locator('#view-add').isVisible(),true);
+  assert.equal(await page.locator('#view-records').isVisible(),true);
+  assert.equal(await page.locator('#exit-settings').isVisible(),false);
   assert.equal(await page.locator('#settings-nav').isVisible(),false);
   await page.locator('[data-view="records"]').click();
   await page.setViewportSize({width:1280,height:720});
@@ -501,6 +510,10 @@ try {
   await page.waitForFunction(()=>{const el=document.querySelector('#records-scroll');return el.scrollTop>0 && el.scrollTop>=el.scrollHeight-el.clientHeight-2;});
   assert.deepEqual(await headerRects(),headerBefore);
   assert.equal(await page.evaluate(()=>window.scrollY),0);
+  const recordScroll=await scroller.evaluate(el=>el.scrollTop);
+  await page.locator('#open-settings').click();
+  await page.locator('#exit-settings').click();
+  assert.equal(await scroller.evaluate(el=>el.scrollTop),recordScroll);
   // The last row's dropdown is not clipped by the list or viewport.
   const last=rows.last();
   await last.locator('.inline-category .category-trigger').click();
@@ -1162,6 +1175,8 @@ try {
   assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   await page.locator('#exit-settings').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
+  await assertPdfUrlLayout(page);
+  console.log('PASS cloud icon remains fixed before short and truncated PDF URLs in narrow and wide rows');
 
 
 

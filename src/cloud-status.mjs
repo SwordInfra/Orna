@@ -37,13 +37,13 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
     return {...base,syncState:retainFailure?previous.syncState:lastSyncAt?'success':'never'};
   }
   const failed=previous=>({...previous,syncState:isOffline()?'offline':'error'});
-  async function refresh(method){
+  async function refresh(method,signal){
     if(active)return snapshot();
     const id=await scope();
     if(!id)return idle('signed-out');
     const previous=await cached(id);
-    try{return await save(id,fromResult(await client[method](),previous,{refresh:true}));}
-    catch{return save(id,failed(previous));}
+    try{return await save(id,fromResult(await client[method](signal),previous,{refresh:true}));}
+    catch{if(signal?.aborted&&signal.reason?.name==='AbortError')return save(id,previous);return save(id,failed(previous));}
   }
   function sync(options){
     if(active)return active;
@@ -54,12 +54,12 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
       await save(id,{...previous,syncState:'syncing'});
       try{return await save(id,fromResult(await client.sync(options),previous));}
       catch(error){
-        await save(id,failed(previous));
+        await save(id,options?.signal?.aborted&&options.signal.reason?.name==='AbortError'?previous:failed(previous));
         // Preserve existing retry semantics for automatic callers.
         throw error;
       }
     })().finally(()=>{active=null;});
     return active;
   }
-  return {snapshot,status:()=>refresh('status'),attach:()=>refresh('attach'),sync,isSyncing:()=>Boolean(active)};
+  return {snapshot,status:signal=>refresh('status',signal),attach:()=>refresh('attach'),sync,isSyncing:()=>Boolean(active)};
 }

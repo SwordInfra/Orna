@@ -18,6 +18,28 @@ rendering, require debugger permissions, or alter Chrome's native profile.
   Chrome performs the actual installation and retains registration after
   restart. CDP is used only by the test driver, not in shipped code.
 
+### Source review: native page persistence
+
+The upstream desktop Chromium PDF viewer paths were reviewed on 2026-12-01
+and compared with the Chrome 158 Linux observations below.
+
+| Path | Finding |
+| --- | --- |
+| [pdf_viewer.ts](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer.ts) | `updateUiForViewportChange()` computes `pageNo_` from the most visible page and updates the controller/UI. LocalStorage access is for sidebar and two-up layout preferences, not per-document pages. `onBeforeUnload_()` protects unsaved edits and uploads. |
+| [pdf_viewer_base.ts](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer_base.ts) | `viewportChanged_()` calculates viewport geometry and sends an internal scripting message, not a durable document-page record. `updateProgress(100)` applies an instance-local last viewport position if present and parses the original URL; it does not retrieve an on-disk last-read page. |
+| [pdf_viewer_private.idl](https://chromium.googlesource.com/chromium/src/+/main/chrome/common/extensions/api/pdf_viewer_private.idl) / [permission features](https://chromium.googlesource.com/chromium/src/+/main/chrome/common/extensions/api/_permission_features.json) | The API is explicitly restricted to the built-in viewer by allowlist. Internal viewport messaging is origin constrained, contains geometry rather than a supported page-number event, and is not a general third-party extension API. |
+
+The reviewed paths show no Edge-style durable per-document reading-position
+store. This is a scoped source review, not a proof of absence across every
+Chrome version, platform, or session restoration mode. Coupled with the
+real Chrome close/reopen and restart tests, it supports the following
+product decision: **native automatic page capture is currently an Edge-only
+capability; Chrome supports resume from already known progress**. Keep
+`nativeProgress: null` for Chrome, preserve local/imported/cloud progress,
+and do not request debugger permissions, infer pages from URL fragments,
+inject into the privileged viewer, or replace it. Revisit only if a reliable
+supported data source becomes available.
+
 A PDF URL fragment is a requested starting position, not evidence that the
 user read that page. Do not infer current progress from it. Chrome's adapter
 currently exposes no native capture capability. Existing imported/cloud
@@ -54,6 +76,7 @@ This verifies installation, storage retention and resume, not automatic
 capture of current Chrome PDF pages.
 
 Workflow: [.github/workflows/linux-chrome-native.yml](../.github/workflows/linux-chrome-native.yml).
-Remaining #86 work: review the real-browser report, verify authentication
-and cloud/R2 workflows and upgrade retention in Chrome. Cross-host and
+Remaining #86 work: verify authentication and cloud/R2 workflows and
+upgrade retention in Chrome. The native page capability investigation is
+complete within the reviewed desktop scope. Cross-host and
 dual-browser CI gates remain tracked by #87.
