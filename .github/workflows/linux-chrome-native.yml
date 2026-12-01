@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
+      - '.github/actions/prepare-chrome/**'
       - 'test/chrome-file-chooser-portal.py'
       - '.github/workflows/linux-chrome-native.yml'
       - 'manifest.json'
@@ -19,24 +20,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Install actual Google Chrome stable
-        run: |
-          set -euo pipefail
-          if ! command -v google-chrome-stable >/dev/null; then
-            curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$RUNNER_TEMP/chrome.deb"
-            sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
-          fi
-          google-chrome-stable --version
-      - name: Prepare isolated desktop and file chooser portal
+      - uses: ./.github/actions/prepare-chrome
         id: desktop
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi xdotool
       - name: Verify real Chrome native PDF capabilities
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable

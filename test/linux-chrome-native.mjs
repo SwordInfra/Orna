@@ -3,14 +3,16 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir,hostname} from 'node:os';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
-const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1';
+const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
+const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke;
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -189,7 +191,7 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
-async function enableVisualTracking(id,lib,tab,book,expected){
+async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
@@ -228,15 +230,42 @@ async function enableVisualTracking(id,lib,tab,book,expected){
     const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
     return captureChromePage(chrome,tab);
   })()`);
+  if(metrics.page?.page!==expected){
+    // Test fixture only: log thresholded toolbar control glyphs, not the
+    // document contents. This identifies layout and rasterization differences.
+    await sleep(600);
+    const diagnostic=await evaluate(lib.sessionId,`(async()=>{
+      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      const bitmap=await createImageBitmap(await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'}))).blob());
+      try{
+        const canvas=new OffscreenCanvas(bitmap.width,64),ctx=canvas.getContext('2d');
+        ctx.drawImage(bitmap,0,0);
+        const data=ctx.getImageData(0,0,canvas.width,64).data,w=canvas.width;
+        const px=(x,y)=>data[(y*w+x)*4];
+        const runs=(l,r,f)=>{const out=[];let a=-1;for(let x=l;x<=r;x++){if(x<r&&f(x)){if(a<0)a=x;}else if(a>=0){out.push([a,x]);a=-1;}}return out;};
+        const bg=px(0,19);
+        const fields=runs(100,w-100,x=>px(x,19)<bg-15&&px(x,36)<bg-15).filter(([a,b])=>b-a>=15&&b-a<=90);
+        const ink=x=>{for(let y=20;y<36;y++)if(px(x,y)>=120)return true;return false;};
+        const glyphs=fields.map(([l,r])=>({field:[l,r],glyphs:runs(l,Math.min(w,r+95),ink).map(([a,b])=>{
+          const mask=Array.from({length:16},(_,y)=>Array.from({length:b-a},(_,x)=>px(a+x,y+20)>=120?'1':'0').join(''));
+          while(mask.length&&!mask[0].includes('1'))mask.shift();
+          while(mask.length&&!mask.at(-1).includes('1'))mask.pop();
+          return {x:a,mask};
+        })}));
+        return {width:w,bg,right: px(w-1,19),glyphs};
+      }finally{bitmap.close();}
+    })()`);
+    console.log('VISUAL_GLYPH_DIAGNOSTIC',JSON.stringify(diagnostic));
+  }
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
   assert.equal((await findBook(lib,book.id)).progress.page,expected);
   const turned=await wait(async()=>{
     const v=await viewer();
-    if(v&&v.page>expected)return v.page;
+    if(v&&(targetPage===undefined?v.page>expected:v.page===targetPage))return v.page;
     await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:targetPage===undefined?1000:(v&&v.page<targetPage?550:-550)},tab.sessionId);
     await sleep(500);return false;
   },'visual acceptance real scroll');
   await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
@@ -244,6 +273,7 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'visual viewer closed');
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'tab opt-in removed');
+  return turned;
 }
 async function installFromManager(id){
   const settings=await newTab('chrome://extensions/');
@@ -304,6 +334,22 @@ try{
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
+  if(crossSmoke){
+    const digest=v=>createHash('sha256').update(v).digest('hex');
+    const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
+    assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
+    Object.assign(report,{role:'B',mode:'smoke',run,attempt,commit:process.env.GITHUB_SHA,
+      host:digest(hostname()),boot:digest((await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim()),
+      version:await evaluate(lib.sessionId,'chrome.runtime.getManifest().version')});
+    const sharedUrl='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run+'-'+attempt;
+    const online=(await command(lib,'enroll-link',{url:sharedUrl,title:'Orna acceptance fixture'})).book;
+    const tab=await openPdf(sharedUrl+'#page=7');
+    await visiblePage('actual Chrome smoke PDF page 7',7);
+    const finalPage=await enableVisualTracking(id,lib,tab,online,7,3);
+    assert.equal(finalPage,3);
+    passed('native online PDF capture',{page:finalPage});
+    report.result='passed';
+  }else{
   const online=(await command(lib,'enroll-link',{url})).book;
   const local=(await command(lib,'enroll-link',{url:localUrl})).book;
   const web=(await command(lib,'enroll-link',{url:origin+'/article'})).book;
@@ -398,6 +444,7 @@ try{
     await enableVisualTracking(id,lib,tab,online,7);
   }
   report.result='passed';
+  }
 } catch(error){
   report.error=error.stack||String(error);throw error;
 } finally{
