@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 
 /// An NSButton with native keyboard, target/action and accessibility behavior,
 /// but a full-height painted surface. AppKit's rounded bezel is a fixed-size
@@ -118,6 +119,55 @@ final class OrnaActionButton: NSButton {
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { outline.fill() }
 
+    /// Render the same draw(_:) implementation used on screen into an
+    /// explicit 2x sRGB bitmap. View caching is window-server dependent and
+    /// can return empty or composited pixels before the AppKit event loop
+    /// runs (as in the command-line installer smoke test).
+    private func renderForVerification(appearance name: NSAppearance.Name) -> NSBitmapImageRep? {
+        guard let appearance = NSAppearance(named: name),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let scale: CGFloat = 2
+        let width = Int((bounds.width * scale).rounded(.up))
+        let height = Int((bounds.height * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: scale, y: scale)
+        if isFlipped {
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.translateBy(x: -bounds.minX, y: -bounds.minY)
+        let previousAppearance = self.appearance
+        let previousContext = NSGraphicsContext.current
+        defer {
+            NSGraphicsContext.current = previousContext
+            self.appearance = previousAppearance
+        }
+        self.appearance = appearance
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: isFlipped)
+        appearance.performAsCurrentDrawingAppearance {
+            self.draw(self.bounds)
+        }
+        guard let image = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image)
+    }
+
+    private func logVerificationFailure(_ bitmap: NSBitmapImageRep, appearance: NSAppearance.Name, reason: String) {
+        NSLog("Button '%@' [%@] verification failed: %@", title, appearance.rawValue, reason)
+        guard let directory = ProcessInfo.processInfo.environment["ORNA_NATIVE_UI_SCREENSHOTS"],
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        let name = style == .destructive ? "uninstall" : "primary"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: folder.appendingPathComponent("failed-" + name + "-" + appearance.rawValue + ".png"), options: .atomic)
+        } catch { NSLog("Could not write button diagnostic: %@", String(describing: error)) }
+    }
+
     /// Verify the actual destructive control in both appearances: its glyph
     /// and title have room for symmetric padding, white foreground pixels are
     /// visible, and the red background fills the button height.
@@ -126,14 +176,12 @@ final class OrnaActionButton: NSButton {
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12)]
         let titleWidth = (title as NSString).size(withAttributes: attrs).width
         guard bounds.width >= titleWidth + Self.trashIconSize + Self.iconGap + 20 else { return false }
-        let original = appearance
-        defer { appearance = original }
         for name in [NSAppearance.Name.aqua, .darkAqua] {
-            appearance = NSAppearance(named: name)
-            needsDisplay = true
-            guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds),
-                  bitmap.pixelsHigh > 0, bitmap.pixelsWide > 0 else { return false }
-            cacheDisplay(in: bounds, to: bitmap)
+            guard let bitmap = renderForVerification(appearance: name),
+                  bitmap.pixelsHigh > 0, bitmap.pixelsWide > 0 else {
+                NSLog("Could not render button '%@' [%@]", title, name.rawValue)
+                return false
+            }
             let sx = CGFloat(bitmap.pixelsWide) / bounds.width
             let sy = CGFloat(bitmap.pixelsHigh) / bounds.height
             let ink = NSColor.white.usingColorSpace(.sRGB)!
@@ -165,7 +213,11 @@ final class OrnaActionButton: NSButton {
                        color.alphaComponent > 0.9
             }.count
             if iconPixels < 4 || textPixels < 4 ||
-                CGFloat(redPixels) / CGFloat(bitmap.pixelsHigh) < 0.90 { return false }
+                CGFloat(redPixels) / CGFloat(bitmap.pixelsHigh) < 0.90 {
+                logVerificationFailure(bitmap, appearance: name,
+                    reason: "red rows \(redPixels)/\(bitmap.pixelsHigh); white icon pixels \(iconPixels); white text pixels \(textPixels)")
+                return false
+            }
         }
         return true
     }
@@ -175,14 +227,12 @@ final class OrnaActionButton: NSButton {
     /// Both appearances must retain nearly the entire intended purple height.
     func verifyRenderedHeight() -> Bool {
         guard style == .primary, bounds.height >= Self.primaryHeight, isEnabled else { return false }
-        let original = appearance
-        defer { appearance = original }
         for name in [NSAppearance.Name.aqua, .darkAqua] {
-            appearance = NSAppearance(named: name)
-            needsDisplay = true
-            guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds),
-                  bitmap.pixelsHigh > 0, bitmap.pixelsWide > 0 else { return false }
-            cacheDisplay(in: bounds, to: bitmap)
+            guard let bitmap = renderForVerification(appearance: name),
+                  bitmap.pixelsHigh > 0, bitmap.pixelsWide > 0 else {
+                NSLog("Could not render button '%@' [%@]", title, name.rawValue)
+                return false
+            }
             let x = Int(12 * CGFloat(bitmap.pixelsWide) / bounds.width)
             var purplePixels = 0
             for y in 0..<bitmap.pixelsHigh {
@@ -193,7 +243,11 @@ final class OrnaActionButton: NSButton {
                     purplePixels += 1
                 }
             }
-            if CGFloat(purplePixels) / CGFloat(bitmap.pixelsHigh) < 0.90 { return false }
+            if CGFloat(purplePixels) / CGFloat(bitmap.pixelsHigh) < 0.90 {
+                logVerificationFailure(bitmap, appearance: name,
+                    reason: "purple rows \(purplePixels)/\(bitmap.pixelsHigh)")
+                return false
+            }
         }
         return true
     }

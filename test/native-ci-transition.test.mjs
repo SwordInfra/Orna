@@ -78,3 +78,13 @@ test('destructive button uses a solid red surface and white label and icon',()=>
   assert.match(button,/let ink = NSColor.white/);
   assert.match(button,/let redPixels = /);
 });
+
+test('button pixel verification renders into an explicit offscreen sRGB context before sampling',()=>{
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  const verification=button.slice(button.indexOf('func verifyDestructiveRendering()'),button.indexOf('/// Optional CI evidence'));
+  assert.match(button,/private func renderForVerification\(/);
+  assert.match(button,/CGColorSpace\(name: CGColorSpace\.sRGB\)/);
+  assert.match(button,/NSGraphicsContext\(cgContext: context, flipped: isFlipped\)/);
+  assert.equal((verification.match(/renderForVerification\(appearance: name\)/g)||[]).length,2);
+  assert.doesNotMatch(verification,/cacheDisplay\(|bitmapImageRepForCachingDisplay\(/);
+});

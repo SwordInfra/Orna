@@ -249,8 +249,9 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     #if ORNA_PREVIEW
     func verifyFirstInstallUI(payload: URL) throws -> Bool {
-        guard intent == .install, primary.verifyRenderedHeight() else { throw InstallFailure(message: "Expected a first installation with a full-height action button.") }
+        guard intent == .install else { throw InstallFailure(message: "Expected first-install intent, found \(intent).") }
         if let content = window.contentView { captureNativeUISnapshots(content, name: "installer") }
+        guard primary.verifyRenderedHeight() else { throw InstallFailure(message: "Installer primary button failed rendered-height verification.") }
         let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
         let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
         finishInstallation(installed, configure: configure)
