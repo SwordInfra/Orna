@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {recordKey} from '../src/cloud-progress.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {edgePdfRecordId,applyNativeProgress} from '../src/native-progress.mjs';
 function event(){
   const listeners=[];
   return {addListener:fn=>listeners.push(fn),emit:(...args)=>listeners.forEach(fn=>fn(...args))};
@@ -14,6 +15,8 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const order=[];
   let offline=false,preference='source';
   const originalFetch=globalThis.fetch;
+  const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
   const key=await recordKey('user',online);
   const cloudKey=await libraryKey('user',{kind:'record',source:'online_pdf',url:online.url});
   const cloudURL='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+cloudKey+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64);
@@ -54,7 +57,18 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(order.at(-1),cloudURL+'#page=86');
     assert.equal(data.books[0].url,online.url);
     assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).origin+new URL(cloudURL).pathname);
-  }finally{globalThis.fetch=originalFetch;}
+    assert.equal(data.books[0].nativeProgressRestoreSource,'url-handoff');
+    assert.equal(data.books[0].nativeReaderKey,edgePdfRecordId(cloudURL));
+    data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(cloudURL),{page:1,stamp:1}]]));
+    assert.equal(data.books[0].progress.page,86);
+    // A new signed URL must receive the retained page even if initialization
+    // has not yet confirmed the previous restore.
+    order.length=0;preference='source';
+    assert.equal((await open('online')).ok,true);
+    assert.equal(order.at(-1),'https://example.test/a.pdf#page=86');
+    assert.equal(data.books[0].nativeReaderKey,edgePdfRecordId(online.url));
+    assert.equal(data.books[0].cloudReader,undefined);
+  }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
 });
 
 test('background exposes automatic and manual sync outcomes without duplicate requests',async()=>{

@@ -57,7 +57,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     if(!cfg||cfg.userId!==userId){
       cfg=fresh(userId,mode,updatedAt);
       await storage.set({[CLOUD_KEY]:cfg});
-    }else if(cfg.mode!==mode||cfg.settingsUpdatedAt!==updatedAt){
+    }else if(cfg.mode!==mode){
       // A legacy local opt-in or changed provider must never reuse a revision
       // from a different mode. First pull after reactivation reconciles remote.
       const updates={};
@@ -76,6 +76,11 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
       }
       cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},cursor:0,lastSyncAt:null};
       await storage.set({[CLOUD_KEY]:cfg,...updates});
+    }else if(cfg.settingsUpdatedAt!==updatedAt){
+      // Product preferences (including the preferred PDF URL) are not a
+      // progress-provider transition. Keep the last observed CAS revision.
+      cfg={...cfg,settingsUpdatedAt:updatedAt};
+      await storage.set({[CLOUD_KEY]:cfg});
     }
     if(pdfStorage)await pdfStorage.configure(remote,c.token);
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
@@ -187,7 +192,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
       const {book,key}=entry,r=remote.get(key),previous=known[key],page=book.progress?.page;
       // Initial attach or a newer cloud version: server wins. Only actual
       // local page changes against the observed revision are candidates.
-      if(r&&(!previous||previous.revision!==r.revision)){accept(entry,r,{authoritative:true});continue;}
+      if(r&&(!previous||previous.revision!==r.revision||previous.page!==r.page)){accept(entry,r,{authoritative:true});continue;}
       if(r&&(!validPage(page)||page===r.page)){accept(entry,r);continue;}
       if(!validPage(page))continue;
       changes.push({key,page,base_revision:r?.revision||0,device_id:cfg.deviceId,mutation_id:crypto.randomUUID()});

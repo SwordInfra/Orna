@@ -12,7 +12,7 @@ browser preference. The extension Settings dialog displays the current mode, ref
 provider. Google Drive and Evernote are future options. The extension reads
 GET /api/orna/v1/settings using its existing bearer token at every cycle and
 dispatches through a provider adapter registry. No setting or network error
-may fall back to native cloud sync. The mode change resets the local revision
+may fall back to native cloud sync. A change of sync mode (not a change of PDF URL preference or other settings) resets the local revision
 baseline so an initial pull reconciles remote progress. Switching accounts on
 an associated installation requires explicit device attachment; sign-out pauses
 sync. Off stops synchronization on all signed-in devices without deleting
@@ -142,3 +142,6 @@ cross-host verifier pass. Smoke/contract tests are not substitutes.
 The separate [library synchronization design](cloud-library.md) restores the
 catalog before syncing online PDF pages. This progress protocol itself remains
 unchanged and does not carry original URLs, titles or local paths.
+
+## Source and cloud reader handoff
+The normalized original URL remains the logical progress identity. Switching to/from R2, renewing a signed URL or renaming a cloud object changes the Edge native key, not the logical record. Before opening the target with the canonical page fragment, Orna persists a target-specific restore guard; initialization at page one cannot overwrite a later page before restoration is confirmed or a subsequent different page is observed. Native capture continues after confirmation, including backward navigation to page one. If Edge never persists a restored page and the first observed row is page one, initialization and an intentional jump to page one are indistinguishable; the saved page is retained conservatively until a different page is observed. No native database writes are performed.
