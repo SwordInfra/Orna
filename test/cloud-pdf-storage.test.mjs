@@ -166,14 +166,14 @@ test('a failed manual retry exposes the yellow error again and can be retried',a
   assert.equal(f.requests.filter(r=>r[0]===book.url).length,3);
 });
 
-test('signed read URLs are reused briefly, but never across preference, title or login changes',async()=>{
+test('every new cloud reader requests a fresh signed URL; preference and login are checked',async()=>{
  const f=await setup();await f.api.configure({...settings,online_pdf_preference:'cloud'});
  const count=()=>f.requests.filter(r=>r[0].endsWith('/open-direct')).length;
  const first=await f.api.open(book);assert.ok(first);assert.equal(count(),1);
- assert.deepEqual(await f.api.open(book),first);assert.equal(count(),1);
- await f.api.open({...book,title:'Renamed'});assert.equal(count(),2);
+ assert.deepEqual(await f.api.open(book),first);assert.equal(count(),2);
+ await f.api.open({...book,title:'Renamed'});assert.equal(count(),3);
  await f.api.configure({...settings,online_pdf_preference:'source'});assert.equal(await f.api.open(book),null);
- await f.api.configure({...settings,online_pdf_preference:'cloud'});await f.api.open(book);assert.equal(count(),3);
+ await f.api.configure({...settings,online_pdf_preference:'cloud'});await f.api.open(book);assert.equal(count(),4);
  f.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+100000};assert.equal(await f.api.open(book),null);
 });
 

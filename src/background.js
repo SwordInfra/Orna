@@ -26,10 +26,11 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const CLOUD_ALARM='orna-cloud-progress';
+const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
-const pdfStorage=createPdfStorage(chrome);
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage}));
+const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh()});
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -179,12 +180,22 @@ chrome.permissions.onAdded.addListener(() => {
 
 const queue=createPriorityQueue();
 function serialWrite(fn,options){return queue.run(fn,options);}
-const SETTINGS_FRESH_MS=30000;
+let settingsRefresh=null;
+function scheduleSettingsRefresh({onlyMissing=false}={}){
+  if(!settingsRefresh)settingsRefresh=serialWrite(async signal=>{
+    await ready;
+    const scope=await pdfStorage.sessionScope();
+    if(!scope)return;
+    if(onlyMissing){const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);if(cfg?.settingsScope===scope&&typeof cfg.mode==='string')return;}
+    return cloudProgress.refreshSettings(AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+  },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
+  return settingsRefresh;
+}
 let nativeCache=null,nativeEpoch=0;
 function invalidateNativeCache(){nativeCache=null;nativeEpoch++;}
 async function readingFreshness(book,scope){
   const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
-  const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&Date.now()-cfg.settingsCheckedAt<SETTINGS_FRESH_MS);
+  const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string');
   if(!settings)return {settings:false};
   if(cfg.mode!=='orna_cloud')return {settings:true,disabled:true};
   const key=await recordKey(cfg.userId,book),known=cfg.known?.[key];
@@ -204,6 +215,7 @@ async function init() {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
   if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
+  if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
 }
 const ready = init().catch(error => {
   console.error('Orna initialization failed:', error);
@@ -313,32 +325,41 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       }
       timings.nativeMs=Math.round(performance.now()-start);
       start=performance.now();
-      let freshness={settings:false},needsSync=false;
+      let freshness={settings:false},needsSync=false,cloud=null;
       if(useCloud){
         const currentBook=await records.get(existing.id)||existing;
         freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
-        if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
-          // Every new reader needs a fresh remote revision: a second device
-          // may have moved backward immediately after our previous pull.
-          // Only settings are cached; never wait for a foreground push.
-          try{
-            const result=await cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)});
-            needsSync=result.state!=='enabled'&&result.state!=='disabled';
-          }catch{needsSync=true;}
+        if(!freshness.settings)scheduleSettingsRefresh({onlyMissing:true});
+        else if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
+          // Both read endpoints enforce their own server-side authorization.
+          // Signing has no progress dependency; start both using the same
+          // account snapshot. Only the progress path mutates record state.
+          const progressStart=performance.now(),signingStart=performance.now();
+          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)})
+            .finally(()=>{timings.progressMs=Math.round(performance.now()-progressStart);});
+          const signing=pdfStorage.open(currentBook,{signal:AbortSignal.timeout(3000)})
+            .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
+          const [pulled,signed]=await Promise.allSettled([progress,signing]);
+          const state=pulled.status==='fulfilled'?pulled.value.state:null;
+          needsSync=state!=='enabled'&&state!=='disabled';
           freshness=await readingFreshness(await records.get(existing.id)||existing,loginScope);
+          // Never use a signed URL if progress rejected the account/mode,
+          // or if the account/cache changed while the requests were in flight.
+          if(signed.status==='fulfilled'&&freshness.settings&&!freshness.disabled&&
+             !['mode-changed','account-changed','signed-out','disabled','unsupported'].includes(state)&&
+             await pdfStorage.sessionScope()===loginScope)cloud=signed.value;
         }
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }
-      timings.progressMs=Math.round(performance.now()-start);
+      timings.progressMs??=0;
+      timings.signingMs??=0;
       const book=await records.get(message.bookId);
       if(!book?.tracked)throw Error('记录不存在。');
       // Native progress collection may take time; check again before create.
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
-      start=performance.now();
-      const cloud=useCloud&&!freshness.disabled&&await pdfStorage.sessionScope()===loginScope?await pdfStorage.open(book,{signal:AbortSignal.timeout(3000),allowCached:freshness.settings}):null;
-      timings.signingMs=Math.round(performance.now()-start);
+      if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
       // Reuse a pre-open native snapshot for the restore baseline instead
@@ -515,7 +536,7 @@ async function addBook(input, shelfId) {
 
 chrome.runtime.onInstalled.addListener(details => {
   serialWrite(async () => { await ready; await openWelcomeOnInstall(details); }).catch(console.error);
-  if(details.reason==='install'||details.reason==='update')syncCloudFallback().catch(()=>{});
+  if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
 const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup','relink-local-pdf']);
@@ -564,9 +585,9 @@ chrome.tabs.onRemoved?.addListener(()=>{
   serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);},{background:true})
     .then(()=>cloudLifecycle.flush()).catch(()=>{});
 });
-chrome.runtime.onStartup?.addListener(()=>{syncCloudFallback().catch(()=>{});});
+chrome.runtime.onStartup?.addListener(()=>{scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});});
 // Best effort when the worker is alive; the alarm retries if it was suspended.
-globalThis.addEventListener?.('online',()=>{syncCloudFallback().catch(()=>{});});
+globalThis.addEventListener?.('online',()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});
 
 async function readingTick() {
   await ready;
@@ -614,7 +635,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
       else manualCloudSync=serialWrite(async signal=>{
         await ready;
-        try{return await cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
+        try{return await cloudProgress.sync({all:true,refreshSettings:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
         catch{return cloudProgress.snapshot();}
       },{background:true}).finally(()=>{manualCloudSync=null;});
     }
@@ -627,10 +648,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 });
 chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
+  if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;try{await refreshNativeProgress(false,signal);}finally{if(!signal.aborted)await checkInstalledUpdate();}},{background:true})).catch(console.error);
   }
 });
 
-installAccountBackground(chrome,()=>syncCloudFallback().catch(()=>{}));
+installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});

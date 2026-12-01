@@ -80,12 +80,13 @@ export function createCloudLibrary(storage){
     return {[LIBRARY_KEY]:{...state,deletes}};
   }
   async function sync({userId,mode,settingsUpdatedAt,active,request,consent=false,attach=false}){
-    let {books=[],shelves=[],[LIBRARY_KEY]:state}=await records.list(['shelves',LIBRARY_KEY]);
+    let state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
     if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
     if(mode!=='orna_cloud'){
       if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,deletes:{},pending:{}}});
       return {};
     }
+    let {books=[],shelves=[]}=await records.list(['shelves']);
     state=state?.userId===userId?{...state,mode,...(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt?{deletes:{},pending:{}}:{})}:fresh(userId);
     state.settingsUpdatedAt=settingsUpdatedAt;
     state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};

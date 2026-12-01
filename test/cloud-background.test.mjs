@@ -14,7 +14,8 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const local={...online,id:'local',type:'local',url:'file:///tmp/a.pdf'};
   const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const order=[];
-  let offline=false,preference='source',signingDelay=0,remotePage=86,remoteRevision=1;
+  let offline=false,preference='source',signingDelay=0,remotePage=86,remoteRevision=1,mode='orna_cloud',pullGate=null;
+  const alarms=new Map();
   const originalFetch=globalThis.fetch;
   const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
@@ -24,8 +25,9 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   globalThis.fetch=async(url,options)=>{
     if(offline)throw Error('offline');
     order.push(url.split('/').at(-1));
-    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,store_online_pdfs:true,online_pdf_preference:preference});
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:mode,updated_at:1,store_online_pdfs:true,online_pdf_preference:preference});
     if(url.endsWith('/open-direct')){
+      if(pullGate)pullGate.resolve();
       if(signingDelay)await new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>{options.signal.removeEventListener('abort',abort);resolve();},signingDelay);
         const abort=()=>{clearTimeout(timer);reject(options.signal.reason);};
@@ -36,6 +38,8 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       assert.deepEqual(JSON.parse(options.body),{keys:[key]});
+      if(pullGate)await Promise.race([pullGate.promise,new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true}))]);
+      if(mode!=='orna_cloud')return Response.json({error:'sync_mode_inactive'},{status:409});
       return Response.json({records:[{key,page:remotePage,revision:remoteRevision}]});
     }
     assert.fail('unexpected network request '+url);
@@ -44,16 +48,22 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},
     extension:{isAllowedFileSchemeAccess:async()=>false},
-    alarms:{create:async()=>{},onAlarm:event()},
-    runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
+    alarms:{create:async(name,options)=>alarms.set(name,options),onAlarm:event()},
+    runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>order.push(url)}
   };
   try{
     await import('../src/background.js?cloud-lifecycle');
     const open=bookId=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId},{},resolve));
-    const refresh=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'refresh-native-progress'},{},resolve));
+    const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    const refresh=()=>send('sync');
+    assert.equal((await send('status')).state,'enabled');
+    assert.equal(alarms.get('orna-cloud-settings')?.periodInMinutes,0.5);
+    assert.equal(alarms.get('orna-cloud-progress')?.periodInMinutes,2);
+    order.length=0;
+    data[CLOUD_KEY].settingsCheckedAt=Date.now()-600000;
     assert.equal((await open('online')).ok,true);
-    assert.deepEqual(order,['settings','pull','https://example.test/a.pdf#page=86']);
+    assert.deepEqual(order,['pull','https://example.test/a.pdf#page=86']);
     assert.equal(data.books[0].progress.page,86);
     order.length=0;
     assert.equal((await open('online')).ok,true);
@@ -65,9 +75,12 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal((await open('online')).ok,true);
     assert.deepEqual(order,['https://example.test/a.pdf#page=86']);
     order.length=0;offline=false;preference='cloud';await refresh();order.length=0;signingDelay=1200;
+    let release;const promise=new Promise(r=>release=r);pullGate={promise,resolve:release};
     assert.equal((await open('online')).ok,true);
     assert.equal(order.at(-1),cloudURL+'#page=86');
-    signingDelay=0;
+    assert.ok(order.includes('pull')&&order.includes('open-direct'));
+    assert.equal(data.books[0].progress.page,86);
+    pullGate=null;signingDelay=0;
     assert.equal(data.books[0].url,online.url);
     assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).origin+new URL(cloudURL).pathname);
     assert.equal(data.books[0].nativeProgressRestoreSource,'url-handoff');
@@ -96,6 +109,12 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(data.books[0].progress.page,2);
     assert.ok(order.includes('pull'));
     assert.ok(!order.includes('settings'));
+    assert.ok(order.includes('open-direct'),'fresh signing for every new cloud reader');
+    order.length=0;mode='off';
+    assert.equal((await open('online')).ok,true);
+    assert.equal(order.at(-1),online.url+'#page=2','discard signed cloud URL if pull reports inactive mode');
+    for(let i=0;i<100&&data[CLOUD_KEY].mode!=='off';i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(data[CLOUD_KEY].mode,'off','mode denial triggers background settings refresh');
   }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
 });
 
@@ -317,4 +336,46 @@ test('unsigned and expired sessions open online and local PDFs without entering 
       assert.ok(!reads.includes('ornaPdfStorageV1'),'signed-out open must skip cloud storage state');
     }
   }finally{globalThis.fetch=originalFetch;}
+});
+
+test('settings alarm refreshes independently; stale cached off never runs progress or signing',async()=>{
+  const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/off.pdf',progress:{page:7}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+  const calls=[],opened=[],alarms=new Map();
+  let mode='off';const original=globalThis.fetch;
+  globalThis.fetch=async url=>{calls.push(url.split('/').at(-1));if(url.endsWith('/settings'))return Response.json({user_id:'u',sync_mode:mode,updated_at:mode==='off'?1:2});if(url.endsWith('/pull'))return Response.json({records:[]});assert.fail('unexpected '+url);};
+  globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async(n,o)=>alarms.set(n,o),onAlarm:event()},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
+  try{
+    await import('../src/background.js?settings-alarm');
+    const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
+    assert.equal((await send('status')).state,'disabled');
+    assert.equal(alarms.get('orna-cloud-settings').periodInMinutes,0.5);
+    data[CLOUD_KEY].settingsCheckedAt=0;calls.length=0;
+    assert.equal((await open()).ok,true);assert.deepEqual(calls,[]);
+    assert.equal(opened.at(-1),book.url+'#page=7');
+    mode='orna_cloud';chrome.alarms.onAlarm.emit({name:'orna-cloud-settings'});
+    for(let i=0;i<100&&data[CLOUD_KEY].mode!=='orna_cloud';i++)await new Promise(r=>setTimeout(r,10));
+    assert.deepEqual(calls,['settings']);assert.equal(data[CLOUD_KEY].mode,'orna_cloud');
+    await send('status');assert.deepEqual(calls,['settings']);
+    calls.length=0;assert.equal((await open()).ok,true);assert.deepEqual(calls,['pull']);
+  }finally{globalThis.fetch=original;}
+});
+
+test('missing account settings opens locally without waiting for a blocked settings service',async()=>{
+  const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/initial.pdf',progress:{version:2,page:9,updatedAt:1}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+  const opened=[],calls=[];let release;
+  const gate=new Promise(r=>release=r),original=globalThis.fetch;
+  globalThis.fetch=async(url)=>{calls.push(url);assert.ok(url.endsWith('/settings'));await gate;return Response.json({user_id:'u',sync_mode:'off',updated_at:1});};
+  globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
+  try{
+    await import('../src/background.js?missing-settings-local-first');
+    const open=new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
+    const result=await Promise.race([open,new Promise(resolve=>setTimeout(()=>resolve({timeout:true}),500))]);
+    assert.equal(result.ok,true);assert.deepEqual(opened,[book.url+'#page=9']);
+    release();
+    for(let i=0;i<100&&data[CLOUD_KEY]?.mode!=='off';i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(data[CLOUD_KEY].mode,'off');assert.equal(calls.length,1);
+  }finally{release();globalThis.fetch=original;}
 });

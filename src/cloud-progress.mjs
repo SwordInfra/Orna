@@ -68,7 +68,7 @@ function createProgressIndex(){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
-export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={}){
+export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,onSettingsInvalidated=()=>{}}={}){
   const storage=browser.storage.local;
   const records=createRecordStore(storage);
   const progressIndex=createProgressIndex();
@@ -98,20 +98,22 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     return result;
   }
   const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});
-  async function prepare({attach=false,signal,useCachedSettings=false}={}){
+  async function prepare({attach=false,signal,useCachedSettings=false,cacheOnly=false}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
-    // Only the foreground read-only path may reuse a recently verified
-    // configuration. Every normal sync still fetches authoritative settings.
+    // Cache is account-scoped, not an expiry gate: the independent alarm
+    // refreshes settings. A stale snapshot remains usable offline; every
+    // progress endpoint independently enforces the authoritative cloud mode.
     if(useCachedSettings&&!attach&&pdfStorage){
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
       const scope=await pdfStorage.sessionScope();
-      if(scope&&cfg?.settingsScope===scope&&cfg.mode==='orna_cloud'&&
-        Date.now()-cfg.settingsCheckedAt<30000&&(await credential())?.token===c.token){
+      if(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&(await credential())?.token===c.token){
         signal?.throwIfAborted();
-        return {state:'enabled',mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
+        const state=cfg.mode==='off'?'disabled':Object.hasOwn(providers,cfg.mode)?'enabled':'unsupported';
+        return {state,mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
       }
     }
+    if(cacheOnly){onSettingsInvalidated();return {state:'unavailable'};}
     const remote=await settings(c,signal);
     if(!remote||(await credential())?.token!==c.token)return {state:'signed-out'};
     const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
@@ -160,8 +162,8 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
   const active=async p=>(await credential())?.token===p.c?.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===p.userId;
   const librarySync=(p,options)=>library.sync({userId:p.userId,mode:p.mode,settingsUpdatedAt:p.cfg.settingsUpdatedAt,active:()=>active(p),
     request:(op,body)=>request('library/'+op,p.c.token,body,options.signal),...options});
-  const status=async(signal)=>{
-    const p=await prepare({signal});
+  const status=async(signal,{refresh=false}={})=>{
+    const p=await prepare({signal,useCachedSettings:!refresh});
     if(library&&p.userId&&p.state==='disabled')await librarySync(p,{signal});
     const catalog=library&&p.state==='enabled'?await library.status(p.userId):{};
     if(catalog.accountChanged)return {state:'account-changed',mode:p.mode,lastSyncAt:null};
@@ -176,7 +178,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
   async function sync(options={}){
-    const prepared=await prepare({signal:options.signal,useCachedSettings:options.pullOnly===true});
+    const prepared=await prepare({signal:options.signal,useCachedSettings:!options.refreshSettings,cacheOnly:options.pullOnly===true&&!!pdfStorage});
     if(prepared.state!=='enabled'){
       if(library&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
       return publicStatus(prepared);
@@ -206,8 +208,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
       if(error.code==='signed-out')return {state:'signed-out'};
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
-      if(cfg?.userId===prepared.userId&&(await credential())?.token===prepared.c.token)
+      if(cfg?.userId===prepared.userId&&(await credential())?.token===prepared.c.token){
         await storage.set({[CLOUD_KEY]:{...cfg,mode:null,known:{},cursor:0,lastSyncAt:null}});
+        onSettingsInvalidated();
+      }
       return {state:'mode-changed',mode:prepared.mode};
     }
   }
@@ -292,5 +296,5 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%index.byKey.size,lastSyncAt},...Object.fromEntries([...replacements].map(([id,book])=>[bookKey(id),book]))});
     return {state:'enabled',lastSyncAt,batchSize:batch.length};
   }
-  return {status,attach,sync};
+  return {status,refreshSettings:signal=>status(signal,{refresh:true}),attach,sync};
 }
