@@ -1,5 +1,16 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "请先授权页码采集。":"Authorize page tracking first.",
+  "请完成当前浏览器所需的全部授权后继续。":"Grant all permissions required by your browser to continue.",
+  "未授权，请完成授权后继续。":"Access not granted. Grant permission to continue.",
+  "开启后返回此页，完成所有授权。":"Return here after enabling access to complete setup.",
+  "授权页码采集":"Authorize page tracking",
+  "PDF 页码采集":"PDF page tracking",
+  "授权后，在已收藏的 PDF 标签页点击 Orna 并启用页码采集。仅识别当前标签页工具栏，不保存或上传图像。":"After granting permission, open Orna on a saved PDF tab and enable page tracking. Only the current tab toolbar is recognized; images are never saved or uploaded.",
+  "允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。":"Allow Orna to read the contents of saved local PDFs. Enable file URL access in your browser extension settings.",
+  "已授权页码采集，请重新打开 Orna 后启用采集。":"Page tracking permission granted. Reopen Orna to enable tracking.",
+  "授权失败，请重试。":"Authorization failed. Please try again.",
+
   "启用页码采集":"Enable page tracking",
   "停止页码采集":"Stop page tracking",
   "仅当前标签页，每30秒识别一次工具栏页码；图像不会保存或上传。":"Read the toolbar page number about every 30 seconds in this tab only. Images are never saved or uploaded.",

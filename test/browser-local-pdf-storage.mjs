@@ -87,7 +87,10 @@ const id=await settingsPage.evaluate(async()=>{const items=await chrome.develope
 assert.ok(id,'test extension installed');
 await settingsPage.evaluate(id=>chrome.developerPrivate.updateExtensionConfiguration({extensionId:id,fileAccess:true}),id);
 await settingsPage.close();await new Promise(r=>setTimeout(r,800));
-const page=await context.newPage();await page.goto('chrome-extension://'+id+'/src/library.html');
+const page=await context.newPage();await page.goto('chrome-extension://'+id+'/src/welcome.html');
+await page.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+await page.goto('chrome-extension://'+id+'/src/library.html');
 await page.waitForSelector('#category-filter .category-trigger');
 assert.equal(await page.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true);
 assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com/*']})),true,'shipping manifest must authorize private R2 without optional all-site access');

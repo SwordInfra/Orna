@@ -1,3 +1,4 @@
+import {hasVisualPermission} from './identity.mjs';
 // Conservative recognition of the native PDF toolbar. No OCR engine or
 // image storage. Only known glyphs and the page/total control are accepted.
 import {createRecordStore} from '../record-store.mjs';
@@ -119,6 +120,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
   async function sample(signal){
     const entries=await sessions();
     if(!Object.keys(entries).length)return {sampled:false};
+    if(!await hasVisualPermission(api)){await save({});return {sampled:false};}
     const generation=epoch,tab=await active();
     const entry=tab&&entries[tab.id];
     if(!entry||entry.url!==tab.url)return {sampled:false};
@@ -136,7 +138,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     if(!result?.page)return {sampled:true,recognized:false,metrics:result?.metrics};
     const applied=applyVisualPage(latest,result.page.page,entry.observation);
     signal?.throwIfAborted();
-    if(generation!==epoch)return {sampled:false};
+    if(generation!==epoch||!await hasVisualPermission(api))return {sampled:false};
     if(applied.book!==latest){
       const next=books.map(b=>b.id===latest.id?applied.book:b);
       await records.update(applied.book,latest);
@@ -149,6 +151,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     sample,
     invalidate(){epoch++;},
     async start(tabId,url,signal){
+      if(!await hasVisualPermission(api))throw Error('请先授权页码采集。');
       // The browser action popup can temporarily own focus. Resolve the
       // explicit tab from the gesture, not the last focused popup window.
       const tab=await api.tabs.get(tabId);
