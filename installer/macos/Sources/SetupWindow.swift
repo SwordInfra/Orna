@@ -65,17 +65,16 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             content.addSubview(text)
         }
         func button(_ title: String, x: CGFloat, y: CGFloat, width: CGFloat, action: Selector) -> NSButton {
-            let button = NSButton(title: title, target: self, action: action)
-            button.bezelStyle = .rounded
-            button.frame = NSRect(x: x, y: y, width: width, height: 30)
+            let button = OrnaActionButton(title: title, style: title == "Done" ? .primary : .secondary, target: self, action: action)
+            button.frame = NSRect(x: x, y: y, width: width, height: title == "Done" ? OrnaActionButton.primaryHeight : OrnaActionButton.secondaryHeight)
             content.addSubview(button)
             return button
         }
         label("Orna \(version) installed", y: 316, size: 19, bold: true)
         label("Connect Orna to your browser.", y: 280, height: 24)
         label("1. Open your browser’s Extensions page", y: 247, bold: true)
-        let chrome = button("Open Chrome", x: 24, y: 210, width: 144, action: #selector(openChrome))
-        let edge = button("Open Edge", x: 176, y: 210, width: 144, action: #selector(openEdge))
+        let chrome = button("Open Chrome", x: 24, y: 208, width: 144, action: #selector(openChrome))
+        let edge = button("Open Edge", x: 176, y: 208, width: 144, action: #selector(openEdge))
         chrome.isEnabled = applicationURL(.chrome) != nil
         edge.isEnabled = applicationURL(.edge) != nil
         if !chrome.isEnabled && !edge.isEnabled {
@@ -85,9 +84,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         drag.frame = NSRect(x: 24, y: 85, width: 432, height: 72)
         content.addSubview(drag)
         label("Or click Load unpacked, press ⌘⇧G and paste the folder path.\nKeep your existing Orna registration to preserve your data.", y: 44, height: 36, size: 11)
-        _ = button("Show in Finder", x: 24, y: 12, width: 142, action: #selector(revealFolder))
-        _ = button("Copy folder path", x: 174, y: 12, width: 142, action: #selector(copyFolderPath))
-        _ = button("Done", x: 362, y: 12, width: 94, action: #selector(done))
+        _ = button("Show in Finder", x: 24, y: 10, width: 142, action: #selector(revealFolder))
+        _ = button("Copy folder path", x: 174, y: 10, width: 142, action: #selector(copyFolderPath))
+        _ = button("Done", x: 362, y: 8, width: 94, action: #selector(done))
         window.center()
     }
     func applicationURL(_ browser: InstallerBrowser) -> URL? {
@@ -119,12 +118,13 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     }
     func verifyUI() -> Bool {
         guard let content = window.contentView else { return false }
+        captureNativeUISnapshots(content, name: "browser-setup")
         let buttons = content.subviews.compactMap { $0 as? NSButton }
         return drag.folder.path == folder.path && drag.superview === content &&
             content.bounds.contains(drag.frame) && !drag.isHidden &&
             ["Open Chrome", "Open Edge", "Show in Finder", "Copy folder path", "Done"].allSatisfy { title in
-                buttons.contains { $0.title == title && content.bounds.contains($0.frame) && $0.action != nil }
-            }
+                buttons.contains { $0.title == title && content.bounds.contains($0.frame) && $0.action != nil && ($0 as? OrnaActionButton) != nil && $0.frame.height >= OrnaActionButton.secondaryHeight }
+            } && buttons.contains { $0.title == "Done" && ($0 as? OrnaActionButton)?.verifyRenderedHeight() == true }
     }
     @objc func done() {
         do { try ExtensionInstaller().completeBrowserSetup(at: folder) }

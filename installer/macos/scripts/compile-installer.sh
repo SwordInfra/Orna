@@ -8,5 +8,5 @@ OUTPUT=$2
 set -- -O
 if [[ "${RELEASE_BUILD:-0}" != 1 ]]; then set -- "$@" -D ORNA_PREVIEW; fi
 xcrun swiftc "$@" -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-  "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/SetupWindow.swift" \
+  "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/OrnaActionButton.swift" "$ROOT/Sources/SetupWindow.swift" \
   "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/Installer/main.swift" -o "$OUTPUT"

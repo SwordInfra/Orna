@@ -58,7 +58,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     private let status = NSTextField(labelWithString: "Checking for updates…")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let versionLabel = NSTextField(labelWithString: "")
-    private let action = NSButton(title: "Check for updates", target: nil, action: nil)
+    private let action = OrnaActionButton(title: "Check for updates", style: .primary)
     private let progress = NSProgressIndicator()
     private let advanced = NSButton(title: "Advanced", target: nil, action: nil)
     private let chevron = NSImageView()
@@ -116,7 +116,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         content.addSubview(versionLabel)
         refreshVersion()
         _ = label("Software Update", NSRect(x: 24, y: 96, width: 392, height: 20), bold: true)
-        card(NSBox(), NSRect(x: 24, y: 120, width: 392, height: 100))
+        card(NSBox(), NSRect(x: 24, y: 120, width: 392, height: 104))
         status.frame = NSRect(x: 38, y: 132, width: 364, height: 20)
         status.font = .systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(status)
@@ -125,10 +125,9 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         detail.textColor = .secondaryLabelColor
         content.addSubview(detail)
         action.target = self; action.action = #selector(updateAction)
-        action.bezelStyle = .rounded; action.bezelColor = brandPurple
-        action.frame = NSRect(x: 37, y: 180, width: 366, height: 32)
+        action.frame = NSRect(x: 37, y: 180, width: 366, height: OrnaActionButton.primaryHeight)
         content.addSubview(action)
-        progress.frame = NSRect(x: 40, y: 191, width: 360, height: 10)
+        progress.frame = NSRect(x: 40, y: 193, width: 360, height: 10)
         progress.style = .bar; progress.isIndeterminate = true; progress.isHidden = true
         content.addSubview(progress)
         _ = label("Browsers", NSRect(x: 24, y: 235, width: 392, height: 20), bold: true)
@@ -145,7 +144,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             browserLabels.append(label("Checking status…", NSRect(x: 77, y: y+18, width: 235, height: 17), size: 11))
             let manage = NSButton(title: "Manage", target: self, action: browser == .chrome ? #selector(openChrome) : #selector(openEdge))
             manage.bezelStyle = .inline; manage.contentTintColor = brandPurple
-            manage.frame = NSRect(x: 325, y: y+2, width: 77, height: 27)
+            manage.frame = NSRect(x: 325, y: y, width: 77, height: 32)
+            manage.font = .systemFont(ofSize: 13, weight: .medium)
             manage.isEnabled = installed != nil
             browserButtons.append(manage)
             content.addSubview(manage)
@@ -214,8 +214,11 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         guard let content = window.contentView else { return false }
         let collapsed = uninstallButton.isHidden && !advanced.isHidden && content.bounds.contains(advanced.frame) &&
             action.title == "Check for updates" && content.bounds.contains(action.frame) && !action.isHidden &&
+            action.verifyRenderedHeight() &&
             !(NSApplication.shared.mainMenu?.items.first?.submenu?.items.map(\.title).contains("Uninstall Orna…") ?? true)
+        captureNativeUISnapshots(content, name: "manager")
         setExpanded(true, animate: false)
+        captureNativeUISnapshots(content, name: "manager-advanced")
         let open = !uninstallButton.isHidden && content.bounds.contains(uninstallButton.frame) && content.bounds.contains(footer.frame)
         setExpanded(false, animate: false)
         return collapsed && open && uninstallButton.isHidden && content.bounds.contains(footer.frame)
@@ -468,6 +471,7 @@ do {
     try installer.makeVisible(target)
     let manager = CompanionWindow(application: target, version: version)
     if smoke {
+        manager.window.makeKeyAndOrderFront(nil)
         guard manager.verifyUI() else { throw InstallFailure(message: "Missing or clipped manager controls") }
         print("PASS: resolved installed app and visible manager controls and menu")
         exit(0)

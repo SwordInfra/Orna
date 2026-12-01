@@ -44,3 +44,19 @@ test('native installer compile flags are safe for macOS Bash 3.2 in release and 
     assert.doesNotMatch(read('installer/macos/scripts/build-macos.sh'),/PREVIEW\[@\]/);
   }finally{await rm(dir,{recursive:true,force:true})}
 });
+
+test('both native windows compile the same full-height action button instead of fixed AppKit bezels',()=>{
+  const manager=read('installer/macos/Sources/main.swift');
+  const installer=read('installer/macos/Sources/Installer/main.swift');
+  const setup=read('installer/macos/Sources/SetupWindow.swift');
+  assert.match(manager,/let action = OrnaActionButton\(/);
+  assert.match(installer,/let primary = OrnaActionButton\(/);
+  assert.match(setup,/let button = OrnaActionButton\(/);
+  assert.doesNotMatch(manager,/action\.bezelStyle\s*=/);
+  assert.doesNotMatch(installer,/primary\.bezelStyle\s*=/);
+  for(const path of ['installer/macos/scripts/build-macos.sh','installer/macos/scripts/compile-installer.sh']){
+    assert.match(read(path),/Sources\/OrnaActionButton\.swift/);
+  }
+  assert.match(manager,/action\.verifyRenderedHeight\(/);
+  assert.match(installer,/primary\.verifyRenderedHeight\(/);
+});

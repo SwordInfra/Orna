@@ -21,7 +21,7 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/NativeActivation.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/OrnaActionButton.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/NativeActivation.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
 done
 xcrun lipo -create "$WORK/manager-arm64" "$WORK/manager-x86_64" -output "$APP/Contents/MacOS/Orna"
 xcrun lipo "$APP/Contents/MacOS/Orna" -verify_arch arm64 x86_64

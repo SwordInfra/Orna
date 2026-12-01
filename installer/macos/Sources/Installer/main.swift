@@ -56,7 +56,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private let heading = NSTextField(labelWithString: "")
     private let version = NSTextField(labelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let primary = NSButton(title: "", target: nil, action: nil)
+    private let primary = OrnaActionButton(title: "", style: .primary)
     private let secondary = NSButton(title: "Cancel", target: nil, action: nil)
     private let progress = NSProgressIndicator()
     private let information = NSBox()
@@ -130,7 +130,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             browserItems.append(label(browser == .chrome ? "Google Chrome" : "Microsoft Edge", frame: NSRect(x: 77, y: y+9, width: 195, height: 18), medium: true))
             let button = NSButton(title: "Set up", target: self, action: browser == .chrome ? #selector(setupChrome) : #selector(setupEdge))
             button.bezelStyle = .inline; button.contentTintColor = purple
-            button.frame = NSRect(x: 281, y: y+5, width: 73, height: 25)
+            button.frame = NSRect(x: 281, y: y+2, width: 73, height: 32)
+            button.font = .systemFont(ofSize: 13, weight: .medium)
             button.isEnabled = application != nil
             content.addSubview(button); browserItems.append(button)
         }
@@ -145,9 +146,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         progress.isIndeterminate = true
         progress.isHidden = true
         content.addSubview(progress)
-        primary.frame = NSRect(x: 32, y: 48, width: 336, height: 34)
-        primary.bezelStyle = .rounded
-        primary.bezelColor = purple
+        primary.frame = NSRect(x: 32, y: 46, width: 336, height: OrnaActionButton.primaryHeight)
         primary.target = self
         primary.action = #selector(performAction)
         primary.keyEquivalent = "\r"
@@ -250,12 +249,14 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     #if ORNA_PREVIEW
     func verifyFirstInstallUI(payload: URL) throws -> Bool {
-        guard intent == .install else { throw InstallFailure(message: "Expected a first installation.") }
+        guard intent == .install, primary.verifyRenderedHeight() else { throw InstallFailure(message: "Expected a first installation with a full-height action button.") }
+        if let content = window.contentView { captureNativeUISnapshots(content, name: "installer") }
         let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
         let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
         finishInstallation(installed, configure: configure)
-        guard primary.title == "Continue", primary.isEnabled, secondary.title == "Set up later",
+        guard primary.title == "Continue", primary.isEnabled, primary.verifyRenderedHeight(), secondary.title == "Set up later",
               browserItems.allSatisfy({ !$0.isHidden }), informationItems.allSatisfy({ $0.isHidden }) else { return false }
+        if let content = window.contentView { captureNativeUISnapshots(content, name: "installer-browser-selection") }
         presentSetup()
         return setup?.window.isVisible == true && setup?.verifyUI() == true
     }
