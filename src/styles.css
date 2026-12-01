@@ -691,8 +691,8 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .library-consent button { font-size:12px; padding:6px 10px; }
 
 .source-url-group{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1}
-.source-url-group .file-origin{flex:0 1 auto}
-.pdf-cloud-icon{display:inline-block;width:18px;height:18px;flex:none;vertical-align:middle;background:currentColor;mask:url('./assets/orna-cloud.svg') center/contain no-repeat;-webkit-mask:url('./assets/orna-cloud.svg') center/contain no-repeat;color:#85828c}
+.source-url-group .file-origin{flex:1 1 0;min-width:0}
+.pdf-cloud-icon{display:inline-block;width:18px;height:18px;flex:0 0 18px;vertical-align:middle;background:currentColor;mask:url('./assets/orna-cloud.svg') center/contain no-repeat;-webkit-mask:url('./assets/orna-cloud.svg') center/contain no-repeat;color:#85828c}
 .pdf-cloud-icon[data-status="stored"]{color:#8050c4}
 .pdf-cloud-icon[data-status="error"]{color:#b8860b}
 :root[data-theme="dark"] .pdf-cloud-icon[data-status="stored"]{color:#b38aff}

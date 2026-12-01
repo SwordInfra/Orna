@@ -2,6 +2,7 @@
 // Only the localhost fixture origin is preauthorized in the temporary manifest.
 import { chromium } from 'playwright';
 import {waitForAsync} from './browser-wait.mjs';
+import {assertPdfUrlLayout} from './browser-pdf-url-layout.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, cp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1170,6 +1171,8 @@ try {
   assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   await page.locator('#exit-settings').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
+  await assertPdfUrlLayout(page);
+  console.log('PASS cloud icon remains fixed before short and truncated PDF URLs in narrow and wide rows');
 
 
 

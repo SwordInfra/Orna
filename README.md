@@ -20,7 +20,7 @@ Orna uses a violet brand palette derived from its purple icon. The popup, librar
 
 ## Two entry points
 
-The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation.
+The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation. Online PDF storage status icons sit immediately before the URL; long URLs are truncated without hiding the status or retry action.
 
 The toolbar popup and full-page interface use two tabs:
 
