@@ -235,3 +235,26 @@ test('appearance picker has three choices, updates from shared storage and rolls
   assert.match(trigger.textContent,/浅色/);
   assert.equal(dialog.querySelector('#theme-error').hidden,false);
 });
+
+test('Cloud Sync has an explicit Console entry for server-managed preferences in both settings layouts',async()=>{
+  const {setLocale}=await import('../src/i18n.mjs');
+  try {
+    for(const locale of ['zh-CN','en']){
+      setLocale(locale);
+      for(const inline of [false,true]){
+        const doc=new JSDOM(await readFile(inline?'src/library.html':'src/popup.html','utf8')).window.document;
+        const dialog=installSettings(doc,undefined,async()=>({ok:true,state:'signed-out'}),{inline});
+        const link=dialog.querySelector('#settings-cloud-manage');
+        assert.equal(link.textContent.trim(),locale==='en'?'Open Console ↗':'前往 Console ↗');
+        assert.equal(link.href,'https://swordlab.dev/console/orna/');
+        assert.equal(link.target,'_blank');
+        assert.match(link.rel,/noopener/);
+        assert.equal(link.hidden,false);
+        const hint=dialog.querySelector('#settings-cloud-console-note');
+        assert.match(hint.textContent,/Console/);
+        assert.match(hint.textContent,locale==='en'?/PDF storage/:/PDF 云端存储/);
+        assert.ok(link.closest('#settings-cloud').contains(hint));
+      }
+    }
+  } finally {setLocale('zh-CN');}
+});

@@ -432,7 +432,8 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
  .settings-cloud { padding:14px 0; border-bottom:1px solid var(--line); }
 .settings-cloud-heading, .settings-cloud-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .settings-cloud-heading h3 { font-size:13px; font-weight:600; margin:0; }
-.settings-cloud-heading a { font-size:12px; color:var(--accent-dark); text-decoration:none; }
+.settings-cloud-heading a { font-size:12px; color:var(--accent-dark); text-decoration:none; flex-shrink:0; white-space:nowrap; }
+.settings-cloud-console-note { margin:8px 0 12px; color:var(--muted); font-size:12px; }
 .settings-cloud-heading a:hover { text-decoration:underline; }
 .settings-cloud-row { margin-top:11px; font-size:13px; color:var(--muted); }
 .settings-cloud-row strong { color:var(--ink); font-weight:500; text-align:right; overflow-wrap:anywhere; }
@@ -687,3 +688,35 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .library-consent[hidden] { display:none; }
 .library-consent p { flex:1; min-width:180px; margin:0; font-size:12px; color:var(--muted); }
 .library-consent button { font-size:12px; padding:6px 10px; }
+
+/* Settings has its own navigation; only the right pane scrolls. */
+html:has(> body.library #view-settings:not([hidden])) { overflow:hidden; }
+.library:has(#view-settings:not([hidden])) { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+.library:has(#view-settings:not([hidden])) > .site-header { flex-shrink:0; }
+.library:has(#view-settings:not([hidden])) .library-main { flex:1 1 auto; min-height:0; grid-template-rows:minmax(0,1fr); }
+.settings-nav { grid-column:1; grid-row:1; display:flex; flex-direction:column; gap:5px; padding:24px 14px; border-right:1px solid var(--line); background:var(--popup-bg); min-height:0; overflow-y:auto; scrollbar-width:thin; }
+.settings-nav button { display:flex; align-items:center; gap:10px; padding:10px 12px; border:0; border-radius:7px; background:transparent; color:var(--muted); font-weight:600; text-align:left; }
+.settings-nav button:hover { background:var(--accent-pale); color:var(--accent-dark); }
+.settings-nav .settings-nav-item.active { background:var(--accent-soft); color:var(--accent-dark); box-shadow:inset 3px 0 var(--accent); }
+.settings-nav svg, .settings-page h3 svg { width:17px; height:17px; flex:0 0 17px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.settings-nav-heading { padding:12px 12px 5px; color:var(--ink); font-weight:650; }
+.settings-nav .settings-back { font-size:12px; padding-block:7px; }
+#view-settings { min-height:0; overflow-y:auto; overscroll-behavior-y:contain; scrollbar-width:thin; scrollbar-color:var(--accent-border) transparent; }
+#view-settings:focus-visible { outline:2px solid var(--accent-focus); outline-offset:-2px; }
+.settings-page .settings-card { padding:18px 23px; margin-bottom:14px; }
+.settings-page .settings-card.settings-section-active { border-color:var(--accent-border); }
+.settings-page .settings-card h3 { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.settings-page .settings-card h3 svg { color:var(--accent-dark); }
+.settings-page .settings-cloud-heading h3 { margin-bottom:0; }
+.settings-page .settings-card .about-details { padding:8px 0 2px; }
+.settings-page #settings-permissions .settings-local-file { border-top:0; }
+.settings-page #settings-permissions .about-links { border-top:1px solid var(--line); padding-top:7px; }
+.settings-page #settings-about .about-link-button { padding:3px 0; font-weight:650; font-size:16px; }
+@media (max-width:650px) {
+  .library:has(#view-settings:not([hidden])) .library-main { grid-template-rows:auto minmax(0,1fr); }
+  .settings-nav { flex-direction:row; flex-wrap:wrap; align-items:center; padding:7px 12px; gap:4px; border-right:0; border-bottom:1px solid var(--line); }
+  .settings-nav-heading { display:none; }
+  .settings-nav button { padding:7px 9px; font-size:12px; }
+  .settings-nav svg { width:14px; height:14px; flex-basis:14px; }
+  .settings-page .settings-card { padding:14px 16px; }
+}

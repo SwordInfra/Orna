@@ -54,7 +54,7 @@ export function installSettings(doc = document, language, send = message => chro
   dialog.innerHTML = `
     <button class="about-close" type="button" aria-label="关闭设置">×</button>
     <h2 id="settings-title">设置</h2>
-    <section class="settings-card settings-general" aria-labelledby="settings-general-title">
+    <section id="settings-general" class="settings-card settings-general" aria-labelledby="settings-general-title">
     <h3 id="settings-general-title">常规</h3>
     <dl class="about-details">
       <div class="about-language-row"><dt id="ui-language-label">界面语言</dt><dd><div id="ui-language"></div></dd></div>
@@ -70,8 +70,9 @@ export function installSettings(doc = document, language, send = message => chro
       <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
     </div>
     </section>
-    <section class="settings-card settings-cloud" aria-labelledby="settings-cloud-title">
-      <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer">管理同步模式 ↗</a></div>
+    <section id="settings-cloud" class="settings-card settings-cloud" aria-labelledby="settings-cloud-title">
+      <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer" aria-describedby="settings-cloud-console-note">前往 Console ↗</a></div>
+      <p id="settings-cloud-console-note" class="settings-cloud-console-note">同步模式、PDF 云端存储等配置统一在 Console 中管理。</p>
       <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
       <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
       <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
@@ -84,8 +85,33 @@ export function installSettings(doc = document, language, send = message => chro
       </div>
     </section>
     ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
-    <section class="settings-card"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
+    <section id="settings-about" class="settings-card" aria-labelledby="open-about"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
 `;
+  if (inline) {
+    const general=dialog.querySelector('#settings-general');
+    const appearance=doc.createElement('section');
+    appearance.id='settings-appearance';
+    appearance.className='settings-card';
+    appearance.setAttribute('aria-labelledby','settings-appearance-title');
+    appearance.innerHTML='<h3 id="settings-appearance-title">外观</h3><dl class="about-details"></dl>';
+    appearance.querySelector('dl').append(dialog.querySelector('.about-theme-row'));
+    appearance.append(dialog.querySelector('#theme-error'));
+    const permissions=doc.createElement('section');
+    permissions.id='settings-permissions';
+    permissions.className='settings-card';
+    permissions.setAttribute('aria-labelledby','settings-permissions-title');
+    permissions.innerHTML='<h3 id="settings-permissions-title">访问权限</h3>';
+    permissions.append(general.querySelector('.settings-local-file'),general.querySelector('.about-links'));
+    permissions.querySelector('[data-cover-authorization] span').firstChild.nodeValue='网站内容访问';
+    general.after(appearance,permissions);
+    const backup=doc.querySelector('#settings-backup');
+    if (backup) dialog.querySelector('#settings-about').before(backup);
+    for (const item of doc.querySelectorAll('#settings-nav [data-settings-section]')) {
+      const section=dialog.querySelector('#'+item.getAttribute('aria-controls'));
+      const heading=section?.querySelector('h3');
+      if (heading) heading.prepend(item.querySelector('svg').cloneNode(true));
+    }
+  }
   localizeStatic(dialog);
   (inline ? doc.querySelector('#settings-mount') : doc.body).append(dialog);
   if (inline) dialog.querySelector('.about-close').hidden = true;

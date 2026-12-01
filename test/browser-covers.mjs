@@ -418,7 +418,7 @@ try {
   await page.setViewportSize({width:1600,height:720});
   const centeredLayout=()=>page.evaluate(()=>{
     const main=document.querySelector('.library-main').getBoundingClientRect();
-    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+    const nav=document.querySelector('.library-tabs:not([hidden]),#settings-nav:not([hidden])').getBoundingClientRect();
     const visible=[...document.querySelectorAll('.library-main > .tab-view')].find(el=>!el.hidden).getBoundingClientRect();
     const brand=document.querySelector('.site-header .brand').getBoundingClientRect();
     return {width:main.width,left:main.left,right:document.documentElement.clientWidth-main.right,navLeft:nav.left,contentRight:visible.right,mainRight:main.right,brandLeft:brand.left};
@@ -437,6 +437,44 @@ try {
   await assertCentered();
   await page.locator('#open-settings').click();
   await assertCentered();
+  assert.equal(await page.locator('.library-tabs').isVisible(),false);
+  assert.equal(await page.locator('#settings-nav').isVisible(),true);
+  const consoleLink=page.locator('#settings-cloud-manage');
+  assert.equal(await consoleLink.getAttribute('href'),'https://swordlab.dev/console/orna/');
+  assert.equal(await consoleLink.getAttribute('target'),'_blank');
+  assert.match(await consoleLink.textContent(),/Console/);
+  assert.deepEqual(await page.locator('#settings-dialog > .settings-card').evaluateAll(cards=>cards.map(card=>card.id)),
+    ['settings-general','settings-appearance','settings-permissions','settings-cloud','settings-backup','settings-about']);
+  // A short viewport guarantees that every anchor is exercised in a real scroller.
+  await page.setViewportSize({width:1600,height:480});
+  const navBounds=await page.locator('#settings-nav').boundingBox();
+  const activeSetting=()=>page.locator('#settings-nav [aria-current="location"]').getAttribute('data-settings-section');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('[data-settings-section="cloud"]').click();
+  assert.equal(await activeSetting(),'cloud');
+  await page.waitForFunction(()=>{
+    const scroller=document.querySelector('#view-settings');
+    const card=document.querySelector('#settings-cloud').getBoundingClientRect();
+    const viewport=scroller.getBoundingClientRect();
+    return scroller.scrollTop>0&&card.bottom>viewport.top&&card.top<viewport.bottom;
+  });
+  await page.locator('[data-settings-section="backup"]').click();
+  assert.equal(await activeSetting(),'backup');
+  await page.locator('[data-settings-section="about"]').click();
+  assert.equal(await activeSetting(),'about');
+  await page.waitForFunction(()=>{const el=document.querySelector('#view-settings');return el.scrollTop>=el.scrollHeight-el.clientHeight-1;});
+  const pane=await page.locator('#view-settings').boundingBox();
+  await page.mouse.move(pane.x+pane.width/2,pane.y+pane.height/2);
+  await page.mouse.wheel(0,-10000);
+  await page.waitForFunction(()=>document.querySelector('#view-settings').scrollTop===0&&document.querySelector('#settings-nav [aria-current="location"]')?.dataset.settingsSection==='general');
+  await page.mouse.wheel(0,10000);
+  await page.waitForFunction(()=>document.querySelector('#settings-nav [aria-current="location"]')?.dataset.settingsSection==='about');
+  assert.deepEqual(await page.locator('#settings-nav').boundingBox(),navBounds);
+  assert.equal(await page.evaluate(()=>window.scrollY),0);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.locator('#exit-settings').click();
+  assert.equal(await page.locator('#view-add').isVisible(),true);
+  assert.equal(await page.locator('#settings-nav').isVisible(),false);
   await page.locator('[data-view="records"]').click();
   await page.setViewportSize({width:1280,height:720});
   const headerRects=()=>page.evaluate(()=>Object.fromEntries(
@@ -501,7 +539,7 @@ try {
   await page.locator('#export-error').waitFor({state:'hidden',timeout:7000});
   assert.equal(await page.locator('#records-status').textContent(),statusBefore);
   await page.evaluate(()=>window.restoreExportMessage());
-  await page.locator('[data-view="records"]').click();
+  await page.locator('#exit-settings').click();
   if(originalViewport) await page.setViewportSize(originalViewport);
   console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and transient export error');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
@@ -847,7 +885,7 @@ try {
   await about.locator('.about-close').click();
   await about.waitFor({state:'hidden'});
   assert.equal(await page.locator('#view-settings').isVisible(),true);
-  await page.locator('[data-view="records"]').click();
+  await page.locator('#exit-settings').click();
   assert.equal(await page.locator('#view-records').isVisible(),true);
   const aboutPopup=await context.newPage();
   await aboutPopup.setViewportSize({width:420,height:550});
@@ -903,7 +941,7 @@ try {
   await page.locator('#settings-dialog #open-about').click();
   assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
   await page.locator('#about-dialog .about-close').click();
-  await page.locator('[data-view="records"]').click();
+  await page.locator('#exit-settings').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
   assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(252, 251, 254)');
@@ -1095,7 +1133,7 @@ try {
   await page.locator('#ui-language .category-trigger').click();
   await page.locator('#ui-language [data-option-id="en"]').click();
   await page.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#category-filter .category-trigger')));
-  await page.locator('[data-view="records"]').click();
+  await page.locator('#exit-settings').click();
   await page.locator('#category-filter .category-trigger').click();
   assert.ok(await page.locator('#category-filter .category-option').filter({hasText:'Uncategorized'}).isVisible());
   await page.locator('.category-footer-action').click();
@@ -1122,7 +1160,7 @@ try {
   await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
   assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
-  await page.locator('[data-view="records"]').click();
+  await page.locator('#exit-settings').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
 
 
