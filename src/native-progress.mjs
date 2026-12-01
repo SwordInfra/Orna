@@ -142,12 +142,14 @@ export function parseEdgeProgress(bytes,keys){
   return result;
 }
 
-export async function fetchNativeSnapshot(url,keys,fetcher=fetch){
+export async function fetchNativeSnapshot(url,keys,fetcher=fetch,signal){
   if(edgeDatabaseUrl(url)!==url||!new URL(url).pathname.endsWith('/Pdf/pdfSQLite'))throw Error(DB_ERROR);
   // Bound memory and timeout, and require two identical reads. This is a
   // best-effort rollback-journal snapshot, never a transaction with Edge.
   async function read(){
-    const response=await fetcher(url,{cache:'no-store',signal:AbortSignal.timeout(3500)});
+    signal?.throwIfAborted();
+    const deadline=AbortSignal.timeout(3500);
+    const response=await fetcher(url,{cache:'no-store',signal:signal?AbortSignal.any([signal,deadline]):deadline});
     if(!response.ok||Number(response.headers.get('content-length'))>MAX_BYTES)throw Error(DB_ERROR);
     const reader=response.body?.getReader();
     if(!reader)throw Error(DB_ERROR);
@@ -161,6 +163,7 @@ export async function fetchNativeSnapshot(url,keys,fetcher=fetch){
   try{
     const first=await read(),second=await read();
     if(first.length!==second.length||first.some((x,i)=>x!==second[i]))throw Error(DB_ERROR);
+    signal?.throwIfAborted();
     return parseEdgeProgress(second,keys);
   }catch{throw Error(DB_ERROR);}
 }
