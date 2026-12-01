@@ -11,6 +11,14 @@ on:
       - '.github/workflows/production-cross-runner.yml'
       - '.github/actions/prepare-edge/**'
   workflow_dispatch:
+    inputs:
+      pair:
+        description: Browser pair for production acceptance
+        type: choice
+        default: mixed
+        options:
+          - mixed
+          - edge
 permissions:
   contents: read
 jobs:
@@ -40,9 +48,11 @@ jobs:
       - name: Verify independent Chrome native capture (no production credentials)
         if: matrix.role == 'B'
         env:
-          ORNA_CHROME_CROSS_SMOKE: '1'
-          ORNA_CHROME_REPORT: ${{ runner.temp }}/cross-runner-B.json
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
+          ORNA_ROLE: B
+          ORNA_ACCEPTANCE_MODE: smoke
+          ORNA_ACCEPTANCE_PAIR: mixed
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-B.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/production-cross-runner.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,18 +85,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-edge
+        if: matrix.role == 'A' || inputs.pair == 'edge'
         with:
           role: ${{ matrix.role }}
+      - uses: ./.github/actions/prepare-chrome
+        if: matrix.role == 'B' && inputs.pair == 'mixed'
       - name: Verify production Orna Cloud between independent hosts
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: production
+          ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
           ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
         run: |
           test -n "$ORNA_TEST_EMAIL" && test -n "$ORNA_TEST_PASSWORD" || { echo 'Configure dedicated acceptance account environment secrets'; exit 1; }
-          node test/production-cross-runner.mjs
+          if [[ "$ORNA_ROLE" == B && "$ORNA_ACCEPTANCE_PAIR" == mixed ]]; then
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/production-cross-runner.mjs
+          else
+            node test/production-cross-runner.mjs
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,4 +124,4 @@ jobs:
           pattern: independent-production-*
           path: evidence
           merge-multiple: true
-      - run: node test/verify-cross-runner.mjs evidence production
+      - run: node test/verify-cross-runner.mjs evidence production "${{ inputs.pair }}"

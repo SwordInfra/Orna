@@ -40,3 +40,22 @@ test('mixed-browser proof requires actual branded browsers, separate boots and m
     assert.notEqual((await run({...b,boot:a.boot})).status,0);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('mixed production evidence requires automatic Chrome capture and restart',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'orna-production-proof-'));
+  try{
+    const common={mode:'production',result:'passed',run:'1',attempt:'1',version:'0.0.31',host:'a'.repeat(64),commit:'f'.repeat(40),account:'d'.repeat(64),first:{page:7,revision:1,deviceId:'A'},reverse:{page:3,revision:2,deviceId:'B'}};
+    const a={...common,role:'A',boot:'b'.repeat(64),edge:'Microsoft Edge 158',cases:[{name:'A restores B page 3 from production'}]};
+    const cases=[{name:'B restores A page 7 from production'},{name:'Chrome actual scroll updates shared Orna record without another gesture',initial:7,page:3},{name:'Chrome restart preserves login and restores page 3'}];
+    const b={...common,role:'B',boot:'c'.repeat(64),browser:'Google Chrome 158',cases};
+    await writeFile(join(dir,'cross-runner-A.json'),JSON.stringify(a));
+    const run=async proof=>{
+      await writeFile(join(dir,'cross-runner-B.json'),JSON.stringify(proof));
+      return spawnSync(process.execPath,['test/verify-cross-runner.mjs',dir,'production','mixed'],{encoding:'utf8'});
+    };
+    assert.equal((await run(b)).status,0);
+    assert.notEqual((await run({...b,cases:cases.filter((_,i)=>i!==1)})).status,0);
+    assert.notEqual((await run({...b,cases:cases.slice(0,2)})).status,0);
+    assert.notEqual((await run({...b,reverse:{...b.reverse,deviceId:'A'}})).status,0);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

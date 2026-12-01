@@ -31,7 +31,10 @@ if(mode==='production'){
   assert.notEqual(a.first.deviceId,a.reverse.deviceId);
   assert.ok(a.cases.some(c=>c.name==='A restores B page 3 from production'));
   assert.ok(b.cases.some(c=>c.name==='B restores A page 7 from production'));
-  if(pair==='mixed')assert.ok(b.cases.some(c=>c.name==='Chrome restart preserves login and restores page 3'));
+  if(pair==='mixed'){
+    assert.ok(b.cases.some(c=>c.name==='Chrome actual scroll updates shared Orna record without another gesture'&&c.initial===7&&c.page===3));
+    assert.ok(b.cases.some(c=>c.name==='Chrome restart preserves login and restores page 3'));
+  }
   console.log('PASS: independent hosts, production authenticated D1 round trip A7 → B7 → B3 → A3');
 }else{
   assert.ok(a.cases.some(c=>c.name==='native online PDF capture'));
