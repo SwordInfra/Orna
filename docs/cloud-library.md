@@ -14,11 +14,11 @@ The first full catalog sync requires a one-time account-wide confirmation:
 saved online PDF/web URLs, titles, category IDs/names, reading status,
 creation time and local PDF descriptors (UUID and optional content hash) are
 stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
-application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history or local absolute paths. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
+application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history. Local PDF source paths are saved as private catalog metadata. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 
-Local PDFs restored on another device without an archive appear as unlinked records with a manual relink action. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. Their original paths remain device-local. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
+Local PDFs restore their original file URL. If the path is not accessible on the current device, a cloud archive can be opened or the file can be manually relinked. Legacy records with no source path remain unlinked until a device with a valid association syncs them. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. A device-specific relink preserves the original cloud source URL. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
 Reading-duration/open-count statistics and covers remain local.
 
 ## Protocol
@@ -63,5 +63,5 @@ descriptors and local identity. Imports still accept earlier versions.
 Unit and mocked background tests cover empty-device restore (including more
 than one page of results), consent, metadata edits, category and record
 deletion, offline/lost-response retries, conflict handling, account and
-mode isolation, local PDF path privacy, backup/relink and post-restore
+mode isolation, local PDF source path restoration, backup/relink and post-restore
 page pull. Independent-host production acceptance remains tracked by #64.

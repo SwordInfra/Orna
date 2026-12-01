@@ -457,7 +457,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
 test('enabling local PDF storage starts upload from settings alarm without a full-sync alarm',async()=>{
   const id=crypto.randomUUID(),userId='local-toggle';
   const book={id,cloudLocalId:id,tracked:true,kind:'pdf',type:'local',url:'file:///tmp/%E5%AE%89%E9%98%B3%20120.pdf',title:'Local PDF',firstOpenedAt:100,lastOpenedAt:100,shelfId:'reading',readingStatus:'unread'};
-  const payload={kind:'record',source:'local_pdf',url:null,local_id:id,content_hash:null,title:book.title,category_id:null,reading_status:'unread',created_at:100};
+  const payload={kind:'record',source:'local_pdf',url:book.url,local_id:id,content_hash:null,title:book.title,category_id:null,reading_status:'unread',created_at:100};
   const key=await libraryKey(userId,payload),row={key,payload,revision:1,sequence:1,mutation_id:crypto.randomUUID(),updated_at:100};
   const data={books:[book],shelves:[{id:'reading',name:'未分类'}],coverStatuses:{[id]:{state:'ready'}},[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000},ornaCloudLibraryV1:{userId,mode:'orna_cloud',cursor:1,known:{[key]:row},deletes:{},pending:{},consentRequired:false,settingsUpdatedAt:1}};
   const calls=[],originalFetch=globalThis.fetch;

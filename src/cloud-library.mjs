@@ -11,6 +11,15 @@ const counter=n=>Number.isSafeInteger(n)&&n>=0;
 const encoder=new TextEncoder();
 const clean=(v,max)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max).trim():'';
 const categoryId=id=>uuid(id)?id:null;
+// A source path identifies the saved document, not the current device's
+// association. Keep the canonical cloud source when another device relinks.
+function localSource(raw){
+  const url=normalizePdfUrl(raw);
+  if(!url||!url.startsWith('file:')||url.length>4096)return null;
+  const parsed=new URL(url);
+  if(parsed.search||/[\u0000-\u001f\u007f]/.test(decodeURIComponent(parsed.pathname)))return null;
+  return url;
+}
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export async function libraryKey(user,p){
   const type=p.kind==='category'?'category':p.source;
@@ -21,7 +30,7 @@ export async function libraryKey(user,p){
 function payload(book){
   if(!book.tracked)return null;
   const source=recordKind(book)==='web'?'web':book.type==='local'?'local_pdf':'online_pdf';
-  const url=source==='local_pdf'?null:source==='web'?normalizeWebUrl(book.url):normalizePdfUrl(book.url,{allowSuffixlessOnline:true});
+  const url=source==='local_pdf'?localSource(book.cloudSourceUrl)||localSource(book.url):source==='web'?normalizeWebUrl(book.url):normalizePdfUrl(book.url,{allowSuffixlessOnline:true});
   if(source!=='local_pdf'&&(!url||!/^https?:/.test(url)||url.length>4096))return null;
   const local_id=source==='local_pdf'?(book.cloudLocalId||book.id):null;
   if(source==='local_pdf'&&!uuid(local_id))return null;
@@ -38,7 +47,7 @@ function canonical(p){
   }
   if(!p||Object.keys(p).length!==9||p.kind!=='record'||!['web','online_pdf','local_pdf'].includes(p.source)||!p.title||clean(p.title,1024)!==p.title||!['unread','reading','finished'].includes(p.reading_status)||!counter(p.created_at)||!(p.category_id===null||uuid(p.category_id)))throw Error('Invalid library record');
   if(p.source==='local_pdf'){
-    if(p.url!==null||!uuid(p.local_id)||!(p.content_hash===null||keyPattern.test(p.content_hash)))throw Error('Invalid local PDF');
+    if((p.url!==null&&localSource(p.url)!==p.url)||!uuid(p.local_id)||!(p.content_hash===null||keyPattern.test(p.content_hash)))throw Error('Invalid local PDF');
   }else{
     const url=p.source==='web'?normalizeWebUrl(p.url):normalizePdfUrl(p.url,{allowSuffixlessOnline:true});
     if(!url||url!==p.url||!/^https?:/.test(url)||url.length>4096||p.local_id!==null||p.content_hash!==null)throw Error('Invalid library URL');
@@ -96,7 +105,17 @@ export function createCloudLibrary(storage){
     const save=async({books:next,...patch}={})=>{await check();if(next){await records.replace(next,{...patch,[LIBRARY_KEY]:state},persistedBooks);persistedBooks=next;}else await storage.set({...patch,[LIBRARY_KEY]:state});};
     if(consent){const result=await call('consent',{version:1});if(result.version!==1)throw Error('Invalid consent response');}
     // No metadata leaves the device before an authenticated, consented pull.
-    let page=await call('list',{after:state.cursor});
+    let page;
+    try{page=await call('list',{after:state.cursor});}
+    catch(error){
+      if(error.code!=='invalid_cursor'||state.cursor===0)throw error;
+      // The server explicitly rejected this cursor (for example after cloud
+      // sync was disabled and re-enabled on another device). The old revisions,
+      // tombstones and pending mutations belong to the deleted catalog. Keep
+      // device records intact and reconcile against a fresh server baseline.
+      state={...fresh(userId),settingsUpdatedAt};
+      page=await call('list',{after:0});
+    }
     if(page.consentRequired){state.consentRequired=true;await save();return {consentRequired:true};}
     state.consentRequired=false;
 
@@ -131,8 +150,8 @@ export function createCloudLibrary(storage){
         const id=old?.id||crypto.randomUUID();
         const next={...(old||{id,tracked:true,firstOpenedAt:p.created_at,lastOpenedAt:p.created_at,readSeconds:0,openCount:0}),
           title:p.title,kind:p.source==='web'?'web':'pdf',type:p.source==='local_pdf'?'local':'online',
-          url:p.source==='local_pdf'?(old?.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
-        if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.content_hash)next.contentHash=p.content_hash;}
+          url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
+        if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.url)next.cloudSourceUrl=p.url;else delete next.cloudSourceUrl;if(p.content_hash)next.contentHash=p.content_hash;}
         if(p.reading_status!=='finished')delete next.finishedAt;
         books=old?books.map(b=>b.id===id?next:b):[...books,next];
         local.set(row.key,{id,payload:p});
@@ -213,6 +232,9 @@ export function createCloudLibrary(storage){
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload))))throw Error('Invalid library write response');
         if(result.status==='conflict')apply(row);
         state.known[row.key]=row;
+        if(row.payload?.source==='local_pdf'&&row.payload.url){
+          books=books.map(b=>b.cloudLocalId===row.payload.local_id&&b.type==='local'?{...b,cloudSourceUrl:row.payload.url}:b);
+        }
         delete state.deletes[row.key];delete state.pending[row.key];
         count++;
       }
