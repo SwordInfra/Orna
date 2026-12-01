@@ -117,3 +117,19 @@ test('multi-browser setup is driven by independently detected status rather than
   assert.doesNotMatch(manager,/needsBrowserSetup\(/);
   assert.match(manager,/setup\.actionTitle/);
 });
+
+test('manual drag step prominently identifies a real folder and the browser destination',()=>{
+  const setup=read('installer/macos/Sources/SetupWindow.swift');
+  assert.match(setup,/Drag & drop to install/);
+  assert.match(setup,/final class ExtensionDropIllustration/);
+  assert.match(setup,/Drop here/);
+  assert.match(setup,/setLineDash/);
+  assert.match(setup,/NSDraggingItem\(pasteboardWriter: folder as NSURL\)/);
+  assert.match(setup,/Waiting for you to drop the folder/);
+  assert.match(setup,/Can.t drag\? Install using Load unpacked/);
+  assert.match(setup,/if fallbackExpanded/);
+  assert.match(setup,/autoOpenDragStep\(/);
+  assert.match(setup,/autoOpenedDragKey != key/);
+  assert.match(setup,/window\.isFloatingPanel = true/);
+  assert.match(setup,/NSScrollView/);
+});
