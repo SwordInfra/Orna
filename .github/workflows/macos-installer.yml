@@ -129,13 +129,19 @@ jobs:
           if [[ "$RELEASE_BUILD" == 1 ]]; then
             bash installer/macos/scripts/publish-r2.sh "$dmg" --verify-only
           fi
-          bash installer/macos/scripts/test-macos-install.sh "$dmg" "$RUNNER_TEMP/fixture/payload"
+          ORNA_NATIVE_UI_SCREENSHOTS="$RUNNER_TEMP/native-ui" bash installer/macos/scripts/test-macos-install.sh "$dmg" "$RUNNER_TEMP/fixture/payload"
           "$RUNNER_TEMP/installer-tests" "$dmg" "$RUNNER_TEMP/fixture/extension.zip" "$RUNNER_TEMP/fixture/payload"
       - uses: actions/upload-artifact@v4
         with:
           name: verified-native-installer
           path: ${{ runner.temp }}/release/*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ui-screenshots
+          path: ${{ runner.temp }}/native-ui/*.png
+          if-no-files-found: ignore
       - name: Delete temporary signing material
         if: always() && needs.preflight.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'
         run: |
