@@ -33,6 +33,7 @@ jobs:
           fi
           google-chrome-stable --version
       - name: Prepare isolated desktop and file chooser portal
+        id: desktop
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi
@@ -42,7 +43,7 @@ jobs:
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-native-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
       - name: Investigate extension-only PDF toolbar capture (non-gating research)
-        if: success()
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
           ORNA_CHROME_CAPTURE_PROBE: '1'

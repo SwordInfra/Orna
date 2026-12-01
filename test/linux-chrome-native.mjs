@@ -201,8 +201,17 @@ try{
   let tab=await openPdf(url+'#page=6');
   assert.equal((await visiblePage('online native #page=6',6)).page,6);
   await observeCapture(lib,url,'online-page6',6);
-  await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:2200},tab.sessionId);
-  const turned=await wait(async()=>{const v=await viewer();return v&&v.page>6&&v;},'native scroll advances page');
+  // The viewer may report its initial page before the compositor accepts
+  // input. Retry genuine wheel input rather than calling private page setters.
+  await chrome.send('Page.bringToFront',{},tab.sessionId);
+  const turned=await wait(async()=>{
+    const v=await viewer();
+    if(v&&v.page>6)return v;
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
+    await sleep(500);
+    return false;
+  },'native scroll advances page');
   await observeCapture(lib,url,'online-after-scroll',turned.page);
   const tabState=await evaluate(lib.sessionId,'chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.startsWith('+JSON.stringify(url)+')))');
   assert.ok(tabState);assert.equal(tabState.url,url+'#page=6','tabs URL does not report scrolling');
