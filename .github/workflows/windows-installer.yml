@@ -1,0 +1,86 @@
+name: Windows installer
+on:
+  pull_request:
+    paths:
+      - 'installer/windows/**'
+      - 'installer/macos/*key.txt'
+      - 'scripts/windows-release.mjs'
+      - 'test/windows-release.test.mjs'
+      - '.github/workflows/windows-installer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'installer/windows/**'
+      - 'installer/macos/*key.txt'
+      - 'scripts/windows-release.mjs'
+      - 'test/windows-release.test.mjs'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish the independent Windows native installer (main only)
+permissions:
+  contents: read
+concurrency:
+  group: orna-windows-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/windows-release.test.mjs
+      - id: version
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/windows-release.mjs --check
+      - if: steps.version.outputs.publish == 'true'
+        run: node scripts/check-public-extension.mjs
+  build:
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows installer and run native tests
+        shell: pwsh
+        run: installer/windows/build.ps1 -Output "$env:RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows-installer
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+  publish:
+    needs: [preflight, build]
+    if: github.ref == 'refs/heads/main' && needs.preflight.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows-installer
+          path: ${{ runner.temp }}/release
+      - name: Publish verified artifact
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ORNA_UPDATE_SIGNING_KEY: ${{ secrets.ORNA_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          node scripts/check-public-extension.mjs
+          version=$(cat installer/windows/version.txt)
+          node scripts/windows-release.mjs --publish "$RUNNER_TEMP/release/Orna-Installer-$version.exe" "$RUNNER_TEMP/windows-update.json"
