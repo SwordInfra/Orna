@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {openProductionSession} from './production-cloud-auth.mjs';
 const id='a'.repeat(32),token='b'.repeat(43),code='c'.repeat(43);
 const email='acceptance@example.invalid',password='test-fixture-password';
-function fake({mode='orna_cloud',failPath}={}){
-  const calls=[];
+function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
+  const calls=[],writes=[];
+  let settings={user_id:'test-user',sync_mode:mode,sync_local_pdfs:false,store_online_pdfs:false,online_pdf_preference:'source',updated_at:10,...policy};
   let challenge;
   const fetcher=async(url,opts)=>{
     const path=new URL(url).pathname;
@@ -36,12 +37,22 @@ function fake({mode='orna_cloud',failPath}={}){
     }
     assert.equal(opts.headers.Authorization,'Bearer '+token);
     if(path.endsWith('/account/me'))return Response.json({user:{id:'test-user'}});
-    if(path.endsWith('/settings'))return Response.json({user_id:'test-user',sync_mode:mode});
+    if(path.endsWith('/settings')){
+      if(!body)return Response.json(settings);
+      writes.push(body);
+      assert.equal(body.sync_mode,'orna_cloud');
+      assert.equal(body.expected_updated_at,settings.updated_at);
+      assert.equal(body.sync_local_pdfs,settings.sync_local_pdfs);
+      if(conflicts-->0){settings={...settings,sync_local_pdfs:true,updated_at:settings.updated_at+1};return new Response(null,{status:409});}
+      const {expected_updated_at,...patch}=body;
+      settings={...settings,...patch,updated_at:expected_updated_at+1};
+      return Response.json(settings);
+    }
     if(path.endsWith('/progress/pull'))return Response.json({records:[{key:body.keys[0],page:7,revision:1}]});
     if(path.endsWith('/account/logout'))return Response.json({});
     assert.fail('Unexpected path '+path);
   };
-  return {fetcher,calls};
+  return {fetcher,calls,writes};
 }
 test('production test session uses real auth protocol and cleans up both sessions',async()=>{
   const s=fake(), session=await openProductionSession({email,password,clientId:id,fetcher:s.fetcher});
@@ -57,4 +68,19 @@ test('disabled account or auth error fails closed and revokes issued credentials
   const f=fake({failPath:'/api/account/authorize'});
   await assert.rejects(openProductionSession({email,password,clientId:id,fetcher:f.fetcher}),/HTTP 403/);
   assert.equal(f.calls.at(-1),'/api/auth/sign-out');
+});
+
+test('online PDF test settings use CAS, preserve unrelated switches and skip redundant writes',async()=>{
+  const f=fake({conflicts:1}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
+  assert.deepEqual(await s.ensureOnlinePdfStorage(),{online:true,preference:'cloud'});
+  assert.equal(f.writes.length,2);
+  assert.equal(f.writes[1].sync_local_pdfs,true);
+  assert.equal(f.writes[1].expected_updated_at,11);
+  await s.ensureOnlinePdfStorage();assert.equal(f.writes.length,2);
+  await s.close();
+});
+test('already configured account needs no settings mutation',async()=>{
+  const f=fake({policy:{store_online_pdfs:true,online_pdf_preference:'cloud'}}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
+  assert.deepEqual(await s.ensureOnlinePdfStorage(),{online:true,preference:'cloud'});
+  assert.equal(f.writes.length,0);await s.close();
 });
