@@ -36,7 +36,7 @@ function installLibraryPopover(root, trigger, panel, close) {
 /* Custom category dropdown, used on add-record forms.
  * The create-inline flow never leaves the popup nor changes the current file.
  */
-export function createCategoryPicker(mount, { getCategories, createCategory, onSelect } = {}) {
+export function createCategoryPicker(mount, { getCategories, createCategory, onSelect, inline = false } = {}) {
   let value = 'reading';
   let open = false;
   let categories = [];
@@ -74,7 +74,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   panel.append(choices, createForm);
   root.append(trigger, panel);
   mount.replaceChildren(root);
-  const placement = installLibraryPopover(root, trigger, panel, () => setOpen(false));
+  const placement = inline ? {position(){},destroy(){}} : installLibraryPopover(root, trigger, panel, () => setOpen(false));
   function update() {
     const selected = categories.find(c => c.id === value);
     if (!selected && categories.length) value = categories[0].id;
@@ -105,7 +105,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   }
   trigger.addEventListener('click', () => setOpen(!open));
   root.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { setOpen(false); trigger.focus(); }
+    if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false); trigger.focus(); }
   });
   const onOutsideClick = event => {
     if (root.isConnected && !root.contains(event.target)) setOpen(false);

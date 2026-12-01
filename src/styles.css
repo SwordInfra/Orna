@@ -733,3 +733,32 @@ button.pdf-cloud-icon{border:0;padding:0;cursor:pointer;min-width:0;border-radiu
 .pdf-cloud-icon[data-status="uploading"]{color:#8050c4;cursor:default;animation:pdf-cloud-pulse 1.25s ease-in-out infinite}
 @keyframes pdf-cloud-pulse{50%{opacity:.35}}
 @media(prefers-reduced-motion:reduce){.pdf-cloud-icon[data-status="uploading"]{animation:none}}
+
+/* Record reading shortcuts and separate management controls. */
+.cover-read-wrap { position:relative; width:max-content; flex:0 0 auto; border-radius:5px; }
+.cover-read { position:absolute; inset:0; width:100%; height:100%; border:0; border-radius:inherit; background:rgba(39,22,58,.72); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:2px; font-size:10px; opacity:0; cursor:pointer; }
+.cover-read:hover,.cover-read:focus-visible { opacity:1; }
+.cover-read:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.cover-read-icon { width:29px; height:29px; display:grid; place-items:center; border-radius:50%; background:#fff; color:#7050ca; font-size:19px; }
+.cover-mini + .cover-read .cover-read-icon { width:23px; height:23px; font-size:15px; }
+.record-cover .retry-cover { position:relative; z-index:2; }
+.record-controls .row-actions { gap:6px; justify-content:flex-end; flex-wrap:wrap; }
+button.record-read { white-space:nowrap; border:1px solid var(--accent-border); border-radius:7px; color:var(--accent-dark); background:var(--accent-pale); padding:6px 9px; min-height:31px; font-size:12px; font-weight:600; }
+button.record-read::after { content:'↗'; margin-left:5px; }
+button.record-read:hover { background:var(--accent-soft); color:var(--accent-dark); }
+button.record-read:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.record-status-menu summary { display:flex; justify-content:center; gap:6px; width:auto; padding:0 8px; }
+.record-status-menu summary .reading-state { font-size:12px; }
+.status-chevron { font-size:13px; color:var(--muted); }
+.record-more-menu .reading-menu-panel { width:220px; max-height:calc(100vh - 8px); overflow-y:auto; }
+.move-category-label { display:block; color:var(--muted); font-size:11px; padding:6px 9px 3px; }
+.record-more-menu .inline-category .category-trigger { display:flex; justify-content:space-between; align-items:center; border:1px solid var(--line); }
+.library .record-more-menu .category-popover { position:static; width:100%; max-width:100%; margin-top:5px; max-height:210px; box-shadow:none; }
+.record-more-menu .category-create { padding:5px 0; }
+.record-more-menu .category-create input { min-width:0; }
+.record-more-menu .category-trigger > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.record-more-menu .category-create-submit { width:auto; white-space:nowrap; }
+.record-more-menu .category-option { display:flex; }
+.popup .record-read { font-size:11px; padding:5px 6px; }
+.popup .record-status-menu summary { padding:0 5px; }
+.popup .record-status-menu summary .reading-state { font-size:10px; }

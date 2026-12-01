@@ -17,7 +17,8 @@ import { createAddCategoryMenu } from './library-add-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
-import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
+import {createRecordReadActions} from './record-actions.mjs';
+import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
@@ -429,7 +430,8 @@ function recordRow(book) {
   origin.append(createRecordUrlGroup(document,book,state.pdfStorageStatuses[book.id],t,retryPdfStorage));
   description.append(origin);
   const meta = text('div', 'record-meta', '');
-  meta.append(createReadingStatusLabel(document, book));
+  const category=state.categories.find(item=>item.id===book.shelfId);
+  if(category)meta.append(text('span','record-category-label',categoryDisplayName(category)));
   if(!isWeb)meta.append(text('span','pdf-reading-progress',book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')));
   meta.append(text('span', '', t('最近阅读 {0}',date(book.lastOpenedAt))));
   meta.append(text('span', '', t('阅读约 {0}',duration(book.readSeconds))));
@@ -446,6 +448,7 @@ function recordRow(book) {
   const right = text('div', 'record-controls', '');
   const categoryMount = text('div', 'inline-category', '');
   const picker = createCategoryPicker(categoryMount, {
+    inline:true,
     getCategories: () => state.categories,
     createCategory: async name => {
       const result = await command('create-category', { name });
@@ -453,6 +456,7 @@ function recordRow(book) {
       return result;
     },
     onSelect: async shelfId => {
+      more.open=false;
       if (shelfId === book.shelfId) return;
       try { await command('move-book', { bookId: book.id, shelfId }); }
       catch (error) { $('#records-status').textContent = translateError(error); }
@@ -460,22 +464,22 @@ function recordRow(book) {
   });
   picker.select(book.shelfId);
   categoryPickers.push(picker);
-  right.append(categoryMount);
   const actions = text('div', 'row-actions', '');
-  const open = text('button', 'primary small-button', isWeb ? t('打开网页') : t('继续阅读'));
-  if(!book.url)open.textContent=t('重新关联 PDF');
-  open.type = 'button';
-  open.addEventListener('click', async () => {
+  const {coverLink,button:open} = createRecordReadActions(document,book,preview,async()=>{
     if(!book.url){openRelink(book);return;}
     try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
   });
   const menu = createReadingStatusMenu(document, book, {
-    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
       await load();
     },
+    onError: error => { $('#records-status').textContent = translateError(error); }
+  });
+  const more = createReadingStatusMenu(document,book,{
+    categoryMount,
+    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
     onRemove: async () => {
       if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});
@@ -484,9 +488,9 @@ function recordRow(book) {
     },
     onError: error => { $('#records-status').textContent = translateError(error); }
   });
-  actions.append(open, menu);
+  actions.append(open, menu, more);
   right.append(actions);
-  row.append(preview, description, right);
+  row.append(coverLink, description, right);
   return row;
 }
 function renderCover(book, target) {
