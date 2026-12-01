@@ -285,7 +285,11 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
   switch (message.type) {
     case 'chrome-visual-start': {
       if(!visualProgress)throw Error('当前浏览器不支持此采集方式。');
-      return visualProgress.start(message.tabId,message.url,signal);
+      const result=await visualProgress.start(message.tabId,message.url,signal);
+      // The action popup can temporarily own focus. Retry after it closes;
+      // the normal reading alarm remains the durable fallback.
+      if(!result.recognized)setTimeout(()=>serialWrite(s=>visualProgress.sample(s),{background:true}).catch(()=>{}),1000);
+      return result;
     }
     case 'chrome-visual-stop': {
       return visualProgress?.stop(message.tabId)||{enabled:false};
@@ -583,7 +587,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 });
 // Chromium exposes no native PDF page-change event. Sample after tab close
 // and on the existing reading alarm; only changed online pages are queued.
-chrome.windows.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
+chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
 chrome.tabs.onRemoved?.addListener(tabId=>{
   visualProgress?.invalidate();
   if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});

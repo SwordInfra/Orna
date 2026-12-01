@@ -101,7 +101,7 @@ export function applyVisualPage(book,page,previous,now=Date.now()){
 // captures on tab/window transitions, even if the original tab is refocused.
 export function createChromeVisualProgress(api,{getScope=async()=>null,capture=captureChromePage,onChanged=()=>{}}={}){
   let epoch=0;
-  const sessions=async()=>(await api.storage.session.get(VISUAL_SESSIONS))[VISUAL_SESSIONS]||{};
+  const sessions=async()=>(await api.storage.session?.get(VISUAL_SESSIONS))?.[VISUAL_SESSIONS]||{};
   const save=entries=>api.storage.session.set({[VISUAL_SESSIONS]:entries});
   async function active(){
     const w=await api.windows.getLastFocused();
@@ -148,7 +148,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     invalidate(){epoch++;},
     async start(tabId,url,signal){
       const tab=await active();
-      if(tab?.id!==tabId||tab.url!==url)throw Error('当前 PDF 标签页已切换。');
+      if(tab?.id!==tabId||tab.url!==url||tab.status!=='complete'||tab.pendingUrl)throw Error('当前 PDF 标签页已切换。');
       const {book}=await record(tab);
       if(!book)throw Error('请先收藏当前 PDF。');
       const entries=await sessions();

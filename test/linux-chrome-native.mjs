@@ -199,10 +199,13 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   const sid=await attach(popup.targetId);
   await wait(()=>evaluate(sid,'(()=>{const b=document.querySelector("#chrome-visual-progress");return b&&!b.hidden&&!b.disabled})()'),'visual opt-in button');
   await evaluate(sid,'document.querySelector("#chrome-visual-progress").click()');
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',20000);
-  assert.equal((await findBook(lib,book.id)).progress.page,expected);
+  // Registration must finish while the action popup is open, but the
+  // native reader is only sampled when the browser itself has focus.
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'visual opt-in registration',15000);
   execFileSync('xdotool',['key','Escape']);
   await chrome.send('Page.bringToFront',{},tab.sessionId);
+  execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  console.log('VISUAL_FOCUS',JSON.stringify(await evaluate(lib.sessionId,'(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60)}))()')));
   // Measure the same production capture function, with the real activeTab
   // permission, separately from the persisted reading record path.
   const metrics=await evaluate(lib.sessionId,`(async()=>{
@@ -212,6 +215,8 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   })()`);
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
+  assert.equal((await findBook(lib,book.id)).progress.page,expected);
   const turned=await wait(async()=>{
     const v=await viewer();
     if(v&&v.page>expected)return v.page;
