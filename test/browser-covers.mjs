@@ -253,6 +253,7 @@ try {
   assert.equal(first.ok, true, first.error);
   await waitReady(first.book.id);
   await verifyCover(first.book.id);
+  assert.equal(await page.evaluate(async id=>(await chrome.storage.local.get('coverStatuses')).coverStatuses[id].pageCount,first.book.id),1);
   console.log('PASS online PDF: real offscreen renderer, non-blank JPEG and cache');
 
   // In Chrome's own extension management page grant file URL access as the user can.
@@ -337,6 +338,40 @@ try {
   }
   assert.equal(webRequests, requestsBeforeRestart + 1, 'only the legacy uncached web record is downloaded on restart');
   await page.locator('.record-row').filter({hasText:'Text PDF'}).locator('.record-cover img').waitFor();
+  const pdfRow=page.locator('.record-row').filter({hasText:'Text PDF'});
+  await pdfRow.evaluate(async row=>{
+    const {books}=await chrome.storage.local.get('books');
+    const book=books.find(b=>b.title==='Text PDF');
+    await chrome.storage.local.set({books:books.map(b=>b.id===book.id?{...b,progress:{version:2,page:1,updatedAt:Date.now()}}:b)});
+  });
+  await pdfRow.locator('.record-progress-track').waitFor();
+  const recordGeometry=await pdfRow.evaluate(row=>{
+    const box=selector=>row.querySelector(selector).getBoundingClientRect();
+    const title=box('.record-title'),progress=box('.record-progress-line'),bar=box('.record-progress-track'),url=box('.source-meta'),stats=box('.record-meta');
+    const buttons=[...row.querySelectorAll('.row-actions > *')].map(n=>n.getBoundingClientRect());
+    return {ordered:title.bottom<=progress.top&&progress.bottom<=bar.top&&bar.bottom<=url.top&&url.bottom<=stats.top,
+      coverHeight:box('.record-cover').height,aligned:buttons.every(b=>Math.abs(b.top-buttons[0].top)<2),widths:buttons.map(b=>b.width)};
+  });
+  assert.ok(recordGeometry.ordered,JSON.stringify(recordGeometry));
+  assert.ok(recordGeometry.coverHeight>=76,JSON.stringify(recordGeometry));
+  assert.ok(recordGeometry.aligned,JSON.stringify(recordGeometry));
+  assert.equal(await pdfRow.locator('[role=progressbar]').getAttribute('aria-valuenow'),'100');
+  const shots=process.env.ORNA_UI_SCREENSHOTS;
+  if(shots){await mkdir(shots,{recursive:true});await pdfRow.screenshot({path:join(shots,'record-row.png')});}
+  await pdfRow.locator('.record-status-menu summary').click();
+  await pdfRow.locator('.record-status-menu .reading-menu-panel').waitFor();
+  if(shots)await pdfRow.locator('.record-status-menu .reading-menu-panel').screenshot({path:join(shots,'reading-status.png')});
+  assert.equal(await pdfRow.locator('.record-status-menu .menu-action-icon').count(),3);
+  assert.equal(await pdfRow.locator('.record-status-menu .selected .menu-check').count(),1);
+  await pdfRow.locator('.record-status-menu summary').click();
+  await pdfRow.locator('.record-more-menu summary').click();
+  assert.ok(await pdfRow.locator('[data-move-category] svg').isVisible());
+  assert.ok(await pdfRow.locator('.danger svg').isVisible());
+  assert.equal(await pdfRow.locator('.inline-category').isVisible(),false);
+  if(shots)await pdfRow.locator('.record-more-menu .reading-menu-panel').screenshot({path:join(shots,'more-actions.png')});
+  await pdfRow.locator('.record-more-menu summary').click();
+  console.log('PASS approved record layout: ordered metadata, real progress, aligned actions and menu icons');
+
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
   // Exercise the actual full-page and popup status menus and combined filtering.
   const articleRow = page.locator('.record-row').filter({hasText:'Article with image'});
@@ -517,7 +552,7 @@ try {
   // The last row's dropdown is not clipped by the list or viewport.
   const last=rows.last();
   await last.locator('.record-more-menu summary').click();
-  await last.locator('.inline-category .category-trigger').click();
+  await last.locator('[data-move-category]').click();
   const rowMenu=last.locator('.category-popover');
   const panel=await rowMenu.boundingBox();
   assert.ok(panel.y>=0 && panel.y+panel.height<=720);

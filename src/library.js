@@ -1,4 +1,4 @@
-import {createRecordUrlGroup,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
+import {readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation} from './settings-navigation.mjs';
@@ -8,7 +8,7 @@ import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
 import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
-import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
+import { initLocale, t, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
@@ -18,6 +18,7 @@ import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
+import {createRecordMetadata} from './record-presentation.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
@@ -70,11 +71,6 @@ function text(tag, className, content) {
   if (className) element.className = className;
   element.textContent = content;
   return element;
-}
-function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
-function duration(seconds = 0) {
-  const mins = Math.floor(seconds / 60);
-  return mins >= 60 ? t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60) : t('{0} 分钟',mins);
 }
 async function command(type, params = {}) {
   const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
@@ -425,18 +421,11 @@ function recordRow(book) {
     },
     onError:error=>{ $('#records-status').textContent=translateError(error); }
   }));
-  const origin = text('div', 'source-meta', '');
-  origin.append(text('span', 'source-tag', t(recordLabel(book))));
-  origin.append(createRecordUrlGroup(document,book,state.pdfStorageStatuses[book.id],t,retryPdfStorage));
-  description.append(origin);
-  const meta = text('div', 'record-meta', '');
   const category=state.categories.find(item=>item.id===book.shelfId);
-  if(category)meta.append(text('span','record-category-label',categoryDisplayName(category)));
-  if(!isWeb)meta.append(text('span','pdf-reading-progress',book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')));
-  meta.append(text('span', '', t('最近阅读 {0}',date(book.lastOpenedAt))));
-  meta.append(text('span', '', t('阅读约 {0}',duration(book.readSeconds))));
-  meta.append(text('span', '', t('打开 {0} 次',book.openCount)));
-  description.append(meta);
+  description.append(createRecordMetadata(document,book,state.coverStatuses[book.id],{
+    category:category&&categoryDisplayName(category),
+    pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryPdfStorage
+  }));
   const status = isWeb ? undefined : state.coverStatuses[book.id];
   if (status?.state === 'permission-required') {
     description.append(text('small', 'cover-info', t('封面尚未授权，点击左侧「授权生成」')));

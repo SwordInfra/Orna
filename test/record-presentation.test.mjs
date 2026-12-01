@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+import {createRecordMetadata} from '../src/record-presentation.mjs';
+import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
+import {setLocale} from '../src/i18n.mjs';
+
+const doc=()=>new JSDOM('').window.document;
+const now=new Date(2026,11,1,10,32).getTime();
+const book={title:'Designing Data-Intensive Applications',kind:'pdf',type:'online',url:'https://example.org/book.pdf',progress:{version:2,page:128},openCount:12,lastOpenedAt:now,readSeconds:600};
+test('approved metadata order and real page percentage; retain category, duration and time',()=>{
+  const d=doc();
+  const meta=createRecordMetadata(d,book,{pageCount:616},{category:'技术',now});
+  assert.deepEqual([...meta.children].map(n=>n.className),['record-progress-line','record-progress-track','source-meta','record-meta']);
+  assert.match(meta.querySelector('.record-progress-line').textContent,/第 128 \/ 616 页.*21%/);
+  assert.equal(meta.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'21');
+  assert.match(meta.querySelector('.record-meta').textContent,/打开 12 次.*上次打开：今天 10:32.*阅读约 10 分钟.*技术/);
+  assert.equal(meta.querySelector('.record-meta svg').getAttribute('aria-hidden'),'true');
+  assert.ok(meta.querySelector('.source-url-group .file-origin'));
+});
+test('unknown total or invalid stale total is not invented; web has no progress track',()=>{
+  const d=doc();
+  for(const count of [undefined,100]){
+    const meta=createRecordMetadata(d,book,{pageCount:count},{now});
+    assert.equal(meta.querySelector('.pdf-reading-progress').textContent,'第 128 页');
+    assert.equal(meta.querySelector('[role=progressbar]'),null);
+  }
+  const web=createRecordMetadata(d,{...book,kind:'web'},{pageCount:616},{now});
+  assert.equal(web.querySelector('.source-tag').textContent,'网页');
+  assert.equal(web.querySelector('[role=progressbar]'),null);
+});
+test('English labels and selected menu icons match approved design',()=>{
+  setLocale('en');
+  try{
+    const d=doc();
+    const menu=createReadingStatusMenu(d,{...book,readingStatus:'reading'},{onStatus(){}});
+    assert.equal(menu.querySelector('[data-reading-status="reading"] .menu-action-label').textContent,'Reading');
+    assert.ok(menu.querySelector('.selected .menu-check'));
+    assert.equal(menu.querySelectorAll('.menu-action-icon').length,3);
+    const mount=d.createElement('div');
+    const more=createReadingStatusMenu(d,book,{categoryMount:mount,onRemove(){}});
+    assert.equal(mount.hidden,true);
+    more.querySelector('[data-move-category]').click();
+    assert.equal(mount.hidden,false);
+    assert.ok(more.querySelector('.danger .menu-action-icon'));
+  }finally{setLocale('zh-CN');}
+});

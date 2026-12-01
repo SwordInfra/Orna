@@ -1,0 +1,64 @@
+import {t,getLocale} from './i18n.mjs';
+import {recordKind,recordLabel} from './core.mjs';
+import {createRecordUrlGroup} from './pdf-storage-ui.mjs';
+
+const paths={
+  eye:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7v5l3 2',
+  book:'M3 4h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z M12 7v14',
+  finished:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M8 12l3 3 5-6',
+  folder:'M3 7V5h7l2 3h9v12H3V7 M7 13h9 M13 10l3 3-3 3',
+  trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',
+  check:'M5 12l4 4 10-10',
+  link:'M10 13l4-4 M8 15l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0 M16 9l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0'
+};
+export function recordIcon(doc,name,className='record-icon'){
+  const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
+  for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:className}))svg.setAttribute(k,v);
+  const path=doc.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d',paths[name]);svg.append(path);return svg;
+}
+const el=(d,tag,cls,content='')=>{const n=d.createElement(tag);n.className=cls;n.textContent=content;return n;};
+function lastOpened(time,now){
+  const date=new Date(time);
+  if(!Number.isFinite(date.getTime())||!time)return t('尚未打开');
+  const clock=date.toLocaleTimeString(getLocale(),{hour:'2-digit',minute:'2-digit',hour12:false});
+  return date.toDateString()===new Date(now).toDateString()?t('今天 {0}',clock):date.toLocaleDateString(getLocale())+' '+clock;
+}
+function duration(seconds=0){
+  const mins=Math.floor(seconds/60);
+  return mins>=60?t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60):t('{0} 分钟',mins);
+}
+export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date.now(),pdfStorageStatus,onRetry}={}){
+  const result=el(doc,'div','record-details');
+  const line=el(doc,'div','record-progress-line');
+  line.append(el(doc,'span','source-tag',t(recordLabel(book))));
+  const page=book.progress?.page;
+  // Only display a total from the actual PDF or a validated detailed progress record.
+  const total=book.progress?.pageCount??(coverStatus.url&&coverStatus.url!==book.url?undefined:coverStatus.pageCount);
+  const validPage=Number.isSafeInteger(page)&&page>0;
+  const known=validPage&&Number.isSafeInteger(total)&&total>=page;
+  if(recordKind(book)==='pdf'){
+    line.append(el(doc,'span','pdf-reading-progress',known?t('第 {0} / {1} 页',page,total):validPage?t('第 {0} 页',page):t('页码未记录')));
+    if(known)line.append(el(doc,'span','record-progress-percent',Math.round(page/total*100)+'%'));
+  }
+  result.append(line);
+  if(recordKind(book)==='pdf'&&known){
+    const percent=Math.round(page/total*100);
+    const track=el(doc,'div','record-progress-track');
+    track.setAttribute('role','progressbar');track.setAttribute('aria-label',t('阅读进度'));track.setAttribute('aria-valuenow',String(percent));
+    const bar=el(doc,'span','record-progress-fill');bar.style.width=page/total*100+'%';track.append(bar);result.append(track);
+  }
+  const origin=el(doc,'div','source-meta');origin.append(createRecordUrlGroup(doc,book,pdfStorageStatus,t,onRetry));result.append(origin);
+  const meta=el(doc,'div','record-meta');
+  function item(cls,label,icon){
+    const node=el(doc,'span','record-stat '+cls);
+    if(icon)node.append(recordIcon(doc,icon));
+    node.append(doc.createTextNode(label));meta.append(node);
+  }
+  item('record-open-count',t('打开 {0} 次',book.openCount??0),'eye');
+  item('record-last-opened',t('上次打开：{0}',lastOpened(book.lastOpenedAt,now)),'clock');
+  item('record-duration',t('阅读约 {0}',duration(book.readSeconds)));
+  if(category)item('record-category-label',category);
+  result.append(meta);return result;
+}
