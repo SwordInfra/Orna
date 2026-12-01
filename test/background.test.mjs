@@ -105,7 +105,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   chrome.runtime.onInstalled.emit({reason:'chrome_update'});
   await pause();
   assert.deepEqual(openedTabs,[{url:'chrome-extension://test/src/welcome.html'}]);
-  assert.deepEqual(local,{...beforeWelcome,welcomeIntroduced:true});
+  assert.deepEqual(local,{...beforeWelcome,welcomeIntroduced:true,welcomeAuthorizationPending:true});
   let response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   assert.equal(response.added, true);
