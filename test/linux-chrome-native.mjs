@@ -1,7 +1,8 @@
 // Real Google Chrome stable, using a disposable profile and the exact direct
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn,execFileSync,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -9,6 +10,8 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
+const runFile=promisify(execFile);
+const axProbe=process.env.ORNA_CHROME_AX_PROBE==='1';
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -44,7 +47,7 @@ async function wait(fn,label,ms=30000){
 function launch(){
   // Chrome 137+ disallows --load-extension in official builds. Use the
   // actual extensions manager's Load unpacked via the isolated XDG portal.
-  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
+  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--lang=en-US','--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
   p.stdio[4].setEncoding('utf8');
@@ -98,6 +101,23 @@ async function viewer(){
 async function visiblePage(label,expected){
   return wait(async()=>{const v=await viewer();return v&&(expected===undefined||v.page===expected)&&v;},label);
 }
+async function observeAccessibility(label,expected){
+  if(!axProbe)return;
+  const sample={label,expected,page:null,matches:0};
+  try{
+    await wait(async()=>{
+      const {stdout}=await runFile('/usr/bin/python3',['test/chrome-page-accessibility.py'],{timeout:5000});
+      const value=JSON.parse(stdout);
+      Object.assign(sample,value);
+      return value.matches===1&&value.page===expected;
+    },'OS accessibility current PDF page',15000);
+    sample.result='matched';
+  }catch(error){
+    sample.result='unverified';sample.error=error.message;
+  }
+  (report.accessibilityProbe??=[]).push(sample);
+  console.log('ACCESSIBILITY_PROBE',JSON.stringify(sample));
+}
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
   return tab;
@@ -146,7 +166,7 @@ try{
     return (await readFile(chooserReady,'utf8'))==='ready';
   },'isolated file chooser portal ready',5000);
   chrome=launch();
-  const version=await chrome.send('Browser.getVersion');report.product=version.product;
+  const version=await chrome.send('Browser.getVersion',{},undefined,45000);report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
   await installFromManager(id);
   let lib=await openLibrary(id);
@@ -163,8 +183,10 @@ try{
 
   let tab=await openPdf(url+'#page=6');
   assert.equal((await visiblePage('online native #page=6',6)).page,6);
+  await observeAccessibility('initial online page',6);
   await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:2200},tab.sessionId);
   const turned=await wait(async()=>{const v=await viewer();return v&&v.page>6&&v;},'native scroll advances page');
+  await observeAccessibility('online after real scroll',turned.page);
   const tabState=await evaluate(lib.sessionId,'chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.startsWith('+JSON.stringify(url)+')))');
   assert.ok(tabState);assert.equal(tabState.url,url+'#page=6','tabs URL does not report scrolling');
   const capture=await command(lib,'refresh-native-progress');
@@ -180,6 +202,7 @@ try{
 
   tab=await openPdf(localUrl+'#page=4');
   await visiblePage('local native #page=4',4);
+  await observeAccessibility('local PDF page',4);
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
   passed('local and online #page=N restore actual native page');
 
@@ -197,7 +220,7 @@ try{
   // Inspect only names in the disposable profile, never real user files.
   const names=await readdir(join(profile,'Default'),{recursive:true});
   report.pdfNamedPaths=names.filter(n=>/pdf|view.recovery/i.test(n)).slice(0,100);
-  chrome=launch();await chrome.send('Browser.getVersion');
+  chrome=launch();await chrome.send('Browser.getVersion',{},undefined,45000);
   // Do not reinstall on restart: verify the existing registration first.
   const manager=await newTab('chrome://extensions/');
   await wait(()=>evaluate(manager.sessionId,'typeof chrome.developerPrivate?.getExtensionsInfo==="function"'),'extension manager after restart');
