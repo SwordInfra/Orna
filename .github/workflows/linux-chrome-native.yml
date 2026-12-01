@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
+      - 'test/chrome-toolbar-page.mjs'
       - 'test/chrome-file-chooser-portal.py'
       - '.github/workflows/linux-chrome-native.yml'
       - 'manifest.json'
@@ -36,7 +37,7 @@ jobs:
         id: desktop
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi xdotool
       - name: Verify real Chrome native PDF capabilities
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
@@ -50,6 +51,14 @@ jobs:
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-capture-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
         continue-on-error: true
+      - name: Investigate activeTab-only PDF capture (non-gating research)
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        env:
+          ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
+          ORNA_CHROME_ACTIVE_TAB_PROBE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-activetab-report.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,4 +66,5 @@ jobs:
           path: |
             ${{ runner.temp }}/orna-chrome-native-report.json
             ${{ runner.temp }}/orna-chrome-capture-report*
+            ${{ runner.temp }}/orna-chrome-activetab-report*
           if-no-files-found: error

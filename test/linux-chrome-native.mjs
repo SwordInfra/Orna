@@ -2,7 +2,7 @@
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,readdir,copyFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -10,6 +10,7 @@ import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 const captureProbe=process.env.ORNA_CHROME_CAPTURE_PROBE==='1';
+const activeTabProbe=process.env.ORNA_CHROME_ACTIVE_TAB_PROBE==='1';
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -103,8 +104,19 @@ async function visiblePage(label,expected){
 // The broader host permission is added only to the disposable test payload.
 // Do not ship it or retain full screenshots.
 async function observeCapture(lib,url,label,expected){
-  if(!captureProbe)return;
+  if(!captureProbe&&!activeTabProbe)return;
   const sample={label,expected,result:'unverified'};
+  if(activeTabProbe){
+    // Invoke the actual browser action via a test-only keyboard shortcut.
+    // No permission or user-activation state is forged through CDP.
+    const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+    const window=windows.at(-1);
+    execFileSync('xdotool',['windowfocus','--sync',window]);
+    execFileSync('xdotool',['key','--clearmodifiers','ctrl+shift+y']);
+    await sleep(500);
+    execFileSync('xdotool',['key','Escape']);
+    await sleep(300);
+  }
   try{
     const capture=await evaluate(lib.sessionId,`(async()=>{
       const url=${JSON.stringify(url)};
@@ -117,13 +129,16 @@ async function observeCapture(lib,url,label,expected){
       const bitmap=await createImageBitmap(await (await fetch(data)).blob());
       const canvas=new OffscreenCanvas(bitmap.width,Math.min(64,bitmap.height));
       canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+      const {recognizeToolbarPage}=await import(chrome.runtime.getURL('test-only-toolbar-page.mjs'));
+      const recognition=recognizeToolbarPage(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height));
       const bytes=new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer());
-      return {width:canvas.width,height:canvas.height,base64:btoa(String.fromCharCode(...bytes))};
+      return {width:canvas.width,height:canvas.height,recognition,base64:btoa(String.fromCharCode(...bytes))};
     })()`);
     sample.width=capture.width;sample.height=capture.height;
     const path=process.env.ORNA_CHROME_REPORT;
     if(path)await writeFile(path.replace(/\.json$/,'-'+label+'.png'),Buffer.from(capture.base64,'base64'));
-    sample.result='captured-toolbar-candidate';
+    sample.recognition=capture.recognition;
+    sample.result=capture.recognition.page===expected?'recognized':'recognition-unverified';
   }catch(error){sample.error=error.message;}
   (report.captureProbe??=[]).push(sample);
   console.log('CAPTURE_PROBE',JSON.stringify(sample));
@@ -169,12 +184,19 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
-  if(captureProbe){
+  if(captureProbe||activeTabProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    manifest.host_permissions=[...new Set([...(manifest.host_permissions||[]),'<all_urls>'])];
+    if(activeTabProbe){
+      manifest.permissions=[...new Set([...manifest.permissions,'activeTab'])];
+      manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+      report.researchPermission='test-only activeTab action gesture; no all_urls';
+    }else{
+      manifest.host_permissions=[...new Set([...(manifest.host_permissions||[]),'<all_urls>'])];
+      report.researchPermission='test-only <all_urls>; not production';
+    }
+    await copyFile('test/chrome-toolbar-page.mjs',join(payload,'test-only-toolbar-page.mjs'));
     await writeFile(manifestPath,JSON.stringify(manifest));
-    report.researchPermission='test-only <all_urls>; not production';
   }
   const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
@@ -231,6 +253,17 @@ try{
   await observeCapture(lib,localUrl,'local-page4',4);
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
   passed('local and online #page=N restore actual native page');
+
+  if(captureProbe||activeTabProbe){
+    for(const page of [1,2,3,5,8,9,10,11,12]){
+      tab=await openPdf(url+'#page='+page);
+      await visiblePage('native numeric OCR fixture '+page,page);
+      await sleep(600);
+      await observeCapture(lib,url,'numeric-page'+page,page);
+      await closeTab(tab.targetId);
+      await wait(async()=>!(await viewer()),'numeric fixture closed');
+    }
+  }
 
   const snapshot=(await command(lib,'export-backup')).backup;
   snapshot.records.find(b=>b.id===online.id).progress={version:2,page:7,updatedAt:Date.now()};
