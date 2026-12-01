@@ -14,10 +14,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message.type !== 'render-cover') return false;
   const work = async () => {
+    const report=progress=>{chrome.runtime.sendMessage({namespace:"orna-cover-progress",jobId:message.jobId,...progress}).catch(()=>{});};
     if (message.book.kind !== 'web') {
       let pageCount;
-      await ensureCover(message.book, {permissionChecked:true,onPageCount:count=>pageCount=count});
-      return {ok:true,pageCount};
+      let lastReport=0;
+      try {
+        await ensureCover(message.book, {
+          permissionChecked:true,needPageCount:message.needPageCount,sourceUrl:message.sourceUrl,cloudSource:Boolean(message.sourceUrl),
+          onProgress:bytes=>{const now=Date.now();if(now-lastReport>=1000){lastReport=now;report({bytes});}},
+          onPageCount:count=>{pageCount=count;report({pageCount:count});}
+        });
+        return {ok:true,pageCount};
+      } catch(error) {return {ok:false,pageCount,error:error?.message||String(error)};}
     }
     if (await getCoverBlob(message.book.id)) return {ok:true, rich:true};
     const blob = await generateWebCover(message.book);

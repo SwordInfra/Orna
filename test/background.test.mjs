@@ -23,6 +23,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let offscreenOpened = false;
   let onlinePermission = false;
   let coverFailure = null;
+  let coverPageCount;
   let initialOffscreenListenerMiss = true;
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
@@ -52,7 +53,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
             throw new Error('Could not establish connection. Receiving end does not exist.');
           }
           renderedCovers.push(message.book);
-          return coverFailure ? { ok: false, error: coverFailure } : { ok: true, rich: message.book.kind === 'web' };
+          return coverFailure ? { ok: false, error: coverFailure, pageCount:coverPageCount } : { ok: true, pageCount:coverPageCount, rich: message.book.kind === 'web' };
         }
         throw new Error('Unexpected extension runtime message');
       }
@@ -240,16 +241,20 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
 
   // A failed background render is reported and can be explicitly retried.
   coverFailure = '测试：PDF 下载被拒绝';
+  coverPageCount=1000;
   currentTab.url = 'file:///Users/test/retry-cover.pdf';
   response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   await waitForCoverState(response.book.id, 'error');
   assert.match(local.coverStatuses[response.book.id].error, /下载被拒绝/);
+  assert.equal(local.books.find(b=>b.id===response.book.id).pdfMetadata.pageCount,1000,'total survives cover failure without Cloud Sync');
+  coverPageCount=undefined;
   coverFailure = null;
   const retry = await action('generate-cover', { bookId: response.book.id });
   assert.equal(retry.ok, true);
   await waitForCoverState(response.book.id, 'ready');
   assert.equal(local.coverStatuses[response.book.id].error, undefined);
+  assert.equal(local.books.find(b=>b.id===response.book.id).pdfMetadata.pageCount,1000);
 
   // Reconcile stale status from a previous renderer or an interrupted worker.
   const recoveredId = response.book.id;

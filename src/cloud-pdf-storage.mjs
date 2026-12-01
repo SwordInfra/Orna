@@ -228,16 +228,19 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     start(false).catch(()=>{});
     return {accepted:true};
   }
-  async function open(book,{signal}={}){
-    const c=await credential(),state=await rawSnapshot();
-    if(!c||!state.enabled||state.preference!=='cloud'||!cloudPdfUrl(book))return null;
+  async function open(book,{signal,forCover=false}={}){
+    const c=await credential();
+    if(!c||!cloudPdfUrl(book))return null;
+    const state=await rawSnapshot();
+    const usable=state=>state.enabled&&(forCover?state.records?.[book.id]?.status==='stored':state.preference==='cloud');
+    if(!usable(state))return null;
     try{
       const key=await libraryKey(state.userId,{kind:'record',source:'online_pdf',url:book.url});
       const {url}=await request(key,c,'POST',undefined,'/open-direct',signal);
       const u=r2Url(url,state.userId,key);
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||(await credential())?.token!==c.token||
-         latest.scope!==state.scope||!latest.enabled||latest.preference!=='cloud')return null;
+         latest.scope!==state.scope||!usable(latest))return null;
       return {url:u.href,scope:state.scope};
     }catch(error){if(error?.code==='pdf_storage_inactive')onSettingsInvalidated();return null;}
   }

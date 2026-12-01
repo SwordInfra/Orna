@@ -516,7 +516,7 @@ function renderCover(book, target) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        if (!await canRenderCover(book.url)) {
+        if (state.pdfStorageStatuses[book.id]?.status!=='stored' && !await canRenderCover(book.url)) {
           if (book.url.startsWith('file:')) {
             $('#records-status').textContent = t('请在浏览器扩展详情中开启「允许访问文件网址」。');
           } else {

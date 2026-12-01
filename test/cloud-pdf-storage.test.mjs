@@ -51,6 +51,7 @@ test('opt-in and catalog consent; source never receives account bearer; archive 
   assert.deepEqual(requests.map(r=>r[1]),['GET','POST','GET','POST','PUT','POST']);
   await api.sync();assert.equal(requests.filter(r=>r[1]==='PUT').length,1);
   assert.equal(await api.open(book),null);
+  assert.match((await api.open(book,{forCover:true})).url,/r2\.cloudflarestorage\.com/,'archived content can generate a cover independent of reader preference');
   await api.configure({...settings,online_pdf_preference:'cloud'});
   assert.match((await api.open(book)).url,/r2\.cloudflarestorage\.com/);
   data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+100000};
