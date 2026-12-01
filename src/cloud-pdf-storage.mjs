@@ -1,24 +1,44 @@
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
 import {cloudPdfUrl} from './cloud-progress.mjs';
+import {cloudReaderPath} from './core.mjs';
 export const PDF_STORAGE_KEY='ornaPdfStorageV1';
 const API='https://swordlab.dev/api/orna/v1/pdf/';
-const LIMIT=32*1024*1024;
+const LIMIT=1024**3, PART_SIZE=8*1024*1024;
 const pattern=/^[A-Za-z0-9_-]{43}$/;
 async function scopeOf(token){
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
-async function readPdf(response){
-  if(!response.ok||Number(response.headers.get('content-length'))>LIMIT)throw Error('invalid PDF');
-  const reader=response.body?.getReader();if(!reader)throw Error('empty PDF');
-  const chunks=[];let total=0;
+const fail=code=>Object.assign(Error(code),{code});
+function r2Url(raw,user,key){
+  const u=new URL(raw);
+  if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname)||
+    !u.pathname.startsWith('/orna-storage/'+encodeURIComponent(user)+'/'+key+'/')||
+    !/^[a-f0-9]{64}$/.test(u.searchParams.get('X-Amz-Signature')||''))throw fail('invalid_signed_url');
+  return u;
+}
+async function* readPdfParts(response,controller){
+  if(!response.ok)throw fail(response.status===404?'not_found':'source_unavailable');
+  if(Number(response.headers.get('content-length'))>LIMIT)throw fail('too_large');
+  const reader=response.body?.getReader();if(!reader)throw fail('invalid_pdf');
+  let buffer=new Uint8Array(PART_SIZE),used=0,total=0,validated=false;
   try{
-    while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>LIMIT)throw Error('PDF too large');chunks.push(value);}
+    for(;;){
+      const timeout=setTimeout(()=>controller.abort(),60000);
+      let next;try{next=await reader.read();}finally{clearTimeout(timeout);}
+      if(next.done)break;
+      const chunk=next.value;total+=chunk.byteLength;if(total>LIMIT)throw fail('too_large');
+      for(let offset=0;offset<chunk.byteLength;){
+        const n=Math.min(PART_SIZE-used,chunk.byteLength-offset);
+        buffer.set(chunk.subarray(offset,offset+n),used);offset+=n;used+=n;
+        if(!validated&&used>=5){if(String.fromCharCode(...buffer.subarray(0,5))!=='%PDF-')throw fail('invalid_pdf');validated=true;}
+        if(used===PART_SIZE){yield buffer;buffer=new Uint8Array(PART_SIZE);used=0;}
+      }
+    }
+    if(!validated)throw fail('invalid_pdf');
+    if(used)yield buffer.subarray(0,used);
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
-  const bytes=new Uint8Array(total);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
-  if(total<5||String.fromCharCode(...bytes.subarray(0,5))!=='%PDF-')throw Error('invalid PDF');
-  return bytes;
 }
 export function createPdfStorage(browser,fetcher=fetch){
   const storage=browser.storage.local;
@@ -50,15 +70,18 @@ export function createPdfStorage(browser,fetcher=fetch){
   }
   const active=async(c,cfg)=>config===cfg&&(await credential())?.token===c.token;
   async function request(key,c,method='GET',body,op=''){
-    const response=await fetcher(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(body?{'Content-Type':'application/pdf'}:{})},body,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(method==='PUT'?60000:10000)});
-    if(!response.ok)throw Error('PDF storage unavailable');
+    const response=await fetcher(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+    if(!response.ok)throw fail('storage_unavailable');
     return response.json();
   }
-  async function setRecord(c,cfg,book,status){
+  async function setRecord(c,cfg,book,status,reason,preserve=false){
     await serial(async()=>{
       if(!await active(c,cfg))return;
       const state=await snapshot();
-      const records={...state.records,[book.id]:{status,title:book.title,checkedAt:Date.now()}};
+      const previous=state.records[book.id],now=Date.now();
+      const attempts=status==='error'?(previous?.status==='error'?previous.attempts||0:0)+1:0;
+      const permanent=['too_large','invalid_pdf','not_found'].includes(reason);
+      const records={...state.records,[book.id]:preserve?{...previous,checkedAt:now}:{status,title:book.title,checkedAt:now,...(status==='error'?{reason:reason||'transfer_failed',attempts,retryAt:permanent||attempts>=6?Number.MAX_SAFE_INTEGER:now+Math.min(1800000,120000*2**(attempts-1))}:{})}};
       await storage.set({[PDF_STORAGE_KEY]:{...cfg,records}});
     });
   }
@@ -69,23 +92,54 @@ export function createPdfStorage(browser,fetcher=fetch){
       books.some(b=>b.id===book.id&&cloudPdfUrl(b)===book.url);
   }
   async function process(c,cfg,book,key){
+    let session,controller;
     try{
       if(!await eligible(c,cfg,book,key))return;
       const result=await request(key,c);
       if(result.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
-      if(result.status!=='missing')throw Error('invalid storage status');
+      if(result.status!=='missing')throw fail('storage_unavailable');
+      const previous=(await snapshot()).records[book.id];
+      if(previous?.status==='error'&&previous.retryAt>Date.now()){await setRecord(c,cfg,book,'error',previous.reason,true);return;}
       const source=new URL(book.url),origins=[source.protocol+'//'+source.hostname+'/*'];
       if(!await browser.permissions.contains({origins})){await setRecord(c,cfg,book,'missing');return;}
-      const response=await fetcher(book.url,{method:'GET',credentials:'omit',cache:'no-store',redirect:'follow',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)});
+      const start=await request(key,c,'POST',{},'/upload-start');
+      if(start.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
+      if(typeof start.session!=='string'||start.partSize!==PART_SIZE||start.maxBytes!==LIMIT)throw fail('storage_unavailable');
+      session=start.session;
+      controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),60000);
+      let response;try{response=await fetcher(book.url,{method:'GET',credentials:'omit',cache:'no-store',redirect:'follow',referrerPolicy:'no-referrer',signal:controller.signal});}finally{clearTimeout(timeout);}
       if(response.url){
         const final=new URL(response.url);
-        if(!['https:','http:'].includes(final.protocol)||!await browser.permissions.contains({origins:[final.protocol+'//'+final.hostname+'/*']}))throw Error('unapproved source');
+        if(!['https:','http:'].includes(final.protocol)||!await browser.permissions.contains({origins:[final.protocol+'//'+final.hostname+'/*']}))throw fail('unapproved_source');
       }
-      const bytes=await readPdf(response);
-      if(!await eligible(c,cfg,book,key)||!await browser.permissions.contains({origins}))return;
-      if((await request(key,c,'PUT',bytes)).status!=='stored')throw Error('archive not confirmed');
+      let size=0;const parts=[];
+      for await(const bytes of readPdfParts(response,controller)){
+        if(!await eligible(c,cfg,book,key)||!await browser.permissions.contains({origins}))throw fail('cancelled');
+        const partNumber=parts.length+1;
+        const signed=await request(key,c,'POST',{session,partNumber,size:bytes.byteLength},'/upload-part');
+        const url=r2Url(signed.url,cfg.userId,key);
+        if(!url.searchParams.get('uploadId')||url.searchParams.get('partNumber')!==String(partNumber))throw fail('invalid_signed_url');
+        let etag;
+        for(let attempt=0;attempt<3&&!etag;attempt++){
+          try{
+            if(!await eligible(c,cfg,book,key))throw fail('cancelled');
+            const uploaded=await fetcher(url.href,{method:'PUT',body:bytes,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(120000)});
+            if(uploaded.ok)etag=uploaded.headers.get('etag');
+          }catch(e){if(e.code==='cancelled')throw e;}
+        }
+        if(!etag)throw fail('upload_failed');
+        parts.push({partNumber,etag:etag.replace(/^"|"$/g,'')});size+=bytes.byteLength;
+      }
+      if(!await eligible(c,cfg,book,key))throw fail('cancelled');
+      if((await request(key,c,'POST',{session,parts,size},'/upload-complete')).status!=='stored')throw fail('archive_not_confirmed');
+      session=null;
       await setRecord(c,cfg,book,'stored');
-    }catch{await setRecord(c,cfg,book,'error');}
+    }catch(error){if(error.code!=='cancelled')await setRecord(c,cfg,book,'error',error.code);}
+    finally{
+      controller?.abort();
+      if(session)await request(key,c,'POST',{session},'/upload-abort').catch(()=>{});
+    }
   }
   function sync(){
     if(running)return running;
@@ -114,10 +168,9 @@ export function createPdfStorage(browser,fetcher=fetch){
     if(!c||!state.enabled||state.preference!=='cloud'||!cloudPdfUrl(book))return null;
     try{
       const key=await libraryKey(state.userId,{kind:'record',source:'online_pdf',url:book.url});
-      const {url}=await request(key,c,'POST',undefined,'/open');
-      const u=new URL(url);
-      if(u.origin!=='https://swordlab.dev'||u.pathname!=='/api/orna/v1/pdf/'+key+'/content'||!u.searchParams.get('ticket')||u.username||u.password||u.hash||
-        (await credential())?.token!==c.token)return null;
+      const {url}=await request(key,c,'POST',undefined,'/open-direct');
+      const u=r2Url(url,state.userId,key);
+      if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||(await credential())?.token!==c.token)return null;
       return {url:u.href,scope:state.scope};
     }catch{return null;}
   }

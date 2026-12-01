@@ -16,12 +16,12 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const originalFetch=globalThis.fetch;
   const key=await recordKey('user',online);
   const cloudKey=await libraryKey('user',{kind:'record',source:'online_pdf',url:online.url});
-  const cloudURL='https://swordlab.dev/api/orna/v1/pdf/'+cloudKey+'/content?ticket=test';
+  const cloudURL='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+cloudKey+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64);
   globalThis.fetch=async(url,options)=>{
     if(offline)throw Error('offline');
     order.push(url.split('/').at(-1));
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,store_online_pdfs:true,online_pdf_preference:preference});
-    if(url.endsWith('/open'))return Response.json({url:cloudURL});
+    if(url.endsWith('/open-direct'))return Response.json({url:cloudURL});
     if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       assert.deepEqual(JSON.parse(options.body),{keys:[key]});
@@ -53,7 +53,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal((await open('online')).ok,true);
     assert.equal(order.at(-1),cloudURL+'#page=86');
     assert.equal(data.books[0].url,online.url);
-    assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).pathname);
+    assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).origin+new URL(cloudURL).pathname);
   }finally{globalThis.fetch=originalFetch;}
 });
 

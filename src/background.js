@@ -300,7 +300,7 @@ async function handleAction(message) {
       if(await focusOpenRecord(scopedBook))return {opened:true};
       const cloud=await pdfStorage.open(book);
       const target=cloud?{...book,url:cloud.url}:book;
-      const aliased=cloud?{...book,cloudReader:{path:new URL(cloud.url).pathname,nativeKey:edgePdfRecordId(cloud.url),scope:cloud.scope}}:book;
+      const aliased=cloud?{...book,cloudReader:{path:cloudReaderPath(cloud.url),nativeKey:edgePdfRecordId(cloud.url),scope:cloud.scope}}:book;
       await chrome.tabs.create({url:readingUrl(target)});
       const armed=armRestore(aliased,refreshed.sampled);
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
