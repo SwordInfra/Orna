@@ -1,0 +1,44 @@
+name: Linux Chrome native PDF acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'test/linux-chrome-native.mjs'
+      - '.github/workflows/linux-chrome-native.yml'
+      - 'manifest.json'
+      - 'package*.json'
+      - 'scripts/build-installer-payload.mjs'
+      - 'installer/macos/extension-*.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install actual Google Chrome stable
+        run: |
+          set -euo pipefail
+          if ! command -v google-chrome-stable >/dev/null; then
+            curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$RUNNER_TEMP/chrome.deb"
+            sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
+          fi
+          google-chrome-stable --version
+      - name: Verify real Chrome native PDF capabilities
+        env:
+          ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-native-report.json
+        run: node test/linux-chrome-native.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-chrome-native-report
+          path: ${{ runner.temp }}/orna-chrome-native-report.json
+          if-no-files-found: error

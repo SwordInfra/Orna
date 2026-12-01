@@ -16,7 +16,7 @@ browser identity and extension settings URLs. `src/browser/index.mjs` exposes
 the available browser-specific capabilities; `src/browser/edge.mjs` binds the
 existing read-only Edge native progress implementation. Chrome has no verified
 native progress source yet, so its adapter exposes no native capture capability;
-it can still open saved pages and use cloud records. Standard Chromium APIs
+it can still open saved pages and use cloud records. See [Chrome native PDF capabilities](chrome-native-pdf.md) for the investigation and real-browser acceptance workflow. Standard Chromium APIs
 remain shared and unwrapped. The background owns serialization and cloud
 synchronization, not browser-private discovery or record-key derivation.
 
