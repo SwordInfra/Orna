@@ -12,7 +12,7 @@ const encoder=new TextEncoder();
 const clean=(v,max)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max).trim():'';
 const categoryId=id=>uuid(id)?id:null;
 // A source path identifies the saved document, not the current device's
-// association. Keep the canonical cloud source when another device relinks.
+// association. Keep the canonical cloud source independently of an existing device path.
 function localSource(raw){
   const url=normalizePdfUrl(raw);
   if(!url||!url.startsWith('file:')||url.length>4096)return null;

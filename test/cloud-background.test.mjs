@@ -438,6 +438,13 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(urls.at(-1),signed+'#page=86');
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
     assert.ok(data.books[0].cloudReader.path);
+    const credentialBefore=data[ACCOUNT_KEY];
+    delete data[ACCOUNT_KEY];
+    const missing=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+    assert.equal(missing.ok,false);
+    assert.equal(missing.error,'本地源路径和云端 PDF 均不可用。');
+    assert.equal(urls.length,1);
+    data[ACCOUNT_KEY]=credentialBefore;
     // The original device retains its local file, even after a successful
     // cloud read and a subsequent logout or expired account session.
     const originalPath='file:///tmp/original.pdf';

@@ -1,10 +1,9 @@
 import {t} from './i18n.mjs';
-import {cloudStoredLocal} from './core.mjs';
 
 // The cover overlay is a sibling of the artwork, not its parent: cover
 // generation/authorization buttons remain independent interactive controls.
-export function createRecordReadActions(doc, book, cover, onOpen, {compact=false,pdfStorageStatus}={}) {
-  const label=t(book.url||cloudStoredLocal(book,pdfStorageStatus)?'阅读':'重新关联 PDF');
+export function createRecordReadActions(doc, book, cover, onOpen, {compact=false}={}) {
+  const label=t('阅读');
   let opening=false;
   const run=async()=>{
     if(opening)return;

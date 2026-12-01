@@ -1,4 +1,4 @@
-import {normalizePdfUrl,recordKind} from './core.mjs';
+import {recordKind} from './core.mjs';
 import {MAX_PDF_PAGE,validPage,pageProgress} from './pdf-progress.mjs';
 
 // Observed on Edge 158, not a public/stable browser API. Use the escaped URL
@@ -278,15 +278,4 @@ export function prepareReaderHandoff(book,targetUrl,alias,samples,baselineKnown=
 export function readingUrl(book){
   if(!book.url||recordKind(book)!=='pdf'||!validPage(book.progress?.page))return book.url;
   const url=new URL(book.url);url.hash='page='+book.progress.page;return url.href;
-}
-export function relinkLocalPdf(books,id,raw){
-  const book=books.find(b=>b.id===id&&b.tracked&&recordKind(b)==='pdf'&&b.type==='local');
-  if(!book)throw Error('记录不存在。');
-  const url=normalizePdfUrl(localFileUrl(raw).href);
-  if(!url)throw Error('请选择有效的本地 PDF 文件。');
-  if(books.some(b=>b.tracked&&b.id!==id&&b.url===url))throw Error('该记录已存在');
-  if(url===book.url)return books;
-  const out={...book,url};delete out.nativeProgressSample;delete out.nativeReaderKey;
-  if(out.progress)out.nativeProgressRestore='pending';
-  return books.map(b=>b.id===id?out:b);
 }

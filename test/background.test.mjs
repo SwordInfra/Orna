@@ -500,10 +500,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     assert.ok(sqliteReads>readsAfterClose,'unsettled tab closure must be captured');
     assert.equal((await action('refresh-native-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
-    assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,true);
+    assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,false);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
     assert.equal((await action('open-record',{bookId:id})).ok,true);
-    assert.deepEqual(openedTabs.at(-1),{url:'file:///tmp/same-book.pdf#page=12'});
+    assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
     assert.equal((await action('set-native-progress-db',{path:''})).ok,false);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
   }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}

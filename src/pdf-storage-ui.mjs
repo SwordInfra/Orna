@@ -52,7 +52,7 @@ export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
   // first storage status check, exactly like online PDFs.
   if(!cloudPdfUrl(book)&&!(book?.tracked&&book.type==='local'&&recordKind(book)==='pdf'))return null;
   const status=displayStatus(book,entry);
-  const label=t(status==='missing'&&entry?.reason==='local_file_permission_required'?'本地 PDF 需要在扩展详情中开启「允许访问文件网址」。':status==='missing'&&entry?.reason==='local_file_unlinked'?'本地文件待关联':{stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
+  const label=t(status==='missing'&&entry?.reason==='local_file_permission_required'?'本地 PDF 需要在扩展详情中开启「允许访问文件网址」。':status==='missing'&&entry?.reason==='local_file_unlinked'?'本地源路径不可用':{stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
   const icon=doc.createElement(status==='error'?'button':'span');
   icon.className='pdf-cloud-icon';icon.dataset.status=status;
   icon.append(cloudStatusSvg(doc));
@@ -79,7 +79,7 @@ export function createRecordUrlGroup(doc,book,entry,t=s=>s,onRetry=()=>{}){
   const icon=createPdfCloudIcon(doc,book,entry,t,onRetry);
   if(icon)group.append(icon);
   const file=doc.createElement('span');file.className='file-origin';
-  file.textContent=book.url||(cloudStoredLocal(book,entry)?'Orna Cloud':t('本地文件待关联'));file.title=file.textContent;
+  file.textContent=book.url||(cloudStoredLocal(book,entry)?'Orna Cloud':t('本地源路径不可用'));file.title=file.textContent;
   group.append(file);
   return group;
 }

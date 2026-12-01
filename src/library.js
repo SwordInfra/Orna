@@ -79,24 +79,6 @@ async function command(type, params = {}) {
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
-const relinkDialog=$('#relink-pdf-dialog');
-const relinkPath=$('#relink-pdf-path');
-let relinkBookId;
-function openRelink(book){
-  relinkBookId=book.id;
-  relinkPath.value=book.url;
-  $('#relink-pdf-result').textContent='';
-  relinkDialog.showModal();
-}
-relinkDialog.querySelector('[data-close-relink]').addEventListener('click',()=>relinkDialog.close());
-$('#relink-pdf-form').addEventListener('submit',async event=>{
-  event.preventDefault();
-  const submit=relinkDialog.querySelector('button[type="submit"]');
-  submit.disabled=true;
-  try{await command('relink-local-pdf',{bookId:relinkBookId,path:relinkPath.value});await load();relinkDialog.close();}
-  catch(error){$('#relink-pdf-result').textContent=translateError(error);}
-  finally{submit.disabled=false;}
-});
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
   const enteringSettings=view==='settings'&&state.view!=='settings';
@@ -471,10 +453,9 @@ function recordRow(book) {
   categoryPickers.push(picker);
   const actions = text('div', 'row-actions', '');
   const {coverLink,button:open} = createRecordReadActions(document,book,preview,async()=>{
-    if(!book.url&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id])){openRelink(book);return;}
     try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
-  },{pdfStorageStatus:state.pdfStorageStatuses[book.id]});
+  });
   const menu = createReadingStatusMenu(document, book, {
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
@@ -484,7 +465,6 @@ function recordRow(book) {
   });
   const more = createReadingStatusMenu(document,book,{
     categoryMount,
-    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
     onRemove: async () => {
       if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});

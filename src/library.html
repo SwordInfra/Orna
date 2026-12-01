@@ -106,19 +106,6 @@
     <p>备份不包含封面图片或 PDF 原文。</p>
     <p>升级插件时，请覆盖原目录并重新加载，不要先卸载旧插件。</p>
   </dialog>
-  <dialog id="relink-pdf-dialog" class="backup-info-dialog progress-dialog" aria-labelledby="relink-pdf-title">
-    <button class="about-close" type="button" data-close-relink aria-label="关闭">×</button>
-    <h2 id="relink-pdf-title">重新关联 PDF</h2>
-    <p>在新设备上填写同一本 PDF 的本地路径，保留原有阅读记录和页码。请确认文件内容相同。</p>
-    <form id="relink-pdf-form">
-      <label class="field-label" for="relink-pdf-path">本地 PDF 路径</label>
-      <input id="relink-pdf-path" type="text" autocomplete="off" spellcheck="false" placeholder="file:///…/book.pdf" required>
-      <p id="relink-pdf-result" class="status" role="status" aria-live="polite"></p>
-      <div class="progress-dialog-actions">
-        <button class="primary" type="submit">保存路径</button>
-      </div>
-    </form>
-  </dialog>
   <script type="module" src="library.js"></script>
 </body>
 </html>

@@ -19,11 +19,11 @@ test('cover and read button use the same action, preserve cover retries and supp
   release(); await new Promise(resolve=>setTimeout(resolve,0));
   button.click(); assert.equal(opens,2); release();
 });
-test('web and PDF share read labels; missing local files retain relink label', () => {
+test('web and PDF share read labels; missing local files still use the read action', () => {
   const doc=new JSDOM('').window.document;
   for(const book of [{title:'Web',url:'https://example.org/'},{title:'PDF',url:'file:///a.pdf'},{title:'Missing'}]){
     const {button}=createRecordReadActions(doc,book,doc.createElement('div'),()=>{});
-    assert.equal(button.textContent,book.url?'阅读':'重新关联 PDF');
+    assert.equal(button.textContent,'阅读');
   }
 });
 test('status dropdown and more menu are distinct and current derived status is selected', () => {
@@ -35,6 +35,6 @@ test('status dropdown and more menu are distinct and current derived status is s
   assert.equal(status.querySelector('.selected').dataset.readingStatus,'reading');
   assert.equal(status.querySelector('.danger'),null);
   assert.equal(more.querySelector('[data-reading-status]'),null);
-  assert.ok(more.querySelector('[data-relink-pdf]'));
+  assert.equal(more.querySelector('[data-relink-pdf]'),null);
   assert.ok(more.querySelector('.danger'));
 });

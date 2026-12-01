@@ -646,13 +646,8 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .result-toast-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
 @media(prefers-reduced-motion:reduce) { .result-toast { transition:none; } }
 
-/* Compact native-reader progress, settings and portable local-path relink. */
+/* Compact native-reader progress. */
 .pdf-reading-progress { color:var(--accent-dark); font-weight:600; white-space:nowrap; }
-.progress-dialog { width:min(480px,calc(100% - 32px)); }
-.progress-dialog p { margin-bottom:12px; }
-.progress-dialog form { margin-top:14px; }
-.progress-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
-.progress-dialog input { font-size:12px; }
 
 /* Shared SwordLab account — optional, separate from local reading records. */
 .account-header-actions{display:flex;align-items:center;gap:8px}
@@ -865,7 +860,7 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 }
 
 /* Read and status are equal-width peers; the third action remains icon-sized.
-   Intrinsic grid sizing accommodates longer translated status/relink labels. */
+   Intrinsic grid sizing accommodates longer translated status labels. */
 .library #view-records .row-actions {
   display:grid; grid-template-columns:1fr 1fr 33px; align-items:center;
 }

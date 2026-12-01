@@ -10,7 +10,7 @@ import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
-import {markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
+import {markImportedProgress,armRestore,readingUrl} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -348,7 +348,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const finish=()=>{timings.totalMs=Math.round(performance.now()-receivedAt);console.debug('[Orna] Continue reading',timings);return {opened:true,timings};};
       const existing=await records.get(message.bookId);
       if(!existing?.tracked)throw Error('记录不存在。');
-      if(!existing.url&&!cloudLocalPdf(existing))throw Error('请先重新关联本地 PDF。');
+      if(!existing.url&&!cloudLocalPdf(existing))throw Error('本地 PDF 源路径不可用。');
       const online=Boolean(cloudPdfUrl(existing)||cloudLocalPdf(existing));
       const loginScope=online||existing.cloudReader||nativeCache?.scope?await pdfStorage.sessionScope():null;
       const useCloud=online&&Boolean(loginScope);
@@ -413,7 +413,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
       if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
-      if(!cloud&&!book.url)throw Error('云端 PDF 暂不可用，请重试。');
+      if(!cloud&&!book.url)throw Error('本地源路径和云端 PDF 均不可用。');
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
       // Reuse a pre-open native snapshot for the restore baseline instead
@@ -434,14 +434,6 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       try{await chrome.tabs.create({url:readingUrl(target)});}
       catch(error){if(armed!==book)await records.update(book,armed);throw error;}
       return finish();
-    }
-    case 'relink-local-pdf': {
-      invalidateNativeCache();
-      if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
-      const {books=[]}=await records.list();
-      const next=relinkLocalPdf(books,message.bookId,message.path);
-      if(next!==books)await records.replace(next,{},books);
-      return {updated:true,book:next.find(b=>b.id===message.bookId)};
     }
     case 'export-backup': {
       const progress=await refreshNativeProgress();
@@ -596,7 +588,7 @@ chrome.runtime.onInstalled.addListener(details => {
   if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
-const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup','relink-local-pdf']);
+const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup']);
 let libraryTimer=null;
 async function scheduleLibrarySync(){
   if(!(await chrome.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY])return;
