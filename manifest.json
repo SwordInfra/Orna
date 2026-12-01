@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Orna",
-  "version": "0.0.29",
+  "version": "0.0.30",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [

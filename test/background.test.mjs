@@ -266,6 +266,23 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     await waitForCover(recoveredId);
     assert.equal(renderedCovers.length, before + 1, 'missing cover must be recovered');
   }
+  // A visible legacy cached cover requests only its missing page metadata.
+  // A complete record must not enter the renderer again for that request.
+  let beforeMetadata=renderedCovers.length;
+  assert.equal((await action('recover-cover',{bookId:recoveredId,missing:false})).queued,false);
+  await pause();
+  assert.equal(renderedCovers.length,beforeMetadata);
+  // A different legacy record with a cached cover but no total gets one recovery.
+  const legacyBook=local.books.find(b=>b.id!==recoveredId&&b.kind!=='web'&&b.type==='local'&&!b.pdfMetadata);
+  assert.ok(legacyBook);
+  local.coverStatuses[legacyBook.id]={state:'ready',rendererVersion:2};
+  coverPageCount=123;
+  assert.equal((await action('recover-cover',{bookId:legacyBook.id,missing:false})).queued,true);
+  for(let i=0;i<40&&renderedCovers.length===beforeMetadata;i++)await pause();
+  await waitForCover(legacyBook.id);
+  assert.equal(local.books.find(b=>b.id===legacyBook.id).pdfMetadata.pageCount,123);
+  assert.equal((await action('recover-cover',{bookId:legacyBook.id,missing:false})).queued,false);
+  coverPageCount=undefined;
   coverFailure = 'new error';
   await action('generate-cover', {bookId: recoveredId});
   await waitForCoverState(recoveredId, 'error');

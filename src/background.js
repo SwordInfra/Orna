@@ -20,7 +20,7 @@ import {
   normalizePdfUrl, cloudReaderPath, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
-import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 const DEFAULT_SHELF = 'reading';
@@ -84,7 +84,7 @@ async function setCoverStatus(bookId, status, expectedUrl) {
       ? {...current,pdfMetadata:{url:current.url,pageCount}} : current;
     await records.update(book,current,patch);
     return true;
-  });
+  },{background:true});
 }
 
 async function renderInOffscreen(book, jobId, needPageCount, sourceUrl) {
@@ -255,10 +255,9 @@ ready.then(async () => {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
-    const missingPageCount=!(book.pdfMetadata?.url===book.url&&book.pdfMetadata.pageCount>0)&&!(status?.url===book.url&&status.pageCount>0)&&!book.progress?.pageCount;
-    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status,{missingPageCount});
+    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status);
     if (book.tracked && recover) {
-      scheduleCover(book,{force:status?.state==='ready'}).catch(console.error);
+      scheduleCover(book).catch(console.error);
     }
   }
 }).catch(console.error);
@@ -372,6 +371,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         const currentBook=await records.get(existing.id)||existing;
         freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
+        // A newly enrolled/restored record may have neither a local page nor
+        // settings yet. Give this one cold start a bounded chance to restore
+        // the remote page; a known local page never waits for settings.
+        if(!freshness.settings&&!Number.isSafeInteger(currentBook.progress?.page)){
+          await cloudProgress.status(AbortSignal.timeout(650));
+          freshness=await readingFreshness(currentBook,loginScope);
+        }
         if(!freshness.settings)scheduleSettingsRefresh({onlyMissing:true});
         else if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
           // Both read endpoints enforce their own server-side authorization.
@@ -475,10 +481,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
     }
     case 'generate-cover':
     case 'recover-cover': {
-      const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
-      const book = books.find(item => item.id === message.bookId && item.tracked === true);
-      if (!book) throw new Error('记录不存在。');
-      if (message.type === 'recover-cover' && (recordKind(book) === 'web' ? coverStatuses[book.id]?.state !== 'ready' : !shouldRecoverCover(coverStatuses[book.id], { missing: true }))) {
+      const book=await records.get(message.bookId);
+      if (!book?.tracked) throw new Error('记录不存在。');
+      const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
+      const status=coverStatuses[book.id],missing=message.missing!==false;
+      const recover=recordKind(book)==='web'?missing&&status?.state==='ready':
+        shouldRecoverCover(status,{missing,missingPageCount:missingCoverPageCount(book,status)});
+      if (message.type === 'recover-cover' && !recover) {
         return { queued: false };
       }
       scheduleCover(book, { force: true }).catch(console.error);

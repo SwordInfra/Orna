@@ -379,3 +379,28 @@ test('missing account settings opens locally without waiting for a blocked setti
     assert.equal(data[CLOUD_KEY].mode,'off');assert.equal(calls.length,1);
   }finally{release();globalThis.fetch=original;}
 });
+
+test('first open on a new device restores remote progress before native viewer when settings are not cached',async()=>{
+  const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/new-device.pdf'};
+  const key=await recordKey('u',book);
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],coverStatuses:{b:{state:'ready'}},[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+  const calls=[],opened=[],original=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    calls.push(url.split('/').at(-1));
+    if(url.endsWith('/settings'))return Response.json({user_id:'u',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:7,revision:1}]});}
+    assert.fail('unexpected request '+url);
+  };
+  globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
+  try{
+    await import('../src/background.js?first-device-resume');
+    const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
+    assert.equal((await open()).ok,true);
+    assert.equal(opened.at(-1),book.url+'#page=7');
+    assert.equal(data.books[0].progress.page,7);
+    assert.deepEqual(calls,['settings','pull']);
+    calls.length=0;
+    assert.equal((await open()).ok,true);
+    assert.deepEqual(calls,['pull'],'cached settings must never be refreshed per resume');
+  }finally{globalThis.fetch=original;}
+});
