@@ -623,8 +623,9 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .welcome-action { flex-shrink:0; font-size:12px; padding:6px 10px; margin-top:3px; }
 #welcome-access, #welcome-files[data-granted="true"] { background:var(--accent-pale); border-color:var(--accent-border); }
 .welcome-action:disabled { opacity:.75; cursor:default; }
-.welcome-start { display:block; margin-top:22px; text-decoration:none; padding:12px 16px; }
-.welcome-start:hover { background:var(--primary-hover); }
+.welcome-start { width:100%; display:block; margin-top:22px; text-decoration:none; padding:12px 16px; }
+.welcome-start:disabled { opacity:.5; cursor:not-allowed; }
+.welcome-start:hover:not(:disabled) { background:var(--primary-hover); }
 .welcome-start:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .welcome-note { font-size:12px; color:var(--muted); margin:18px 0 4px; }
 .welcome-privacy { color:var(--accent-dark); font-size:12px; text-decoration:none; }

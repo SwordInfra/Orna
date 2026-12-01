@@ -66,7 +66,7 @@ test('welcome has localized optional actions; requests only after explicit click
     assert.equal(files.disabled,false);
     assert.equal(files.textContent,'Settings');
     assert.equal(files.dataset.granted,'false');
-    assert.equal(doc.querySelector('#welcome-start').getAttribute('href'),'library.html');
+    assert.equal(doc.querySelector('#welcome-start').disabled,true);
     assert.equal(extensionSettingsUrl('test','Mozilla Edg/150.0'),'edge://extensions/?id=test');
   }finally{setLocale('zh-CN');}
 });
@@ -93,5 +93,25 @@ test('Chrome alone offers optional page tracking permission, and only after expl
       button.click();await new Promise(r=>setTimeout(r,0));
       assert.equal(requests.length,0);
     }
+  }
+});
+
+test('first install requires every applicable permission before completing setup',async()=>{
+  const html=await readFile('src/welcome.html','utf8');
+  for(const ua of ['Mozilla Chrome/158.0','Mozilla Chrome/158.0 Edg/158.0']){
+    const doc=new JSDOM(html).window.document;
+    Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:ua});
+    const data={welcomeAuthorizationPending:true};let web=false,file=false,visual=false,navigated=0;
+    const api={runtime:{id:'test'},storage:{local:fixtureStorage(data)},permissions:{contains:async p=>p.permissions?visual:web},extension:{isAllowedFileSchemeAccess:async()=>file}};
+    const controller=installWelcome(doc,api,{navigate:()=>navigated++});
+    const start=doc.querySelector('#welcome-start');
+    await controller.refresh();assert.equal(start.disabled,true);
+    web=true;file=true;await controller.refresh();
+    assert.equal(start.disabled,!ua.includes('Edg/'));
+    visual=true;await controller.refresh();assert.equal(start.disabled,false);
+    file=false;start.click();await new Promise(r=>setTimeout(r,0));
+    assert.equal(navigated,0);assert.equal(data.welcomeAuthorizationPending,true);
+    file=true;await controller.refresh();start.click();await new Promise(r=>setTimeout(r,0));
+    assert.equal(navigated,1);assert.equal(data.welcomeAuthorizationPending,false);
   }
 });

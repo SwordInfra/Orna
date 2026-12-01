@@ -1,6 +1,9 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
   "请先授权页码采集。":"Authorize page tracking first.",
+  "请完成当前浏览器所需的全部授权后继续。":"Grant all permissions required by your browser to continue.",
+  "未授权，请完成授权后继续。":"Access not granted. Grant permission to continue.",
+  "开启后返回此页，完成所有授权。":"Return here after enabling access to complete setup.",
   "授权页码采集":"Authorize page tracking",
   "PDF 页码采集":"PDF page tracking",
   "授权后，在已收藏的 PDF 标签页点击 Orna 并启用页码采集。仅识别当前标签页工具栏，不保存或上传图像。":"After granting permission, open Orna on a saved PDF tab and enable page tracking. Only the current tab toolbar is recognized; images are never saved or uploaded.",

@@ -82,7 +82,10 @@ const id=await settingsPage.evaluate(async()=>{const items=await chrome.develope
 assert.ok(id,'test extension installed');
 await settingsPage.evaluate(id=>chrome.developerPrivate.updateExtensionConfiguration({extensionId:id,fileAccess:true}),id);
 await settingsPage.close();await new Promise(r=>setTimeout(r,800));
-const page=await ctx.newPage();await page.goto('chrome-extension://'+id+'/src/library.html');
+const page=await ctx.newPage();await page.goto('chrome-extension://'+id+'/src/welcome.html');
+await page.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+await page.goto('chrome-extension://'+id+'/src/library.html');
 await page.waitForSelector('#category-filter .category-trigger');
 console.log('file permission',await page.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()));
 await page.evaluate(()=>{window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.ornaPdfStorageV1)window.pdfStates.push(Object.values(changes.ornaPdfStorageV1.newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});

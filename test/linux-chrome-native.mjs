@@ -332,6 +332,10 @@ try{
   const version=await chrome.send('Browser.getVersion',{},undefined,45000);report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
   await installFromManager(id);
+  const setup=await newTab('chrome-extension://'+id+'/src/welcome.html');
+  await wait(()=>evaluate(setup.sessionId,'chrome.storage.local.get("welcomeIntroduced").then(s=>s.welcomeIntroduced===true)'),'fresh setup marker');
+  await evaluate(setup.sessionId,'chrome.storage.local.set({welcomeAuthorizationPending:false})');
+  await closeTab(setup.targetId);
   let lib=await openLibrary(id);
   assert.equal(await evaluate(lib.sessionId,'typeof chrome.pdfViewerPrivate'),'undefined');
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
