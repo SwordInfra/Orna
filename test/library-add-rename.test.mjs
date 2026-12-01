@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { renameRecord, enrollBook, touchTrackedBook, addReadingSeconds } from '../src/core.mjs';
 import { createBackup, mergeBackup } from '../src/backup.mjs';
-import { createAddCategoryMenu } from '../src/library-add-ui.mjs';
 import { createLinkAddForm } from '../src/link-add-form.mjs';
 import { createReadingStatusMenu, createMenuSafeRender } from '../src/reading-status-ui.mjs';
 import { createEditableTitle } from '../src/rename-ui.mjs';
@@ -28,16 +27,18 @@ test('rename modifies only title, preserves ID, history, status and existing bac
   assert.throws(()=>renameRecord([{...book,tracked:false}],'b','New'));
 });
 
-test('full add page starts with opened pages; link mode and category menu are not redundant forms',async()=>{
+test('full add page defaults to online links and offers only links and local PDFs',async()=>{
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
   assert.equal(doc.querySelector('#add-category-picker'),null);
-  assert.equal(doc.querySelector('#opened-pdfs').hidden,false);
-  assert.equal(doc.querySelector('#add-link-fields').hidden,true);
-  assert.equal(doc.querySelectorAll('[data-add-method]').length,2);
+  assert.equal(doc.querySelector('#opened-pdfs'),null);
+  assert.equal(doc.querySelector('#add-link-fields').hidden,false);
+  assert.deepEqual([...doc.querySelectorAll('[data-add-method]')].map(el=>el.dataset.addMethod),['link','local']);
   assert.equal(doc.querySelector('#link-kind'),null);
   assert.equal(doc.querySelector('#add-link-fields').tagName,'FORM');
   assert.equal(doc.querySelector('#link-submit').type,'submit');
-  assert.deepEqual([...doc.querySelector('.link-add-actions').children].map(el=>el.id),['link-category-field','link-url-field','browse-local-pdf','link-submit']);
+  assert.equal(doc.querySelector('#local-pdf-field').hidden,true);
+  assert.equal(doc.querySelector('#local-pdf-selection').hidden,true);
+  assert.equal(doc.querySelector('#browse-local-pdf').closest('#local-pdf-field').id,'local-pdf-field');
 });
 test('link form selects category independently, commits once, clears successful URL and keeps failures',async()=>{
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
@@ -62,9 +63,11 @@ test('link form selects category independently, commits once, clears successful 
   pick('ai');
   assert.match(trigger.textContent,/AI/);
   assert.deepEqual(calls,[]);
+  assert.equal(submit.disabled,true);
+  url.value='invalid';url.dispatchEvent(new doc.defaultView.Event('input'));
   submit.click();await tick();
   assert.match(errors.at(-1),/有效/);
-  url.value='https://example.org/a';submit.click();await tick();
+  url.value='https://example.org/a';url.dispatchEvent(new doc.defaultView.Event('input'));submit.click();await tick();
   assert.match(errors.at(-1),/已存在/);
   assert.equal(url.value,'https://example.org/a');
   form.setUrl('https://example.org/next.pdf');
@@ -77,7 +80,7 @@ test('link form selects category independently, commits once, clears successful 
   assert.equal(url.value,'');
   assert.equal(doc.activeElement,url);
   assert.match(trigger.textContent,/AI/);
-  assert.equal(submit.disabled,false);
+  assert.equal(submit.disabled,true);
   form.setUrl('https://example.org/failure');
   submit.click();complete.reject(new Error('write failure'));await tick();
   assert.equal(url.value,'https://example.org/failure');
@@ -103,30 +106,51 @@ test('link form selects category independently, commits once, clears successful 
   assert.match(trigger.textContent,/未分类/);
 });
 
-test('one add button opens categories; existing category selection and inline new category commit directly',async()=>{
-  const doc=new JSDOM('<main></main>').window.document;
-  const chosen=[];
-  const menu=createAddCategoryMenu(doc,{getCategories:()=>shelves,onAdd:async choice=>chosen.push(choice)});
-  doc.body.append(menu);
-  assert.equal(menu.open,false);
-  menu.querySelector('summary').click();
-  assert.equal(menu.open,true);
-  menu.querySelector('[data-category-id="ai"]').click();
-  await new Promise(resolve=>setTimeout(resolve,0));
-  assert.deepEqual(chosen,[{shelfId:'ai'}]);
-  assert.equal(menu.open,false);
-  assert.equal(menu.querySelector('summary').textContent,'✓ 已添加');
-  // A separate record has its own menu; a saved record cannot be added again.
-  const second=createAddCategoryMenu(doc,{getCategories:()=>shelves,onAdd:async choice=>chosen.push(choice)});
-  doc.body.append(second);
-  second.querySelector('summary').click();
-  second.querySelector('[data-new-category]').click();
-  const input=second.querySelector('input');
-  input.value=' 技术 ';
-  second.querySelector('form').dispatchEvent(new doc.defaultView.Event('submit',{bubbles:true,cancelable:true}));
-  await new Promise(resolve=>setTimeout(resolve,0));
-  assert.deepEqual(chosen,[{shelfId:'ai'},{name:'技术'}]);
+
+test('local PDF mode has independent draft, durable decoded path, replace/remove and explicit add',async()=>{
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  doc.body.classList.remove('library');
+  doc.querySelector('#view-add').hidden=false;
+  doc.querySelector('#add-link-fields').hidden=false;
+  const calls=[],errors=[];
+  const form=createLinkAddForm(doc,{
+    getRecords:()=>[],onAdd:async(url,choice)=>{calls.push([url,choice]);return {added:true};},
+    onError:error=>errors.push(error.message)
+  });
+  form.refresh(shelves);
+  form.setUrl('https://example.org/draft');
+  form.setMode('local');
+  const submit=doc.querySelector('#link-submit');
+  assert.equal(doc.querySelector('#link-url-field').hidden,true);
+  assert.equal(doc.querySelector('#local-pdf-field').hidden,false);
+  assert.equal(submit.disabled,true);
+  assert.equal(form.setLocalUrl('https://example.org/a.pdf'),false);
+  assert.equal(form.setLocalUrl('file:///tmp/not-pdf.txt'),false);
+  assert.equal(form.setLocalUrl('file:///tmp/My%20Book.PDF'),true);
+  assert.equal(doc.querySelector('#local-pdf-name').textContent,'My Book.PDF');
+  assert.equal(doc.querySelector('#local-pdf-path').textContent,'/tmp/My Book.PDF');
+  assert.equal(doc.querySelector('#local-pdf-selection').hidden,false);
+  assert.equal(doc.querySelector('#local-pdf-empty').hidden,true);
+  assert.equal(submit.disabled,false);
+  assert.deepEqual(calls,[]);
+  form.setMode('link');
+  assert.equal(doc.querySelector('#online-url').value,'https://example.org/draft');
+  form.setMode('local');
+  doc.querySelector('#remove-local-pdf').click();
+  assert.equal(submit.disabled,true);
+  assert.equal(doc.querySelector('#local-pdf-selection').hidden,true);
+  form.setLocalUrl('file:///tmp/First.pdf');
+  form.setLocalUrl('file:///tmp/Replacement.pdf');
+  submit.click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.deepEqual(calls,[['file:///tmp/Replacement.pdf',{shelfId:'reading'}]]);
+  assert.equal(doc.querySelector('#local-pdf-empty').hidden,false);
+  assert.equal(submit.disabled,true);
+  assert.deepEqual(errors,[]);
+  form.setMode('link');
+  assert.equal(doc.querySelector('#online-url').value,'https://example.org/draft');
 });
+
 test('pencil edits in place, Enter saves, Escape and blur cancel, IME Enter does not save',async()=>{
   const doc=new JSDOM('').window.document;
   const calls=[];
