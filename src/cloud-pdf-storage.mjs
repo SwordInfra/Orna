@@ -45,7 +45,7 @@ async function* readPdfParts(response,controller){
     if(used)yield buffer.subarray(0,used);
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{}}={}){
+export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{},onLocalEnabled=()=>{}}={}){
   const storage=browser.storage.local;
   const recordStore=createRecordStore(storage);
   let config=null,running=null,queue=Promise.resolve(),activeBook=null;
@@ -86,6 +86,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       // Do not write status for legacy servers that do not advertise PDF storage.
       if(remote.store_online_pdfs!==undefined||remote.sync_local_pdfs!==undefined||state.scope===scope)
         await storage.set({[PDF_STORAGE_KEY]:{...next,records}});
+      if(next.localEnabled&&!state.localEnabled)onLocalEnabled();
     });
   }
   const active=async(c,cfg)=>config===cfg&&(await credential())?.token===c.token;

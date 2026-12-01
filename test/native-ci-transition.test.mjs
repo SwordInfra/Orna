@@ -44,3 +44,59 @@ test('native installer compile flags are safe for macOS Bash 3.2 in release and 
     assert.doesNotMatch(read('installer/macos/scripts/build-macos.sh'),/PREVIEW\[@\]/);
   }finally{await rm(dir,{recursive:true,force:true})}
 });
+
+test('both native windows compile the same full-height action button instead of fixed AppKit bezels',()=>{
+  const manager=read('installer/macos/Sources/main.swift');
+  const installer=read('installer/macos/Sources/Installer/main.swift');
+  const setup=read('installer/macos/Sources/SetupWindow.swift');
+  assert.match(manager,/let action = OrnaActionButton\(/);
+  assert.match(installer,/let primary = OrnaActionButton\(/);
+  assert.match(setup,/let button = OrnaActionButton\(/);
+  assert.doesNotMatch(manager,/action\.bezelStyle\s*=/);
+  assert.doesNotMatch(installer,/primary\.bezelStyle\s*=/);
+  for(const path of ['installer/macos/scripts/build-macos.sh','installer/macos/scripts/compile-installer.sh']){
+    assert.match(read(path),/Sources\/OrnaActionButton\.swift/);
+  }
+  assert.match(manager,/action\.verifyRenderedHeight\(/);
+  assert.match(installer,/primary\.verifyRenderedHeight\(/);
+});
+
+test('uninstall shares the custom action renderer rather than the native image/title layout',()=>{
+  const manager=read('installer/macos/Sources/main.swift');
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  assert.match(manager,/let uninstallButton = OrnaActionButton\(title: "Uninstall…", style: \.destructive\)/);
+  assert.doesNotMatch(manager,/class DangerButton|uninstallButton\.image\s*=|uninstallButton\.imagePosition\s*=/);
+  assert.match(button,/case \.destructive:/);
+  assert.match(button,/trashIconSize: CGFloat = 12/);
+  assert.match(manager,/uninstallButton\.verifyDestructiveRendering\(/);
+});
+
+test('destructive button uses a solid red surface and white label and icon',()=>{
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  assert.match(button,/case \.destructive:\s*let fill = pressed \? pressedDanger : dangerFill[\s\S]*?textColor = isEnabled \? \.white :/);
+  assert.match(button,/if style == \.secondary \{/);
+  assert.match(button,/red: 255, green: 255, blue: 255/);
+  assert.match(button,/let redPixels = /);
+});
+
+test('button pixel verification renders into an explicit offscreen sRGB context before sampling',()=>{
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  const verification=button.slice(button.indexOf('func verifyDestructiveRendering()'),button.indexOf('/// Optional CI evidence'));
+  assert.match(button,/private func renderForVerification\(/);
+  assert.match(button,/CGColorSpace\(name: CGColorSpace\.sRGB\)/);
+  assert.match(button,/NSGraphicsContext\(cgContext: context, flipped: isFlipped\)/);
+  assert.equal((verification.match(/renderForVerification\(appearance: name\)/g)||[]).length,2);
+  assert.doesNotMatch(verification,/cacheDisplay\(|bitmapImageRepForCachingDisplay\(/);
+});
+
+test('button verification reads explicit RGBA bytes without AppKit color conversion',()=>{
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  const verification=button.slice(button.indexOf('private struct VerificationBitmap'),button.indexOf('/// Optional CI evidence'));
+  assert.match(button,/CGBitmapInfo\.byteOrder32Big\.rawValue/);
+  assert.match(button,/Data\(bytes: data, count: context\.bytesPerRow \* height\)/);
+  assert.match(verification,/let offset = y \* bytesPerRow \+ x \* 4/);
+  assert.match(verification,/red: 117, green: 65, blue: 187/);
+  assert.match(verification,/red: 166, green: 28, blue: 47/);
+  assert.match(verification,/red: 255, green: 255, blue: 255/);
+  assert.doesNotMatch(verification,/colorAt\(|usingColorSpace\(/);
+});

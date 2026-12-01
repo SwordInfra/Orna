@@ -453,3 +453,46 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     }
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test('enabling local PDF storage starts upload from settings alarm without a full-sync alarm',async()=>{
+  const id=crypto.randomUUID(),userId='local-toggle';
+  const book={id,cloudLocalId:id,tracked:true,kind:'pdf',type:'local',url:'file:///tmp/%E5%AE%89%E9%98%B3%20120.pdf',title:'Local PDF',firstOpenedAt:100,lastOpenedAt:100,shelfId:'reading',readingStatus:'unread'};
+  const payload={kind:'record',source:'local_pdf',url:null,local_id:id,content_hash:null,title:book.title,category_id:null,reading_status:'unread',created_at:100};
+  const key=await libraryKey(userId,payload),row={key,payload,revision:1,sequence:1,mutation_id:crypto.randomUUID(),updated_at:100};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],coverStatuses:{[id]:{state:'ready'}},[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000},ornaCloudLibraryV1:{userId,mode:'orna_cloud',cursor:1,known:{[key]:row},deletes:{},pending:{},consentRequired:false,settingsUpdatedAt:1}};
+  const calls=[],originalFetch=globalThis.fetch;
+  let localEnabled=false,stored=false;
+  const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+userId+'/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/local.pdf?X-Amz-Signature='+'b'.repeat(64);
+  globalThis.fetch=async(url,options)=>{
+    calls.push(url);
+    if(url.endsWith('/settings'))return Response.json({user_id:userId,sync_mode:'orna_cloud',updated_at:localEnabled?2:1,sync_local_pdfs:localEnabled,store_online_pdfs:true});
+    if(url.endsWith('/library/list'))return Response.json({records:[],next_cursor:1,has_more:false});
+    if(url.endsWith('/progress/pull'))return Response.json({records:[]});
+    if(url.endsWith('/pdf/'+key))return Response.json({status:stored?'stored':'missing'});
+    if(url.endsWith('/upload-start'))return Response.json({session:'session',partSize:8*1024*1024,maxBytes:1024**3});
+    if(url===book.url)return new Response('%PDF-1.7 test');
+    if(url.endsWith('/upload-part'))return Response.json({url:signed+'&uploadId=upload&partNumber=1'});
+    if(url.startsWith(signed)&&options.method==='PUT')return new Response(null,{headers:{ETag:'a'.repeat(32)}});
+    if(url.endsWith('/upload-complete')){stored=true;return Response.json({status:'stored'});}
+    assert.fail('unexpected request '+url);
+  };
+  globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>true},extension:{isAllowedFileSchemeAccess:async()=>true},alarms:{create:async()=>{},onAlarm:event()},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}};
+  try{
+    await import('../src/background.js?enable-local-storage-upload');
+    const status=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type:'status'},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    assert.equal((await status()).state,'enabled');
+    assert.equal(data.ornaPdfStorageV1.localEnabled,false);
+    localEnabled=true;
+    chrome.alarms.onAlarm.emit({name:'orna-cloud-settings'});
+    for(let i=0;i<150&&data.ornaPdfStorageV1.records[id]?.status!=='stored';i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(data.ornaPdfStorageV1.localEnabled,true);
+    assert.equal(data.ornaPdfStorageV1.records[id]?.status,'stored');
+    assert.equal(calls.filter(url=>url.endsWith('/upload-start')).length,1);
+    assert.equal(calls.filter(url=>url===book.url).length,1);
+    // Repeating unchanged settings must not launch another library scan.
+    const before=calls.filter(url=>url.endsWith('/library/list')).length;
+    chrome.alarms.onAlarm.emit({name:'orna-cloud-settings'});
+    await new Promise(r=>setTimeout(r,650));
+    assert.equal(calls.filter(url=>url.endsWith('/library/list')).length,before);
+  }finally{globalThis.fetch=originalFetch;}
+});

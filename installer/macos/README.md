@@ -18,7 +18,11 @@ The permanent Orna.app automatically checks for updates on launch. The
 compact window contains Software Update, Browsers and a collapsed Advanced
 section. It uses the original SwordLab brand asset and wordmark gradient from
 the studio website. Uninstall lives exclusively in Advanced, and its native
-confirmation sheet defaults to Cancel. First installation offers inline browser
+confirmation sheet defaults to Cancel. Both native windows share a full-height
+36 pt primary button and 32 pt secondary setup buttons instead of relying on
+AppKit’s fixed-height rounded bezel. Native UI smoke checks sample rendered
+pixels in light/dark mode and upload real-window content snapshots in CI.
+First installation offers inline browser
 selection, a setup guide with a drag source, or Set up later.
 
 Extension-only updates download a signed ZIP and replace only the managed
