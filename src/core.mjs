@@ -51,8 +51,16 @@ export function findTrackedRecord(books, raw) {
   return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)
     || books.find(b => b.tracked === true && recordKind(b) === 'pdf' && pdf && b.url === pdf);
 }
+// Storage availability is independent of the original record source.
+// A local PDF remains local even when a private cloud copy exists.
+export function cloudStoredLocal(book,status){
+  return recordKind(book)==='pdf'&&book.type==='local'&&status?.status==='stored';
+}
+export function recordSource(book){
+  return recordKind(book)==='web'?'web':book.type==='local'?'local':'online';
+}
 export function recordLabel(book) {
-  return recordKind(book) === 'web' ? '网页' : book.type === 'local' ? '本地 PDF' : '在线 PDF';
+  return {web:'网页',local:'本地 PDF',online:'在线 PDF'}[recordSource(book)];
 }
 export function deriveRecordTitle(tab, descriptor) {
   if (descriptor.kind === 'pdf') return deriveBookTitle(tab, descriptor.url);

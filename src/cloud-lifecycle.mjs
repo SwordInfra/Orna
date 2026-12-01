@@ -1,9 +1,9 @@
-import {cloudPdfUrl} from './cloud-progress.mjs';
+import {cloudPdfUrl,cloudLocalPdf} from './cloud-progress.mjs';
 
 // Ignore title, time, restore guards and other local metadata changes.
 export function changedOnlineIds(before,after){
   const previous=new Map(before.map(b=>[b.id,b.progress?.page]));
-  return after.filter(b=>cloudPdfUrl(b)&&Number.isSafeInteger(b.progress?.page)&&
+  return after.filter(b=>(cloudPdfUrl(b)||cloudLocalPdf(b))&&Number.isSafeInteger(b.progress?.page)&&
     b.progress.page!==previous.get(b.id)).map(b=>b.id);
 }
 

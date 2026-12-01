@@ -2,7 +2,7 @@ import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
-import {createCloudProgress,cloudPdfUrl,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
+import {createCloudProgress,cloudPdfUrl,cloudLocalPdf,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
@@ -115,7 +115,7 @@ async function renderInOffscreen(book, jobId, needPageCount, sourceUrl) {
 }
 
 function scheduleCover(book, { force = false } = {}) {
-  if (!book?.tracked||!book.url) return Promise.resolve();
+  if (!book?.tracked||(!book.url&&!cloudLocalPdf(book))) return Promise.resolve();
   const web = recordKind(book) === 'web';
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
   const job = coverQueue.catch(() => {}).then(async () => {
@@ -128,8 +128,8 @@ function scheduleCover(book, { force = false } = {}) {
     let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
     const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
     try {
-      const cloud=web||book.type==='local'?null:await pdfStorage.open(book,{forCover:true,signal:AbortSignal.timeout(5000)});
-      if (!cloud&&!await mayReadCoverSource(book.url)) {
+      const cloud=web?null:await pdfStorage.open(book,{forCover:true,signal:AbortSignal.timeout(5000)});
+      if (!cloud&&(!book.url||!await mayReadCoverSource(book.url))) {
         await setCoverStatus(book.id, { state: 'permission-required',...metadata() },book.url);
         return;
       }
@@ -179,7 +179,7 @@ chrome.storage.onChanged?.addListener((changes,area)=>{
       Promise.resolve(coverJobs.get(id)).catch(()=>{}).then(async()=>{
         const book=await records.get(id);
         const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id];
-        if(book?.tracked&&['error','permission-required'].includes(status?.state))return scheduleCover(book,{force:true});
+        if(book?.tracked&&(!status||['error','permission-required'].includes(status.state)))return scheduleCover(book,{force:true});
       }).catch(()=>{});
     }
   }
@@ -225,7 +225,7 @@ async function readingFreshness(book,scope){
   const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
   const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string');
   if(!settings)return {settings:false};
-  if(cfg.mode!=='orna_cloud')return {settings:true,disabled:true};
+  if(cfg.mode!=='orna_cloud'||cloudLocalPdf(book)&&!cfg.localEnabled)return {settings:true,disabled:true};
   const key=await recordKey(cfg.userId,book),known=cfg.known?.[key];
   return {settings:true,dirty:known?.page!==book.progress?.page};
 }
@@ -341,10 +341,8 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const finish=()=>{timings.totalMs=Math.round(performance.now()-receivedAt);console.debug('[Orna] Continue reading',timings);return {opened:true,timings};};
       const existing=await records.get(message.bookId);
       if(!existing?.tracked)throw Error('记录不存在。');
-      if(!existing.url)throw Error('请先重新关联本地 PDF。');
-      // Only an authenticated online PDF can enter cloud configuration or
-      // signing. A local record never needs cloud configuration.
-      const online=Boolean(cloudPdfUrl(existing));
+      if(!existing.url&&!cloudLocalPdf(existing))throw Error('请先重新关联本地 PDF。');
+      const online=Boolean(cloudPdfUrl(existing)||cloudLocalPdf(existing));
       const loginScope=online||existing.cloudReader||nativeCache?.scope?await pdfStorage.sessionScope():null;
       const useCloud=online&&Boolean(loginScope);
       const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==loginScope?{...existing,cloudReader:undefined}:existing;
@@ -352,7 +350,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const native=getBrowserAdapter().nativeProgress;
       let refreshed={sampled:false};
       let start=performance.now();
-      if(recordKind(existing)==='pdf'&&native){
+      if(recordKind(existing)==='pdf'&&native&&(existing.url||existing.cloudReader?.nativeKey)){
         const keys=native.keys([existing]);
         const scope=nativeCache?.scope||existing.cloudReader?loginScope:null;
         // A completed capture is invalidated by lifecycle events, not time.
@@ -374,7 +372,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         // A newly enrolled/restored record may have neither a local page nor
         // settings yet. Give this one cold start a bounded chance to restore
         // the remote page; a known local page never waits for settings.
-        if(!freshness.settings&&!Number.isSafeInteger(currentBook.progress?.page)){
+        if(!freshness.settings&&(!currentBook.url||!Number.isSafeInteger(currentBook.progress?.page))){
           await cloudProgress.status(AbortSignal.timeout(650));
           freshness=await readingFreshness(currentBook,loginScope);
         }
@@ -408,6 +406,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
       if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
+      if(!cloud&&!book.url)throw Error('云端 PDF 暂不可用，请重试。');
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
       // Reuse a pre-open native snapshot for the restore baseline instead
@@ -610,7 +609,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if(recordKind(result.book)==='pdf')serialWrite(async signal=>{
           await refreshNativeProgress(false,signal);
           signal.throwIfAborted();
-          if(cloudPdfUrl(result.book))await cloudProgress.sync({bookIds:[result.book.id],signal});
+          if(cloudPdfUrl(result.book)||cloudLocalPdf(result.book))await cloudProgress.sync({bookIds:[result.book.id],signal});
         },{background:true}).catch(()=>{});
       }
       if (message.type === 'import-backup') {

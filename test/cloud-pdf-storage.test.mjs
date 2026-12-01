@@ -13,12 +13,13 @@ const book={id:'book',title:'My PDF',url:'https://example.test/a.pdf',kind:'pdf'
 const payload={kind:'record',source:'online_pdf',url:book.url,title:book.title};
 const token='a'.repeat(43),userId='user';
 const settings={user_id:userId,sync_mode:'orna_cloud',store_online_pdfs:true,online_pdf_preference:'source'};
-async function setup(){
+async function setup(bookInput=book){
+  const book=bookInput,payload=book.type==='local'?{kind:'record',source:'local_pdf',url:null,local_id:book.cloudLocalId,title:book.title}:{kind:'record',source:'online_pdf',url:book.url,title:book.title};
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
   let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
-  const browser={storage:{local:fixtureStorage(data)},permissions:{contains:async()=>allowed}};
+  const browser={storage:{local:fixtureStorage(data)},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const api=createPdfStorage(browser,async(url,options)=>{
     requests.push([url,options.method,options.headers?.Authorization]);
     if(url===book.url){
@@ -192,4 +193,35 @@ test('retry changes the icon state to uploading immediately and restores the err
   assert.equal(icon.dataset.status,'error');
   assert.equal(icon.disabled,false);
   assert.match(icon.title,/重试/);
+});
+
+test('local PDF is uploaded only under local opt-in and restored without a local path',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const {api,data,requests,deny}=await setup(local);
+  await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:false});
+  await api.sync();assert.equal(requests.length,0);
+  await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
+  await api.sync();assert.equal((await api.snapshot()).records[local.id].status,'stored');
+  assert.equal(requests.filter(r=>r[1]==='PUT').length,1);
+  assert.ok(requests.filter(r=>r[0]!==local.url).every(r=>!r[0].includes('private')));
+  await api.configure({...settings,store_online_pdfs:true,sync_local_pdfs:true});
+  assert.equal((await api.snapshot()).records[local.id].status,'stored','online switch must not reset local archive state');
+  deny(); // A second device has no local file access.
+  data.books=[{...local,url:''}];await api.sync();
+  assert.equal((await api.snapshot()).records[local.id].status,'stored');
+  assert.equal(requests.filter(r=>r[0]===local.url).length,1);
+  assert.match((await api.open({...local,url:''})).url,/r2\.cloudflarestorage\.com/);
+  await api.configure({...settings,store_online_pdfs:true,sync_local_pdfs:false});
+  assert.equal(await api.open({...local,url:''}),null);
+});
+
+test('local archive requires file permission and never reads the file before consent',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const {api,data,requests,deny}=await setup(local);
+  await api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
+  data[LIBRARY_KEY].consentRequired=true;await api.sync();
+  assert.equal(requests.length,0);
+  data[LIBRARY_KEY].consentRequired=false;deny();await api.sync();
+  assert.equal((await api.snapshot()).records[local.id].status,'missing');
+  assert.equal(requests.filter(r=>r[0]===local.url||r[1]==='PUT').length,0);
 });

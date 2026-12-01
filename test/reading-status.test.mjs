@@ -90,3 +90,14 @@ test('scroll and background refresh do not dismiss the open action menu', async 
   await new Promise(resolve=>setTimeout(resolve,20));
   assert.equal(renders,1);
 });
+
+test('local PDF stays in the local filter regardless of cloud storage state or device path',()=>{
+  for(const url of ['file:///a.pdf','']){
+    const book=record({kind:'pdf',type:'local',url,cloudLocalId:crypto.randomUUID()});
+    for(const status of ['stored','uploading','missing','error']){
+      const pdfStorageStatuses={[book.id]:{status,title:book.title}};
+      assert.deepEqual(filterReadingRecords([book],{source:'local',pdfStorageStatuses}),[book]);
+      assert.deepEqual(filterReadingRecords([book],{source:'online',pdfStorageStatuses}),[]);
+    }
+  }
+});
