@@ -39,7 +39,7 @@ function fixture(){
     async function remove(id){const books=data.books.filter(b=>b.id!==id);await createRecordStore(storage).replace(books,await client.deletionPatch({books:data.books.filter(b=>b.id===id)}));}
     return {data,client,sync,remove};
   }
-  return {device,calls,accounts,setFail:v=>fail=v,lose:()=>lose=true};
+  return {device,calls,accounts,request,setFail:v=>fail=v,lose:()=>lose=true};
 }
 test('consent once per account, fresh empty installation restores complete paginated catalog including local source URLs',async()=>{
   const f=fixture(),pdf=book('https://example.test/a.pdf'),web=book('https://example.test/article',{kind:'web'}),local=book('file:///private/secret.pdf',{type:'local'});
@@ -162,6 +162,33 @@ test('legacy cloud local record with null URL is backfilled without changing ide
   assert.equal(b.data.books[0].url,local.url);
   assert.equal(b.data.books[0].cloudLocalId,local.id);
   assert.equal(server.rows.size,1);
+});
+
+test('pull preserves local rename against an unrelated remote reading-status update',async()=>{
+  const f=fixture(),a=f.device({books:[book('https://example.test/rename.pdf')],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books[0].readingStatus='finished';await a.sync();
+  b.data.books[0].title='Renamed locally';await b.sync();await a.sync();
+  for(const d of [a,b]){
+    assert.equal(d.data.books[0].title,'Renamed locally');
+    assert.equal(d.data.books[0].readingStatus,'finished');
+  }
+});
+test('CAS conflict preserves independent local rename for retry against the new revision',async()=>{
+  const f=fixture(),a=f.device({books:[book('https://example.test/cas.pdf')],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  b.data.books[0].title='Renamed during CAS';
+  let raced=false;
+  await b.sync({request:async(op,body)=>{
+    if(op==='push'&&!raced){raced=true;a.data.books[0].readingStatus='finished';await a.sync();}
+    return f.request('a',op,body);
+  }});
+  assert.equal(raced,true);assert.equal(b.data.books[0].title,'Renamed during CAS');
+  await b.sync();await a.sync();
+  for(const d of [a,b]){
+    assert.equal(d.data.books[0].title,'Renamed during CAS');
+    assert.equal(d.data.books[0].readingStatus,'finished');
+  }
 });
 
 test('PDF metadata is restored on a fresh profile and advances independently of catalog revision',async()=>{

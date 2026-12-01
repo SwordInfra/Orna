@@ -142,8 +142,18 @@ export function createCloudLibrary(storage){
       return next;
     });
     let local=await entries(userId,books,shelves);
-    const apply=(row)=>{
-      const previous=state.known[row.key],existing=local.get(row.key),p=row.payload;
+    const apply=(row,{mergeLocal=false}={})=>{
+      const previous=state.known[row.key],existing=local.get(row.key);
+      let p=row.payload;
+      // A newer remote revision wins for conflicting edits to the same field,
+      // but must not erase an independent local edit that has not been sent.
+      if(mergeLocal&&p?.kind==='record'&&previous?.payload?.kind==='record'&&existing?.payload?.kind==='record'){
+        const baseline=previous.payload,localPayload=existing.payload;
+        p={...p};
+        for(const field of ['title','category_id','reading_status']){
+          if(equal(p[field],baseline[field])&&!equal(localPayload[field],baseline[field]))p[field]=localPayload[field];
+        }
+      }
       if(p===null){
         const old=existing?.payload||previous?.payload;
         if(old?.kind==='category'){
@@ -191,7 +201,7 @@ export function createCloudLibrary(storage){
           // If the server applied our in-flight write, preserve edits made
           // after the request was sent; otherwise the new remote revision wins.
           const own=pending?.mutation_id===row.mutation_id;
-          if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)))apply(row);
+          if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)))apply(row,{mergeLocal:!own&&!intent});
           if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
           delete state.pending[row.key];
           state.known[row.key]=row;
@@ -252,7 +262,7 @@ export function createCloudLibrary(storage){
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload))))throw Error('Invalid library write response');
-        if(result.status==='conflict')apply(row);
+        if(result.status==='conflict')apply(row,{mergeLocal:change.payload!==null});
         state.known[row.key]=row;
         applyMetadata(row);
         if(row.payload?.source==='local_pdf'&&row.payload.url){

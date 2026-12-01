@@ -203,7 +203,24 @@ async function acceptLibraryStorage(d){
     await command(d,'rename-record',{bookId:current.id,title:renamed});
     assert.equal((await book(d)).title,renamed,'local rename must persist before cloud sync');
     passed(brand+' local rename persisted');
-    await poll(async()=>{const s=await snapshot();return s?.pdf.title===renamed&&s;},'renamed metadata saved');
+    const renameState=()=>d.lib.evaluate(async({source,original,renamed})=>{
+      const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+      const {LIBRARY_KEY}=await import(chrome.runtime.getURL('src/cloud-library.mjs'));
+      const data=await createRecordStore(chrome.storage.local).list([LIBRARY_KEY]);
+      const state=data[LIBRARY_KEY],book=data.books.find(b=>b.url===source);
+      const known=Object.values(state?.known||{}).find(r=>r.payload?.url===source);
+      const pending=Object.values(state?.pending||{}).find(r=>r.payload?.url===source);
+      const title=t=>t===original?'original':t===renamed?'renamed':t===undefined?'absent':'other';
+      return {local:title(book?.title),known:title(known?.payload?.title),revision:known?.revision??null,pending:title(pending?.payload?.title),cursor:state?.cursor??null};
+    },{source:url,original:pdfTitle,renamed});
+    report.rename={before:await renameState()};
+    try{
+      const result=await sync(d);
+      report.rename.after=await renameState();
+      report.rename.syncState=result.syncState||null;
+    }finally{console.log('RENAME EVIDENCE',JSON.stringify(report.rename));}
+
+    await poll(async()=>{const s=await snapshot(),state=await renameState();return s?.pdf.title===renamed&&state.known==='renamed'&&s;},'renamed metadata saved');
     report.records=metadata(await snapshot());
     passed(brand+' published record rename');
   }

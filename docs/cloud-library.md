@@ -29,7 +29,10 @@ the authenticated account ID and canonical record identity to compute the
 backend library key. It tracks the account, sequence cursor, confirmed
 revisions/payloads, explicit deletion intents and in-flight mutation IDs in
 `ornaCloudLibraryV1`. Category UUID migration preserves local assignments.
-The backend is authoritative for concurrent metadata revisions. Pull pages
+The backend is authoritative for concurrent edits to the same metadata field.
+Independent local title, category and reading-status edits survive a newer
+remote revision or CAS conflict and are retried against the confirmed baseline.
+Pull pages
 are committed together with their cursor; a push response never advances the
 pull cursor. A fresh or locally cleared catalog pulls/restores instead of
 creating tombstones. Only explicit deletes at an observed revision propagate.
