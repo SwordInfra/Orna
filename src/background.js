@@ -35,6 +35,7 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
+const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
 async function syncCloudFallback(){
   await cloudLifecycle.flush();
   return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
@@ -287,6 +288,17 @@ function nativeKeyForCloudReader(url){
 async function handleAction(message,signal,receivedAt=performance.now()) {
   await ready;
   switch (message.type) {
+    case 'chrome-visual-start': {
+      if(!visualProgress)throw Error('当前浏览器不支持此采集方式。');
+      const result=await visualProgress.start(message.tabId,message.url,signal);
+      // The action popup can temporarily own focus. Retry after it closes;
+      // the normal reading alarm remains the durable fallback.
+      if(!result.recognized)setTimeout(()=>serialWrite(s=>visualProgress.sample(s),{background:true}).catch(()=>{}),1000);
+      return result;
+    }
+    case 'chrome-visual-stop': {
+      return visualProgress?.stop(message.tabId)||{enabled:false};
+    }
     case 'refresh-native-progress': {
       const native=await refreshNativeProgress(false,signal);
       // Listing records must reconcile remote pages even if the local Edge
@@ -548,6 +560,7 @@ async function scheduleLibrarySync(){
 }
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
+  if(['chrome-visual-start','chrome-visual-stop'].includes(message.type)&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   serialWrite(signal=>handleAction(message,signal,receivedAt),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
     .then(result => {
@@ -572,15 +585,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
-  if(changes.url)invalidateNativeCache();
+  if(changes.url){
+    invalidateNativeCache();visualProgress?.invalidate();
+    if(visualProgress)serialWrite(()=>visualProgress.stop(_tabId),{background:true}).catch(()=>{});
+  }
   if (changes.url || changes.status === 'complete') updateKnownTab(tab).catch(console.error);
 });
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  visualProgress?.invalidate();
   try { await updateKnownTab(await chrome.tabs.get(tabId)); } catch { /* tab closed */ }
 });
 // Chromium exposes no native PDF page-change event. Sample after tab close
 // and on the existing reading alarm; only changed online pages are queued.
-chrome.tabs.onRemoved?.addListener(()=>{
+chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
+chrome.tabs.onRemoved?.addListener(tabId=>{
+  visualProgress?.invalidate();
+  if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});
   invalidateNativeCache();
   serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);},{background:true})
     .then(()=>cloudLifecycle.flush()).catch(()=>{});
@@ -651,7 +671,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if (alarm.name === ALARM_NAME) {
-    readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;try{await refreshNativeProgress(false,signal);}finally{if(!signal.aborted)await checkInstalledUpdate();}},{background:true})).catch(console.error);
+    readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;try{await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);}finally{if(!signal.aborted)await checkInstalledUpdate();}},{background:true})).catch(console.error);
   }
 });
 

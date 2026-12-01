@@ -106,3 +106,16 @@ control, for local and online PDFs. A follow-up tests the public
 sessions API and outer history state, including closing and restoring
 both a fragment-based and a fragment-free PDF after genuine scrolling.
 Session restoration alone cannot serve as a page-number API.
+
+### Initial visual adapter
+
+The product prototype uses `activeTab` (no all-host screenshot grant), an
+explicit per-tab opt-in in the popup and the existing 30-second foreground
+reading alarm. Navigation, closing or browser restart ends the session.
+Only recognized page metadata reaches the existing shared progress/sync
+pipeline. No captured image is persisted or uploaded. Edge is unchanged.
+Known glyphs were derived from synthetic Chrome 158 Linux screenshots; a
+separate 12-sample capture set passed exact matching. Unknown scales,
+themes, glyphs and hidden toolbars fail closed. macOS/Windows and HiDPI
+are not yet verified. The actual-browser acceptance measures PNG capture,
+decode, numeric recognition, and total elapsed time and RGBA buffer sizes.
