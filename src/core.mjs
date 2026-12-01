@@ -30,6 +30,7 @@ export function cloudReaderPath(raw){
   try{
     const u=new URL(raw);
     if(u.origin==='https://swordlab.dev'&&/^\/api\/orna\/v1\/pdf\/[A-Za-z0-9_-]{43}\/content$/.test(u.pathname)&&u.searchParams.has('ticket'))return u.pathname;
+    if(u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname)&&/^\/orna-storage\/[^/]+\/[A-Za-z0-9_-]{43}\/[a-f0-9-]{36}\/[^/]+\.pdf$/i.test(u.pathname)&&u.searchParams.has('X-Amz-Signature'))return u.origin+u.pathname;
   }catch{}
   return null;
 }
