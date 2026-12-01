@@ -1,3 +1,4 @@
+import {BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
 // Controlled unit-level benchmark: real background/Cloud Sync modules,
 // synthetic storage, tabs and API responses. No browser or production IO.
 import assert from 'node:assert/strict';
@@ -26,15 +27,15 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
  const target=books[0],lk=await libraryKey(user,{kind:'record',source:'online_pdf',url:target.url});
  const signDate=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
  const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user+'/'+lk+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+signDate+'&X-Amz-Expires=7200';
- const data={books,shelves:[{id:'reading',name:'未分类'}],coverStatuses:Object.fromEntries(books.map(b=>[b.id,{state:'ready'}])),nativeProgressDb:profile+'Pdf/pdfSQLite'};
+ const data={[BOOK_INDEX]:books.map(identity),...Object.fromEntries(books.map(b=>[bookKey(b.id),b])),shelves:[{id:'reading',name:'未分类'}],coverStatuses:Object.fromEntries(books.map(b=>[b.id,{state:'ready'}])),nativeProgressDb:profile+'Pdf/pdfSQLite'};
  if(loggedIn)data[ACCOUNT_KEY]={token,expiresAt:Date.now()+3600000};
  const session={nativeProgressDiscovery:{db:profile+'Pdf/pdfSQLite'}};
  let metrics=null,opened;
  const measure=(label,start)=>{if(metrics){metrics[label]=(metrics[label]||0)+performance.now()-start;metrics[label+'Count']=(metrics[label+'Count']||0)+1;}};
- const get=store=>async keys=>{const start=performance.now();const names=Array.isArray(keys)?keys:[keys];const result=Object.fromEntries(names.map(k=>[k,structuredClone(store[k])]));measure('storageRead',start);return result;};
- const set=store=>async patch=>{const start=performance.now();Object.assign(store,structuredClone(patch));measure('storageWrite',start);};
+ const get=store=>async keys=>{const start=performance.now();const names=Array.isArray(keys)?keys:[keys];const result=Object.fromEntries(names.map(k=>[k,structuredClone(store[k])]));if(metrics)metrics.recordReads=(metrics.recordReads||0)+names.filter(k=>k.startsWith('book:')).length;measure('storageRead',start);return result;};
+ const set=store=>async patch=>{const start=performance.now();Object.assign(store,structuredClone(patch));if(metrics)metrics.recordWrites=(metrics.recordWrites||0)+Object.keys(patch).filter(k=>k.startsWith('book:')).length;measure('storageWrite',start);};
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:edge?'Edg/158.0':'Chrome/158.0'}});
- globalThis.chrome={storage:{local:{get:get(data),set:set(data)},session:{get:get(session),set:set(session)}},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>edge},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event(),getPlatformInfo:async()=>({os:'linux'})},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>{if(metrics)metrics.tabQueryCount=(metrics.tabQueryCount||0)+1;return [];},create:async({url})=>{opened=url;}}};
+ globalThis.chrome={storage:{local:{get:get(data),set:set(data)},session:{get:get(session),set:set(session)}},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>edge},alarms:{create:async()=>{},onAlarm:event()},runtime:{id:'benchmark',getURL:path=>'chrome-extension://benchmark/'+path,onMessage:event(),onInstalled:event(),onStartup:event(),getPlatformInfo:async()=>({os:'linux'})},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>{if(metrics)metrics.tabQueryCount=(metrics.tabQueryCount||0)+1;return [];},create:async({url})=>{opened=url;}}};
  globalThis.fetch=async(url,opts)=>{
    if(url===profile+'Pdf/pdfSQLite'){if(metrics)metrics.nativeReads=(metrics.nativeReads||0)+1;return new Response(fixture);}
    let label,response;
@@ -47,26 +48,28 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
  };
  await import('../src/background.js?benchmark='+encodeURIComponent(name));
  const call=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type,bookId:target.id},{},resolve));
- // Prime configuration/canonical progress and sign cache. For Edge, the
- // real SQLite fixture supplies a completed native snapshot.
+ // Prime the account-scoped settings cache independently of opening.
+ if(loggedIn)assert.equal((await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type:'status'},{id:'benchmark',url:'chrome-extension://benchmark/src/library.html'},resolve))).state,'enabled');
+ // For Edge, the real SQLite fixture supplies a completed native snapshot.
  assert.equal((await call('open-record')).ok,true);
  const rows=[];
  for(let i=0;i<35;i++){
    if(cold&&data[CLOUD_KEY])data[CLOUD_KEY].settingsCheckedAt=0;
-   // Changing title invalidates the cached signed link without touching the settings TTL.
-   if(signMiss)data.books[0].title="Renamed "+i;
+   // Title changes do not affect the requirement for fresh signing.
+   if(signMiss)data[bookKey(target.id)].title="Renamed "+i;
    if(edge&&cold)chrome.tabs.onUpdated.emit(1,{url:'about:blank'},{id:1,url:'about:blank'});
    metrics={};const start=performance.now();const result=await call('open-record');metrics.wall=performance.now()-start;
    assert.equal(result.ok,true,result.error);
    assert.equal(new URL(opened).hash,'#page=8');
-   assert.equal(metrics.settingsCount||0,loggedIn&&cold?1:0);
+   assert.equal(metrics.settingsCount||0,0,'foreground never refreshes settings');
    assert.equal(metrics.pullCount||0,loggedIn&&!local?1:0);
    if(edge)assert.equal(metrics.nativeReads||0,cold?2:0);
-   if(cloud){assert.ok(opened.includes('.r2.cloudflarestorage.com/'));assert.equal(metrics.signCount||0,signMiss?1:0);}
+   if(cloud){assert.ok(opened.includes('.r2.cloudflarestorage.com/'));assert.equal(metrics.signCount||0,1,'every new cloud viewer obtains a fresh signature');}
+   if(!edge||!cold)assert.ok((metrics.recordReads||0)<=5,'single resume must not load the catalog records');
    if(i>=5)rows.push({...metrics,...result.timings});
    metrics=null;
  }
- const fields=['wall','queueMs','nativeMs','progressMs','signingMs','storageRead','storageWrite','settings','pull','sign','storageReadCount','storageWriteCount','tabQueryCount','nativeReads','settingsCount','pullCount','signCount'];
+ const fields=['wall','queueMs','nativeMs','progressMs','signingMs','storageRead','storageWrite','settings','pull','sign','storageReadCount','storageWriteCount','recordReads','recordWrites','tabQueryCount','nativeReads','settingsCount','pullCount','signCount'];
  const summary=Object.fromEntries(fields.map(k=>[k,summarize(rows.map(r=>r[k]||0))]));
  report.scenarios.push({name,count,delay,summary,samples:rows});
 }
@@ -77,11 +80,11 @@ try{
   {name:'local-invalidated',loggedIn:false,local:true,edge:true,cold:true},
   ...[1,100,1000,5000].map(count=>({name:'source-warm-'+count,count})),
   {name:'source-warm-100ms',delay:100},
-  {name:'source-cold-100ms',delay:100,cold:true},
-  {name:'cloud-warm-100ms',delay:100,cloud:true},
-  {name:'cloud-settings-cold-sign-warm-100ms',delay:100,cloud:true,cold:true},
-  {name:'cloud-settings-warm-sign-cold-100ms',delay:100,cloud:true,signMiss:true},
-  {name:'cloud-all-cold-100ms',delay:100,cloud:true,cold:true,signMiss:true}
+  {name:'source-stale-settings-100ms',delay:100,cold:true},
+  {name:'cloud-cached-settings-100ms',delay:100,cloud:true},
+  {name:'cloud-stale-settings-100ms',delay:100,cloud:true,cold:true},
+  {name:'cloud-cached-settings-renamed-100ms',delay:100,cloud:true,signMiss:true},
+  {name:'cloud-stale-settings-renamed-100ms',delay:100,cloud:true,cold:true,signMiss:true}
  ])await run(spec);
 }finally{console.debug=originalDebug;}
 console.log(JSON.stringify(report,null,2));

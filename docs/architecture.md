@@ -31,9 +31,15 @@ investigation and dual-browser CI acceptance are tracked in
 [#86](https://github.com/SwordInfra/Orna/issues/86) and
 [#87](https://github.com/SwordInfra/Orna/issues/87).
 
+## Local record storage (0.0.26)
+
+Both local-only and cloud-enabled reading use the same durable local record store. Each full record is stored under `book:<id>`; `bookIndex` stores only record identity metadata for enumeration, duplicate detection and native reader matching. Single-record reads and progress writes do not deserialize the library. Membership and identity changes update the index and affected records together. Deletion commits a null tombstone with the index before best-effort cleanup, so a failed cleanup cannot resurrect a record. Full catalog views, backups and background capture may still enumerate records. Cloud Sync retains local pages and unsent edits; online progress still checks the server revision.
+
+**Breaking local layout:** the former `books` array is neither read nor migrated. This release requires a clean reinstall; export local-only data before uninstall if needed. Cloud catalog and backup wire formats are unchanged.
+
 ## Main components
 
-- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-link`, legacy `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race. Existing books and categories remain compatible.
+- `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-link`, legacy `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race.
 - `src/core.mjs`: pure URL normalization, enrollment and counting logic, tested independently.
 - `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
 - `src/popup.html`/`popup.js`: two tabs, deliberate Add Current Record button, category picker, manual online URL entry, and compact records list.
@@ -41,7 +47,7 @@ investigation and dual-browser CI acceptance are tracked in
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
 - The service worker schedules a PDF cover after explicit PDF enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
 - `src/backup.mjs`: portable, versioned JSON export and merge; strict validation before writing, URL-based deduplication, category-ID collision handling, and preservation of newer local reading metadata.
-- `src/library.js`: explicit Export/Import Backup controls inside Settings → Backup and Restore. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single `chrome.storage.local.set({books, shelves})`.
+- `src/library.js`: explicit Export/Import Backup controls inside Settings → Backup and Restore. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single record-store commit containing changed record keys, the identity index and categories.
 - `test/`: unit tests for backups and simulated background lifecycle, UI shell and category-picker tests.
 
 ## Permission and failure behavior

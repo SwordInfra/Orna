@@ -61,5 +61,5 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
     })().finally(()=>{active=null;});
     return active;
   }
-  return {snapshot,status:signal=>refresh('status',signal),attach:()=>refresh('attach'),sync,isSyncing:()=>Boolean(active)};
+  return {snapshot,status:signal=>refresh('status',signal),refreshSettings:signal=>refresh('refreshSettings',signal),attach:()=>refresh('attach'),sync,isSyncing:()=>Boolean(active)};
 }

@@ -1,3 +1,4 @@
+import {createRecordStore,recordChanges} from './record-store.mjs';
 import {readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
@@ -156,7 +157,7 @@ const categoryManager = createCategoryManager(document,{
 
 async function load() {
   const version=++loadVersion;
-  const [data,pdfStatuses] = await Promise.all([chrome.storage.local.get(['books', 'shelves', 'coverStatuses']),readPdfStorageStatuses()]);
+  const [data,pdfStatuses] = await Promise.all([createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),readPdfStorageStatuses()]);
   if(version!==loadVersion) return;
   state.records = (data.books || []).filter(book => book.tracked === true);
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
@@ -541,7 +542,7 @@ function renderCover(book, target) {
   }).catch(() => fallback());
 }
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
 });
 load().catch(console.error);
 

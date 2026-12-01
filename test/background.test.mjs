@@ -1,3 +1,4 @@
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -12,10 +13,7 @@ function event() {
 }
 
 test('visiting PDF does not enroll; user click enrolls; removal never auto-reenrolls', async () => {
-  const local = { books: [
-    // This legacy entry was auto-enrolled by the old prototype and must not be tracked.
-    { id: 'legacy', title: 'Legacy', url: 'https://host.test/old.pdf', lastOpenedAt: 1 }
-  ], shelves: [{ id: 'reading', name: 'Reading' }] };
+  const local = { books: [], shelves: [{ id: 'reading', name: 'Reading' }] };
   const session = {};
   const storageWrites = [];
   const openedTabs = [];
@@ -33,10 +31,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   };
   globalThis.chrome = {
     storage: {
-      local: { get: get(local), set: async patch => {
-        storageWrites.push(Object.keys(patch));
-        Object.assign(local, patch);
-      } },
+      local: fixtureStorage(local,{onWrite:keys=>storageWrites.push(keys)}),
       session: { get: get(session), set: async patch => Object.assign(session, patch) }
     },
     alarms: { onAlarm: event(), create: async () => {} },
@@ -164,7 +159,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal((await action('rename-category',{shelfId:'reading',name:'X'})).ok,false);
   assert.equal((await action('delete-category',{shelfId:'reading'})).ok,false);
   assert.equal((await action('delete-category',{shelfId:newId})).ok,true);
-  assert.deepEqual(storageWrites.at(-1).sort(),['books','shelves']);
+  assert.ok(storageWrites.at(-1).includes('shelves')&&storageWrites.at(-1).some(k=>k.startsWith('book:')));
   assert.equal(local.shelves.some(c=>c.id===newId),false);
   assert.deepEqual(local.books[0],{...beforeCategoryChange,shelfId:'reading'});
   assert.equal((await action('move-book',{bookId,shelfId:newId})).ok,false);
@@ -214,7 +209,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(response.added, true);
   assert.equal(local.books.find(b => b.url === currentTab.url)?.shelfId, response.category.id);
   assert.equal(local.shelves.find(c => c.id === response.category.id)?.name, '工程文档');
-  assert.deepEqual(storageWrites.at(-1).sort(), ['books', 'shelves'],
+  assert.ok(storageWrites.at(-1).includes('shelves')&&storageWrites.at(-1).some(k=>k.startsWith('book:')),
     'category and record must be committed in a single storage operation');
 
   response = await action('create-category-and-enroll', {
@@ -405,7 +400,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(restored.ok, true, restored.error);
   assert.equal(restored.addedRecords, 1);
   assert.equal(restored.addedCategories, 1);
-  assert.deepEqual(storageWrites.at(-1).sort(), ['books', 'shelves'],
+  assert.ok(storageWrites.at(-1).includes('shelves')&&storageWrites.at(-1).some(k=>k.startsWith('book:')),
     'restore must write records and categories in one storage operation');
   assert.equal(local.books.length, beforeBackupCount + 1);
   assert.equal(local.books.find(b => b.id === 'import-record')?.readSeconds, 999);
