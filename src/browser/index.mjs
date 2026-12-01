@@ -1,11 +1,13 @@
 import {browserKind,extensionSettingsUrl,supportsVisualProgress} from './identity.mjs';
 import {edgeNativeProgress} from './edge.mjs';
+import {createSafariGeometryProgress} from './safari-progress.mjs';
 import {createChromeVisualProgress} from './chrome-visual-progress.mjs';
 
 export function getBrowserAdapter(userAgent=globalThis.navigator?.userAgent||''){
   return {
     extensionSettingsUrl:id=>extensionSettingsUrl(id,userAgent),
     nativeProgress:browserKind(userAgent)==='edge'?edgeNativeProgress:null,
-    visualProgress:supportsVisualProgress(userAgent)?createChromeVisualProgress:null
+    visualProgress:supportsVisualProgress(userAgent)?createChromeVisualProgress:null,
+    geometryProgress:browserKind(userAgent)==='safari'?createSafariGeometryProgress:null
   };
 }

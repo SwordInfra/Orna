@@ -43,7 +43,9 @@ categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
 let activeTab;
-const visualSupported=Boolean(getBrowserAdapter().visualProgress);
+const adapter=getBrowserAdapter();
+const visualSupported=Boolean(adapter.visualProgress);
+const safariGeometry=adapter.geometryProgress?.(globalThis.browser||chrome);
 let visualSessions={},visualPermission=false;
 let mode = 'current';
 let fileAllowed = false;
@@ -87,6 +89,10 @@ function renderAdd() {
   $('#chrome-visual-progress').disabled=busy;
   $('#chrome-visual-progress').textContent=t(visualEnabled?'停止页码采集':visualPermission?'启用页码采集':'授权页码采集');
   $('#chrome-visual-note').hidden=!showVisual;
+  const showGeometry=Boolean(safariGeometry&&visualBook&&recordKind(visualBook)==='pdf'&&visualBook.url===target?.url);
+  $('#safari-geometry-progress').hidden=!showGeometry;
+  $('#safari-geometry-progress').disabled=busy;
+  $('#safari-geometry-note').hidden=!showGeometry;
   if (!current) return;
   const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面不支持收藏'));
   $('#current-title').textContent = title;
@@ -319,6 +325,20 @@ $('#chrome-visual-progress').addEventListener('click',async()=>{
     const result=await command(enabled?'chrome-visual-stop':'chrome-visual-start',{tabId:activeTab.id,url:activeTab.url});
     message(t(result.enabled?(result.recognized?'已启用当前标签页页码采集':'已启用采集，暂未识别到页码。'):'已停止页码采集'));
     await load();
+  }catch(error){message(translateError(error));}
+  finally{busy=false;renderAdd();}
+});
+$('#safari-geometry-progress').addEventListener('click',async()=>{
+  if(busy||!activeTab||!safariGeometry)return;
+  const book=findTrackedRecord(records,activeTab.url);
+  if(!book||recordKind(book)!=='pdf')return;
+  busy=true;renderAdd();
+  try{
+    message(t('正在读取 PDF 页面尺寸…'));
+    await safariGeometry.start(activeTab,book,getLocale(),(kind,done,total)=>{
+      message(t(kind==='bytes'?'正在读取 PDF：{0} / {1} bytes':'正在读取页面尺寸：{0} / {1}',done,total));
+    });
+    message(t('实验已启动，关闭弹窗后查看 PDF 页码面板。'));
   }catch(error){message(translateError(error));}
   finally{busy=false;renderAdd();}
 });
