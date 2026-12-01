@@ -1,4 +1,5 @@
 import {normalizePdfUrl,recordKind} from './core.mjs';
+import {MAX_PDF_PAGE,validPage,pageProgress} from './pdf-progress.mjs';
 
 // Observed on Edge 158, not a public/stable browser API. Use the escaped URL
 // host/path/query, Chromium PersistentHash and padded Base32 of decimal hash.
@@ -23,7 +24,7 @@ export function edgePdfRecordId(raw) {
 
 const DB_ERROR='无法读取 Edge 阅读进度数据库，请检查路径、文件访问授权或浏览器版本。';
 const MAX_BYTES=16*1024*1024;
-const MAX_PAGE=10000000;
+const MAX_PAGE=MAX_PDF_PAGE;
 function localFileUrl(raw) {
   const input=typeof raw==='string'?raw.trim():'';
   if(!input || input.length>4096)throw Error('请输入有效的本地文件路径。');
@@ -173,8 +174,6 @@ export function progressKeys(books){
   return new Set(books.filter(b=>b.tracked&&b.url&&recordKind(b)==='pdf').flatMap(nativeKeys));
 }
 
-function nextTimestamp(book,now){return Math.max(now,Math.min(Number.MAX_SAFE_INTEGER,(book.progress?.updatedAt??0)+1));}
-
 export function applyNativeProgress(books,samples,now=Date.now()){
   // A 32-bit native key can collide. Never assign one row to two saved URLs.
   const counts=new Map();
@@ -191,7 +190,7 @@ export function applyNativeProgress(books,samples,now=Date.now()){
     const available=handoff&&target?keys.filter(key=>key===target):keys;
     const selected=available.map(key=>({key,row:samples.get(key)})).filter(e=>e.row).sort((a,b)=>b.row.stamp-a.row.stamp)[0];
     const row=selected?.row;
-    if(row&&(!Number.isSafeInteger(row.page)||row.page<1||row.page>MAX_PAGE))return book;
+    if(row&&!validPage(row.page))return book;
     const sample=row??null;
     const previous=book.nativeProgressSample;
     // A freshly issued ticket has no native row yet. Never fall back to a stale source row.
@@ -216,7 +215,7 @@ export function applyNativeProgress(books,samples,now=Date.now()){
       if(row.page===1&&book.progress?.page>1)return observe();
       if(previous===undefined||same)return observe();
       changed=true;
-      const out={...book,nativeProgressSample:row,progress:{version:2,page:row.page,updatedAt:nextTimestamp(book,now)}};
+      const out={...book,nativeProgressSample:row,progress:pageProgress(book.progress,row.page,now)};
       delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
     }
     if(book.nativeProgressRestore==='armed'){
@@ -229,13 +228,13 @@ export function applyNativeProgress(books,samples,now=Date.now()){
       if(previous===undefined)return observe();
       if(!row||same)return book;
       changed=true;
-      const out={...book,nativeProgressSample:row,progress:{version:2,page:row.page,updatedAt:nextTimestamp(book,now)}};
+      const out={...book,nativeProgressSample:row,progress:pageProgress(book.progress,row.page,now)};
       delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
     }
     if(!row||same)return book;
     changed=true;
     return {...book,nativeProgressSample:row,...(book.nativeReaderKey?{nativeReaderKey:selected.key}:{}),
-      ...(book.progress?.page===row.page?{}:{progress:{version:2,page:row.page,updatedAt:nextTimestamp(book,now)}})};
+      ...(book.progress?.page===row.page?{}:{progress:pageProgress(book.progress,row.page,now)})};
   });
   return changed?next:books;
 }
@@ -274,7 +273,7 @@ export function prepareReaderHandoff(book,targetUrl,alias,samples,baselineKnown=
   return out;
 }
 export function readingUrl(book){
-  if(!book.url||recordKind(book)!=='pdf'||!Number.isSafeInteger(book.progress?.page)||book.progress.page<1||book.progress.page>MAX_PAGE)return book.url;
+  if(!book.url||recordKind(book)!=='pdf'||!validPage(book.progress?.page))return book.url;
   const url=new URL(book.url);url.hash='page='+book.progress.page;return url.href;
 }
 export function relinkLocalPdf(books,id,raw){

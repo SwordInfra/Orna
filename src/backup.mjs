@@ -1,4 +1,5 @@
 import { READING_STATUSES } from './reading-status.mjs';
+import {normalizeProgress} from './pdf-progress.mjs';
 /* Portable, versioned Orna data snapshots. This module contains no
  * browser APIs, so imports can be validated completely before any write.
  */
@@ -23,26 +24,7 @@ function nonNegative(value, label) {
   return value;
 }
 function validProgress(raw, backupVersion) {
-  if (raw === undefined) return undefined;
-  assert(raw && typeof raw === 'object' && !Array.isArray(raw), '阅读进度无效');
-  assert(raw.version === 1 || (backupVersion >= 4 && raw.version === 2), '阅读进度版本不支持');
-  if(raw.version === 2){
-    const page=nonNegative(raw.page,'页码');
-    assert(page>=1&&page<=10000000,'阅读进度页码超出范围');
-    return {version:2,page,updatedAt:nonNegative(raw.updatedAt,'进度时间')};
-  }
-  const page = nonNegative(raw.page, '页码');
-  const pageCount = nonNegative(raw.pageCount, '总页数');
-  assert(page >= 1 && page <= pageCount, '阅读进度页码超出范围');
-  assert(typeof raw.offset === 'number' && Number.isFinite(raw.offset)
-    && raw.offset >= 0 && raw.offset <= 1, '页内进度无效');
-  assert(typeof raw.zoom === 'number' && Number.isFinite(raw.zoom)
-    && raw.zoom >= .5 && raw.zoom <= 3, '缩放比例无效');
-  nonNegative(raw.updatedAt, '进度时间');
-  return {
-    version: 1, page, offset: raw.offset, zoom: raw.zoom,
-    pageCount, updatedAt: raw.updatedAt
-  };
+  return raw===undefined?undefined:normalizeProgress(raw,{allowPageOnly:backupVersion>=4});
 }
 
 function validateCategory(category) {
