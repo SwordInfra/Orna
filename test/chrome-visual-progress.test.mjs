@@ -71,3 +71,14 @@ test('registration uses the explicit active PDF tab even while the popup owns fo
   assert.equal(sessions[tab.id].bookId,tracked.id);
   focused=true;await controller.sample();assert.equal(books[0].progress.page,4);
 });
+
+test('recognizes alternate rasterization of total page digit 4 from real 14-page PDF',()=>{
+  const f=image(fixtures.find(f=>f.page===7));
+  const pixel=(x,y,v)=>{const i=(y*f.width+x)*4;f.data.fill(v,i,i+3);};
+  for(let y=20;y<36;y++)for(let x=407;x<461;x++)pixel(x,y,60);
+  const glyph=(x,y,mask)=>mask.forEach((row,j)=>[...row].forEach((v,i)=>{if(v==='1')pixel(x+i,y+j,241);}));
+  glyph(410,22,["00001","00011","00010","00110","00110","00100","01100","01000","11000","11000"]);
+  glyph(421,23,["0111","1111","0011","0011","0011","0011","0011","0011","0011"]);
+  glyph(427,23,["00001100","00011100","00011100","00110100","01100100","01100100","11111111","00000100","00000100"]);
+  assert.deepEqual(recognizeChromePage(f),{page:7,total:14});
+});
