@@ -1,6 +1,6 @@
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
-import {readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
+import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation} from './settings-navigation.mjs';
@@ -65,7 +65,7 @@ const coverAttempts = new Set();
 let renderToken = 0;
 let addMethod = 'tabs';
 let tabQueryVersion=0;
-let loadVersion=0;
+let loadVersion=0,loaded=false;
 const tabMenus=[];
 
 function text(tag, className, content) {
@@ -160,7 +160,20 @@ async function load() {
   const version=++loadVersion;
   const [data,pdfStatuses] = await Promise.all([createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),readPdfStorageStatuses()]);
   if(version!==loadVersion) return;
-  state.records = (data.books || []).filter(book => book.tracked === true);
+  const nextRecords=(data.books||[]).filter(book=>book.tracked===true);
+  const nextCategories=data.shelves?.length?data.shelves:[{id:'reading',name:'未分类'}];
+  const nextCovers=data.coverStatuses||{},nextPdf=pdfStatuses||{};
+  const previousPdf=state.pdfStorageStatuses;
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
+  const iconsOnly=loaded&&same(state.records,nextRecords)&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&!pathlessChanged;
+  if(iconsOnly){
+    state.pdfStorageStatuses=nextPdf;
+    updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryPdfStorage);
+    return;
+  }
+  loaded=true;
+  state.records = nextRecords;
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
   state.coverStatuses = data.coverStatuses || {};
   state.pdfStorageStatuses=pdfStatuses||{};
@@ -395,6 +408,7 @@ function renderRecords() {
 }
 function recordRow(book) {
   const row = text('article', 'record-row', '');
+  row.dataset.recordId=book.id;
   const isWeb = recordKind(book) === 'web';
   const preview = text('div', 'record-cover' + (isWeb ? ' web-cover' : ''), isWeb ? 'WEB' : 'PDF');
   if (isWeb) {
@@ -548,7 +562,7 @@ function renderCover(book, target) {
   }).catch(() => fallback());
 }
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (recordChanges(changes) || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(console.error);
 

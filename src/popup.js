@@ -2,9 +2,9 @@ import {getBrowserAdapter} from './browser/index.mjs';
 import {VISUAL_SESSIONS} from './browser/chrome-visual-progress.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
-import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
+import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
-let pdfStorageStatuses={};
+let pdfStorageStatuses={},loaded=false;
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
@@ -153,6 +153,11 @@ async function load() {
   ]);
   if (version !== loadVersion) return;
   const [tab] = tabs;
+  const nextRecords=(data.books||[]).filter(b=>b.tracked===true),nextPdf=pdfStatuses||{},previousPdf=pdfStorageStatuses;
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
+  const iconsOnly=loaded&&same(records,nextRecords)&&same(coverStatuses,data.coverStatuses||{})&&!pathlessChanged;
+  loaded=true;
   activeTab = tab;
   visualSessions=visualData[VISUAL_SESSIONS]||{};
   fileAllowed = allowed;
@@ -164,7 +169,8 @@ async function load() {
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
   existingIdentity = existing?.id;
   renderAdd();
-  showRecords();
+  if(iconsOnly)updatePdfCloudIcons(document,records,nextPdf,previousPdf,t,retryPdfStorage);
+  else showRecords();
 }
 function coverFor(book, target) {
   if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))return;
@@ -254,6 +260,7 @@ function renderRecords() {
     coverFor(book, cover);
     const wrapper = document.createElement('div');
     wrapper.className = 'compact-record';
+    wrapper.dataset.recordId=book.id;
     const menu = createReadingStatusMenu(document, book, {
       onStatus: async status => {
         await command('set-reading-status', {bookId:book.id, status});
@@ -325,7 +332,7 @@ $('#add-form').addEventListener('submit',event=>{
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if(area==='session'&&changes[VISUAL_SESSIONS]){visualSessions=changes[VISUAL_SESSIONS].newValue||{};renderAdd();}
-  if (area === 'local' && (recordChanges(changes) || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
 
