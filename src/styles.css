@@ -808,19 +808,24 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
   .record-controls .row-actions { gap:5px; }
 }
 
-/* One quiet canvas for My records in either theme. */
-:root { --record-canvas:#fff; }
-:root[data-theme="dark"] { --record-canvas:var(--bg); }
+/* One page surface, one content surface and one shared brand-control tint.
+   Keep the record rows transparent: no nested cards or alternate row colors. */
+:root {
+  --record-canvas:var(--bg);
+  --record-panel:var(--card);
+  --record-control:var(--accent-pale);
+}
 .library:has(#view-records:not([hidden])),
 .library:has(#view-records:not([hidden])) > .site-header,
-.library:has(#view-records:not([hidden])) .library-tabs,
-.library #view-records,
-.library #view-records .records-header { background:var(--record-canvas); }
-.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:transparent; color:var(--accent-dark); }
-.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after {
-  display:block; left:0; right:auto; top:8px; bottom:8px; width:3px; height:auto;
-  border-radius:2px; background:var(--accent);
+.library:has(#view-records:not([hidden])) .library-tabs { background:var(--record-canvas); }
+.library:has(#view-records:not([hidden])) .library-tabs { border-right:0; }
+.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--record-control); color:var(--accent-dark); }
+.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after { display:none; }
+.library #view-records:not([hidden]) {
+  background:var(--record-panel); border:1px solid var(--line); border-radius:12px;
+  margin:16px 0 16px 8px; padding:12px 20px 0;
 }
+.library #view-records .records-header { background:var(--record-panel); }
 .library #view-records .record-rows {
   gap:0; padding:0; border:0; border-radius:0; background:transparent;
 }
@@ -830,26 +835,32 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 }
 .library #view-records .record-row:last-child { border-bottom:0; }
 .library #view-records .toolbar-search #category-filter { width:132px; flex:0 1 132px; min-width:0; }
-.library #view-records .toolbar-search input { flex:1 1 160px; min-width:0; margin-left:0; }
-.library #view-records :is(.toolbar-search input,.toolbar-search .category-trigger) { background:transparent; }
-.library #view-records .record-read { background:transparent; border-color:transparent; min-width:0; padding-inline:8px; }
-.library #view-records .record-more-menu summary { background:transparent; color:var(--muted); }
-.library #view-records .record-status-menu summary { background:transparent; min-width:0; gap:6px; padding-inline:7px; }
-.library #view-records .record-read:hover,
-.library #view-records .reading-status-menu summary:hover,
-.library #view-records .reading-status-menu[open] summary { background:var(--accent-pale); }
-.library #view-records .reading-status-menu[open] summary { color:var(--accent-dark); }
+.library #view-records .toolbar-search input { flex:1 1 160px; min-width:0; margin-left:0; background:var(--record-panel); }
+.library #view-records .record-read { min-width:0; padding-inline:8px; }
+.library #view-records .record-status-menu summary { min-width:0; gap:6px; padding-inline:7px; }
 .library .library-about-entry { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; }
 .library .library-about-entry > .outline { min-width:0; height:32px; padding:6px 10px; font-size:12px; white-space:nowrap; }
-.library:has(#view-records:not([hidden])) .library-about-entry .outline { background:transparent; }
-.library:has(#view-records:not([hidden])) .library-about-entry .outline:hover { background:var(--accent-pale); }
+.library #view-records :is(.record-read,.reading-status-menu summary,.category-trigger),
+.library:has(#view-records:not([hidden])) .library-about-entry > .outline {
+  background:var(--record-control); color:var(--accent-dark); border-color:var(--accent-border); border-radius:7px;
+}
+.library #view-records :is(.record-read:hover,.reading-status-menu summary:hover,.reading-status-menu[open] summary,.category-trigger:hover,.category-trigger[aria-expanded=true]),
+.library:has(#view-records:not([hidden])) .library-about-entry > .outline:hover {
+  background:var(--accent-soft); color:var(--accent-dark); border-color:var(--accent);
+}
+.library #view-records .record-status-menu summary :is(.reading-state,.status-chevron),
+.library #view-records .category-trigger .category-chevron { color:var(--accent-dark); }
+.library #view-records .record-status-menu summary .reading-state[data-state=unread]::before { background:var(--muted-icon); }
+.library #view-records :is(.reading-menu-panel,.category-popover) { background:var(--record-panel); border-color:var(--accent-border); }
 .library #view-records .empty-state { background:transparent; }
+@media(max-width:860px) {
+  .library #view-records:not([hidden]) { padding-inline:14px; }
+}
 @media(max-width:650px) {
-  .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after {
-    left:12px; right:12px; top:auto; bottom:0; width:auto; height:2px;
-  }
+  .library #view-records:not([hidden]) { margin:8px 12px 12px; }
 }
 @media(max-width:480px) {
+  .library #view-records:not([hidden]) { padding-inline:10px; margin-inline:8px; }
   .library #view-records .record-row { min-height:0; padding:12px 0; }
 }
 

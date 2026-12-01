@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-test('full records view uses a single theme-aware canvas with divider-only rows',async()=>{
+test('full records view uses shared page, panel and violet control tokens with divider-only rows',async()=>{
   const css=await readFile('src/styles.css','utf8');
-  assert.match(css, /--record-canvas:\s*#fff\b/);
-  assert.match(css, /:root\[data-theme="dark"\]\s*\{[^}]*--record-canvas:\s*var\(--bg\)/);
+  assert.match(css, /--record-canvas:\s*var\(--bg\)/);
+  assert.match(css, /--record-panel:\s*var\(--card\)/);
+  assert.match(css, /--record-control:\s*var\(--accent-pale\)/);
+  assert.match(css,/\.library #view-records:not\(\[hidden\]\)\s*\{[^}]*background:\s*var\(--record-panel\)[^}]*border:\s*1px solid var\(--line\)/);
   for(const selector of ['.record-rows','.record-row']){
     const rule=css.match(new RegExp('\\.library #view-records '+selector.replace('.','\\.')+'\\s*\\{([^}]+)\\}'));
     assert.ok(rule,selector);
@@ -12,7 +14,8 @@ test('full records view uses a single theme-aware canvas with divider-only rows'
     assert.match(rule[1],/border-radius:\s*0/);
   }
   assert.match(css,/\.library #view-records \.record-row\s*\{[^}]*border-bottom:\s*1px solid var\(--line\)/);
-  assert.match(css,/\.library #view-records \.record-read\s*\{[^}]*background:\s*transparent/);
+  assert.match(css,/\.library #view-records :is\(\.record-read,\.reading-status-menu summary,\.category-trigger\)\s*,[\s\S]*?\{[^}]*background:\s*var\(--record-control\)[^}]*border-color:\s*var\(--accent-border\)/);
+  assert.match(css,/\.library:has\(#view-records:not\(\[hidden\]\)\) \.library-tabs \.top-tab.active\s*\{[^}]*background:\s*var\(--record-control\)/);
 });
 
 test('record Read and status use equal intrinsic grid tracks and more menu expands only for category editing',async()=>{
