@@ -86,6 +86,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,on
     const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
     signal?.throwIfAborted();
     if(res.status===401)return null;
+    if(res.status===400&&path==='library/list'){
+      const body=await res.json().catch(()=>null);
+      if(body?.error==='invalid_cursor')throw Object.assign(Error('Cloud library cursor is no longer valid'),{code:'invalid_cursor'});
+    }
     if(res.status===403&&path.startsWith('library/')){
       const body=await res.json();if(body.error==='library_consent_required')return {consentRequired:true};
     }

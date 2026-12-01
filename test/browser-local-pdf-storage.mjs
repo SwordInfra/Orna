@@ -26,7 +26,7 @@ for(const name of ['0001_auth','0002_extension','0003_orna_progress','0004_orna_
  for(const stmt of sql.split(/;\s*(?=\n(?:CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\b|$)/).map(s=>s.trim()).filter(Boolean))await db.prepare(stmt).run();
 }
 const user='fixture-user',token='a'.repeat(43),now=Date.now(),expires=new Date(now+3600000).toISOString();
-const env={AUTH_DB:db,ORNA_STORAGE:bucket,BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),ORNA_R2_ACCOUNT_ID:'a'.repeat(32),ORNA_R2_ACCESS_KEY_ID:'b'.repeat(32),ORNA_R2_SECRET_ACCESS_KEY:'c'.repeat(64)};
+const env={AUTH_DB:db,ORNA_STORAGE:bucket,BETTER_AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),ORNA_R2_ACCOUNT_ID:'232788d3407697ae7499726ff487c2a2',ORNA_R2_ACCESS_KEY_ID:'b'.repeat(32),ORNA_R2_SECRET_ACCESS_KEY:'c'.repeat(64)};
 await db.prepare('INSERT INTO user (id,name,email,emailVerified,createdAt,updatedAt) VALUES (?,?,?,1,?,?)').bind(user,user,user+'@example.test',expires,expires).run();
 await db.prepare('INSERT INTO session (id,expiresAt,token,createdAt,updatedAt,userId) VALUES (?,?,?,?,?,?)').bind(user,expires,user,expires,expires,user).run();
 await db.prepare('INSERT INTO extension_session VALUES (?,?,?,?)').bind(await digest(token),'a'.repeat(32),user,now+3600000).run();
@@ -36,7 +36,7 @@ assert.equal((await req('library/consent','POST',{version:1})).status,200);
 const ext=join(temp,'extension');await mkdir(ext);
 for(const p of ['src','vendor','_locales','manifest.json'])await cp(join(root,p),join(ext,p),{recursive:true});
 const manifest=JSON.parse(await readFile(join(ext,'manifest.json'),'utf8'));
-manifest.host_permissions.push('https://swordlab.dev/*','https://*.r2.cloudflarestorage.com/*');await writeFile(join(ext,'manifest.json'),JSON.stringify(manifest));
+manifest.host_permissions.push('https://swordlab.dev/*');await writeFile(join(ext,'manifest.json'),JSON.stringify(manifest));
 const pdf=join(temp,'本地测试文档 120页 (中文路径), 空格与标点.pdf');
 // Real one-page PDF with enough valid stream whitespace to require two
 // multipart requests. The xref offsets are calculated from the actual bytes.
@@ -47,10 +47,12 @@ for(const [i,object] of pdfObjects.entries()){offsets.push(doc.length);doc+=(i+1
 const xref=doc.length;doc+='xref\n0 5\n0000000000 65535 f \n'+offsets.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';
 const bytes=Buffer.from(doc);await writeFile(pdf,bytes);
 const fileUrl=pathToFileURL(pdf).href;
-ctx=await chromium.launchPersistentContext(join(temp,'profile'),{...(process.env.WEBLIBRARY_CHROME?{executablePath:process.env.WEBLIBRARY_CHROME}:{channel:'chromium'}),headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext,'--host-resolver-rules=MAP swordlab.dev ~NOTFOUND, MAP *.r2.cloudflarestorage.com ~NOTFOUND']});
+const launch=profile=>chromium.launchPersistentContext(join(temp,profile),{...(process.env.WEBLIBRARY_CHROME?{executablePath:process.env.WEBLIBRARY_CHROME}:{channel:'chromium'}),headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext,'--host-resolver-rules=MAP swordlab.dev ~NOTFOUND, MAP *.r2.cloudflarestorage.com ~NOTFOUND']});
+ctx=await launch('profile');
 const calls=[];let partStarted,releasePart;
 const firstPart=new Promise(r=>partStarted=r),partGate=new Promise(r=>releasePart=r);
-await ctx.route('https://swordlab.dev/**',async route=>{
+async function routeBackend(context){
+await context.route('https://swordlab.dev/**',async route=>{
  try{
  const r=route.request(),headers=await r.allHeaders(),url=r.url(),method=r.method(),body=r.postDataBuffer();
  if(!url.includes('/api/orna/v1/'))return route.fulfill({status:404,body:'fixture'});
@@ -62,7 +64,7 @@ await ctx.route('https://swordlab.dev/**',async route=>{
  await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:data});
  }catch(e){console.error('API fixture',e.message);await route.fulfill({status:500,body:'fixture failure'});}
 });
-await ctx.route('https://*.r2.cloudflarestorage.com/**',async route=>{
+await context.route('https://*.r2.cloudflarestorage.com/**',async route=>{
  try{
  const r=route.request(),url=new URL(r.url());
  const objectKey=decodeURIComponent(url.pathname.slice('/orna-storage/'.length));
@@ -76,15 +78,23 @@ await ctx.route('https://*.r2.cloudflarestorage.com/**',async route=>{
  await route.fulfill({status:200,headers:{etag:part.etag,'access-control-expose-headers':'etag'},body:''});
  }catch(e){console.error('R2 fixture',e.message);await route.fulfill({status:500,body:'fixture failure'});}
 });
-const settingsPage=await ctx.newPage();await settingsPage.goto('chrome://extensions/');
+}
+await routeBackend(ctx);
+async function openLibrary(context){
+const settingsPage=await context.newPage();await settingsPage.goto('chrome://extensions/');
 // Query the installed disposable extension even if its MV3 worker has already suspended.
 const id=await settingsPage.evaluate(async()=>{const items=await chrome.developerPrivate.getExtensionsInfo({includeDisabled:false});return items.find(i=>i.name==='Orna')?.id;});
 assert.ok(id,'test extension installed');
 await settingsPage.evaluate(id=>chrome.developerPrivate.updateExtensionConfiguration({extensionId:id,fileAccess:true}),id);
 await settingsPage.close();await new Promise(r=>setTimeout(r,800));
-const page=await ctx.newPage();await page.goto('chrome-extension://'+id+'/src/library.html');
+const page=await context.newPage();await page.goto('chrome-extension://'+id+'/src/library.html');
 await page.waitForSelector('#category-filter .category-trigger');
-console.log('file permission',await page.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()));
+assert.equal(await page.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true);
+assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com/*']})),true,'shipping manifest must authorize private R2 without optional all-site access');
+assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://*/*']})),false);
+return page;
+}
+let page=await openLibrary(ctx);
 await page.evaluate(()=>{window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.ornaPdfStorageV1)window.pdfStates.push(Object.values(changes.ornaPdfStorageV1.newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
 const command=(namespace,type,params={})=>page.evaluate(({namespace,type,params})=>chrome.runtime.sendMessage({namespace,type,...params}),{namespace,type,params});
 const added=await command('weblibrary','enroll-link',{url:fileUrl,title:'本地测试文档'});console.log('enroll',added.ok,added.book?.id,added.error);
@@ -128,10 +138,40 @@ const actual=Buffer.from(await (await bucket.get(objects.objects[0].key)).arrayB
 assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,1);
 assert.equal(calls.filter(c=>c.op==='R2 PUT').length,2);
 const row=await db.prepare('SELECT payload FROM orna_library WHERE user_id=?').bind(user).first();
-const payload=JSON.parse(row.payload);assert.equal(payload.source,'local_pdf');assert.equal(payload.url,null);
+const payload=JSON.parse(row.payload);assert.equal(payload.source,'local_pdf');assert.equal(payload.url,fileUrl);
 assert.ok(payload.local_id);
 assert.equal(await page.evaluate(async id=>(await chrome.storage.local.get('book:'+id))['book:'+id].url,added.book.id),fileUrl);
 
 await page.waitForFunction(id=>document.querySelector('[data-record-id="'+id+'"] .pdf-cloud-icon')?.dataset.status==='stored',added.book.id);
 console.log('PASS single local PDF archived, byte-identical; UI stored');
+
+// Enroll a second local file after login with Cloud Sync already on. No
+// explicit sync or setting toggle is issued for this new record.
+const pdf2=join(temp,'第二份 本地 PDF.pdf');
+await writeFile(pdf2,bytes);
+const fileUrl2=pathToFileURL(pdf2).href;
+const added2=await command('weblibrary','enroll-link',{url:fileUrl2,title:'第二份 本地 PDF'});
+assert.ok(added2.ok&&added2.book?.type==='local');
+await page.waitForFunction(id=>document.querySelector('[data-record-id="'+id+'"] .pdf-cloud-icon')?.dataset.status==='stored',added2.book.id,{timeout:30000});
+assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,2);
+const saved=await db.prepare('SELECT payload FROM orna_library WHERE user_id=? AND payload IS NOT NULL').bind(user).all();
+const sourceUrls=saved.results.map(row=>JSON.parse(row.payload)).filter(p=>p.source==='local_pdf').map(p=>p.url).sort();
+assert.deepEqual(sourceUrls,[fileUrl,fileUrl2].sort());
+console.log('PASS new local PDF uploaded automatically after login');
+
+// A fresh browser profile has no extension state at all. Recover only
+// from the private cloud catalog, with the original local files still present.
+await ctx.close();
+ctx=await launch('fresh-profile');
+await routeBackend(ctx);
+page=await openLibrary(ctx);
+assert.equal(await page.evaluate(async()=>((await chrome.storage.local.get('bookIndex')).bookIndex||[]).length),0);
+await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000});
+const restored=await command('orna-cloud','sync');
+assert.equal(restored.syncState,'success');
+const restoredBooks=await page.evaluate(async()=>{const {bookIndex=[]}=await chrome.storage.local.get('bookIndex');return Object.values(await chrome.storage.local.get(bookIndex.map(b=>'book:'+b.id)));});
+assert.deepEqual(restoredBooks.filter(b=>b.type==='local').map(b=>b.url).sort(),[fileUrl,fileUrl2].sort());
+assert.ok(restoredBooks.every(b=>b.cloudLocalId&&b.url===b.cloudSourceUrl));
+assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,2,'restoring metadata does not reupload');
+console.log('PASS empty extension storage restores both local file URLs from cloud');
 }finally{await ctx?.close();await mf.dispose();await rm(temp,{recursive:true,force:true});}
