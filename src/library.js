@@ -1,3 +1,4 @@
+import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
@@ -24,12 +25,13 @@ import {
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
+const theme = await initTheme();
 const language = await initLocale();
 installAccountEntry();
 const addToast = createToast(document);
-installAbout(document, chrome.runtime.getManifest());
 $('#open-settings').addEventListener('click', () => show('settings'));
-const settingsPage = installSettings(document, language, undefined, {inline:true});
+const settingsPage = installSettings(document, language, undefined, {inline:true,theme});
+installAbout(document, chrome.runtime.getManifest());
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');

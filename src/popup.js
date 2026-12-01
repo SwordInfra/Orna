@@ -1,3 +1,4 @@
+import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
@@ -14,10 +15,11 @@ import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
+const theme = await initTheme();
 const language = await initLocale();
 installAccountEntry();
+installSettings(document, language, undefined, {theme});
 installAbout(document, chrome.runtime.getManifest());
-installSettings(document, language);
 installLibraryConsent();
 installCoverAuthorization();
 installReadingMenuDismiss(document);
@@ -26,7 +28,10 @@ const picker = createOptionPicker($('#add-category-picker'), {
   options: categoryOptions([]),
   onSelect() { renderAdd(); if (picker.value === NEW_CATEGORY) $('#new-category-name').focus(); }
 });
-$('#add-category-picker .category-trigger').setAttribute('aria-label',t('选择类别'));
+const categoryTrigger = $('#add-category-picker .category-trigger');
+categoryTrigger.prepend($('#category-label'));
+categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
+categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
 let activeTab;
 let mode = 'current';
 let fileAllowed = false;

@@ -16,20 +16,19 @@ test('release version is valid and consistent in manifest and npm metadata witho
 test('about appears in both interfaces, uses the runtime version and provides real support and local documents',async()=>{
   for(const path of ['src/popup.html','src/library.html']){
     const doc=new JSDOM(await readFile(path,'utf8')).window.document;
-    const entry=doc.querySelector('#open-about');
-    assert.ok(entry);
-    assert.equal(entry.textContent.trim(),'关于');
-    assert.ok(entry.closest('header'));
+    assert.equal(doc.querySelector('header #open-about'),null);
     assert.equal(doc.querySelector('#open-settings').textContent.trim(),'设置');
     assert.ok(doc.querySelector('#open-settings').closest('header'));
     assert.equal(doc.querySelectorAll('.top-tab').length,2);
+    const settings=installSettings(doc);
+    const entry=settings.querySelector('#open-about');
+    assert.equal(entry.querySelector('span').textContent,'关于');
     const dialog=installAbout(doc,{version:'9.8.7'});
     assert.equal(doc.querySelector('[data-about-version]'),null);
     assert.equal(dialog.querySelector('.about-version').textContent,'VERSION 9.8.7');
     assert.match(dialog.textContent,/SwordLab/);
     assert.equal(dialog.querySelector('[data-cover-authorization]'),null);
     assert.equal(dialog.querySelector('#ui-language'),null);
-    const settings=installSettings(doc);
     assert.equal(installSettings(doc),settings);
     assert.ok(settings.querySelector('#ui-language'));
     assert.match(settings.querySelector('[data-cover-authorization]').textContent,/访问权限/);
@@ -66,7 +65,7 @@ test('language uses the shared option picker, persists selection and rolls back 
   }},onChanged:{addListener:fn=>onChanged=fn}}};
   const language=await initLocale(doc,api,()=>{});
   const dialog=installSettings(doc,language);
-  assert.equal(doc.querySelector('#open-about').textContent.trim(),'About');
+  assert.equal(dialog.querySelector('#open-about span').textContent.trim(),'About');
   assert.equal(doc.querySelector('#open-settings').textContent.trim(),'Settings');
   const mount=dialog.querySelector('#ui-language');
   assert.equal(mount.tagName,'DIV');
@@ -206,4 +205,33 @@ test('library settings can be mounted inline and popup links to backup managemen
   const popup=new JSDOM(await readFile('src/popup.html','utf8')).window.document;
   const compact=installSettings(popup);
   assert.equal(compact.querySelector('.settings-backup-link a').getAttribute('href'),'library.html#settings');
+});
+
+test('appearance picker has three choices, updates from shared storage and rolls back on error',async()=>{
+  const doc=new JSDOM(await readFile('src/popup.html','utf8')).window.document;
+  let current='system', subscriber, fail=false;
+  const theme={get preference(){return current;},subscribe(fn){subscriber=fn;},async select(v){
+    if(fail)throw Error('storage failure');
+    current=v;subscriber(v);
+  }};
+  const dialog=installSettings(doc,undefined,async()=>({ok:true,state:'disabled',mode:'off'}),{theme});
+  const mount=dialog.querySelector('#ui-theme');
+  const trigger=mount.querySelector('.category-trigger');
+  assert.match(trigger.textContent,/跟随系统/);
+  assert.deepEqual([...mount.querySelectorAll('[role="option"]')].map(x=>x.dataset.optionId),['system','light','dark']);
+  dialog.open=true;
+  dialog.getBoundingClientRect=()=>({top:0,bottom:500,left:0,right:400,width:400,height:500});
+  trigger.getBoundingClientRect=()=>({top:100,bottom:130,left:200,right:350,width:150,height:30});
+  trigger.click();
+  mount.querySelector('[data-option-id="dark"]').click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(current,'dark');
+  assert.match(trigger.textContent,/深色/);
+  current='light';subscriber('light');
+  assert.match(trigger.textContent,/浅色/);
+  fail=true;
+  trigger.click();mount.querySelector('[data-option-id="system"]').click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.match(trigger.textContent,/浅色/);
+  assert.equal(dialog.querySelector('#theme-error').hidden,false);
 });

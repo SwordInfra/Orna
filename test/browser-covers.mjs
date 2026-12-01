@@ -82,6 +82,7 @@ try {
       ...(process.env.WEBLIBRARY_CHROME ? {executablePath: process.env.WEBLIBRARY_CHROME} : {}),
       headless: true,
       locale: 'en-US',
+      colorScheme: 'light',
       ignoreDefaultArgs: ['--disable-extensions'],
       args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
     });
@@ -512,6 +513,8 @@ try {
   await addPopup.locator('#current-title').filter({hasText:'Plain Article'}).waitFor({timeout:10000});
   assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
   assert.equal(await addPopup.locator('#view-add .primary').count(),1);
+  assert.equal(await addPopup.locator('#add-category-picker .category-trigger #category-label').textContent(),'类别');
+  assert.equal(await addPopup.locator('header #open-about').count(),0);
   assert.equal(await addPopup.locator('.current-file-icon .web-cover-art').count(),1);
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#current-file').isVisible(),false);
@@ -798,9 +801,10 @@ try {
   // About is shared, independent of the active feature tab, and reads the
   // installed version. Verify the actual local documentation routes as well.
   assert.equal(await page.locator('[data-about-version]').count(),0);
-  assert.equal(await page.locator('header #open-about').textContent(),'关于');
+  assert.equal(await page.locator('header #open-about').count(),0);
   assert.equal(await page.locator('header #open-settings').textContent(),'设置');
-  await page.locator('#open-about').click();
+  await page.locator('#open-settings').click();
+  await page.locator('#settings-dialog #open-about').click();
   const about=page.locator('#about-dialog');
   await about.waitFor({state:'visible'});
   assert.equal(await about.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
@@ -817,18 +821,20 @@ try {
   await page.bringToFront();
   await about.locator('.about-close').click();
   await about.waitFor({state:'hidden'});
+  assert.equal(await page.locator('#view-settings').isVisible(),true);
+  await page.locator('[data-view="records"]').click();
   assert.equal(await page.locator('#view-records').isVisible(),true);
   const aboutPopup=await context.newPage();
   await aboutPopup.setViewportSize({width:420,height:550});
   await aboutPopup.goto('chrome-extension://'+id+'/src/popup.html');
   assert.ok(await aboutPopup.locator('#expand').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
-  await aboutPopup.locator('#open-about').click();
+  await aboutPopup.locator('#open-settings').click();
+  await aboutPopup.locator('#settings-dialog #open-about').click();
   const smallAbout=aboutPopup.locator('#about-dialog');
   await smallAbout.waitFor({state:'visible'});
   assert.equal(await smallAbout.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
   assert.equal(await smallAbout.locator('#ui-language, [data-cover-authorization]').count(),0);
   await smallAbout.locator('.about-close').click();
-  await aboutPopup.locator('#open-settings').click();
   const smallSettings=aboutPopup.locator('#settings-dialog');
   await smallSettings.waitFor({state:'visible'});
   const langPicker=smallSettings.locator('#ui-language');
@@ -853,9 +859,12 @@ try {
   await smallSettings.waitFor({state:'hidden'});
   assert.equal(await aboutPopup.locator('#view-add').isVisible(),true);
   await aboutPopup.locator('[data-view="records"]').click();
-  await aboutPopup.locator('#open-about').click();
+  await aboutPopup.locator('#open-settings').click();
+  await aboutPopup.locator('#settings-dialog #open-about').click();
   await smallAbout.waitFor({state:'visible'});
   await smallAbout.locator('.about-close').click();
+  assert.equal(await smallSettings.isVisible(),true);
+  await smallSettings.locator('.about-close').click();
   assert.equal(await aboutPopup.locator('#view-records').isVisible(),true);
   await aboutPopup.close();
   console.log('PASS about: version, developer, local documents, modal and both feature tabs');
@@ -865,15 +874,40 @@ try {
   assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
   assert.equal(await page.locator('.record-row .primary').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
-  await page.locator('#open-about').click();
+  await page.locator('#open-settings').click();
+  await page.locator('#settings-dialog #open-about').click();
   assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
   await page.locator('#about-dialog .about-close').click();
+  await page.locator('[data-view="records"]').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
   assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(252, 251, 254)');
   assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
   await themePopup.locator('[data-view="records"]').click();
   assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
+  // A real settings selection propagates to already-open pages and new documents.
+  await themePopup.locator('#open-settings').click();
+  await themePopup.locator('#ui-theme .category-trigger').click();
+  await themePopup.locator('#ui-theme [data-option-id="dark"]').click();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(29, 24, 41)');
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 19, 33)');
+  for(const filename of ['account','welcome','privacy','licenses','changelog']){
+    const themed=await context.newPage();
+    await themed.goto('chrome-extension://'+id+'/src/'+filename+'.html');
+    await themed.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    assert.equal(await themed.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 19, 33)');
+    await themed.close();
+  }
+  await themePopup.locator('#ui-theme .category-trigger').click();
+  await themePopup.locator('#ui-theme [data-option-id="light"]').click();
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+  await themePopup.locator('#ui-theme .category-trigger').click();
+  await themePopup.locator('#ui-theme [data-option-id="system"]').click();
+  await themePopup.emulateMedia({colorScheme:'dark'});
+  await themePopup.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+  await themePopup.emulateMedia({colorScheme:'light'});
+  await themePopup.waitForFunction(()=>document.documentElement.dataset.theme==='light');
   await themePopup.close();
   console.log('PASS purple theme: actual styles in library, popup, reading filters and About');
   // No nested document scrollbar; real wheel events reach the entire list
@@ -909,7 +943,8 @@ try {
     await scrollPopup.waitForFunction(()=>document.querySelector('main').scrollTop===0);
   }
   await scrollPopup.locator('[data-view="add"]').click();
-  await scrollPopup.locator('#open-about').click();
+  await scrollPopup.locator('#open-settings').click();
+  await scrollPopup.locator('#settings-dialog #open-about').click();
   assert.ok(await scrollPopup.locator('#about-dialog').isVisible());
   await scrollPopup.keyboard.press('Escape');
   await scrollPopup.close();
@@ -982,10 +1017,14 @@ try {
   const wheelPoint=await nativeEval("(()=>{const r=document.querySelector('main').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await nativeCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:10000});
   await nativeWait("document.querySelector('main').scrollTop",v=>v>0);
+  await nativeClick('#open-settings');
+  await nativeWait("document.querySelector('#settings-dialog').open",Boolean);
+  await nativeEval("document.querySelector('#open-about').scrollIntoView({block:'nearest'})");
   await nativeClick('#open-about');
   await nativeWait("document.querySelector('#about-dialog').open",Boolean);
   await nativeClick('#about-dialog .about-close');
   await nativeWait("!document.querySelector('#about-dialog').open",Boolean);
+  await nativeClick('#settings-dialog .about-close');
   await nativeClick('[data-view="add"]');
   await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
   await client.send('Target.detachFromTarget',{sessionId});

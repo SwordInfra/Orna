@@ -16,7 +16,9 @@ test('account page displays a red semantic error for blocked login and clears it
     await login.onclick();
     assert.equal(status.dataset.tone,'error');
     assert.match(status.textContent,/访问认证跳转/);
-    assert.equal(dom.window.getComputedStyle(status).color,'rgb(166, 28, 47)');
+    // JSDOM does not resolve custom properties in computed colors.
+    assert.equal(dom.window.getComputedStyle(status).color,'var(--error-text)');
+    assert.equal(dom.window.getComputedStyle(doc.documentElement).getPropertyValue('--error-text').trim(),'#a61c2f');
     assert.equal(login.hidden,false);
     result={ok:true,state:'signed-in',user:{name:'Reader',email:'reader@example.test'}};
     await login.onclick();

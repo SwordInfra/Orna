@@ -10,7 +10,8 @@ function luminance(color) {
 }
 test('one purple brand palette controls all application chrome and preserves contrast',async()=>{
   const css=await readFile('src/styles.css','utf8');
-  const tokens=Object.fromEntries([...css.matchAll(/--([\w-]+):\s*#([a-f\d]{6})\s*;/gi)].map(m=>[m[1],rgb(m[2])]));
+  const light=css.match(/:root\s*\{([^}]+)\}/)[1];
+  const tokens=Object.fromEntries([...light.matchAll(/--([\w-]+):\s*#([a-f\d]{6})\s*;/gi)].map(m=>[m[1],rgb(m[2])]));
   for(const name of ['accent','accent-dark','accent-pale','bg','ink','muted','line','accent-border','accent-focus']){
     assert.ok(tokens[name],name);
     assert.ok(purple(tokens[name]),name+' should be violet');
@@ -22,4 +23,16 @@ test('one purple brand palette controls all application chrome and preserves con
   assert.ok(contrast(tokens.muted,tokens.bg)>=4.5,'secondary text');
   assert.doesNotMatch(css,/--blue\b/);
   assert.doesNotMatch(css,/#(?:437bc9|2f65b1|edf4fe|f6f9fe|203552|d5e3f5|b5ccef)\b/i);
+});
+
+test('dark theme keeps body, labels, primary actions and error messages readable',async()=>{
+  const css=await readFile('src/styles.css','utf8');
+  const dark=css.match(/:root\[data-theme="dark"\]\s*\{([^}]+)\}/)[1];
+  const tokens=Object.fromEntries([...dark.matchAll(/--([\w-]+):\s*#([a-f\d]{6})\s*;/gi)].map(m=>[m[1],rgb(m[2])]));
+  const contrast=(a,b)=>{const [x,y]=[luminance(a),luminance(b)].sort((x,y)=>y-x);return (x+.05)/(y+.05);};
+  for(const [fg,bg] of [['ink','bg'],['ink','card'],['muted','card'],['accent-dark','accent-pale'],['error-text','error-bg'],['success','success-bg'],['danger','card']]){
+    assert.ok(contrast(tokens[fg],tokens[bg])>=4.5,fg+' on '+bg);
+  }
+  assert.ok(contrast([255,255,255],tokens['primary-fill'])>=4.5);
+  assert.ok(contrast([255,255,255],tokens['primary-gradient'])>=4.5);
 });
