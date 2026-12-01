@@ -2,15 +2,14 @@
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm,readdir,copyFile} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-const captureProbe=process.env.ORNA_CHROME_CAPTURE_PROBE==='1';
-const activeTabProbe=process.env.ORNA_CHROME_ACTIVE_TAB_PROBE==='1';
+const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -100,48 +99,50 @@ async function viewer(){
 async function visiblePage(label,expected){
   return wait(async()=>{const v=await viewer();return v&&(expected===undefined||v.page===expected)&&v;},label);
 }
-// Research only: real extension capture, with synthetic fixture PDFs.
-// The broader host permission is added only to the disposable test payload.
-// Do not ship it or retain full screenshots.
-async function observeCapture(lib,url,label,expected){
-  if(!captureProbe&&!activeTabProbe)return;
+// Test-only public extension API probe. The external CDP harness supplies
+// ground truth; all candidate observations come from the extension itself.
+// Never attach to protected PDF frames or attempt to bypass denied access.
+async function observePageApi(lib,url,label,expected){
+  if(!apiProbe)return;
   const sample={label,expected,result:'unverified'};
-  if(activeTabProbe){
-    // Invoke the actual browser action via a test-only keyboard shortcut.
-    // No permission or user-activation state is forged through CDP.
-    const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
-    const window=windows.at(-1);
-    execFileSync('xdotool',['windowfocus','--sync',window]);
-    execFileSync('xdotool',['key','--clearmodifiers','ctrl+shift+y']);
-    await sleep(500);
-    execFileSync('xdotool',['key','Escape']);
-    await sleep(300);
-  }
   try{
-    const capture=await evaluate(lib.sessionId,`(async()=>{
+    const result=await evaluate(lib.sessionId,`(async()=>{
       const url=${JSON.stringify(url)};
-      const matches=t=>t?.url?.split('#')[0]===url.split('#')[0];
-      const [before]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
-      if(!matches(before))throw Error('PDF is not the active tab');
-      const data=await chrome.tabs.captureVisibleTab(before.windowId,{format:'png'});
-      const [after]=await chrome.tabs.query({active:true,windowId:before.windowId});
-      if(after?.id!==before.id||after.url!==before.url)throw Error('active PDF changed');
-      const bitmap=await createImageBitmap(await (await fetch(data)).blob());
-      const canvas=new OffscreenCanvas(bitmap.width,Math.min(64,bitmap.height));
-      canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
-      const {recognizeToolbarPage}=await import(chrome.runtime.getURL('test-only-toolbar-page.mjs'));
-      const recognition=recognizeToolbarPage(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height));
-      const bytes=new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer());
-      return {width:canvas.width,height:canvas.height,recognition,base64:btoa(String.fromCharCode(...bytes))};
+      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      if(!tab||tab.url?.split('#')[0]!==url.split('#')[0])throw Error('PDF is not active');
+      const out={};
+      try{
+        const frames=await chrome.webNavigation.getAllFrames({tabId:tab.id});
+        out.navigation={frames:frames.map(f=>({frameId:f.frameId,scheme:f.url.split(':')[0]}))};
+      }catch(e){out.navigation={error:e.message};}
+      try{
+        const results=await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},func:()=>{
+          const viewer=document.querySelector('pdf-viewer');
+          const scroller=document.scrollingElement;
+          return {viewerPresent:!!viewer,scrollTop:scroller?.scrollTop??null,scrollHeight:scroller?.scrollHeight??null,viewportHeight:innerHeight};
+        }});
+        out.scripting=results.map(r=>({frameId:r.frameId,...r.result}));
+      }catch(e){out.scripting={error:e.message};}
+      const target={tabId:tab.id};
+      let attached=false;
+      try{
+        await chrome.debugger.attach(target,'1.3');attached=true;
+        const tree=await chrome.debugger.sendCommand(target,'Accessibility.getFullAXTree');
+        const controls=tree.nodes.filter(n=>n.name?.value==='Page number').map(n=>({role:n.role?.value,value:n.value?.value}));
+        out.accessibility={nodeCount:tree.nodes.length,controls};
+        const [current]=await chrome.tabs.query({active:true,windowId:tab.windowId});
+        if(current?.id!==tab.id||current.url!==tab.url)throw Error('active PDF changed');
+      }catch(e){out.accessibility={error:e.message};}
+      finally{if(attached)await chrome.debugger.detach(target).catch(()=>{});}
+      return out;
     })()`);
-    sample.width=capture.width;sample.height=capture.height;
-    const path=process.env.ORNA_CHROME_REPORT;
-    if(path)await writeFile(path.replace(/\.json$/,'-'+label+'.png'),Buffer.from(capture.base64,'base64'));
-    sample.recognition=capture.recognition;
-    sample.result=capture.recognition.page===expected?'recognized':'recognition-unverified';
+    Object.assign(sample,result);
+    const controls=result.accessibility?.controls??[];
+    const pages=controls.map(c=>Number(c.value)).filter(p=>Number.isSafeInteger(p)&&p>0);
+    sample.result=pages.length===1&&pages[0]===expected?'matched':'no-verified-page';
   }catch(error){sample.error=error.message;}
-  (report.captureProbe??=[]).push(sample);
-  console.log('CAPTURE_PROBE',JSON.stringify(sample));
+  (report.pageApiProbe??=[]).push(sample);
+  console.log('PAGE_API_PROBE',JSON.stringify(sample));
 }
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
@@ -184,19 +185,14 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
-  if(captureProbe||activeTabProbe){
+  if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    if(activeTabProbe){
-      manifest.permissions=[...new Set([...manifest.permissions,'activeTab'])];
-      manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
-      report.researchPermission='test-only activeTab action gesture; no all_urls';
-    }else{
-      manifest.host_permissions=[...new Set([...(manifest.host_permissions||[]),'<all_urls>'])];
-      report.researchPermission='test-only <all_urls>; not production';
-    }
-    await copyFile('test/chrome-toolbar-page.mjs',join(payload,'test-only-toolbar-page.mjs'));
+    manifest.permissions=[...new Set([...manifest.permissions,'debugger','scripting','webNavigation'])];
+    // Limit script host access to the loopback fixture and existing file access.
+    manifest.host_permissions=[...new Set([...manifest.host_permissions,'http://127.0.0.1/*'])];
     await writeFile(manifestPath,JSON.stringify(manifest));
+    report.researchPermission='test-only debugger, scripting, webNavigation; loopback and local fixture';
   }
   const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
@@ -222,7 +218,7 @@ try{
 
   let tab=await openPdf(url+'#page=6');
   assert.equal((await visiblePage('online native #page=6',6)).page,6);
-  await observeCapture(lib,url,'online-page6',6);
+  await observePageApi(lib,url,'online-page6',6);
   // The viewer may report its initial page before the compositor accepts
   // input. Retry genuine wheel input rather than calling private page setters.
   await chrome.send('Page.bringToFront',{},tab.sessionId);
@@ -234,7 +230,7 @@ try{
     await sleep(500);
     return false;
   },'native scroll advances page');
-  await observeCapture(lib,url,'online-after-scroll',turned.page);
+  await observePageApi(lib,url,'online-after-scroll',turned.page);
   const tabState=await evaluate(lib.sessionId,'chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.startsWith('+JSON.stringify(url)+')))');
   assert.ok(tabState);assert.equal(tabState.url,url+'#page=6','tabs URL does not report scrolling');
   const capture=await command(lib,'refresh-native-progress');
@@ -250,20 +246,9 @@ try{
 
   tab=await openPdf(localUrl+'#page=4');
   await visiblePage('local native #page=4',4);
-  await observeCapture(lib,localUrl,'local-page4',4);
+  await observePageApi(lib,localUrl,'local-page4',4);
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
   passed('local and online #page=N restore actual native page');
-
-  if(captureProbe||activeTabProbe){
-    for(const page of [1,2,3,5,8,9,10,11,12]){
-      tab=await openPdf(url+'#page='+page);
-      await visiblePage('native numeric OCR fixture '+page,page);
-      await sleep(600);
-      await observeCapture(lib,url,'numeric-page'+page,page);
-      await closeTab(tab.targetId);
-      await wait(async()=>!(await viewer()),'numeric fixture closed');
-    }
-  }
 
   const snapshot=(await command(lib,'export-backup')).backup;
   snapshot.records.find(b=>b.id===online.id).progress={version:2,page:7,updatedAt:Date.now()};

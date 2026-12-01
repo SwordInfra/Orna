@@ -77,6 +77,23 @@ capture of current Chrome PDF pages.
 
 Workflow: [.github/workflows/linux-chrome-native.yml](../.github/workflows/linux-chrome-native.yml).
 Remaining #86 work: verify authentication and cloud/R2 workflows and
-upgrade retention in Chrome. The native page capability investigation is
-complete within the reviewed desktop scope. Cross-host and
+upgrade retention in Chrome. Current-page acquisition research remains open under the pure-extension constraint. Cross-host and
 dual-browser CI gates remain tracked by #87.
+
+
+### Further pure-extension research
+
+[Run 46593438764](https://github.com/SwordInfra/Orna/actions/runs/46593438764)
+captured the actual toolbar with both test-only all-host access and activeTab
+gestures. The numeric recognition prototype returned no verified page for
+all 24 samples. Screenshot recognition and selected-text reverse lookup
+are not pursued as product solutions.
+
+The user requires a pure browser extension: no local helpers, native
+messaging, OS accessibility permission, or replacement PDF viewer.
+Chromium [commit cbc0bab](https://chromium.googlesource.com/chromium/src/+/cbc0babbd648da77206154a0677e455966278821)
+explicitly blocks extension debugger attachment to internal PDF frames.
+A test-only probe checks the public top-level tab accessibility tree,
+normal scripting and webNavigation interfaces against actual viewer
+ground truth. It does not attach to protected frames or bypass restrictions.
+No new production permission is proposed or granted.

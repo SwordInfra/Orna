@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import {recordIcon} from './record-presentation.mjs';
 import { getReadingStatus, readingStatusCounts, READING_STATUSES, READING_LABELS } from './reading-status.mjs';
 
 export function renderReadingViews(target, books, selected, onSelect) {
@@ -16,12 +17,13 @@ export function renderReadingViews(target, books, selected, onSelect) {
     target.append(button);
   }
 }
+const statusLabel=status=>t({unread:'未阅读',reading:'阅读中',finished:'已读完'}[status]);
 export function createReadingStatusLabel(doc, book) {
   const status = getReadingStatus(book);
   const node = doc.createElement('span');
   node.className = 'reading-state';
   node.dataset.state = status;
-  node.textContent = t(READING_LABELS[status]);
+  node.textContent = statusLabel(status);
   return node;
 }
 export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink, categoryMount, onError = console.error}) {
@@ -36,7 +38,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
     chevron.textContent='⌄';
     chevron.setAttribute('aria-hidden','true');
     trigger.append(chevron);
-    trigger.setAttribute('aria-label',t('阅读状态')+' · '+book.title+' · '+t(READING_LABELS[getReadingStatus(book)]));
+    trigger.setAttribute('aria-label',t('阅读状态')+' · '+book.title+' · '+statusLabel(getReadingStatus(book)));
   }else{
     details.classList.add('record-more-menu');
     trigger.textContent='⋯';
@@ -45,13 +47,23 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
   }
   const panel = doc.createElement('div');
   panel.className = 'reading-menu-panel';
-  function addAction(label, action, data) {
+  const header=doc.createElement('div');
+  header.className='reading-menu-header';
+  if(onStatus){const current=createReadingStatusLabel(doc,book);current.className='menu-current-status';header.append(current);}
+  else header.textContent='⋯';
+  panel.append(header);
+  function addAction(label, action, data, icon) {
     const button = doc.createElement('button');
     button.type = 'button';
-    button.textContent = label;
+    button.className='menu-action';
+    if(icon)button.append(recordIcon(doc,icon,'menu-action-icon'));
+    else if(data==='unread'){
+      const dot=doc.createElement('span');dot.className='menu-action-icon menu-unread-dot';button.append(dot);
+    }
+    const caption=doc.createElement('span');caption.className='menu-action-label';caption.textContent=label;button.append(caption);
     if (data) {
       button.dataset.readingStatus = data;
-      if (getReadingStatus(book) === data) button.classList.add('selected');
+      if (getReadingStatus(book) === data) {button.classList.add('selected');button.append(recordIcon(doc,'check','menu-check'));button.setAttribute('aria-current','true');}
     }
     button.addEventListener('click', async () => {
       details.open = false;
@@ -61,17 +73,31 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
     return button;
   }
   if(onStatus)for (const status of READING_STATUSES) {
-    addAction(t(READING_LABELS[status]), () => onStatus(status), status);
+    addAction(statusLabel(status), () => onStatus(status), status,{reading:'book',finished:'finished'}[status]);
   }
   if(categoryMount){
-    const label=doc.createElement('span');
-    label.className='move-category-label';
-    label.textContent=t('移动到类别');
-    panel.append(label,categoryMount);
+    const move=doc.createElement('button');
+    move.type='button';move.className='menu-action move-category-action';move.dataset.moveCategory='true';
+    move.setAttribute('aria-expanded','false');
+    const caption=doc.createElement('span');caption.className='menu-action-label';caption.textContent=t('移动到类别');
+    move.append(recordIcon(doc,'folder','menu-action-icon'),caption);
+    categoryMount.hidden=true;
+    move.addEventListener('click',event=>{
+      event.stopPropagation();
+      categoryMount.hidden=!categoryMount.hidden;
+      move.setAttribute('aria-expanded',String(!categoryMount.hidden));
+      const categoryTrigger=categoryMount.querySelector('.category-trigger');
+      if(!categoryMount.hidden && categoryTrigger?.getAttribute('aria-expanded')==='false')categoryTrigger.click();
+      positionReadingMenu(details);
+    });
+    panel.append(move,categoryMount);
     categoryMount.addEventListener('click',()=>positionReadingMenu(details));
+    details.addEventListener('toggle',()=>{
+      if(!details.open){categoryMount.hidden=true;move.setAttribute('aria-expanded','false');}
+    });
   }
-  if(onRelink)addAction(t('重新关联 PDF'),onRelink).dataset.relinkPdf='true';
-  if (onRemove) addAction(t('删除记录'), onRemove).classList.add('danger');
+  if(onRelink)addAction(t('重新关联 PDF'),onRelink,undefined,'link').dataset.relinkPdf='true';
+  if(onRemove)addAction(t('删除记录'),onRemove,undefined,'trash').classList.add('danger');
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented) { details.open = false; trigger.focus(); }

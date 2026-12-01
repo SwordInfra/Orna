@@ -14,7 +14,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message.type !== 'render-cover') return false;
   const work = async () => {
-    if (message.book.kind !== 'web') { await ensureCover(message.book, { permissionChecked: true }); return {ok:true}; }
+    if (message.book.kind !== 'web') {
+      let pageCount;
+      await ensureCover(message.book, {permissionChecked:true,onPageCount:count=>pageCount=count});
+      return {ok:true,pageCount};
+    }
     if (await getCoverBlob(message.book.id)) return {ok:true, rich:true};
     const blob = await generateWebCover(message.book);
     if (blob) await putCover(message.book.id, blob);

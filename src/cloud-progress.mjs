@@ -16,11 +16,60 @@ export async function recordKey(userId,book){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['orna-progress-v1',userId,url])));
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 }
+// The storage API returns a new cloned books array on every read. Cache
+// identity metadata only, never page objects. Validate the identity snapshot
+// before each use so deletion, import, reorder and duplicate keys cannot
+// reuse an outdated index, even without storage change notifications.
+function createProgressIndex(){
+  let cached;
+  function sameIdentity(entry,book){
+    return entry.id===book.id&&entry.url===book.url&&entry.tracked===book.tracked&&entry.kind===recordKind(book);
+  }
+  async function get(userId,books,signal){
+    signal?.throwIfAborted();
+    if(cached?.userId===userId&&cached.identities.length===books.length&&
+      cached.identities.every((entry,i)=>sameIdentity(entry,books[i])))return cached;
+    // Reuse hashes for unchanged raw URLs within the same account. Rebuild
+    // membership from the current snapshot; never reuse a removed entry.
+    const previous=cached?.userId===userId?cached.hashes:new Map();
+    const hashes=new Map(),pending=new Map();
+    const identities=books.map(book=>({id:book.id,url:book.url,tracked:book.tracked,kind:recordKind(book)}));
+    const keys=await Promise.all(books.map(book=>{
+      if(!book.tracked||recordKind(book)!=='pdf')return null;
+      if(previous.has(book.url)){const key=previous.get(book.url);hashes.set(book.url,key);return key;}
+      if(!pending.has(book.url))pending.set(book.url,recordKey(userId,book).then(key=>{hashes.set(book.url,key);return key;}));
+      return pending.get(book.url);
+    }));
+    signal?.throwIfAborted();
+    const counts=new Map();
+    for(const key of keys)if(key)counts.set(key,(counts.get(key)||0)+1);
+    const byKey=new Map(),byId=new Map();
+    for(let i=0;i<keys.length;i++){
+      const key=keys[i];if(!key||counts.get(key)!==1)continue;
+      const entry={key,id:identities[i].id,position:i};
+      byKey.set(key,entry);
+      if(!byId.has(entry.id))byId.set(entry.id,[]);
+      byId.get(entry.id).push(entry);
+    }
+    return cached={userId,identities,hashes,byKey,byId,sorted:null};
+  }
+  const compare=(a,b)=>a.key.localeCompare(b.key);
+  function select(index,ids){
+    if(ids===undefined)return index.sorted??=Array.from(index.byKey.values()).sort(compare);
+    const entries=[];
+    for(const id of new Set(ids))entries.push(...(index.byId.get(id)||[]));
+    // Preserve the existing deterministic order for multi-record batches,
+    // without sorting the entire catalog for a single selected book.
+    return entries.length>1?entries.sort(compare):entries;
+  }
+  return {get,select};
+}
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
 export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={}){
   const storage=browser.storage.local;
+  const progressIndex=createProgressIndex();
   const credential=async()=>{
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
     return c&&keyPattern.test(c.token||'')&&c.expiresAt>Date.now()?c:null;
@@ -163,17 +212,16 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
   // Caller serializes all library and sync mutations using the background queue.
   async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false}){
     const {books=[]}=await storage.get('books');
-    const entries=(await Promise.all(books.map(async b=>({book:b,key:await recordKey(userId,b)})))).filter(e=>e.key);
-    const counts=new Map();
-    for(const {key} of entries)counts.set(key,(counts.get(key)||0)+1);
-    const eligible=entries.filter(e=>counts.get(e.key)===1).sort((a,b)=>a.key.localeCompare(b.key));
-    if(!eligible.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
-    if(all&&bookIds===undefined){
+    const index=await progressIndex.get(userId,books,signal);
+    if(!index.byKey.size)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
+    const targets=bookIds!==undefined;
+    const selected=progressIndex.select(index,bookIds);
+    if(all&&!targets){
       let batchSize=0,lastSyncAt=cfg.lastSyncAt||null;
       // Keep each request bounded, but reconcile the entire library on a
       // user-visible refresh. Commit each successful batch before the next.
-      for(let i=0;i<eligible.length;i+=20){
-        const result=await syncOrnaCloud({cfg,c,userId,bookIds:eligible.slice(i,i+20).map(e=>e.book.id),signal,pullOnly});
+      for(let i=0;i<selected.length;i+=20){
+        const result=await syncOrnaCloud({cfg,c,userId,bookIds:selected.slice(i,i+20).map(e=>e.id),signal,pullOnly});
         if(result.state!=='enabled')return result;
         batchSize+=result.batchSize;
         lastSyncAt=result.lastSyncAt;
@@ -182,16 +230,15 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
       }
       return {state:'enabled',lastSyncAt,batchSize};
     }
-    const start=(cfg.cursor||0)%eligible.length;
-    const targets=bookIds===undefined?null:new Set(bookIds);
-    const batch=targets?eligible.filter(e=>targets.has(e.book.id)).slice(0,20):eligible.slice(start,start+20);
+    const start=(cfg.cursor||0)%index.byKey.size;
+    const batch=(targets?selected.slice(0,20):selected.slice(start,start+20)).map(e=>({book:books[e.position],key:e.key}));
     if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const active=async()=>(await credential())?.token===c.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===userId;
     if(!await active())return {state:'signed-out'};
     const pulled=await request('progress/pull',c.token,{keys:batch.map(e=>e.key)},signal);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
-    const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(eligible.filter(e=>cfg.known?.[e.key]?.bookId===e.book.id).map(e=>[e.key,cfg.known[e.key]]));
+    const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(Object.entries(cfg.known||{}).filter(([key,value])=>{const entry=index.byKey.get(key);return entry&&entry.id===value?.bookId;}));
     const replacements=new Map(), changes=[];
     const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
@@ -238,7 +285,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     if(!await active())return {state:'signed-out'};
     signal?.throwIfAborted();
     const lastSyncAt=Date.now();
-    await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%eligible.length,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
+    await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%index.byKey.size,lastSyncAt},...(replacements.size?{books:books.map(b=>replacements.get(b.id)||b)}:{})});
     return {state:'enabled',lastSyncAt,batchSize:batch.length};
   }
   return {status,attach,sync};
