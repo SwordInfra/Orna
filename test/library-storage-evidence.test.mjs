@@ -11,3 +11,11 @@ test('library and R2 evidence rejects source-only reading, mismatched bytes and 
   assert.throws(()=>verifyLibraryStorage({...a,cases:a.cases.slice(0,2)},b));
   assert.throws(()=>verifyLibraryStorage(a,{...b,records:{...b.records,pdf:{...b.records.pdf,title:'wrong'}}}));
 });
+
+test('reverse direction requires Chrome upload and actual Edge cloud read',()=>{
+  const base={scenario:'library_storage',direction:'chrome_to_edge',file:{sha256:'a'.repeat(64),bytes:100},records:{pdf:{kind:'pdf',url:'https://example.test/a.pdf',title:'Orna acceptance renamed PDF'},web:{kind:'web',url:'https://example.test/b',title:'Web'}}};
+  const b={...base,cases:['Chrome saved PDF and web records','Chrome observed R2 stored','Chrome received Edge rename'].map(name=>({name}))};
+  const a={...base,cases:['Edge restored records without enrollment','Edge opened native reader from R2','Edge published record rename'].map(name=>({name}))};
+  verifyLibraryStorage(a,b,'chrome_to_edge');
+  assert.throws(()=>verifyLibraryStorage(a,{...b,cases:b.cases.slice(1)},'chrome_to_edge'));
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {verifyLibraryStorage} from './library-storage-evidence.mjs';
-const [dir,mode,pair='edge',scenario='progress']=process.argv.slice(2);
+const [dir,mode,pair='edge',scenario='progress',direction='edge_to_chrome']=process.argv.slice(2);
 assert.ok(['progress','library_storage'].includes(scenario));
 assert.ok(['edge','mixed'].includes(pair));
 const [a,b]=await Promise.all(['A','B'].map(async role=>JSON.parse(await readFile(join(dir,'cross-runner-'+role+'.json'),'utf8'))));
@@ -29,7 +29,7 @@ if(mode==='production'){
   assert.equal(a.account,b.account);
   if(scenario==='library_storage'){
     assert.equal(pair,'mixed');
-    verifyLibraryStorage(a,b);
+    verifyLibraryStorage(a,b,direction);
     console.log('PASS: independent hosts, catalog restore, R2 integrity and reverse metadata sync');
   }else{
   assert.deepEqual(a.first,b.first);assert.deepEqual(a.reverse,b.reverse);
