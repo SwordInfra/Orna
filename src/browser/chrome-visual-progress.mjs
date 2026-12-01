@@ -147,8 +147,11 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     sample,
     invalidate(){epoch++;},
     async start(tabId,url,signal){
-      const tab=await active();
-      if(tab?.id!==tabId||tab.url!==url||tab.status!=='complete'||tab.pendingUrl)throw Error('当前 PDF 标签页已切换。');
+      // The browser action popup can temporarily own focus. Resolve the
+      // explicit tab from the gesture, not the last focused popup window.
+      const tab=await api.tabs.get(tabId);
+      const [selected]=tab?await api.tabs.query({active:true,windowId:tab.windowId}):[];
+      if(tab?.id!==tabId||selected?.id!==tabId||selected.url!==url||tab.url!==url||tab.status!=='complete'||tab.pendingUrl)throw Error('当前 PDF 标签页已切换。');
       const {book}=await record(tab);
       if(!book)throw Error('请先收藏当前 PDF。');
       const entries=await sessions();

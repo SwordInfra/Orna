@@ -44,7 +44,7 @@ test('opt-in, foreground identity and revocation gate capture',async()=>{
   const api={
     storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:{get:async()=>({books}),set:async v=>{books=v.books;}}},
     windows:{getLastFocused:async()=>({id:1,focused})},idle:{queryState:async()=>idle},
-    tabs:{query:async()=>[tab]}
+    tabs:{get:async()=>tab,query:async()=>[tab]}
   };
   const controller=createChromeVisualProgress(api,{capture:async()=>{calls++;return {page:{page,total:12},metrics:{}};},onChanged:()=>changed++});
   await controller.sample();assert.equal(calls,0);
@@ -54,4 +54,19 @@ test('opt-in, foreground identity and revocation gate capture',async()=>{
   focused=true;idle='idle';await controller.sample();assert.equal(calls,2);
   idle='active';tab={...tab,url:tracked.url+'?other'};await controller.sample();assert.equal(calls,2);
   await controller.stop(1);tab={...tab,url:tracked.url};await controller.sample();assert.equal(calls,2);assert.equal(changed,2);
+});
+
+test('registration uses the explicit active PDF tab even while the popup owns focus',async()=>{
+  const tab={id:9,windowId:2,url:tracked.url,status:'complete',active:true};
+  let focused=false,sessions={},books=[tracked],captures=0;
+  const api={
+    storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:{get:async()=>({books}),set:async v=>{books=v.books;}}},
+    windows:{getLastFocused:async()=>({id:2,focused})},idle:{queryState:async()=> 'active'},
+    tabs:{get:async id=>id===tab.id?tab:undefined,query:async q=>q.windowId===2?[tab]:[]}
+  };
+  const controller=createChromeVisualProgress(api,{capture:async()=>{captures++;return {page:{page:4,total:12}};}});
+  const result=await controller.start(tab.id,tab.url);
+  assert.equal(result.enabled,true);assert.equal(captures,0);
+  assert.equal(sessions[tab.id].bookId,tracked.id);
+  focused=true;await controller.sample();assert.equal(books[0].progress.page,4);
 });

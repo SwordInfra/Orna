@@ -198,10 +198,25 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   const popup=await wait(async()=>(await targets()).find(t=>t.url==='chrome-extension://'+id+'/src/popup.html'),'real Orna action popup');
   const sid=await attach(popup.targetId);
   await wait(()=>evaluate(sid,'(()=>{const b=document.querySelector("#chrome-visual-progress");return b&&!b.hidden&&!b.disabled})()'),'visual opt-in button');
-  await evaluate(sid,'document.querySelector("#chrome-visual-progress").click()');
+  await evaluate(sid,`(()=>{
+    window.__visualErrors=[];
+    window.addEventListener('error',e=>window.__visualErrors.push(e.message));
+    window.addEventListener('unhandledrejection',e=>window.__visualErrors.push(String(e.reason)));
+    document.querySelector("#chrome-visual-progress").click();
+  })()`);
   // Registration must finish while the action popup is open, but the
   // native reader is only sampled when the browser itself has focus.
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'visual opt-in registration',15000);
+  try{
+    await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'visual opt-in registration',15000);
+  }catch(error){
+    console.log('VISUAL_REGISTRATION',JSON.stringify({
+      expectedBook:book.id,
+      popup:await evaluate(sid,`(async()=>({status:document.querySelector('#add-status')?.textContent,button:document.querySelector('#chrome-visual-progress')?.textContent,errors:window.__visualErrors,active:await chrome.tabs.query({active:true,currentWindow:true})}))()`).catch(e=>({error:e.message})),
+      sessions:await evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions")'),
+      books:(await getBooks(lib)).map(b=>({id:b.id,url:b.url}))
+    }));
+    throw error;
+  }
   execFileSync('xdotool',['key','Escape']);
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
