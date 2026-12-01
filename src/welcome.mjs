@@ -1,7 +1,7 @@
 import {createRecordStore} from './record-store.mjs';
 import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
-import { extensionSettingsUrl, supportsVisualProgress, hasVisualPermission, requestVisualPermission } from './browser/identity.mjs';
+import { extensionSettingsUrl, hasFileSchemeAccess, supportsVisualProgress, hasVisualPermission, requestVisualPermission } from './browser/identity.mjs';
 export { extensionSettingsUrl };
 
 // onInstalled is distinct from startup and upgrade; existing installations
@@ -33,6 +33,9 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
   const visual=doc.querySelector('#welcome-visual');
   const visualStatus=doc.querySelector('#welcome-visual-status');
   const supported=supportsVisualProgress(win.navigator.userAgent);
+  const settingsUrl=extensionSettingsUrl(api.runtime.id,win.navigator.userAgent);
+  const fileToggle=Boolean(settingsUrl);
+  files.closest('.welcome-row').hidden=!fileToggle;
   doc.querySelector('#welcome-visual-row').hidden=!supported;
   if(supported)doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
   let busy = false, visualBusy=false, generation = 0;
@@ -44,7 +47,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     const revision = ++generation;
     const [web, local, visualGrant] = await Promise.allSettled([
       api.permissions.contains({origins:[...COVER_ORIGINS]}),
-      api.extension.isAllowedFileSchemeAccess(),
+      hasFileSchemeAccess(api),
       supported?hasVisualPermission(api):false
     ]);
     if (revision !== generation) return false;
@@ -61,7 +64,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     visual.textContent=t(visualAllowed?'已授权':'授权');
     visual.disabled=!supported||visualBusy||visualAllowed;
     if(visualAllowed)status(visualStatus,'');
-    const complete=Boolean(granted&&allowed&&(!supported||visualAllowed));
+    const complete=Boolean(granted&&(!fileToggle||allowed)&&(!supported||visualAllowed));
     start.disabled=!complete||busy||visualBusy||starting;
     required.hidden=complete;
     return complete;
@@ -90,9 +93,9 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     finally{visualBusy=false;await refresh();}
   });
   files.addEventListener('click', async () => {
-    if (files.disabled) return;
+    if (files.disabled||!settingsUrl) return;
     try {
-      await api.tabs.create({url:extensionSettingsUrl(api.runtime.id,win.navigator.userAgent)});
+      await api.tabs.create({url:settingsUrl});
       status(filesStatus,t('开启后返回此页，完成所有授权。'));
     } catch {
       status(filesStatus,t('请在浏览器扩展详情中开启「允许访问文件网址」。'));

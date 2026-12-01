@@ -115,3 +115,19 @@ test('first install requires every applicable permission before completing setup
     assert.equal(navigated,1);assert.equal(data.welcomeAuthorizationPending,false);
   }
 });
+
+test('Safari onboarding does not require unavailable Chromium file or visual permissions',async()=>{
+  const doc=new JSDOM(await readFile('src/welcome.html','utf8')).window.document;
+  Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.3.1 Safari/605.1.15'});
+  const data={welcomeAuthorizationPending:true};let web=false,navigated=0;
+  const api={runtime:{id:'safari'},storage:{local:fixtureStorage(data)},permissions:{contains:async()=>web}};
+  const controller=installWelcome(doc,api,{navigate:()=>navigated++});
+  const start=doc.querySelector('#welcome-start');
+  await controller.refresh();
+  assert.equal(start.disabled,true);
+  assert.equal(doc.querySelector('#welcome-files').closest('.welcome-row').hidden,true);
+  assert.equal(doc.querySelector('#welcome-visual-row').hidden,true);
+  web=true;await controller.refresh();assert.equal(start.disabled,false);
+  start.click();await new Promise(r=>setTimeout(r,0));
+  assert.equal(navigated,1);assert.equal(data.welcomeAuthorizationPending,false);
+});

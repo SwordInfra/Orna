@@ -1,3 +1,4 @@
+import {hasFileSchemeAccess} from './browser/identity.mjs';
 /*
  * Local first-page thumbnails for explicitly enrolled PDFs only.
  * No document bytes are persisted: only a small JPEG thumbnail in IndexedDB.
@@ -13,7 +14,7 @@ const SCALE_MAX = { width: 126, height: 170 };
 
 export async function canRenderCover(url) {
   if (url.startsWith('file:')) {
-    return chrome.extension.isAllowedFileSchemeAccess();
+    return hasFileSchemeAccess(chrome);
   }
   const parsed = new URL(url);
   const origin = parsed.protocol + '//' + parsed.hostname + '/*';

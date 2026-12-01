@@ -1,3 +1,4 @@
+import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -58,12 +59,13 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
 // Only render covers for the user's explicitly saved records. The offscreen
 // renderer runs independently of the extension popup's short lifetime.
 async function mayReadCoverSource(url) {
-  if (url.startsWith('file:')) return chrome.extension.isAllowedFileSchemeAccess();
+  if (url.startsWith('file:')) return hasFileSchemeAccess(chrome);
   const parsed = new URL(url);
   return chrome.permissions.contains({ origins: [parsed.protocol + '//' + parsed.hostname + '/*'] });
 }
 
 async function openCoverRenderer() {
+  if (!chrome.offscreen?.hasDocument || !chrome.offscreen?.createDocument) throw new Error('Cover rendering is not supported by this browser yet');
   if (await chrome.offscreen.hasDocument()) return;
   if (!offscreenOpening) {
     offscreenOpening = chrome.offscreen.createDocument({
@@ -475,7 +477,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
     case 'enroll-link': {
       const input = describeRecordUrl(message.url);
       if (!input) throw new Error('请输入有效的网页或 PDF 链接。');
-      if (input.url.startsWith('file:') && !await chrome.extension.isAllowedFileSchemeAccess()) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      if (input.url.startsWith('file:') && !await hasFileSchemeAccess(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
       return addBook({ ...input, title: message.title }, message.shelfId);
     }
     case 'enroll-online': {
@@ -556,7 +558,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       if (message.url !== undefined) {
         const descriptor = describeRecordUrl(message.url);
         if (!descriptor) throw new Error('链接无效，类别和记录均未创建。');
-        if (descriptor.url.startsWith('file:') && !await chrome.extension.isAllowedFileSchemeAccess()) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+        if (descriptor.url.startsWith('file:') && !await hasFileSchemeAccess(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
         input = { ...descriptor, title: message.title };
       } else {
         const tab = await chrome.tabs.get(message.tabId);
@@ -661,6 +663,8 @@ chrome.runtime.onStartup?.addListener(()=>{scheduleSettingsRefresh({onlyMissing:
 globalThis.addEventListener?.('online',()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});
 
 async function readingTick() {
+  // Do not invent foreground reading time when the browser lacks idle detection.
+  if (!chrome.idle?.queryState || !chrome.storage.session) return;
   await ready;
   const now = Date.now();
   const focusedWindow = await chrome.windows.getLastFocused();
