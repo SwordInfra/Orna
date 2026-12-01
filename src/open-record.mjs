@@ -1,4 +1,4 @@
-import {findTrackedRecord} from './core.mjs';
+import {findTrackedRecord,normalizePdfUrl,recordKind} from './core.mjs';
 
 function matches(book,tab){
   return Number.isInteger(tab?.id)&&Number.isInteger(tab.windowId)&&
@@ -29,4 +29,20 @@ export async function focusOpenRecord(book,api=chrome){
     }
   }
   return false;
+}
+
+// Read at most one byte to distinguish a restored-but-missing local path
+// from an accessible file. Never send a path to the network. Unknown access
+// (permission or deadline) can still fall back to native browser navigation.
+export async function probeLocalPdf(book,api=chrome,fetcher=fetch){
+  if(!book?.tracked||book.type!=='local'||recordKind(book)!=='pdf')return null;
+  const url=normalizePdfUrl(book.url);
+  if(!url?.startsWith('file:'))return false;
+  try{if(!await api.extension?.isAllowedFileSchemeAccess())return null;}catch{return null;}
+  const signal=AbortSignal.timeout(500);
+  try{
+    const response=await fetcher(url,{method:'GET',headers:{Range:'bytes=0-0'},credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
+    if(response.body)void response.body.cancel().catch(()=>{});
+    return response.ok;
+  }catch{return signal.aborted?null:false;}
 }

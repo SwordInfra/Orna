@@ -413,17 +413,19 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
   const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+row.key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/local.pdf?X-Amz-Signature='+'b'.repeat(64);
   const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const urls=[],originalFetch=globalThis.fetch;
+  const originalPath='file:///tmp/original.pdf';let readable=true,signs=0,probes=0,pulls=0;
   globalThis.fetch=async(url,options)=>{
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,sync_local_pdfs:true,store_online_pdfs:false});
     if(url.endsWith('/library/list'))return Response.json({records:[row],next_cursor:1,has_more:false});
-    if(url.endsWith('/progress/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
+    if(url===originalPath){probes++;assert.equal(options.headers.Range,'bytes=0-0');assert.equal(options.credentials,'omit');if(!readable)throw Error('file missing');return new Response(new Uint8Array([37]),{status:206});}
+    if(url.endsWith('/progress/pull')){pulls++;assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
     if(url.endsWith('/pdf/'+row.key))return Response.json({status:'stored'});
-    if(url.endsWith('/open-direct'))return Response.json({url:signed});
+    if(url.endsWith('/open-direct')){signs++;return Response.json({url:signed});}
     assert.fail('Unexpected request '+url);
   };
   globalThis.chrome={
     storage:{local:fixtureStorage(data)},
-    permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
+    permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>true},
     alarms:{create:async()=>{},onAlarm:event()},
     runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
@@ -440,8 +442,20 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.ok(data.books[0].cloudReader.path);
     // The original device retains its local file, even after a successful
     // cloud read and a subsequent logout or expired account session.
-    const originalPath='file:///tmp/original.pdf';
     data.books[0].url=originalPath;
+    const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+    const beforeSigns=signs,beforePulls=pulls;
+    assert.equal((await open()).ok,true);
+    assert.equal(urls.at(-1),originalPath+'#page=86');
+    assert.equal(signs,beforeSigns,'local read should not request a signed URL');
+    assert.equal(pulls,beforePulls+1,'local read must still pull cloud progress');
+    assert.equal(probes,1);
+    readable=false;
+    assert.equal((await open()).ok,true);
+    assert.equal(urls.at(-1),signed+'#page=86');
+    assert.equal(signs,beforeSigns+1);
+    assert.equal(data.books[0].url,originalPath);
+    assert.equal(data.books[0].cloudLocalId,localId);
     for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
       data[ACCOUNT_KEY]=credential;
       globalThis.fetch=async()=>assert.fail('signed-out local read must not request cloud services');

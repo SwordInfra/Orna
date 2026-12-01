@@ -27,3 +27,7 @@ PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 SWORDLAB_WEBSITE_DIR=/path/to/sw
 ```
 
 The test uses a disposable browser profile, the backend Worker and its actual D1 migrations, isolated Miniflare D1/R2 bindings and an actual multipart-sized local PDF. Only the network transport is routed to the fixture. It asserts the settings-alarm-only trigger, uploading and stored DOM states, two part transfers, byte-identical content, newly enrolled local PDF upload and both source URLs restored from the remote catalog in a fresh browser profile. The shipping manifest authorizes only the dedicated Orna R2 account hostname independently of optional cover access. It does not access production credentials or data.
+
+### Opening a cloud-synced local PDF
+
+An already open reader is focused without navigation. For a new reader, a saved local PDF prefers its original file URL when the extension can read it. The bounded range probe requests only one byte and cancels the response body; a readable file skips the R2 signing request entirely. Cloud progress is still pulled concurrently. A missing or inaccessible source falls back to the private cloud archive when enabled and authenticated. A signed-out reader uses its original local URL. The online PDF Preferred PDF URL option is unchanged.

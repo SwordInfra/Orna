@@ -51,6 +51,7 @@ export const EN = Object.freeze({
   "同意并同步记录": "Agree and sync records",
   "完整记录同步会在 SwordLab 保存已收藏链接、本地 PDF 源路径、标题、类别和阅读状态（非端到端加密）；不上传封面；PDF 正文仅在分别启用本地或在线 PDF 云存储后上传。": "Library sync stores saved links, local PDF source paths, titles, categories and reading status on SwordLab (not end-to-end encrypted). Covers are not uploaded. PDF contents are uploaded only when the corresponding local or online PDF storage preference is enabled.",
   "云端 PDF 暂不可用，请重试。": "Cloud PDF unavailable. Try again.",
+  "本地源路径和云端 PDF 均不可用。": "Neither the local source path nor the cloud PDF is available.",
   "本地文件待关联": "Local file needs linking",
   "请先重新关联本地 PDF。": "Relink the local PDF first.",
   "关联此设备的阅读进度": "Attach this device's reading progress",

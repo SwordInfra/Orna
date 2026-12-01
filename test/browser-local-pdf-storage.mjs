@@ -177,4 +177,22 @@ assert.deepEqual(restoredBooks.filter(b=>b.type==='local').map(b=>b.url).sort(),
 assert.ok(restoredBooks.every(b=>b.cloudLocalId&&b.url===b.cloudSourceUrl));
 assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,2,'restoring metadata does not reupload');
 console.log('PASS empty extension storage restores both local file URLs from cloud');
+
+// Use the real extension's range probe on a restored local source, without
+// downloading the full PDF or relying on an injected file fetch implementation.
+const restoredBook=restoredBooks.find(b=>b.url===fileUrl);
+assert.ok(restoredBook);
+const probe=book=>page.evaluate(async b=>(await import(chrome.runtime.getURL('src/open-record.mjs'))).probeLocalPdf(b),book);
+assert.equal(await probe(restoredBook),true);
+const read=()=>command('weblibrary','open-record',{bookId:restoredBook.id});
+assert.equal((await read()).ok,true);
+const openedLocal=await page.waitForFunction(url=>chrome.tabs.query({}).then(tabs=>tabs.find(t=>(t.pendingUrl||t.url||'').split('#')[0]===url)?.id||false),fileUrl);
+await page.evaluate(id=>chrome.tabs.remove(id),await openedLocal.jsonValue());
+await rm(pdf);
+assert.equal(await probe(restoredBook),false);
+assert.equal((await read()).ok,true);
+await page.waitForFunction(()=>chrome.tabs.query({}).then(tabs=>tabs.some(t=>{
+  try{const url=new URL(t.pendingUrl||t.url);return url.hostname==='232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com'&&url.searchParams.has('X-Amz-Signature');}catch{return false;}
+})));
+console.log('PASS existing local file opens natively; deleted local file falls back to stored R2 URL');
 }finally{await ctx?.close();await mf.dispose();await rm(temp,{recursive:true,force:true});}

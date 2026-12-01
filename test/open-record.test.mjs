@@ -61,3 +61,23 @@ test('closed or navigated tabs are skipped; focus failure on a still matching ta
   api.windows.update=async()=>{throw Error('Cannot focus');};
   await assert.rejects(focusOpenRecord(web,api),/Cannot focus/);
 });
+
+test('local availability checks only one byte of a saved file and cancels the body',async()=>{
+  const {probeLocalPdf}=await import('../src/open-record.mjs');
+  let cancelled=false,requests=0;
+  const browser={extension:{isAllowedFileSchemeAccess:async()=>true}};
+  const book={tracked:true,kind:'pdf',type:'local',url:'file:///tmp/%E4%B8%AD%E6%96%87%20.pdf'};
+  const fetcher=async(url,options)=>{
+    requests++;
+    assert.equal(url,book.url);
+    assert.equal(options.headers.Range,'bytes=0-0');
+    assert.equal(options.credentials,'omit');
+    return new Response(new ReadableStream({cancel(){cancelled=true;}}),{status:206});
+  };
+  assert.equal(await probeLocalPdf(book,browser,fetcher),true);
+  assert.equal(cancelled,true);
+  assert.equal(await probeLocalPdf(book,browser,async()=>{throw Error('missing');}),false);
+  assert.equal(await probeLocalPdf(book,{extension:{isAllowedFileSchemeAccess:async()=>false}},fetcher),null);
+  assert.equal(await probeLocalPdf({...book,url:'https://example.test/a.pdf'},browser,fetcher),false);
+  assert.equal(requests,1);
+});

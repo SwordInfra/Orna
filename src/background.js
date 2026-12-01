@@ -7,7 +7,7 @@ import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
-import {focusOpenRecord} from './open-record.mjs';
+import {focusOpenRecord,probeLocalPdf} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
 import {markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
@@ -371,15 +371,16 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       }
       timings.nativeMs=Math.round(performance.now()-start);
       start=performance.now();
-      let freshness={settings:false},needsSync=false,cloud=null;
+      let freshness={settings:false},needsSync=false,cloud=null,localAvailability=null;
       if(useCloud){
         const currentBook=await records.get(existing.id)||existing;
+        const probe=cloudLocalPdf(currentBook)?probeLocalPdf(currentBook).then(value=>{localAvailability=value;return value;}):Promise.resolve(null);
         freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
         // A newly enrolled/restored record may have neither a local page nor
         // settings yet. Give this one cold start a bounded chance to restore
         // the remote page; a known local page never waits for settings.
-        if(!freshness.settings&&(!currentBook.url||!Number.isSafeInteger(currentBook.progress?.page))){
+        if(!freshness.settings&&(!currentBook.url||!Number.isSafeInteger(currentBook.progress?.page)||await probe===false)){
           await cloudProgress.status(AbortSignal.timeout(650));
           freshness=await readingFreshness(currentBook,loginScope);
         }
@@ -391,7 +392,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
           const progressStart=performance.now(),signingStart=performance.now();
           const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)})
             .finally(()=>{timings.progressMs=Math.round(performance.now()-progressStart);});
-          const signing=pdfStorage.open(currentBook,{signal:AbortSignal.timeout(3000)})
+          const signing=probe.then(readable=>readable===true?null:pdfStorage.open(currentBook,{signal:AbortSignal.timeout(3000)}))
             .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
           const [pulled,signed]=await Promise.allSettled([progress,signing]);
           const state=pulled.status==='fulfilled'?pulled.value.state:null;
@@ -403,6 +404,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
              !['mode-changed','account-changed','signed-out','disabled','unsupported'].includes(state)&&
              await pdfStorage.sessionScope()===loginScope)cloud=signed.value;
         }
+        await probe;
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }
       timings.progressMs??=0;
@@ -413,7 +415,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
       if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
-      if(!cloud&&!book.url)throw Error('云端 PDF 暂不可用，请重试。');
+      if(!cloud&&(!book.url||localAvailability===false))throw Error('本地源路径和云端 PDF 均不可用。');
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
       // Reuse a pre-open native snapshot for the restore baseline instead
