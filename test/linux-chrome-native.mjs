@@ -230,6 +230,33 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
     const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
     return captureChromePage(chrome,tab);
   })()`);
+  if(metrics.page?.page!==expected){
+    // Test fixture only: log thresholded toolbar control glyphs, not the
+    // document contents. This identifies layout and rasterization differences.
+    await sleep(600);
+    const diagnostic=await evaluate(lib.sessionId,`(async()=>{
+      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      const bitmap=await createImageBitmap(await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'}))).blob());
+      try{
+        const canvas=new OffscreenCanvas(bitmap.width,64),ctx=canvas.getContext('2d');
+        ctx.drawImage(bitmap,0,0);
+        const data=ctx.getImageData(0,0,canvas.width,64).data,w=canvas.width;
+        const px=(x,y)=>data[(y*w+x)*4];
+        const runs=(l,r,f)=>{const out=[];let a=-1;for(let x=l;x<=r;x++){if(x<r&&f(x)){if(a<0)a=x;}else if(a>=0){out.push([a,x]);a=-1;}}return out;};
+        const bg=px(0,19);
+        const fields=runs(100,w-100,x=>px(x,19)<bg-15&&px(x,36)<bg-15).filter(([a,b])=>b-a>=15&&b-a<=90);
+        const ink=x=>{for(let y=20;y<36;y++)if(px(x,y)>=120)return true;return false;};
+        const glyphs=fields.map(([l,r])=>({field:[l,r],glyphs:runs(l,Math.min(w,r+95),ink).map(([a,b])=>{
+          const mask=Array.from({length:16},(_,y)=>Array.from({length:b-a},(_,x)=>px(a+x,y+20)>=120?'1':'0').join(''));
+          while(mask.length&&!mask[0].includes('1'))mask.shift();
+          while(mask.length&&!mask.at(-1).includes('1'))mask.pop();
+          return {x:a,mask};
+        })}));
+        return {width:w,bg,right: px(w-1,19),glyphs};
+      }finally{bitmap.close();}
+    })()`);
+    console.log('VISUAL_GLYPH_DIAGNOSTIC',JSON.stringify(diagnostic));
+  }
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
