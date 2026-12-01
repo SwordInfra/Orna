@@ -183,18 +183,40 @@ export function applyNativeProgress(books,samples,now=Date.now()){
     if(!book.tracked||!book.url||recordKind(book)!=='pdf')return book;
     const keys=nativeKeys(book).filter(key=>counts.get(key)===1);
     if(!keys.length)return book;
-    const row=keys.map(key=>samples.get(key)).filter(Boolean).sort((a,b)=>b.stamp-a.stamp)[0];
+    const handoff=book.nativeProgressRestore==='armed'&&book.nativeProgressRestoreSource==='url-handoff';
+    // During a URL handoff only the destination reader may confirm the
+    // restored page. Other native rows still belong to the previous reader.
+    const target=book.nativeReaderKey;
+    const available=handoff&&target?keys.filter(key=>key===target):keys;
+    const selected=available.map(key=>({key,row:samples.get(key)})).filter(e=>e.row).sort((a,b)=>b.row.stamp-a.row.stamp)[0];
+    const row=selected?.row;
     if(row&&!validPage(row.page))return book;
     const sample=row??null;
     const previous=book.nativeProgressSample;
     // A freshly issued ticket has no native row yet. Never fall back to a stale source row.
-    if(book.cloudReader&&row&&previous&&row.stamp<previous.stamp)return book;
+    if(!handoff&&(book.cloudReader||book.nativeReaderKey)&&row&&previous&&row.stamp<previous.stamp)return book;
     const same=previous===sample||Boolean(previous&&sample&&previous.stamp===sample.stamp&&previous.page===sample.page);
     const observe=()=>{if(same)return book;changed=true;return {...book,nativeProgressSample:sample};};
     if(book.nativeProgressRestore==='pending'){
       // Remember the latest destination-device baseline without changing the
       // imported page. An explicit Continue reading must precede updates.
       return observe();
+    }
+    if(handoff){
+      // Edge may first persist page 1 while loading a fresh URL, even after
+      // navigation supplied #page=N. Never publish that ambiguous sample
+      // before a real restore or a different subsequent page is observed.
+      if(!row)return book;
+      if(row.page===book.progress?.page){
+        changed=true;const out={...book,nativeProgressSample:row};
+        delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
+      }
+      if(previous&&row.stamp<previous.stamp)return book;
+      if(row.page===1&&book.progress?.page>1)return observe();
+      if(previous===undefined||same)return observe();
+      changed=true;
+      const out={...book,nativeProgressSample:row,progress:pageProgress(book.progress,row.page,now)};
+      delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
     }
     if(book.nativeProgressRestore==='armed'){
       // Edge does not necessarily persist the restored page itself. A
@@ -211,7 +233,7 @@ export function applyNativeProgress(books,samples,now=Date.now()){
     }
     if(!row||same)return book;
     changed=true;
-    return {...book,nativeProgressSample:row,
+    return {...book,nativeProgressSample:row,...(book.nativeReaderKey?{nativeReaderKey:selected.key}:{}),
       ...(book.progress?.page===row.page?{}:{progress:pageProgress(book.progress,row.page,now)})};
   });
   return changed?next:books;
@@ -230,6 +252,26 @@ export function armRestore(book,baselineKnown=true){
   if(!baselineKnown)delete out.nativeProgressSample;
   return out;
 }
+// A different signed URL is a different Edge database key, even when the
+// file contents and logical Orna record are identical.
+export function prepareReaderHandoff(book,targetUrl,alias,samples,baselineKnown=true,sampledKeys){
+  if(recordKind(book)!=='pdf')return book;
+  const destination=edgePdfRecordId(targetUrl);
+  const previous=book.nativeReaderKey||book.cloudReader?.nativeKey||edgePdfRecordId(book.url);
+  const aliased=alias?{...book,cloudReader:alias}:book;
+  if(destination===previous)return armRestore(aliased,baselineKnown);
+  const out={...aliased,nativeReaderKey:destination};
+  if(!alias)delete out.cloudReader;
+  delete out.nativeProgressSample;
+  if(book.progress){
+    out.nativeProgressRestore='armed';
+    out.nativeProgressRestoreSource='url-handoff';
+    // A pre-open row is only useful when it was actually sampled.
+    if(samples?.has(destination))out.nativeProgressSample=samples.get(destination);
+    else if(baselineKnown&&sampledKeys?.has(destination))out.nativeProgressSample=null;
+  }
+  return out;
+}
 export function readingUrl(book){
   if(!book.url||recordKind(book)!=='pdf'||!validPage(book.progress?.page))return book.url;
   const url=new URL(book.url);url.hash='page='+book.progress.page;return url.href;
@@ -241,7 +283,7 @@ export function relinkLocalPdf(books,id,raw){
   if(!url)throw Error('请选择有效的本地 PDF 文件。');
   if(books.some(b=>b.tracked&&b.id!==id&&b.url===url))throw Error('该记录已存在');
   if(url===book.url)return books;
-  const out={...book,url};delete out.nativeProgressSample;
+  const out={...book,url};delete out.nativeProgressSample;delete out.nativeReaderKey;
   if(out.progress)out.nativeProgressRestore='pending';
   return books.map(b=>b.id===id?out:b);
 }

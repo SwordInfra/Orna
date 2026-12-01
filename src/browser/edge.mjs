@@ -1,5 +1,5 @@
 import {resolveEdgeProgressDb} from '../edge-profile.mjs';
-import {edgePdfRecordId,fetchNativeSnapshot,progressKeys,applyNativeProgress} from '../native-progress.mjs';
+import {edgePdfRecordId,fetchNativeSnapshot,progressKeys,applyNativeProgress,prepareReaderHandoff} from '../native-progress.mjs';
 
 // Keep Edge's private progress representation behind this capability.
 export const edgeNativeProgress=Object.freeze({
@@ -7,5 +7,6 @@ export const edgeNativeProgress=Object.freeze({
   recordKey:edgePdfRecordId,
   keys:progressKeys,
   read:fetchNativeSnapshot,
-  apply:applyNativeProgress
+  apply:applyNativeProgress,
+  prepareHandoff:prepareReaderHandoff
 });
