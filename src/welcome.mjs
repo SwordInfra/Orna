@@ -1,5 +1,7 @@
 import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
+import { extensionSettingsUrl } from './browser/identity.mjs';
+export { extensionSettingsUrl };
 
 // onInstalled is distinct from startup and upgrade; existing installations
 // must never be interrupted by this first-install guide.
@@ -17,10 +19,6 @@ export async function openWelcomeOnInstall(details, api = chrome) {
   if (details.reason !== 'install' || existing) return false;
   await api.tabs.create({url:api.runtime.getURL('src/welcome.html')});
   return true;
-}
-export function extensionSettingsUrl(id, userAgent = '') {
-  const scheme = /\bEdg\//.test(userAgent) ? 'edge' : 'chrome';
-  return scheme+'://extensions/?id='+encodeURIComponent(id);
 }
 export function installWelcome(doc = document, api = chrome) {
   const access = doc.querySelector('#welcome-access');

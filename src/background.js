@@ -7,8 +7,8 @@ import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
-import {resolveEdgeProgressDb} from './edge-profile.mjs';
-import {edgePdfRecordId,fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
+import {getBrowserAdapter} from './browser/index.mjs';
+import {markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -231,6 +231,8 @@ async function updateKnownTab(tab) {
 // All capture and restore writes share the existing serialized queue.
 // Profile discovery is automatic and local; failure never changes a page.
 async function refreshNativeProgress() {
+  const native=getBrowserAdapter().nativeProgress;
+  if(!native)return {sampled:false,updated:0};
   const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
   const scope=books.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
   let activeBooks=books.map(b=>{
@@ -238,18 +240,18 @@ async function refreshNativeProgress() {
     const out={...b};delete out.cloudReader;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;
   });
   if(activeBooks.every((b,i)=>b===books[i]))activeBooks=books;
-  const keys=progressKeys(activeBooks);
+  const keys=native.keys(activeBooks);
   if(!keys.size)return {sampled:false,updated:0};
   let db;
   try{
-    db=await resolveEdgeProgressDb(books);
+    db=await native.discover(books);
     if(!db)return {sampled:false,updated:0};
-    const samples=await fetchNativeSnapshot(db,keys);
+    const samples=await native.read(db,keys);
     const baseline=db!==previousDb?activeBooks.map(book=>{
       if(book.nativeProgressRestore!=='armed')return book;
       const next={...book};delete next.nativeProgressSample;return next;
     }):activeBooks;
-    const next=applyNativeProgress(baseline,samples);
+    const next=native.apply(baseline,samples);
     if(next!==books){
       await chrome.storage.local.set({books:next});
       cloudLifecycle.mark(changedOnlineIds(books,next));
@@ -258,6 +260,10 @@ async function refreshNativeProgress() {
   }catch(error){
     return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
   }
+}
+function nativeKeyForCloudReader(url){
+  const native=getBrowserAdapter().nativeProgress;
+  return native?{nativeKey:native.recordKey(url)}:{};
 }
 async function handleAction(message) {
   await ready;
@@ -300,7 +306,7 @@ async function handleAction(message) {
       if(await focusOpenRecord(scopedBook))return {opened:true};
       const cloud=await pdfStorage.open(book);
       const target=cloud?{...book,url:cloud.url}:book;
-      const aliased=cloud?{...book,cloudReader:{path:cloudReaderPath(cloud.url),nativeKey:edgePdfRecordId(cloud.url),scope:cloud.scope}}:book;
+      const aliased=cloud?{...book,cloudReader:{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}}:book;
       await chrome.tabs.create({url:readingUrl(target)});
       const armed=armRestore(aliased,refreshed.sampled);
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});

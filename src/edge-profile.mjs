@@ -3,6 +3,7 @@
 // extension's own storage must occur in its active LevelDB journal.
 // Never inspect other extensions, browser preferences, cookies or history.
 import {edgeDatabaseUrl} from './native-progress.mjs';
+import {browserKind} from './browser/identity.mjs';
 
 const HOME_LAYOUTS = {
   mac: {root:'file:///Users/', suffix:'Library/Application%20Support/Microsoft%20Edge/'},
@@ -137,7 +138,7 @@ export async function findEdgeProfile({os,books=[],hint,extensionId,marker,fetch
 // hint and must be proven with a fresh marker after restart. Negative
 // results are throttled. The caller serializes this with book writes.
 export async function resolveEdgeProgressDb(books,{api=chrome,userAgent=globalThis.navigator?.userAgent||'',fetcher=fetch,now=Date.now()}={}){
-  if(!/\bEdg\//.test(userAgent)||!books.some(b=>b.tracked&&b.kind!=='web'))return null;
+  if(browserKind(userAgent)!=='edge'||!books.some(b=>b.tracked&&b.kind!=='web'))return null;
   if(!await api.extension.isAllowedFileSchemeAccess())return null;
   const {os}=await api.runtime.getPlatformInfo();
   if(!HOME_LAYOUTS[os])return null;

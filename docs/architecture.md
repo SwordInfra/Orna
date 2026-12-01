@@ -8,6 +8,24 @@
 - **Unified terminology**: the UI calls these organizational units **类别** (categories); older `shelves`/`shelfId` storage fields remain for backwards compatibility.
 - **Two sections**: `添加记录` and `我的记录`. Recently Browsed is deliberately out of scope.
 
+## Shared browser architecture
+
+Chrome and Edge use the same extension, distribution payload, business logic,
+storage schema and cloud protocol. `src/browser/identity.mjs` centralizes
+browser identity and extension settings URLs. `src/browser/index.mjs` exposes
+the available browser-specific capabilities; `src/browser/edge.mjs` binds the
+existing read-only Edge native progress implementation. Chrome has no verified
+native progress source yet, so its adapter exposes no native capture capability;
+it can still open saved pages and use cloud records. Standard Chromium APIs
+remain shared and unwrapped. The background owns serialization and cloud
+synchronization, not browser-private discovery or record-key derivation.
+
+Further progress-model normalization with the Orna-owned reader is tracked in
+[#85](https://github.com/SwordInfra/Orna/issues/85). Native Chrome capability
+investigation and dual-browser CI acceptance are tracked in
+[#86](https://github.com/SwordInfra/Orna/issues/86) and
+[#87](https://github.com/SwordInfra/Orna/issues/87).
+
 ## Main components
 
 - `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-link`, legacy `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), native tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race. Existing books and categories remain compatible.
