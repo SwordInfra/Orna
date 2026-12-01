@@ -1,6 +1,7 @@
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
+import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudProgress,cloudPdfUrl,cloudLocalPdf,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
@@ -32,7 +33,8 @@ const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
 const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh(),onLocalEnabled:()=>scheduleLibrarySync().catch(()=>{})});
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
+const pdfMetadata=createCloudPdfMetadata(chrome,fetch,{getScope:()=>pdfStorage.sessionScope(),onMissingCount:book=>scheduleCover(book,{force:true}).catch(()=>{})});
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -84,6 +86,7 @@ async function setCoverStatus(bookId, status, expectedUrl) {
     const book=Number.isSafeInteger(pageCount)&&pageCount>0&&next.url===current.url
       ? {...current,pdfMetadata:{url:current.url,pageCount}} : current;
     await records.update(book,current,patch);
+    if(recordKind(book)==='pdf'&&(next.state==='ready'||Number.isSafeInteger(pageCount)&&pageCount>0))void pdfMetadata.sync().catch(()=>{});
     return true;
   },{background:true});
 }
@@ -129,6 +132,10 @@ function scheduleCover(book, { force = false } = {}) {
     let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
     const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
     try {
+      if(!web&&current.cloudPdfMetadata?.coverId&&!(force&&previous?.state==='ready'&&!pageCount)&&await pdfMetadata.restoreCover(current)){
+        await setCoverStatus(book.id,{state:'ready',...metadata()},book.url);
+        return;
+      }
       const cloud=web?null:await pdfStorage.open(book,{forCover:true,signal:AbortSignal.timeout(5000)});
       if (!cloud&&(!book.url||!await mayReadCoverSource(book.url))) {
         await setCoverStatus(book.id, { state: 'permission-required',...metadata() },book.url);
@@ -191,7 +198,14 @@ chrome.storage.onChanged?.addListener((changes,area)=>{
     if(next.some((b,i)=>b!==books[i]))await records.replace(next,{},books);
   }).catch(()=>{});}
   for(const [key,{oldValue,newValue:book}] of Object.entries(changes)){
-    if(key.startsWith(BOOK_PREFIX)&&book?.tracked&&book.url&&oldValue?.url!==book.url)scheduleCover(book).catch(console.error);
+    if(key.startsWith(BOOK_PREFIX)&&book?.tracked){
+      if(book.cloudPdfMetadata?.coverId&&oldValue?.cloudPdfMetadata?.coverId!==book.cloudPdfMetadata.coverId){
+        Promise.resolve(coverJobs.get(book.id)).catch(()=>{}).then(async()=>{
+          const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[book.id];
+          if(status?.state!=='ready')await scheduleCover(book,{force:true});
+        }).catch(()=>{});
+      }else if(book.url&&oldValue?.url!==book.url)scheduleCover(book).catch(console.error);
+    }
   }
 });
 chrome.permissions.onAdded.addListener(() => {

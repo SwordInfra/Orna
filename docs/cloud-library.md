@@ -14,12 +14,12 @@ The first full catalog sync requires a one-time account-wide confirmation:
 saved online PDF/web URLs, titles, category IDs/names, reading status,
 creation time and local PDF descriptors (UUID and optional content hash) are
 stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
-application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history. Local PDF source paths are saved as private catalog metadata. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
+application-layer encryption is used. Library synchronization includes PDF total page counts and thumbnails, but does not upload PDF bytes, webpage covers, native database or browsing history. Local PDF source paths are saved as private catalog metadata. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 
 Local PDFs restore their original file URL. If the path is not accessible on the current device, a cloud archive can be opened when available. Legacy records with no source path and no cloud archive cannot be opened until a device with the original source path syncs them. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. The canonical cloud source URL is preserved independently of existing device paths.
-Reading-duration/open-count statistics and covers remain local.
+Reading-duration/open-count statistics and webpage covers remain local.
 
 ## Protocol
 
@@ -65,3 +65,5 @@ than one page of results), consent, metadata edits, category and record
 deletion, offline/lost-response retries, conflict handling, account and
 mode isolation, local PDF source path restoration, backup/source restore and post-restore
 page pull. Independent-host production acceptance remains tracked by #64.
+
+PDF metadata is returned alongside catalog rows. Page counts are available before the cover is downloaded or PDF bytes are read. Private R2 JPEGs are cached in local IndexedDB; missing metadata is filled from existing authorized local caches or newly rendered PDFs. Metadata synchronization is independent of the full PDF archive opt-ins.
