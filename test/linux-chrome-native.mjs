@@ -358,6 +358,14 @@ try{
         await visiblePage('actual Chrome restored page',page);
         return {targetId:opened.targetId,sessionId:await attach(opened.targetId)};
       },
+      async restoredArchive(path,page){
+        const opened=await wait(async()=>(await targets()).find(t=>{
+          if(t.type!=='page')return false;
+          try{const u=new URL(t.url);return u.origin+u.pathname===path&&u.searchParams.has('X-Amz-Signature');}catch{return false;}
+        }),'signed R2 reader');
+        await visiblePage('actual Chrome R2 PDF page',page);
+        return {targetId:opened.targetId,sessionId:await attach(opened.targetId),url:opened.url};
+      },
       async track(tab,book,from,to){return enableVisualTracking(id,lib,tab,book,from,to);},
       async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},
       async restart(){

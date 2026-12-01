@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-const [dir,mode,pair='edge']=process.argv.slice(2);
+import {verifyLibraryStorage} from './library-storage-evidence.mjs';
+const [dir,mode,pair='edge',scenario='progress']=process.argv.slice(2);
+assert.ok(['progress','library_storage'].includes(scenario));
 assert.ok(['edge','mixed'].includes(pair));
 const [a,b]=await Promise.all(['A','B'].map(async role=>JSON.parse(await readFile(join(dir,'cross-runner-'+role+'.json'),'utf8'))));
 assert.equal(a.role,'A');assert.equal(b.role,'B');
@@ -25,6 +27,11 @@ console.log('Host labels:',a.host===b.host?'same default hostname':'different ho
 if(mode==='production'){
   assert.match(a.account,/^[0-9a-f]{64}$/);
   assert.equal(a.account,b.account);
+  if(scenario==='library_storage'){
+    assert.equal(pair,'mixed');
+    verifyLibraryStorage(a,b);
+    console.log('PASS: independent hosts, catalog restore, R2 integrity and reverse metadata sync');
+  }else{
   assert.deepEqual(a.first,b.first);assert.deepEqual(a.reverse,b.reverse);
   assert.equal(a.first.page,7);assert.equal(a.reverse.page,3);
   assert.equal(a.first.revision,1);assert.ok(a.reverse.revision>a.first.revision);
@@ -36,6 +43,7 @@ if(mode==='production'){
     assert.ok(b.cases.some(c=>c.name==='Chrome restart preserves login and restores page 3'));
   }
   console.log('PASS: independent hosts, production authenticated D1 round trip A7 → B7 → B3 → A3');
+  }
 }else{
   assert.ok(a.cases.some(c=>c.name==='native online PDF capture'));
   assert.ok(b.cases.some(c=>c.name==='native online PDF capture'));
