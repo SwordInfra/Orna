@@ -79,6 +79,8 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       const state=await rawSnapshot();
       if(config&&JSON.stringify(config)===JSON.stringify(next)&&state.scope===scope)return;
       config=next;
+      const {records:oldRecords,...persisted}=state;
+      if(JSON.stringify(persisted)===JSON.stringify(next))return;
       const records=anyEnabled(next)&&state.userId===next.userId&&state.scope===scope?Object.fromEntries(
         Object.entries(state.records).filter(([,entry])=>entry.source==='local_pdf'?next.localEnabled:next.enabled)):{};
       // Do not write status for legacy servers that do not advertise PDF storage.
@@ -105,7 +107,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       const previous=state.records[book.id],now=Date.now();
       const attempts=status==='error'?(['error','uploading'].includes(previous?.status)?previous.attempts||0:0)+1:0;
       const permanent=['too_large','invalid_pdf','not_found'].includes(reason);
-      const records={...state.records,[book.id]:preserve?{...previous,status,checkedAt:now}:status==='uploading'?{...previous,status,title:book.title,checkedAt:now}:{status,title:book.title,checkedAt:now,...(status==='error'?{reason:reason||'transfer_failed',attempts,retryAt:permanent||attempts>=6?Number.MAX_SAFE_INTEGER:now+Math.min(1800000,120000*2**(attempts-1))}:{})}};
+      const records={...state.records,[book.id]:preserve?{...previous,status,checkedAt:now}:status==='uploading'?{...previous,status,title:book.title,checkedAt:now}:{status,title:book.title,checkedAt:now,...(status==='missing'&&reason?{reason}:{}),...(status==='error'?{reason:reason||'transfer_failed',attempts,retryAt:permanent||attempts>=6?Number.MAX_SAFE_INTEGER:now+Math.min(1800000,120000*2**(attempts-1))}:{})}};
       if(activeBook?.id===book.id&&activeBook.scope===cfg.scope){
         activeBook.phase=status==='uploading'?'uploading':'settled';
         if(status==='uploading'||status==='stored')pendingRetries.delete(book.id);
@@ -131,10 +133,10 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if(result.status!=='missing')throw fail('storage_unavailable');
       const previous=(await rawSnapshot()).records[book.id];
       if(!force&&previous?.status==='error'&&previous.retryAt>Date.now()){await setRecord(c,cfg,book,'error',previous.reason,true);return;}
-      if(localPdf(book)&&!book.url){await setRecord(c,cfg,book,'missing');return;}
+      if(localPdf(book)&&!book.url){await setRecord(c,cfg,book,'missing','local_file_unlinked');return;}
       const source=new URL(book.url),origins=[source.protocol+'//'+source.hostname+'/*'];
       const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&browser.extension?.isAllowedFileSchemeAccess():browser.permissions.contains({origins});
-      if(!await permitted()){await setRecord(c,cfg,book,'missing');return;}
+      if(!await permitted()){await setRecord(c,cfg,book,'missing',localPdf(book)?'local_file_permission_required':undefined);return;}
       await setRecord(c,cfg,book,'uploading');
       const start=await request(key,c,'POST',{},'/upload-start');
       if(start.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
@@ -228,7 +230,14 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     })().finally(()=>{running=null;if(pendingRetries.size)start(false).catch(()=>{});});
     return running;
   }
-  function sync(){return anyEnabled(config)||running?start(true):Promise.resolve();}
+  async function sync(){
+    if(!config)await serial(async()=>{
+      if(config)return;
+      const state=await rawSnapshot();
+      if(state.scope&&anyEnabled(state))config={scope:state.scope,userId:state.userId,enabled:state.enabled,localEnabled:Boolean(state.localEnabled),preference:state.preference};
+    });
+    return anyEnabled(config)||running?start(true):undefined;
+  }
   async function retry(id){
     if(typeof id!=='string')return {accepted:false};
     const c=await credential(),state=await snapshot();

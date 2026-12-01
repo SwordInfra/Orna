@@ -19,8 +19,9 @@ async function setup(bookInput=book){
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
   let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
-  const browser={storage:{local:fixtureStorage(data)},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
-  const api=createPdfStorage(browser,async(url,options)=>{
+  const writes=[];
+  const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
+  const fetcher=async(url,options)=>{
     requests.push([url,options.method,options.headers?.Authorization]);
     if(url===book.url){
       assert.equal(options.credentials,'omit');assert.equal(options.headers?.Authorization,undefined);
@@ -37,8 +38,9 @@ async function setup(bookInput=book){
     if(url===path+'/upload-abort')return Response.json({status:'aborted'});
     if(url===path+'/open-direct')return Response.json({url:direct});
     assert.fail('unexpected URL '+url);
-  });
-  return {api,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p};
+  };
+  const api=createPdfStorage(browser,fetcher);
+  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -241,5 +243,27 @@ test('local archive requires file permission and never reads the file before con
   assert.equal(requests.length,0);
   data[LIBRARY_KEY].consentRequired=false;deny();await api.sync();
   assert.equal((await api.snapshot()).records[local.id].status,'missing');
+  assert.equal((await api.snapshot()).records[local.id].reason,'local_file_permission_required');
   assert.equal(requests.filter(r=>r[0]===local.url||r[1]==='PUT').length,0);
+});
+
+test('restored worker resumes local upload with scoped persisted settings before next settings refresh',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const f=await setup(local);
+  await f.api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
+  const restarted=createPdfStorage(f.browser,f.fetcher);
+  await restarted.sync();
+  assert.equal((await restarted.snapshot()).records[local.id]?.status,'stored');
+  assert.equal(f.requests.filter(r=>r[0]===local.url).length,1);
+});
+
+test('checking unchanged storage after worker restart does not rewrite configuration',async()=>{
+  const f=await setup();
+  await f.api.configure(settings);await f.api.sync();
+  const before=structuredClone(f.data[PDF_STORAGE_KEY]);
+  f.writes.length=0;
+  const restarted=createPdfStorage(f.browser,f.fetcher);
+  await restarted.configure(settings);
+  assert.deepEqual(f.data[PDF_STORAGE_KEY],before);
+  assert.equal(f.writes.filter(keys=>keys.includes(PDF_STORAGE_KEY)).length,0);
 });
