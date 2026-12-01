@@ -70,3 +70,11 @@ test('uninstall shares the custom action renderer rather than the native image/t
   assert.match(button,/trashIconSize: CGFloat = 12/);
   assert.match(manager,/uninstallButton\.verifyDestructiveRendering\(/);
 });
+
+test('destructive button uses a solid red surface and white label and icon',()=>{
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  assert.match(button,/case \.destructive:\s*let fill = pressed \? pressedDanger : dangerFill[\s\S]*?textColor = isEnabled \? \.white :/);
+  assert.match(button,/if style == \.secondary \{/);
+  assert.match(button,/let ink = NSColor.white/);
+  assert.match(button,/let redPixels = /);
+});

@@ -36,15 +36,11 @@ final class OrnaActionButton: NSButton {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
     }
 
-    private var dangerInk: NSColor {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return dark ? NSColor(srgbRed: 1, green: 169/255.0, blue: 169/255.0, alpha: 1)
-                    : NSColor(srgbRed: 166/255.0, green: 28/255.0, blue: 47/255.0, alpha: 1)
+    private var dangerFill: NSColor {
+        NSColor(srgbRed: 166/255.0, green: 28/255.0, blue: 47/255.0, alpha: 1)
     }
-    private var dangerBorder: NSColor {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return dark ? NSColor(srgbRed: 149/255.0, green: 97/255.0, blue: 105/255.0, alpha: 1)
-                    : NSColor(srgbRed: 216/255.0, green: 160/255.0, blue: 168/255.0, alpha: 1)
+    private var pressedDanger: NSColor {
+        NSColor(srgbRed: 139/255.0, green: 23/255.0, blue: 39/255.0, alpha: 1)
     }
 
     private func drawTrash(at origin: NSPoint, color: NSColor) {
@@ -81,13 +77,14 @@ final class OrnaActionButton: NSButton {
             (pressed ? NSColor.selectedControlColor : NSColor.controlBackgroundColor).setFill()
             textColor = isEnabled ? .labelColor : .disabledControlTextColor
         case .destructive:
-            (pressed && isEnabled ? dangerInk.withAlphaComponent(0.08) : NSColor.controlBackgroundColor).setFill()
-            textColor = isEnabled ? dangerInk : dangerInk.withAlphaComponent(0.45)
+            let fill = pressed ? pressedDanger : dangerFill
+            (isEnabled ? fill : fill.withAlphaComponent(0.48)).setFill()
+            textColor = isEnabled ? .white : NSColor.white.withAlphaComponent(0.85)
         }
         let path = outline
         path.fill()
-        if style != .primary {
-            (style == .destructive ? dangerBorder : NSColor.separatorColor).setStroke()
+        if style == .secondary {
+            NSColor.separatorColor.setStroke()
             path.lineWidth = 1
             path.stroke()
         }
@@ -122,10 +119,10 @@ final class OrnaActionButton: NSButton {
     override func drawFocusRingMask() { outline.fill() }
 
     /// Verify the actual destructive control in both appearances: its glyph
-    /// and title have room for symmetric padding, red foreground pixels are
-    /// visible, and the center is not a solid danger-colored fill.
+    /// and title have room for symmetric padding, white foreground pixels are
+    /// visible, and the red background fills the button height.
     func verifyDestructiveRendering() -> Bool {
-        guard style == .destructive, bounds.height >= Self.secondaryHeight else { return false }
+        guard style == .destructive, bounds.height >= Self.secondaryHeight, isEnabled else { return false }
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12)]
         let titleWidth = (title as NSString).size(withAttributes: attrs).width
         guard bounds.width >= titleWidth + Self.trashIconSize + Self.iconGap + 20 else { return false }
@@ -139,7 +136,7 @@ final class OrnaActionButton: NSButton {
             cacheDisplay(in: bounds, to: bitmap)
             let sx = CGFloat(bitmap.pixelsWide) / bounds.width
             let sy = CGFloat(bitmap.pixelsHigh) / bounds.height
-            let ink = dangerInk
+            let ink = NSColor.white.usingColorSpace(.sRGB)!
             func matches(_ color: NSColor?) -> Bool {
                 guard let color = color?.usingColorSpace(.sRGB) else { return false }
                 return abs(color.redComponent - ink.redComponent) < 0.17 &&
@@ -158,8 +155,17 @@ final class OrnaActionButton: NSButton {
                     }
                 }
             }
+            let fill = dangerFill
+            let x = Int(10 * sx)
+            let redPixels = (0..<bitmap.pixelsHigh).filter { y in
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                return abs(color.redComponent - fill.redComponent) < 0.07 &&
+                       abs(color.greenComponent - fill.greenComponent) < 0.07 &&
+                       abs(color.blueComponent - fill.blueComponent) < 0.07 &&
+                       color.alphaComponent > 0.9
+            }.count
             if iconPixels < 4 || textPixels < 4 ||
-                matches(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(5 * sy))) { return false }
+                CGFloat(redPixels) / CGFloat(bitmap.pixelsHigh) < 0.90 { return false }
         }
         return true
     }
