@@ -288,3 +288,32 @@ test('a stale cached page uses a bounded pull and opens locally if the API is sl
     slow=false;await new Promise(resolve=>setTimeout(resolve,2100));
   }finally{globalThis.fetch=originalFetch;}
 });
+
+test('unsigned and expired sessions open online and local PDFs without entering cloud configuration or progress paths',async()=>{
+  const online={id:'online',tracked:true,kind:'pdf',type:'online',url:'https://example.test/saved.pdf',progress:{version:2,page:45,updatedAt:1}};
+  const local={...online,id:'local',type:'local',url:'file:///tmp/local.pdf'};
+  const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[CLOUD_KEY]:{mode:'orna_cloud',settingsScope:'old'}};
+  const reads=[],requests=[],urls=[],originalFetch=globalThis.fetch;
+  globalThis.fetch=async url=>{requests.push(url);throw Error('No network');};
+  globalThis.chrome={
+    storage:{local:{get:async k=>{const keys=Array.isArray(k)?k:[k];reads.push(...keys);return Object.fromEntries(keys.map(key=>[key,structuredClone(data[key])]));},set:async patch=>Object.assign(data,structuredClone(patch))}},
+    permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
+    alarms:{create:async()=>{},onAlarm:event()},
+    runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
+  };
+  try{
+    await import('../src/background.js?anonymous-resume');
+    const send=(bookId)=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId},{},resolve));
+    for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
+      data[ACCOUNT_KEY]=credential;reads.length=0;requests.length=0;
+      assert.equal((await send(online.id)).ok,true);
+      assert.equal(urls.at(-1),online.url+'#page=45');
+      assert.equal((await send(local.id)).ok,true);
+      assert.equal(urls.at(-1),local.url+'#page=45');
+      assert.deepEqual(requests,[]);
+      assert.ok(!reads.includes(CLOUD_KEY),'signed-out open must skip settings and progress state');
+      assert.ok(!reads.includes('ornaPdfStorageV1'),'signed-out open must skip cloud storage state');
+    }
+  }finally{globalThis.fetch=originalFetch;}
+});

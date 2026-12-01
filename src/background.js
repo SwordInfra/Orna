@@ -176,12 +176,11 @@ chrome.permissions.onAdded.addListener(() => {
 
 const queue=createPriorityQueue();
 function serialWrite(fn,options){return queue.run(fn,options);}
-const SETTINGS_FRESH_MS=30000, NATIVE_FRESH_MS=2000;
+const SETTINGS_FRESH_MS=30000;
 let nativeCache=null,nativeEpoch=0;
 function invalidateNativeCache(){nativeCache=null;nativeEpoch++;}
-async function readingFreshness(book){
+async function readingFreshness(book,scope){
   const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
-  const scope=await pdfStorage.sessionScope();
   const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&Date.now()-cfg.settingsCheckedAt<SETTINGS_FRESH_MS);
   if(!settings)return {settings:false};
   if(cfg.mode!=='orna_cloud')return {settings:true,disabled:true};
@@ -254,7 +253,7 @@ async function refreshNativeProgress(includeSamples=false,signal) {
   try{
     signal?.throwIfAborted();
     db=await native.discover(books,{signal});
-    if(!db)return {sampled:false,updated:0};
+    if(!db){if(epoch===nativeEpoch)nativeCache=null;return {sampled:false,updated:0};}
     const samples=await native.read(db,keys,undefined,signal);
     signal?.throwIfAborted();
     const baseline=db!==previousDb?activeBooks.map(book=>{
@@ -266,9 +265,10 @@ async function refreshNativeProgress(includeSamples=false,signal) {
       await chrome.storage.local.set({books:next});
       cloudLifecycle.mark(changedOnlineIds(books,next));
     }
-    if(epoch===nativeEpoch)nativeCache={at:Date.now(),sampled:true,samples,sampledKeys:keys,scope};
+    if(epoch===nativeEpoch)nativeCache={sampled:true,samples,sampledKeys:keys,scope};
     return {sampled:true,updated:next.filter((b,i)=>b.progress!==books[i].progress).length,...(includeSamples?{samples,sampledKeys:keys}: {})};
   }catch(error){
+    if(epoch===nativeEpoch)nativeCache=null;
     return {sampled:false,updated:0,...(db?{warning:error.message}: {})};
   }
 }
@@ -294,15 +294,23 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const existing=initial.find(b=>b.id===message.bookId&&b.tracked);
       if(!existing)throw Error('记录不存在。');
       if(!existing.url)throw Error('请先重新关联本地 PDF。');
-      const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==await pdfStorage.sessionScope()?{...existing,cloudReader:undefined}:existing;
+      // Only an authenticated online PDF can enter cloud configuration or
+      // signing. A local record never needs cloud configuration.
+      const online=Boolean(cloudPdfUrl(existing));
+      const loginScope=online||initial.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
+      const useCloud=online&&Boolean(loginScope);
+      const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==loginScope?{...existing,cloudReader:undefined}:existing;
       if(await focusOpenRecord(scopedExisting)){timings.reusedTab=true;return finish();}
       const native=getBrowserAdapter().nativeProgress;
       let refreshed={sampled:false};
       let start=performance.now();
       if(recordKind(existing)==='pdf'&&native){
         const keys=native.keys([existing]);
-        const scope=initial.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
-        if(nativeCache&&nativeCache.scope===scope&&Date.now()-nativeCache.at<NATIVE_FRESH_MS&&[...keys].every(k=>nativeCache.sampledKeys.has(k))){
+        const scope=initial.some(b=>b.cloudReader)?loginScope:null;
+        // A completed capture is invalidated by lifecycle events, not time.
+        // With no proof of a completed capture (including worker restart),
+        // or a missing page, retain the bounded native recovery path.
+        if(existing.progress&&nativeCache&&nativeCache.scope===scope&&[...keys].every(k=>nativeCache.sampledKeys.has(k))){
           refreshed=nativeCache;timings.nativeCache=true;
         }else{
           refreshed=await refreshNativeProgress(true,AbortSignal.timeout(250));
@@ -311,12 +319,12 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       timings.nativeMs=Math.round(performance.now()-start);
       start=performance.now();
       let freshness={settings:false},needsSync=false;
-      if(cloudPdfUrl(existing)){
+      if(useCloud){
         const {books:current=[]}=await chrome.storage.local.get('books');
         const currentBook=current.find(b=>b.id===existing.id)||existing;
-        freshness=await readingFreshness(currentBook);
+        freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
-        if(!freshness.disabled&&await pdfStorage.sessionScope()){
+        if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
           // Every new reader needs a fresh remote revision: a second device
           // may have moved backward immediately after our previous pull.
           // Only settings are cached; never wait for a foreground push.
@@ -325,7 +333,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
             needsSync=result.state!=='enabled'&&result.state!=='disabled';
           }catch{needsSync=true;}
           const {books:latest=[]}=await chrome.storage.local.get('books');
-          freshness=await readingFreshness(latest.find(b=>b.id===existing.id)||existing);
+          freshness=await readingFreshness(latest.find(b=>b.id===existing.id)||existing,loginScope);
         }
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }
@@ -337,7 +345,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
       start=performance.now();
-      const cloud=await pdfStorage.open(book,{signal:AbortSignal.timeout(3000),allowCached:freshness.settings});
+      const cloud=useCloud&&!freshness.disabled&&await pdfStorage.sessionScope()===loginScope?await pdfStorage.open(book,{signal:AbortSignal.timeout(3000),allowCached:freshness.settings}):null;
       timings.signingMs=Math.round(performance.now()-start);
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
@@ -345,8 +353,14 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       // of re-reading SQLite after a remote page changed.
       const baselined=native&&refreshed.sampled&&book.nativeProgressRestore==='pending'&&book.nativeProgressSample===undefined
         ?native.apply(books,refreshed.samples).find(b=>b.id===book.id):book;
-      const aliased=alias?{...baselined,cloudReader:alias}:baselined;
-      const armed=native?native.prepareHandoff(baselined,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
+      let safeBook=baselined;
+      if(!alias&&baselined.cloudReader&&baselined.cloudReader.scope!==loginScope){
+        safeBook={...baselined};
+        delete safeBook.cloudReader;delete safeBook.nativeReaderKey;delete safeBook.nativeProgressSample;
+        if(safeBook.progress)safeBook.nativeProgressRestore='pending';
+      }
+      const aliased=alias?{...safeBook,cloudReader:alias}:safeBook;
+      const armed=native?native.prepareHandoff(safeBook,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
       // Save the destination alias/guard before opening, so a fast native
       // viewer cannot publish an initialization row under the old identity.
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
@@ -545,6 +559,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
+  if(changes.url)invalidateNativeCache();
   if (changes.url || changes.status === 'complete') updateKnownTab(tab).catch(console.error);
 });
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
