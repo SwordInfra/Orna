@@ -1,3 +1,4 @@
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey,createCloudProgress,CLOUD_KEY} from '../src/cloud-progress.mjs';
@@ -8,7 +9,7 @@ function setup(){
   const data={books:[book()], [ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
   let user='a', remote=null, fail=false, mode='off', denied=false, updatedAt=100, preference='source';
   const calls=[];
-  const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async values=>Object.assign(data,structuredClone(values)),remove:async k=>delete data[k]};
+  const storage=fixtureStorage(data);
   const fetcher=async(path,opts)=>{
     calls.push([path,opts.body?JSON.parse(opts.body):null]);
     if(fail)throw Error('offline');
@@ -96,7 +97,7 @@ test('full refresh reconciles all saved online PDFs including unopened records b
   const books=Array.from({length:47},(_,i)=>({...book(),id:'b'+i,url:'https://example.test/b'+i+'.pdf'}));
   const rows=new Map(await Promise.all(books.map(async b=>{const key=await recordKey('a',b);return [key,{key,page:86,revision:2}];})));
   const data={books,[ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
-  const local={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
+  const local=fixtureStorage(data);
   let pulls=0;
   const client=createCloudProgress({storage:{local}},async(path,opts)=>{
     if(path.endsWith('/settings'))return Response.json({user_id:'a',sync_mode:'orna_cloud',updated_at:1});

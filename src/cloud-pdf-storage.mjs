@@ -1,3 +1,4 @@
+import {createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
 import {cloudPdfUrl} from './cloud-progress.mjs';
@@ -6,13 +7,6 @@ export const PDF_STORAGE_KEY='ornaPdfStorageV1';
 const API='https://swordlab.dev/api/orna/v1/pdf/';
 const LIMIT=1024**3, PART_SIZE=8*1024*1024;
 const pattern=/^[A-Za-z0-9_-]{43}$/;
-const READ_CACHE_MS=120000, READ_EXPIRY_MARGIN=60000;
-function signedExpiry(url){
-  const date=/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(url.searchParams.get('X-Amz-Date')||'');
-  const seconds=Number(url.searchParams.get('X-Amz-Expires'));
-  if(!date||!Number.isSafeInteger(seconds)||seconds<=0||seconds>7200)return 0;
-  return Date.parse(date[1]+'-'+date[2]+'-'+date[3]+'T'+date[4]+':'+date[5]+':'+date[6]+'Z')+seconds*1000;
-}
 async function scopeOf(token){
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
@@ -47,11 +41,11 @@ async function* readPdfParts(response,controller){
     if(used)yield buffer.subarray(0,used);
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-export function createPdfStorage(browser,fetcher=fetch){
+export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{}}={}){
   const storage=browser.storage.local;
+  const recordStore=createRecordStore(storage);
   let config=null,running=null,queue=Promise.resolve(),activeBook=null;
-  const pendingRetries=new Map(),readLinks=new Map();
-  let signingVersion;
+  const pendingRetries=new Map();
   const serial=fn=>{const p=queue.then(fn,fn);queue=p.catch(()=>{});return p;};
   async function credential(){
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
@@ -79,8 +73,6 @@ export function createPdfStorage(browser,fetcher=fetch){
     await serial(async()=>{
       if((await credential())?.token!==c.token)return;
       const state=await rawSnapshot();
-      if(signingVersion!==remote.updated_at||!config||JSON.stringify(config)!==JSON.stringify(next))readLinks.clear();
-      signingVersion=remote.updated_at;
       if(config&&JSON.stringify(config)===JSON.stringify(next)&&state.scope===scope)return;
       config=next;
       const records=next.enabled&&state.userId===next.userId&&state.scope===scope?state.records:{};
@@ -106,7 +98,6 @@ export function createPdfStorage(browser,fetcher=fetch){
       if(!await active(c,cfg))return;
       const state=await rawSnapshot();
       const previous=state.records[book.id],now=Date.now();
-      if(status!=='stored')readLinks.delete(book.id);
       const attempts=status==='error'?(['error','uploading'].includes(previous?.status)?previous.attempts||0:0)+1:0;
       const permanent=['too_large','invalid_pdf','not_found'].includes(reason);
       const records={...state.records,[book.id]:preserve?{...previous,status,checkedAt:now}:status==='uploading'?{...previous,status,title:book.title,checkedAt:now}:{status,title:book.title,checkedAt:now,...(status==='error'?{reason:reason||'transfer_failed',attempts,retryAt:permanent||attempts>=6?Number.MAX_SAFE_INTEGER:now+Math.min(1800000,120000*2**(attempts-1))}:{})}};
@@ -119,9 +110,10 @@ export function createPdfStorage(browser,fetcher=fetch){
   }
   async function eligible(c,cfg,book,key){
     if(!await active(c,cfg))return false;
-    const {books=[],[LIBRARY_KEY]:catalog}=await storage.get(['books',LIBRARY_KEY]);
+    const {[LIBRARY_KEY]:catalog}=await storage.get(LIBRARY_KEY);
+    const saved=await recordStore.get(book.id);
     return catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired&&catalog.known?.[key]?.payload?.url===book.url&&
-      books.some(b=>b.id===book.id&&cloudPdfUrl(b)===book.url);
+      cloudPdfUrl(saved)===book.url;
   }
   async function process(c,cfg,book,key,force=false){
     let session,controller;
@@ -190,9 +182,9 @@ export function createPdfStorage(browser,fetcher=fetch){
       try{
         const cfg=config,c=await credential();
         if(!cfg?.enabled||scope!==cfg.scope||!c||!await active(c,cfg))continue;
-        const {books=[]}=await storage.get('books');
-        const book=books.find(b=>b.id===id&&b.type!=='local'&&cloudPdfUrl(b));
-        if(book){pendingRetries.delete(id);await runBook(c,cfg,book,true);continue;}
+        const book=await recordStore.get(id);
+        if(!book||book.type==='local'||!cloudPdfUrl(book))continue;
+        pendingRetries.delete(id);await runBook(c,cfg,book,true);
       }finally{if(pendingRetries.get(id)===scope)pendingRetries.delete(id);}
     }
   }
@@ -202,7 +194,7 @@ export function createPdfStorage(browser,fetcher=fetch){
       if(automatic){
         const cfg=config,c=await credential();
         if(cfg?.enabled&&c&&await active(c,cfg)){
-          const {books=[],[LIBRARY_KEY]:catalog}=await storage.get(['books',LIBRARY_KEY]);
+          const {books=[],[LIBRARY_KEY]:catalog}=await recordStore.list([LIBRARY_KEY]);
           if(catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
             const state=await rawSnapshot();
             const list=books.filter(b=>b.type!=='local'&&cloudPdfUrl(b)).sort((a,b)=>{
@@ -236,32 +228,18 @@ export function createPdfStorage(browser,fetcher=fetch){
     start(false).catch(()=>{});
     return {accepted:true};
   }
-  async function open(book,{signal,allowCached=true}={}){
-    const c=await credential(),state=await snapshot();
+  async function open(book,{signal}={}){
+    const c=await credential(),state=await rawSnapshot();
     if(!c||!state.enabled||state.preference!=='cloud'||!cloudPdfUrl(book))return null;
     try{
       const key=await libraryKey(state.userId,{kind:'record',source:'online_pdf',url:book.url});
-      const catalog=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY],revision=catalog?.known?.[key]?.revision;
-      const cached=readLinks.get(book.id),now=Date.now();
-      if(allowCached&&cached?.scope===state.scope&&cached.title===book.title&&cached.key===key&&cached.revision===revision&&cached.until>now){
-        const latest=await rawSnapshot();
-        if(latest.scope===state.scope&&latest.enabled&&latest.preference==='cloud'&&(await credential())?.token===c.token)
-          return {url:cached.url,scope:state.scope};
-        return null;
-      }
-      readLinks.delete(book.id);
       const {url}=await request(key,c,'POST',undefined,'/open-direct',signal);
       const u=r2Url(url,state.userId,key);
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||(await credential())?.token!==c.token||
          latest.scope!==state.scope||!latest.enabled||latest.preference!=='cloud')return null;
-      const until=Math.min(now+READ_CACHE_MS,signedExpiry(u)-READ_EXPIRY_MARGIN);
-      if(until>Date.now()){
-        if(readLinks.size>=128)readLinks.delete(readLinks.keys().next().value);
-        readLinks.set(book.id,{scope:state.scope,key,title:book.title,revision,url:u.href,until});
-      }
       return {url:u.href,scope:state.scope};
-    }catch{return null;}
+    }catch(error){if(error?.code==='pdf_storage_inactive')onSettingsInvalidated();return null;}
   }
   return {configure,snapshot,sync,retry,open,sessionScope};
 }

@@ -1,3 +1,4 @@
+import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createPdfStorage} from './cloud-pdf-storage.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
@@ -25,9 +26,11 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const CLOUD_ALARM='orna-cloud-progress';
+const SETTINGS_ALARM='orna-cloud-settings';
+const records=createRecordStore(chrome.storage.local);
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
-const pdfStorage=createPdfStorage(chrome);
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage}));
+const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh()});
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -63,8 +66,8 @@ async function openCoverRenderer() {
 
 async function setCoverStatus(bookId, status) {
   return serialWrite(async () => {
-    const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
-    if (!books.some(book => book.id === bookId && book.tracked)) return false;
+    const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
+    if(!(await records.get(bookId))?.tracked)return false;
     const next = { ...status, rendererVersion: COVER_RENDERER_VERSION };
     if (JSON.stringify(coverStatuses[bookId]) === JSON.stringify(next)) return true;
     await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: next } });
@@ -105,8 +108,8 @@ function scheduleCover(book, { force = false } = {}) {
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
   const job = coverQueue.catch(() => {}).then(async () => {
     // Removed records must not be downloaded or rendered.
-    const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
-    if (!books.some(saved => saved.id === book.id && saved.tracked === true)) return;
+    const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
+    if(!(await records.get(book.id))?.tracked)return;
     if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)) return;
     try {
       if (!await mayReadCoverSource(book.url)) {
@@ -154,21 +157,19 @@ function scheduleCover(book, { force = false } = {}) {
 chrome.storage.onChanged?.addListener((changes,area)=>{
   if(area!=='local')return;
   if(changes[ACCOUNT_KEY]){invalidateNativeCache();serialWrite(async()=>{
-    const {books=[]}=await chrome.storage.local.get('books');
+    const {books=[]}=await records.list();
     const scope=await pdfStorage.sessionScope();
     const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;delete out.nativeReaderKey;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
-    if(next.some((b,i)=>b!==books[i]))await chrome.storage.local.set({books:next});
+    if(next.some((b,i)=>b!==books[i]))await records.replace(next,{},books);
   }).catch(()=>{});}
-  if(!changes.books)return;
-  const old=new Map((changes.books.oldValue||[]).map(b=>[b.id,b.url]));
-  for(const book of changes.books.newValue||[]){
-    if(book.tracked&&book.url&&old.get(book.id)!==book.url)scheduleCover(book).catch(console.error);
+  for(const [key,{oldValue,newValue:book}] of Object.entries(changes)){
+    if(key.startsWith(BOOK_PREFIX)&&book?.tracked&&book.url&&oldValue?.url!==book.url)scheduleCover(book).catch(console.error);
   }
 });
 chrome.permissions.onAdded.addListener(() => {
   // When the user explicitly enables optional website access, retry
   // previously enrolled records without depending on the popup remaining open.
-  chrome.storage.local.get('books').then(({ books = [] }) => {
+  records.list().then(({ books = [] }) => {
     for (const book of books) {
       if (!book.tracked) continue;
       // Permission can arrive while the original job is marking itself denied.
@@ -180,12 +181,22 @@ chrome.permissions.onAdded.addListener(() => {
 
 const queue=createPriorityQueue();
 function serialWrite(fn,options){return queue.run(fn,options);}
-const SETTINGS_FRESH_MS=30000;
+let settingsRefresh=null;
+function scheduleSettingsRefresh({onlyMissing=false}={}){
+  if(!settingsRefresh)settingsRefresh=serialWrite(async signal=>{
+    await ready;
+    const scope=await pdfStorage.sessionScope();
+    if(!scope)return;
+    if(onlyMissing){const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);if(cfg?.settingsScope===scope&&typeof cfg.mode==='string')return;}
+    return cloudProgress.refreshSettings(AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+  },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
+  return settingsRefresh;
+}
 let nativeCache=null,nativeEpoch=0;
 function invalidateNativeCache(){nativeCache=null;nativeEpoch++;}
 async function readingFreshness(book,scope){
   const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
-  const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&Date.now()-cfg.settingsCheckedAt<SETTINGS_FRESH_MS);
+  const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string');
   if(!settings)return {settings:false};
   if(cfg.mode!=='orna_cloud')return {settings:true,disabled:true};
   const key=await recordKey(cfg.userId,book),known=cfg.known?.[key];
@@ -193,15 +204,8 @@ async function readingFreshness(book,scope){
 }
 
 async function init() {
-  const existing = await chrome.storage.local.get(['books', 'shelves']);
+  const existing = await chrome.storage.local.get('shelves');
   const updates = {};
-  if (!Array.isArray(existing.books)) {
-    updates.books = [];
-  } else if (existing.books.some(b => b.tracked !== true)) {
-    // Legacy prototype automatically collected books without an explicit opt-in.
-    // Discard those records rather than silently treating them as user-enrolled.
-    updates.books = existing.books.filter(b => b.tracked === true);
-  }
   if (!Array.isArray(existing.shelves) || !existing.shelves.length) {
     updates.shelves = [{ id: DEFAULT_SHELF, name: '未分类' }];
   } else if (!existing.shelves.some(s => s.id === DEFAULT_SHELF)) {
@@ -212,6 +216,7 @@ async function init() {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
   if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
+  if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
 }
 const ready = init().catch(error => {
   console.error('Orna initialization failed:', error);
@@ -220,7 +225,7 @@ const ready = init().catch(error => {
 
 // Reconcile old renderer failures and jobs interrupted by an extension reload.
 ready.then(async () => {
-  const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+  const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     if (book.tracked && (recordKind(book) === 'web' ? !['ready','web-fallback'].includes(coverStatuses[book.id]?.state) : shouldRecoverCover(coverStatuses[book.id]))) {
       scheduleCover(book).catch(console.error);
@@ -233,9 +238,9 @@ async function updateKnownTab(tab) {
   if (!describeRecordUrl(url)&&!cloudReaderPath(url)) return;
   await serialWrite(async () => {
     await ready;
-    const { books = [] } = await chrome.storage.local.get('books');
+    const { books = [] } = await records.list();
     const next = touchTrackedBook(books, url, Date.now());
-    if (next !== books) await chrome.storage.local.set({ books: next });
+    if (next !== books) await records.replace(next,{},books);
   });
 }
 
@@ -244,7 +249,7 @@ async function updateKnownTab(tab) {
 async function refreshNativeProgress(includeSamples=false,signal) {
   const epoch=nativeEpoch,native=getBrowserAdapter().nativeProgress;
   if(!native)return {sampled:false,updated:0};
-  const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
+  const {books=[],nativeProgressDb:previousDb}=await records.list(['nativeProgressDb']);
   const scope=books.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
   let activeBooks=books.map(b=>{
     if(!b.cloudReader||scope&&b.cloudReader.scope===scope)return b;
@@ -266,7 +271,7 @@ async function refreshNativeProgress(includeSamples=false,signal) {
     }):activeBooks;
     const next=native.apply(baseline,samples);
     if(next!==books){
-      await chrome.storage.local.set({books:next});
+      await records.replace(next,{},books);
       cloudLifecycle.mark(changedOnlineIds(books,next));
     }
     if(epoch===nativeEpoch)nativeCache={sampled:true,samples,sampledKeys:keys,scope};
@@ -305,14 +310,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
     case 'open-record': {
       const timings={queueMs:Math.round(performance.now()-receivedAt)};
       const finish=()=>{timings.totalMs=Math.round(performance.now()-receivedAt);console.debug('[Orna] Continue reading',timings);return {opened:true,timings};};
-      const {books:initial=[]}=await chrome.storage.local.get('books');
-      const existing=initial.find(b=>b.id===message.bookId&&b.tracked);
-      if(!existing)throw Error('记录不存在。');
+      const existing=await records.get(message.bookId);
+      if(!existing?.tracked)throw Error('记录不存在。');
       if(!existing.url)throw Error('请先重新关联本地 PDF。');
       // Only an authenticated online PDF can enter cloud configuration or
       // signing. A local record never needs cloud configuration.
       const online=Boolean(cloudPdfUrl(existing));
-      const loginScope=online||initial.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
+      const loginScope=online||existing.cloudReader||nativeCache?.scope?await pdfStorage.sessionScope():null;
       const useCloud=online&&Boolean(loginScope);
       const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==loginScope?{...existing,cloudReader:undefined}:existing;
       if(await focusOpenRecord(scopedExisting)){timings.reusedTab=true;return finish();}
@@ -321,7 +325,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       let start=performance.now();
       if(recordKind(existing)==='pdf'&&native){
         const keys=native.keys([existing]);
-        const scope=initial.some(b=>b.cloudReader)?loginScope:null;
+        const scope=nativeCache?.scope||existing.cloudReader?loginScope:null;
         // A completed capture is invalidated by lifecycle events, not time.
         // With no proof of a completed capture (including worker restart),
         // or a missing page, retain the bounded native recovery path.
@@ -333,41 +337,47 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       }
       timings.nativeMs=Math.round(performance.now()-start);
       start=performance.now();
-      let freshness={settings:false},needsSync=false;
+      let freshness={settings:false},needsSync=false,cloud=null;
       if(useCloud){
-        const {books:current=[]}=await chrome.storage.local.get('books');
-        const currentBook=current.find(b=>b.id===existing.id)||existing;
+        const currentBook=await records.get(existing.id)||existing;
         freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
-        if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
-          // Every new reader needs a fresh remote revision: a second device
-          // may have moved backward immediately after our previous pull.
-          // Only settings are cached; never wait for a foreground push.
-          try{
-            const result=await cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)});
-            needsSync=result.state!=='enabled'&&result.state!=='disabled';
-          }catch{needsSync=true;}
-          const {books:latest=[]}=await chrome.storage.local.get('books');
-          freshness=await readingFreshness(latest.find(b=>b.id===existing.id)||existing,loginScope);
+        if(!freshness.settings)scheduleSettingsRefresh({onlyMissing:true});
+        else if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
+          // Both read endpoints enforce their own server-side authorization.
+          // Signing has no progress dependency; start both using the same
+          // account snapshot. Only the progress path mutates record state.
+          const progressStart=performance.now(),signingStart=performance.now();
+          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)})
+            .finally(()=>{timings.progressMs=Math.round(performance.now()-progressStart);});
+          const signing=pdfStorage.open(currentBook,{signal:AbortSignal.timeout(3000)})
+            .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
+          const [pulled,signed]=await Promise.allSettled([progress,signing]);
+          const state=pulled.status==='fulfilled'?pulled.value.state:null;
+          needsSync=state!=='enabled'&&state!=='disabled';
+          freshness=await readingFreshness(await records.get(existing.id)||existing,loginScope);
+          // Never use a signed URL if progress rejected the account/mode,
+          // or if the account/cache changed while the requests were in flight.
+          if(signed.status==='fulfilled'&&freshness.settings&&!freshness.disabled&&
+             !['mode-changed','account-changed','signed-out','disabled','unsupported'].includes(state)&&
+             await pdfStorage.sessionScope()===loginScope)cloud=signed.value;
         }
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }
-      timings.progressMs=Math.round(performance.now()-start);
-      const {books=[]}=await chrome.storage.local.get('books');
-      const book=books.find(b=>b.id===message.bookId&&b.tracked);
-      if(!book)throw Error('记录不存在。');
+      timings.progressMs??=0;
+      timings.signingMs??=0;
+      const book=await records.get(message.bookId);
+      if(!book?.tracked)throw Error('记录不存在。');
       // Native progress collection may take time; check again before create.
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
-      start=performance.now();
-      const cloud=useCloud&&!freshness.disabled&&await pdfStorage.sessionScope()===loginScope?await pdfStorage.open(book,{signal:AbortSignal.timeout(3000),allowCached:freshness.settings}):null;
-      timings.signingMs=Math.round(performance.now()-start);
+      if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
       // Reuse a pre-open native snapshot for the restore baseline instead
       // of re-reading SQLite after a remote page changed.
       const baselined=native&&refreshed.sampled&&book.nativeProgressRestore==='pending'&&book.nativeProgressSample===undefined
-        ?native.apply(books,refreshed.samples).find(b=>b.id===book.id):book;
+        ?native.apply((await records.identities()).map(b=>b.id===book.id?book:b),refreshed.samples).find(b=>b.id===book.id)||book:book;
       let safeBook=baselined;
       if(!alias&&baselined.cloudReader&&baselined.cloudReader.scope!==loginScope){
         safeBook={...baselined};
@@ -378,29 +388,29 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const armed=native?native.prepareHandoff(safeBook,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
       // Save the destination alias/guard before opening, so a fast native
       // viewer cannot publish an initialization row under the old identity.
-      if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
+      if(armed!==book)await records.update(armed,book);
       try{await chrome.tabs.create({url:readingUrl(target)});}
-      catch(error){if(armed!==book)await chrome.storage.local.set({books});throw error;}
+      catch(error){if(armed!==book)await records.update(book,armed);throw error;}
       return finish();
     }
     case 'relink-local-pdf': {
       invalidateNativeCache();
       if(!await chrome.extension.isAllowedFileSchemeAccess())throw Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
-      const {books=[]}=await chrome.storage.local.get('books');
+      const {books=[]}=await records.list();
       const next=relinkLocalPdf(books,message.bookId,message.path);
-      if(next!==books)await chrome.storage.local.set({books:next});
+      if(next!==books)await records.replace(next,{},books);
       return {updated:true,book:next.find(b=>b.id===message.bookId)};
     }
     case 'export-backup': {
       const progress=await refreshNativeProgress();
-      const existing = await chrome.storage.local.get(['books', 'shelves']);
+      const existing = await records.list(['shelves']);
       return { backup: createBackup(existing), ...(progress.warning?{warning:progress.warning}:{}) };
     }
     case 'import-backup': {
       // Validate entire file and build a merge before touching persistent data.
-      const existing = await chrome.storage.local.get(['books', 'shelves']);
+      const existing = await records.list(['shelves']);
       const merged = mergeBackup(existing, message.backup);
-      await chrome.storage.local.set({ books: markImportedProgress(existing.books||[],merged.books), shelves: merged.shelves });
+      await records.replace(markImportedProgress(existing.books||[],merged.books),{shelves:merged.shelves},existing.books);
       return {
         addedRecords: merged.addedRecords,
         existingRecords: merged.existingRecords,
@@ -426,19 +436,16 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       return addBook({ url, title: message.title }, message.shelfId);
     }
     case 'remove-book': {
-      const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+      const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
       const deletion=await cloudLibrary.deletionPatch({books:books.filter(b=>b.id===message.bookId)});
       const nextStatuses = { ...coverStatuses };
       delete nextStatuses[message.bookId];
-      await chrome.storage.local.set({
-        books: books.filter(b => b.id !== message.bookId),
-        coverStatuses: nextStatuses,...deletion
-      });
+      await records.replace(books.filter(b=>b.id!==message.bookId),{coverStatuses:nextStatuses,...deletion},books);
       return { removed: true };
     }
     case 'generate-cover':
     case 'recover-cover': {
-      const { books = [], coverStatuses = {} } = await chrome.storage.local.get(['books', 'coverStatuses']);
+      const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
       const book = books.find(item => item.id === message.bookId && item.tracked === true);
       if (!book) throw new Error('记录不存在。');
       if (message.type === 'recover-cover' && (recordKind(book) === 'web' ? coverStatuses[book.id]?.state !== 'ready' : !shouldRecoverCover(coverStatuses[book.id], { missing: true }))) {
@@ -448,22 +455,25 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       return { queued: true };
     }
     case 'rename-record': {
-      const {books=[]} = await chrome.storage.local.get('books');
-      const next = renameRecord(books,message.bookId,message.title);
-      if (next !== books) await chrome.storage.local.set({books:next});
+      const book=await records.get(message.bookId);
+      const books=book?[book]:[];
+      const next=renameRecord(books,message.bookId,message.title);
+      if(next!==books&&next[0])await records.update(next[0],book);
       return {updated:true};
     }
     case 'set-reading-status': {
-      const { books = [] } = await chrome.storage.local.get('books');
-      const next = updateReadingStatus(books, message.bookId, message.status, Date.now());
-      if (next !== books) await chrome.storage.local.set({ books: next });
-      return { updated: true };
+      const book=await records.get(message.bookId);
+      const books=book?[book]:[];
+      const next=updateReadingStatus(books,message.bookId,message.status,Date.now());
+      if(next!==books&&next[0])await records.update(next[0],book);
+      return {updated:true};
     }
     case 'move-book': {
-      const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
-      if (!shelves.some(s => s.id === message.shelfId)) throw new Error('类别不存在。');
-      if (!books.some(b => b.id === message.bookId)) throw new Error('书籍不存在。');
-      await chrome.storage.local.set({ books: books.map(b => b.id === message.bookId ? { ...b, shelfId: message.shelfId } : b) });
+      const {shelves=[]}=await chrome.storage.local.get('shelves');
+      if(!shelves.some(s=>s.id===message.shelfId))throw Error('类别不存在。');
+      const book=await records.get(message.bookId);
+      if(!book)throw Error('书籍不存在。');
+      await records.update({...book,shelfId:message.shelfId},book);
       return { moved: true };
     }
     case 'rename-category': {
@@ -473,10 +483,10 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       return { renamed: true };
     }
     case 'delete-category': {
-      const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
+      const { shelves = [], books = [] } = await records.list(['shelves']);
       const next = deleteCategory(shelves, books, message.shelfId);
       const deletion=await cloudLibrary.deletionPatch({shelves:shelves.filter(s=>s.id===message.shelfId)});
-      await chrome.storage.local.set({ shelves: next.shelves, books: next.books,...deletion });
+      await records.replace(next.books,{shelves:next.shelves,...deletion},books);
       return { moved: next.moved };
     }
     case 'create-category': {
@@ -504,7 +514,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         if (message.expectedUrl !== undefined && descriptor.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
         input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };
       }
-      const { shelves = [], books = [] } = await chrome.storage.local.get(['shelves', 'books']);
+      const { shelves = [], books = [] } = await records.list(['shelves']);
       assertCategoryUnique(shelves, name);
       const category = { id: crypto.randomUUID(), name };
       const result = enrollBook(books, input, Date.now(), category.id);
@@ -514,7 +524,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         : result.books.map(book => book.id === result.book.id
           ? { ...book, shelfId: category.id }
           : book);
-      await chrome.storage.local.set({ shelves: [...shelves, category], books: nextBooks });
+      await records.replace(nextBooks,{shelves:[...shelves,category]},books);
       return {
         category,
         book: nextBooks.find(book => book.id === result.book.id),
@@ -527,18 +537,18 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
 }
 
 async function addBook(input, shelfId) {
-  const { books = [], shelves = [] } = await chrome.storage.local.get(['books', 'shelves']);
+  const { books = [], shelves = [] } = await records.list(['shelves']);
   const targetShelf = shelves.some(s => s.id === shelfId) ? shelfId : DEFAULT_SHELF;
   const result = enrollBook(books, input, Date.now(), targetShelf);
   if (result.added || result.books.length !== books.length) {
-    await chrome.storage.local.set({ books: result.books });
+    await records.replace(result.books,{},books);
   }
   return { added: result.added, book: result.book };
 }
 
 chrome.runtime.onInstalled.addListener(details => {
   serialWrite(async () => { await ready; await openWelcomeOnInstall(details); }).catch(console.error);
-  if(details.reason==='install'||details.reason==='update')syncCloudFallback().catch(()=>{});
+  if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
 const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup','relink-local-pdf']);
@@ -565,7 +575,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         },{background:true}).catch(()=>{});
       }
       if (message.type === 'import-backup') {
-        chrome.storage.local.get('books').then(({books = []}) => {
+        records.list().then(({books = []}) => {
           for (const book of books) if (recordKind(book) === 'web') scheduleCover(book).catch(console.error);
         }).catch(console.error);
       }
@@ -595,9 +605,9 @@ chrome.tabs.onRemoved?.addListener(tabId=>{
   serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);},{background:true})
     .then(()=>cloudLifecycle.flush()).catch(()=>{});
 });
-chrome.runtime.onStartup?.addListener(()=>{syncCloudFallback().catch(()=>{});});
+chrome.runtime.onStartup?.addListener(()=>{scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});});
 // Best effort when the worker is alive; the alarm retries if it was suspended.
-globalThis.addEventListener?.('online',()=>{syncCloudFallback().catch(()=>{});});
+globalThis.addEventListener?.('online',()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});
 
 async function readingTick() {
   await ready;
@@ -608,7 +618,7 @@ async function readingTick() {
     const [tab] = await chrome.tabs.query({ active: true, windowId: focusedWindow.id });
     url = tab?.url;
   }
-  const { books = [] } = await chrome.storage.local.get('books');
+  const { books = [] } = await records.list();
   url = findTrackedRecord(books, url)?.url ?? null;
 
   const { readingSample } = await chrome.storage.session.get('readingSample');
@@ -617,9 +627,9 @@ async function readingTick() {
   const elapsed = Math.min(35, Math.max(0, (now - readingSample.time) / 1000));
   if (elapsed < 2) return;
   await serialWrite(async () => {
-    const { books: latest = [] } = await chrome.storage.local.get('books');
+    const { books: latest = [] } = await records.list();
     const next = addReadingSeconds(latest, url, elapsed);
-    if (next !== latest) await chrome.storage.local.set({ books: next });
+    if (next !== latest) await records.replace(next,{},latest);
   });
 }
 
@@ -645,7 +655,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
       else manualCloudSync=serialWrite(async signal=>{
         await ready;
-        try{return await cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
+        try{return await cloudProgress.sync({all:true,refreshSettings:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
         catch{return cloudProgress.snapshot();}
       },{background:true}).finally(()=>{manualCloudSync=null;});
     }
@@ -658,10 +668,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 });
 chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
+  if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;try{await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);}finally{if(!signal.aborted)await checkInstalledUpdate();}},{background:true})).catch(console.error);
   }
 });
 
-installAccountBackground(chrome,()=>syncCloudFallback().catch(()=>{}));
+installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});

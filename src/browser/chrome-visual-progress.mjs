@@ -1,5 +1,6 @@
 // Conservative recognition of the native PDF toolbar. No OCR engine or
 // image storage. Only known glyphs and the page/total control are accepted.
+import {createRecordStore} from '../record-store.mjs';
 import {DIGITS} from './chrome-digit-templates.mjs';
 import {findTrackedRecord,recordKind,cloudReaderPath} from '../core.mjs';
 import {pageProgress,validPage} from '../pdf-progress.mjs';
@@ -100,6 +101,7 @@ export function applyVisualPage(book,page,previous,now=Date.now()){
 // background's serialized queue. A synchronous epoch invalidates in-flight
 // captures on tab/window transitions, even if the original tab is refocused.
 export function createChromeVisualProgress(api,{getScope=async()=>null,capture=captureChromePage,onChanged=()=>{}}={}){
+  const records=createRecordStore(api.storage.local);
   let epoch=0;
   const sessions=async()=>(await api.storage.session?.get(VISUAL_SESSIONS))?.[VISUAL_SESSIONS]||{};
   const save=entries=>api.storage.session.set({[VISUAL_SESSIONS]:entries});
@@ -110,7 +112,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     return tab?.status==='complete'&&!tab.pendingUrl?tab:null;
   }
   async function record(tab){
-    const {books=[]}=await api.storage.local.get('books');
+    const {books=[]}=await records.list();
     const scope=cloudReaderPath(tab.url)?await getScope():null;
     return {books,book:matchVisualBook(books,tab,scope)};
   }
@@ -137,7 +139,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     if(generation!==epoch)return {sampled:false};
     if(applied.book!==latest){
       const next=books.map(b=>b.id===latest.id?applied.book:b);
-      await api.storage.local.set({books:next});
+      await records.update(applied.book,latest);
       onChanged(books,next);
     }
     await save({...entries,[tab.id]:{...entry,observation:applied.observation}});

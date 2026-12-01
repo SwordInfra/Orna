@@ -182,7 +182,7 @@ async function command(lib,type,fields={}){
   const result=await evaluate(lib.sessionId,'chrome.runtime.sendMessage('+JSON.stringify({namespace:'weblibrary',type,...fields})+')');
   assert.equal(result?.ok,true,result?.error||type);return result;
 }
-const getBooks=lib=>evaluate(lib.sessionId,'chrome.storage.local.get("books").then(s=>s.books||[])');
+const getBooks=lib=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/record-store.mjs")).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(s=>s.books)');
 const findBook=async(lib,id)=>(await getBooks(lib)).find(b=>b.id===id);
 async function openLibrary(id){
   const lib=await newTab('chrome-extension://'+id+'/src/library.html');

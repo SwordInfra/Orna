@@ -1,3 +1,4 @@
+import {createRecordStore} from './record-store.mjs';
 import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
 import { extensionSettingsUrl } from './browser/identity.mjs';
@@ -7,7 +8,7 @@ export { extensionSettingsUrl };
 // must never be interrupted by this first-install guide.
 export async function openWelcomeOnInstall(details, api = chrome) {
   if (details.reason !== 'install' && details.reason !== 'update') return false;
-  const data = await api.storage.local.get(['welcomeIntroduced','coverAuthorizationIntroSeen','books','shelves']);
+  const data = await createRecordStore(api.storage.local).list(['welcomeIntroduced','coverAuthorizationIntroSeen','shelves']);
   if (data.welcomeIntroduced === true) return false;
   // Unpacked Chromium may emit install again after a profile restart.
   // Existing users (including those upgrading from the previous intro) must

@@ -1,5 +1,6 @@
 import {getBrowserAdapter} from './browser/index.mjs';
 import {VISUAL_SESSIONS} from './browser/chrome-visual-progress.mjs';
+import {createRecordStore,recordChanges} from './record-store.mjs';
 import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 let pdfStorageStatuses={};
@@ -145,7 +146,7 @@ async function load() {
   const version = ++loadVersion;
   const [tabs,data,allowed,pdfStatuses,visualData] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
-    chrome.storage.local.get(['books','shelves','coverStatuses']),
+    createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),
     chrome.extension.isAllowedFileSchemeAccess(),readPdfStorageStatuses(),
     visualSupported?chrome.storage.session.get(VISUAL_SESSIONS):{}
   ]);
@@ -318,7 +319,7 @@ $('#add-form').addEventListener('submit',event=>{
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if(area==='session'&&changes[VISUAL_SESSIONS]){visualSessions=changes[VISUAL_SESSIONS].newValue||{};renderAdd();}
-  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
 

@@ -1,3 +1,4 @@
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
@@ -40,7 +41,7 @@ function setup(){
   function device(name,token,n){
     const book={id:name,tracked:true,kind:'pdf',type:'online',url:PDF_URL+(name==='B'?'#page=2':''),...(n===undefined?{}:{progress:page(n)})};
     const data={books:[book],[ACCOUNT_KEY]:credential(token.repeat(43))};
-    const local={get:async key=>Object.fromEntries((Array.isArray(key)?key:[key]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))};
+    const local=fixtureStorage(data);
     const fault={offline:false,before:null,after:null};
     const client=createCloudProgress({storage:{local}},async(path,opts)=>{
       if(fault.offline)throw Error('offline');

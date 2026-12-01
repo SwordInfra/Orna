@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {inflateSync} from 'node:zlib';
@@ -42,7 +43,7 @@ test('opt-in, foreground identity and revocation gate capture',async()=>{
   let tab={id:1,windowId:1,url:tracked.url,status:'complete'};
   let books=[tracked],sessions={},calls=0,focused=true,idle='active',page=7,changed=0;
   const api={
-    storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:{get:async()=>({books}),set:async v=>{books=v.books;}}},
+    storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
     windows:{getLastFocused:async()=>({id:1,focused})},idle:{queryState:async()=>idle},
     tabs:{get:async()=>tab,query:async()=>[tab]}
   };
@@ -60,7 +61,7 @@ test('registration uses the explicit active PDF tab even while the popup owns fo
   const tab={id:9,windowId:2,url:tracked.url,status:'complete',active:true};
   let focused=false,sessions={},books=[tracked],captures=0;
   const api={
-    storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:{get:async()=>({books}),set:async v=>{books=v.books;}}},
+    storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
     windows:{getLastFocused:async()=>({id:2,focused})},idle:{queryState:async()=> 'active'},
     tabs:{get:async id=>id===tab.id?tab:undefined,query:async q=>q.windowId===2?[tab]:[]}
   };
