@@ -4,7 +4,7 @@ import { createOptionPicker } from './categories.mjs';
 import { t, localizeStatic, getLanguagePreference } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
 export function installAbout(doc = document, manifest = chrome.runtime.getManifest()) {
-  const entry = doc.querySelector('#open-about');
+  const entry = doc.querySelector('#settings-dialog #open-about');
   const existing = doc.querySelector('#about-dialog');
   if (existing) return existing;
   if (!entry) return null;
@@ -73,6 +73,7 @@ export function installSettings(doc = document, language, send = message => chro
     </section>
     <div class="about-links">
       <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
+      <button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button>
     </div>`;
   localizeStatic(dialog);
   doc.body.append(dialog);

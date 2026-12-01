@@ -16,20 +16,37 @@ test('release version is valid and consistent in manifest and npm metadata witho
 test('about appears in both interfaces, uses the runtime version and provides real support and local documents',async()=>{
   for(const path of ['src/popup.html','src/library.html']){
     const doc=new JSDOM(await readFile(path,'utf8')).window.document;
-    const entry=doc.querySelector('#open-about');
-    assert.ok(entry);
-    assert.equal(entry.textContent.trim(),'关于');
-    assert.ok(entry.closest('header'));
+    assert.equal(doc.querySelector('#open-about'),null);
     assert.equal(doc.querySelector('#open-settings').textContent.trim(),'设置');
     assert.ok(doc.querySelector('#open-settings').closest('header'));
     assert.equal(doc.querySelectorAll('.top-tab').length,2);
+    const settings=installSettings(doc,undefined,async()=>({ok:true,state:'signed-out'}));
+    const entry=settings.querySelector('#open-about');
+    assert.ok(entry);
+    assert.equal(entry.querySelector('span').textContent.trim(),'关于');
+    assert.equal(entry.getAttribute('aria-haspopup'),'dialog');
+    assert.equal(doc.querySelector('header #open-about'),null);
     const dialog=installAbout(doc,{version:'9.8.7'});
+    assert.equal(installAbout(doc,{version:'9.8.7'}),dialog);
+    for(const modal of [settings,dialog]){
+      modal.showModal=()=>{modal.open=true;};
+      modal.close=()=>{modal.open=false;modal.dispatchEvent(new doc.defaultView.Event('close'));};
+    }
+    doc.querySelector('#open-settings').click();
+    assert.equal(settings.open,true);
+    entry.click();
+    assert.equal(dialog.open,true);
+    assert.equal(settings.open,true);
+    dialog.querySelector('.about-close').click();
+    assert.equal(dialog.open,false);
+    assert.equal(settings.open,true);
+    settings.querySelector('.about-close').click();
+    assert.equal(settings.open,false);
     assert.equal(doc.querySelector('[data-about-version]'),null);
     assert.equal(dialog.querySelector('.about-version').textContent,'VERSION 9.8.7');
     assert.match(dialog.textContent,/SwordLab/);
     assert.equal(dialog.querySelector('[data-cover-authorization]'),null);
     assert.equal(dialog.querySelector('#ui-language'),null);
-    const settings=installSettings(doc);
     assert.equal(installSettings(doc),settings);
     assert.ok(settings.querySelector('#ui-language'));
     assert.match(settings.querySelector('[data-cover-authorization]').textContent,/访问权限/);
@@ -66,7 +83,8 @@ test('language uses the shared option picker, persists selection and rolls back 
   }},onChanged:{addListener:fn=>onChanged=fn}}};
   const language=await initLocale(doc,api,()=>{});
   const dialog=installSettings(doc,language);
-  assert.equal(doc.querySelector('#open-about').textContent.trim(),'About');
+  assert.equal(dialog.querySelector('#open-about span').textContent.trim(),'About');
+  assert.equal(doc.querySelector('header #open-about'),null);
   assert.equal(doc.querySelector('#open-settings').textContent.trim(),'Settings');
   const mount=dialog.querySelector('#ui-language');
   assert.equal(mount.tagName,'DIV');
