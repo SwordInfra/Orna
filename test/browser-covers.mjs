@@ -183,6 +183,10 @@ try {
   assert.equal(await backupHelp.isVisible(),false);
 
 
+  // The Settings header now replaces its entry button with My Records.
+  // Return through the real navigation before reopening Settings.
+  await localePage.locator('#exit-settings').click();
+  assert.equal(await localePage.locator('#view-records').isVisible(),true);
   await localePage.locator('#open-settings').click();
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
   const sibling=await context.newPage();
