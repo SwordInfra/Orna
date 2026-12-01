@@ -1,7 +1,7 @@
 import Foundation
 
-// The existing signed Orna executable doubles as a short-lived Chromium native
-// messaging host. It never touches browser profiles, PDF content or reading data.
+// The signed, headless OrnaNativeHost handles Chromium native messaging.
+// It never initializes a GUI or touches PDF content or reading data.
 enum NativeActivation {
     static let name = "dev.swordlab.orna"
     static let origin = "chrome-extension://ilpahamkhcndfjpjjoolljlidffdfgof/"
@@ -14,19 +14,20 @@ enum NativeActivation {
         let profile: String
         let seen: TimeInterval
     }
-    static func hostManifest(_ browser: InstallerBrowser) -> URL {
+    static func hostManifest(_ browser: InstallerBrowser, home: URL = NativeActivation.home) -> URL {
         let path = browser == .chrome ? "Library/Application Support/Google/Chrome/NativeMessagingHosts" : "Library/Application Support/Microsoft Edge/NativeMessagingHosts"
         return home.appendingPathComponent(path).appendingPathComponent(name + ".json")
     }
-    static func register(application: URL, browsers: [InstallerBrowser] = InstallerBrowser.allCases) throws {
-        let path = application.appendingPathComponent("Contents/MacOS/Orna").path
+    static func register(application: URL, browsers: [InstallerBrowser] = InstallerBrowser.allCases, home: URL = NativeActivation.home) throws {
+        let path = application.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path
+        guard fm.isExecutableFile(atPath: path) else { throw InstallFailure(message: "Orna native host is missing.") }
         let data = try JSONSerialization.data(withJSONObject: [
             "name": name, "description": "Orna update activation", "path": path,
             "type": "stdio", "allowed_origins": [origin]
         ], options: [.sortedKeys])
         var failures: [String] = []
         for browser in browsers {
-            let url = hostManifest(browser)
+            let url = hostManifest(browser, home: home)
             do {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
@@ -34,17 +35,18 @@ enum NativeActivation {
         }
         if !failures.isEmpty { throw InstallFailure(message: failures.joined(separator: "; ")) }
     }
-    static func unregister(application: URL) {
-        let path = application.appendingPathComponent("Contents/MacOS/Orna").path
+    static func unregister(application: URL, home: URL = NativeActivation.home, root: URL = statusRoot) {
+        let paths = [application.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path,
+                     application.appendingPathComponent("Contents/MacOS/Orna").path]
         for browser in InstallerBrowser.allCases {
-            let url = hostManifest(browser)
+            let url = hostManifest(browser, home: home)
             if let data = try? Data(contentsOf: url),
                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               json["path"] as? String == path, json["name"] as? String == name {
+               let path = json["path"] as? String, paths.contains(path), json["name"] as? String == name {
                 try? fm.removeItem(at: url)
             }
         }
-        try? fm.removeItem(at: statusRoot)
+        try? fm.removeItem(at: root)
     }
     struct Retry: Codable {
         let version: String

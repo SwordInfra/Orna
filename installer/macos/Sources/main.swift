@@ -5,6 +5,7 @@ let destination = ExtensionInstaller.destination()
 let installer = ExtensionInstaller()
 let sourceApp = Bundle.main.bundleURL
 let args = Array(CommandLine.arguments.dropFirst())
+// Legacy host manifests may still point to this executable during upgrades.
 if args.first?.hasPrefix("chrome-extension://") == true { exit(args.first == NativeActivation.origin ? NativeActivation.run() : 1) }
 if args == ["--mode-only"] { print("manager"); exit(0) }
 
@@ -416,7 +417,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         catch { setStatus("Browser connection unavailable", detail: error.localizedDescription, error: true) }
         setup = SetupWindow(version: manifest.version, folder: destination, preferred: preferred,
                             onDone: { [weak self] in self?.refreshBrowserStatus() },
-                            onLater: { [weak self] in self?.refreshBrowserStatus() })
+                            onLater: { [weak self] in self?.refreshBrowserStatus() },
+                            onDismiss: { [weak self] in self?.refreshBrowserStatus() })
         setup?.present()
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy || activationTarget != nil }

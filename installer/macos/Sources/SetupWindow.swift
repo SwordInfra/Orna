@@ -148,6 +148,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     let folder: URL
     private let onDone: () -> Void
     private let onLater: () -> Void
+    private let onDismiss: () -> Void
     private let available: [InstallerBrowser]
     private let inspect: (InstallerBrowser) -> BrowserSetupState.Status
     private var selected: Set<InstallerBrowser>
@@ -170,11 +171,13 @@ final class SetupWindow: NSObject, NSWindowDelegate {
          available: [InstallerBrowser]? = nil,
          inspect: ((InstallerBrowser) -> BrowserSetupState.Status)? = nil,
          openBrowser: ((InstallerBrowser) -> Void)? = nil,
-         onDone: @escaping () -> Void = {}, onLater: (() -> Void)? = nil) {
+         onDone: @escaping () -> Void = {}, onLater: (() -> Void)? = nil,
+         onDismiss: @escaping () -> Void = {}) {
         self.folder = folder
         self.openBrowser = openBrowser
         self.onDone = onDone
         self.onLater = onLater ?? onDone
+        self.onDismiss = onDismiss
         let browsers = available ?? InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
         self.available = browsers
         self.selected = preferred.map { browsers.contains($0) ? Set([$0]) : Set(browsers) } ?? Set(browsers)
@@ -492,7 +495,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     }
     func windowWillClose(_ notification: Notification) {
         timer?.invalidate(); timer = nil
-        if !closing { closing = true; onLater() }
+        if !closing { closing = true; onDismiss() }
     }
     #if ORNA_PREVIEW
     // Fixture-driven AppKit smoke: no real browser or home directory mutation.
@@ -532,7 +535,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         selected = [.chrome, .edge]; expanded = .edge
         setStatus(.edge, state(.enabled, .installed, true))
         refresh(force: true)
-        guard primary?.isEnabled == true, primary?.verifyRenderedHeight() == true, verifyUI() else { return false }
+        guard window.isVisible, primary?.isEnabled == true, primary?.verifyRenderedHeight() == true, verifyUI() else { return false }
         if let content = setupContent { captureNativeUISnapshots(content, name: "setup-complete") }
         // Defer a remaining browser without marking it installed.
         setStatus(.edge, state(.enabled, .missing))
@@ -541,6 +544,12 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         finishLater()
         return true
     }
+    func verifyExplicitFinish() -> Bool {
+        guard let button = primary, button.isEnabled, window.isVisible else { return false }
+        button.performClick(nil)
+        return !window.isVisible
+    }
+
     private func verifyDragGuide(browser: InstallerBrowser) -> Bool {
         guard let content = setupContent, let source = drag, source.folder == folder,
               let diagram = content.subviews.compactMap({ $0 as? ExtensionDropIllustration }).first,
