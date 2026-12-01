@@ -10,6 +10,7 @@ import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
+const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1';
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -188,6 +189,42 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
+async function enableVisualTracking(id,lib,tab,book,expected){
+  await chrome.send('Page.bringToFront',{},tab.sessionId);
+  const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+  execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  // This real action invocation grants activeTab. No test API grants it.
+  execFileSync('xdotool',['key','--clearmodifiers','ctrl+shift+y']);
+  const popup=await wait(async()=>(await targets()).find(t=>t.url==='chrome-extension://'+id+'/src/popup.html'),'real Orna action popup');
+  const sid=await attach(popup.targetId);
+  await wait(()=>evaluate(sid,'(()=>{const b=document.querySelector("#chrome-visual-progress");return b&&!b.hidden&&!b.disabled})()'),'visual opt-in button');
+  await evaluate(sid,'document.querySelector("#chrome-visual-progress").click()');
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',20000);
+  assert.equal((await findBook(lib,book.id)).progress.page,expected);
+  execFileSync('xdotool',['key','Escape']);
+  await chrome.send('Page.bringToFront',{},tab.sessionId);
+  // Measure the same production capture function, with the real activeTab
+  // permission, separately from the persisted reading record path.
+  const metrics=await evaluate(lib.sessionId,`(async()=>{
+    const {captureChromePage}=await import(chrome.runtime.getURL('src/browser/chrome-visual-progress.mjs'));
+    const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+    return captureChromePage(chrome,tab);
+  })()`);
+  assert.equal(metrics.page?.page,expected);
+  passed('Chrome visual capture benchmark',metrics);
+  const turned=await wait(async()=>{
+    const v=await viewer();
+    if(v&&v.page>expected)return v.page;
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
+    await sleep(500);return false;
+  },'visual acceptance real scroll');
+  await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
+  passed('Chrome actual scroll updates shared Orna record without another gesture',{initial:expected,page:turned});
+  await closeTab(tab.targetId);
+  await wait(async()=>!(await viewer()),'visual viewer closed');
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'tab opt-in removed');
+}
 async function installFromManager(id){
   const settings=await newTab('chrome://extensions/');
   await wait(()=>evaluate(settings.sessionId,'typeof chrome.developerPrivate?.updateProfileConfiguration==="function"'),'Chrome extension settings');
@@ -214,6 +251,15 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  if(visualAcceptance){
+    const manifestPath=join(payload,'manifest.json');
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    assert.ok(manifest.permissions.includes('activeTab'));
+    assert.ok(!manifest.host_permissions.includes('<all_urls>'));
+    manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    await writeFile(manifestPath,JSON.stringify(manifest));
+    report.visualAcceptance='real action shortcut only; production permissions';
+  }
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
@@ -322,6 +368,15 @@ try{
   const restarted=await visiblePage('native reopen after restart without fragment');
   passed('browser restart preserves Orna records and stored page',{nativePageWithoutFragment:restarted.page});
   await closeTab(tab.targetId);
+  if(visualAcceptance){
+    await wait(async()=>!(await viewer()),'old viewer closed');
+    tab=await openPdf(localUrl+'#page=4');
+    await visiblePage('local visual start',4);
+    await enableVisualTracking(id,lib,tab,local,4);
+    tab=await openPdf(url+'#page=7');
+    await visiblePage('online visual start',7);
+    await enableVisualTracking(id,lib,tab,online,7);
+  }
   report.result='passed';
 } catch(error){
   report.error=error.stack||String(error);throw error;
