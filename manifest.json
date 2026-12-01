@@ -1,12 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Orna",
-  "version": "0.0.39",
+  "version": "0.0.41",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
     "tabs",
-    "activeTab",
     "storage",
     "alarms",
     "idle",
@@ -26,6 +25,7 @@
     }
   },
   "options_page": "src/library.html",
+  "optional_permissions": ["activeTab"],
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*"

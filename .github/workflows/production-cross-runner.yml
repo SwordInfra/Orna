@@ -7,7 +7,8 @@ on:
       - 'test/chrome-file-chooser-portal.py'
       - '.github/actions/prepare-chrome/**'
       - 'test/production-cloud-auth*.mjs'
-      - 'test/verify-cross-runner.mjs'
+      - 'test/verify-cross-runner*.mjs'
+      - 'test/library-storage-evidence*.mjs'
       - '.github/workflows/production-cross-runner.yml'
       - '.github/actions/prepare-edge/**'
   workflow_dispatch:
@@ -19,6 +20,20 @@ on:
         options:
           - mixed
           - edge
+      scenario:
+        description: Production acceptance scenario
+        type: choice
+        default: progress
+        options:
+          - progress
+          - library_storage
+      direction:
+        description: Library archive upload direction
+        type: choice
+        default: edge_to_chrome
+        options:
+          - edge_to_chrome
+          - chrome_to_edge
 permissions:
   contents: read
 jobs:
@@ -95,6 +110,8 @@ jobs:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: production
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
+          ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
+          ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}
           ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
           ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
@@ -124,4 +141,4 @@ jobs:
           pattern: independent-production-*
           path: evidence
           merge-multiple: true
-      - run: node test/verify-cross-runner.mjs evidence production "${{ inputs.pair }}"
+      - run: node test/verify-cross-runner.mjs evidence production "${{ inputs.pair }}" "${{ inputs.scenario }}" "${{ inputs.direction }}"

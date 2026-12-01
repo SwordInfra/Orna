@@ -305,7 +305,8 @@ try{
   if(visualAcceptance){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    assert.ok(manifest.permissions.includes('activeTab'));
+    assert.ok(manifest.optional_permissions.includes('activeTab'));
+    assert.ok(!manifest.permissions.includes('activeTab'));
     assert.ok(!manifest.host_permissions.includes('<all_urls>'));
     manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
     prepareManifest?.(manifest);
@@ -331,11 +332,23 @@ try{
   const version=await chrome.send('Browser.getVersion',{},undefined,45000);report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
   await installFromManager(id);
+  const setup=await newTab('chrome-extension://'+id+'/src/welcome.html');
+  await wait(()=>evaluate(setup.sessionId,'chrome.storage.local.get("welcomeIntroduced").then(s=>s.welcomeIntroduced===true)'),'fresh setup marker');
+  await evaluate(setup.sessionId,'chrome.storage.local.set({welcomeAuthorizationPending:false})');
+  await closeTab(setup.targetId);
   let lib=await openLibrary(id);
   assert.equal(await evaluate(lib.sessionId,'typeof chrome.pdfViewerPrivate'),'undefined');
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
+  if(visualAcceptance){
+    const welcome=await newTab('chrome-extension://'+id+'/src/welcome.html');
+    await wait(()=>evaluate(welcome.sessionId,'(()=>{const b=document.querySelector("#welcome-visual");return b&&!b.disabled&&!b.closest(".welcome-row").hidden})()'),'Chrome optional tracking authorization');
+    assert.equal(await evaluate(welcome.sessionId,'chrome.permissions.contains({permissions:["activeTab"]})'),false);
+    await chrome.send('Runtime.evaluate',{expression:'document.querySelector("#welcome-visual").click()',userGesture:true},welcome.sessionId);
+    await wait(()=>evaluate(welcome.sessionId,'chrome.permissions.contains({permissions:["activeTab"]})'),'optional activeTab granted by welcome action');
+    await closeTab(welcome.targetId);
+  }
   if(acceptance){
     // Reuse the same installed real browser and visual tracking used by smoke.
     // Generic page operations keep browser orchestration independent of auth.
@@ -357,6 +370,14 @@ try{
         const opened=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url),'production resume URL');
         await visiblePage('actual Chrome restored page',page);
         return {targetId:opened.targetId,sessionId:await attach(opened.targetId)};
+      },
+      async restoredArchive(path,page){
+        const opened=await wait(async()=>(await targets()).find(t=>{
+          if(t.type!=='page')return false;
+          try{const u=new URL(t.url);return u.origin+u.pathname===path&&u.searchParams.has('X-Amz-Signature');}catch{return false;}
+        }),'signed R2 reader');
+        await visiblePage('actual Chrome R2 PDF page',page);
+        return {targetId:opened.targetId,sessionId:await attach(opened.targetId),url:opened.url};
       },
       async track(tab,book,from,to){return enableVisualTracking(id,lib,tab,book,from,to);},
       async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},

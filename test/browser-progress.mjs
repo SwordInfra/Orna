@@ -57,6 +57,7 @@ async function launch(name){
  ctx=await chromium.launchPersistentContext(join(temp,name),{channel:'chromium',headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--user-agent=Mozilla/5.0 Chrome/158.0.0.0 Edg/158.0.0.0']});
  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000});
  const id=new URL(worker.url()).host;
+    await worker.evaluate(async()=>{while(!(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced)await new Promise(r=>setTimeout(r,50));await chrome.storage.local.set({welcomeAuthorizationPending:false});});
  const page=await ctx.newPage();
  await page.goto('chrome-extension://'+id+'/src/library.html');
  await page.waitForFunction(()=>document.querySelector('#category-filter .category-trigger'));

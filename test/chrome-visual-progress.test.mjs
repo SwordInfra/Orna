@@ -41,9 +41,10 @@ test('only explicitly tracked complete PDF URLs match',()=>{
 });
 test('opt-in, foreground identity and revocation gate capture',async()=>{
   let tab={id:1,windowId:1,url:tracked.url,status:'complete'};
-  let books=[tracked],sessions={},calls=0,focused=true,idle='active',page=7,changed=0;
+  let books=[tracked],sessions={},calls=0,focused=true,idle='active',page=7,changed=0,permitted=true;
   const api={
     storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
+    permissions:{contains:async()=>permitted},
     windows:{getLastFocused:async()=>({id:1,focused})},idle:{queryState:async()=>idle},
     tabs:{get:async()=>tab,query:async()=>[tab]}
   };
@@ -54,6 +55,8 @@ test('opt-in, foreground identity and revocation gate capture',async()=>{
   focused=false;await controller.sample();assert.equal(calls,2);
   focused=true;idle='idle';await controller.sample();assert.equal(calls,2);
   idle='active';tab={...tab,url:tracked.url+'?other'};await controller.sample();assert.equal(calls,2);
+  permitted=false;tab={...tab,url:tracked.url};await controller.sample();assert.equal(calls,2);assert.deepEqual(sessions,{});
+  await assert.rejects(controller.start(1,tab.url),/授权/);
   await controller.stop(1);tab={...tab,url:tracked.url};await controller.sample();assert.equal(calls,2);assert.equal(changed,2);
 });
 
@@ -62,6 +65,7 @@ test('registration uses the explicit active PDF tab even while the popup owns fo
   let focused=false,sessions={},books=[tracked],captures=0;
   const api={
     storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
+    permissions:{contains:async()=>true},
     windows:{getLastFocused:async()=>({id:2,focused})},idle:{queryState:async()=> 'active'},
     tabs:{get:async id=>id===tab.id?tab:undefined,query:async q=>q.windowId===2?[tab]:[]}
   };

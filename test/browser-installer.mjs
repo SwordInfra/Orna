@@ -21,6 +21,7 @@ try{
     });
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000});
     assert.equal(new URL(worker.url()).host,expected);
+    await worker.evaluate(async()=>{while(!(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced)await new Promise(r=>setTimeout(r,50));await chrome.storage.local.set({welcomeAuthorizationPending:false});});
     // Direct installation requires Developer mode. A command-line load
     // alone bypasses this gate only at startup; runtime.reload() does not.
     const manager=await context.newPage();

@@ -126,12 +126,17 @@ try {
     },id);
     await welcome.evaluate(id=>chrome.tabs.remove(id),guideSettings.id);
   }
-  await welcome.locator('#welcome-start').click();
-  await welcome.waitForURL('chrome-extension://'+id+'/src/library.html');
-  await welcome.locator('#category-filter .category-trigger').waitFor();
-  assert.equal(await welcome.locator('#cover-authorization-dialog').isVisible(),false);
+  assert.equal(await welcome.locator('#welcome-start').isDisabled(),true);
+  const blocked=await context.newPage();
+  await blocked.goto('chrome-extension://'+id+'/src/library.html');
+  await blocked.waitForURL(welcomeUrl);
+  await blocked.close();
+  // The rest of this suite intentionally exercises individual missing-permission
+  // states. Mark the isolated fixture as previously onboarded without granting
+  // additional host permissions; this is not a shipped bypass.
+  await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   await welcome.close();
-  console.log('PASS fresh install welcome: automatic tab, optional settings, skip to library');
+  console.log('PASS fresh install welcome: permission gate and direct library entry blocked');
   // Real browser defaults, preference persistence, synchronized UI and backup help.
   const localePage=await context.newPage();
   await localePage.goto('chrome-extension://'+id+'/src/library.html');

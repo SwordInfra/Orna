@@ -26,11 +26,17 @@
       </div>
       <div class="welcome-row">
         <span class="welcome-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg></span>
-        <div class="welcome-copy"><h2>本地文件访问权限</h2><p>允许 Orna 读取已收藏的本地 PDF 内容，并在 Edge 中记录已收藏 PDF 的页码。需在浏览器扩展设置中开启「允许访问文件网址」。</p><p id="welcome-files-status" class="welcome-status" role="status" hidden></p></div>
+        <div class="welcome-copy"><h2>本地文件访问权限</h2><p id="welcome-files-description">允许 Orna 读取已收藏的本地 PDF 内容，并在 Edge 中记录已收藏 PDF 的页码。需在浏览器扩展设置中开启「允许访问文件网址」。</p><p id="welcome-files-status" class="welcome-status" role="status" hidden></p></div>
         <button id="welcome-files" class="outline welcome-action" type="button" disabled>去设置</button>
       </div>
+      <div class="welcome-row" id="welcome-visual-row" hidden>
+        <span class="welcome-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 16h4"/></svg></span>
+        <div class="welcome-copy"><h2>PDF 页码采集</h2><p>授权后，在已收藏的 PDF 标签页点击 Orna 并启用页码采集。仅识别当前标签页工具栏，不保存或上传图像。</p><p id="welcome-visual-status" class="welcome-status" role="status" hidden></p></div>
+        <button id="welcome-visual" class="outline welcome-action" type="button" disabled>授权</button>
+      </div>
     </section>
-    <a id="welcome-start" class="primary welcome-start" href="library.html">开始使用</a>
+    <button id="welcome-start" class="primary welcome-start" type="button" disabled>开始使用</button>
+    <p id="welcome-required" class="welcome-note" role="status">请完成当前浏览器所需的全部授权后继续。</p>
     <p class="welcome-note">无需注册 · 数据仅保存在本地</p>
     <a class="welcome-privacy" href="privacy.html" target="_blank" rel="noopener">隐私政策</a>
   </main>
