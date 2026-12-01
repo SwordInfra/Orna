@@ -31,11 +31,15 @@ jobs:
             sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
           fi
           google-chrome-stable --version
+      - name: Prepare virtual X11 desktop for the native folder chooser
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends xvfb xdotool openbox xauth
       - name: Verify real Chrome native PDF capabilities
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-native-report.json
-        run: node test/linux-chrome-native.mjs
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" bash -c 'openbox >/tmp/orna-openbox.log 2>&1 & exec node test/linux-chrome-native.mjs'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

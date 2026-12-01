@@ -42,8 +42,8 @@ async function wait(fn,label,ms=30000){
 }
 function launch(){
   // Chrome 137+ disallows --load-extension in official builds. Use the
-  // actual extensions manager's directory drop, with CDP as test input.
-  const p=spawn(executable,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
+  // actual extensions manager's Load unpacked folder chooser in Xvfb.
+  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
   p.stdio[4].setEncoding('utf8');
@@ -118,12 +118,27 @@ async function installFromManager(id){
   await evaluate(settings.sessionId,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})');
   await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getProfileConfiguration().then(c=>c.inDeveloperMode===true)'),'developer mode enabled');
   await chrome.send('Target.activateTarget',{targetId:settings.targetId});
-  const data={items:[],files:[payload],dragOperationsMask:1};
-  for(const type of ['dragEnter','dragOver','drop']){
-    await chrome.send('Input.dispatchDragEvent',{type,x:600,y:300,data},settings.sessionId);
-    await sleep(300);
-  }
-  const registered=await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+'&&x.state==="ENABLED"))'),'persistent directory drop registration');
+  // Open the genuine Chrome file chooser. X11 keyboard events select the
+  // same folder a human would select; no profile preferences are patched.
+  const selection=chrome.send('Runtime.evaluate',{expression:'chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})',awaitPromise:true,returnByValue:true,userGesture:true},settings.sessionId);
+  selection.catch(()=>{});
+  const xdo=(...args)=>execFileSync('xdotool',args,{encoding:'utf8'}).trim();
+  const dialog=await wait(()=>{
+    const title=xdo('getwindowfocus','getwindowname');
+    return /extension directory|load extension|select folder|choose folder|select a folder/i.test(title)&&title;
+  },'native folder chooser',6000);
+  report.folderChooser=dialog;
+  xdo('key','--clearmodifiers','ctrl+l');
+  await sleep(300);
+  xdo('type','--clearmodifiers','--delay','1',payload);
+  xdo('key','--clearmodifiers','Return');
+  await sleep(500);
+  // GTK may first navigate to the folder, requiring a second acceptance.
+  if(/extension directory|load extension|select folder|choose folder|select a folder/i.test(xdo('getwindowfocus','getwindowname')))xdo('key','--clearmodifiers','Return');
+  const chosen=await selection;
+  assert.ok(!chosen.exceptionDetails,JSON.stringify(chosen.exceptionDetails));
+  assert.ok(!chosen.result.value,JSON.stringify(chosen.result.value));
+  const registered=await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+'&&x.state==="ENABLED"))'),'persistent unpacked registration');
   report.installRegistration={state:registered.state,location:registered.location};
   await closeTab(settings.targetId);
 }
