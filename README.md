@@ -23,7 +23,7 @@ Orna uses a violet brand palette derived from its purple icon. The popup, librar
 The toolbar popup and full-page interface use two tabs:
 
 - **添加记录** (Add Record): add the current webpage or PDF, choose another open tab, or paste an HTTP(S) URL. The popup defaults to a compact current-page preview, category selector and one add button. Switch to the separate URL mode using 添加其他链接. Choose ＋ 新建类别 to create a category together with enrollment. The full-page Add Record view has separate Open Pages and Add Link modes. Click Add and select a category (or create one and add atomically); saved rows stay visible during the current session to support consecutive additions. When creating a category in the popup while a supported page is active, category creation and enrollment (or reassignment of an existing record) are committed together, so the record is guaranteed to be in the new category.
-- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record, **Export Backup**, and **Import Backup**. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Rename a saved record using the pencil beside its title in either interface; edit in place and press Enter to save (Escape or losing focus cancels); this changes only its title and preserves its ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
+- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Rename a saved record using the pencil beside its title in either interface; edit in place and press Enter to save (Escape or losing focus cancels); this changes only its title and preserves its ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
 
 The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
 
@@ -31,7 +31,7 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred; there
 
 ## Reading status and smart views
 
-Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one list (no category sections), sorted by last reading time, with 10 records per page. Changing any filter returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v4 stores the optional state, completion timestamp and PDF page number; v1–v3 backups are accepted and existing explicit local choices win during merges.
+The full library uses left navigation for Add Record and My Records. Settings groups General, Cloud Sync, and Backup and Restore. The compact popup provides a backup management link to the full Settings page. Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one list (no category sections), sorted by last reading time, with 10 records per page. Changing any filter returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record. Backup v4 stores the optional state, completion timestamp and PDF page number; v1–v3 backups are accepted and existing explicit local choices win during merges.
 
 ## Webpage covers
 
@@ -63,14 +63,14 @@ Orna 更改产品名称和账户 API 路径，保留原扩展 ID、存储键、�
 2. 找到当前加载 Orna 的源目录（目录内有 `manifest.json`），保存这个目录位置。
 3. 把新版 ZIP 解压到临时目录，将其中的新版文件复制到**原来加载扩展的目录**，覆盖旧文件（不要移动原目录）。也可以在原目录使用 `git pull`。
 4. 回到 `edge://extensions`，在 Orna 扩展卡片上点击 **“重新加载”（Reload）**。
-5. 打开「我的记录」，确认现有 PDF、类别和阅读时长都还在，然后点击 **“导出备份”**，将 JSON 备份存到安全位置。
+5. 打开「我的记录」，确认现有 PDF、类别和阅读时长都还在，然后进入「设置」→「备份与恢复」→ **“导出备份”**，将 JSON 备份存到安全位置。
 
 只要原扩展 ID 不变、没有卸载，并且未清除该扩展的站点/浏览器数据，`chrome.storage.local` 和缩略图 IndexedDB 都会保留。**换解压目录、移除旧插件再加载新插件可能改变 ID 或删除数据。** 本版本特意没有加入新的 `manifest.key`，因为临时改变 ID 反而会让原有数据不可见。
 
 ### 换安装位置 / 重新安装 / 换设备
 
 1. **先在仍能看到旧记录的旧版扩展中**进入「我的记录」→「导出备份」，保存下载的 `WebLibrary-backup-YYYY-MM-DD.json`（新版为 `Orna-backup-YYYY-MM-DD.json`）。
-2. 在新位置安装插件，打开「我的记录」→「导入备份」，选择该 JSON 文件。
+2. 在新位置安装插件，打开「设置」→「备份与恢复」→「导入备份」，选择该 JSON 文件。
 3. 插件会合并记录和类别，自动跳过同 URL 的重复书籍，并保留当前已有的记录。请核对导入结果后再处理旧版本。
 
 备份包含网页和 PDF 的在线 URL、本地文件路径、书名、类别、阅读时长、打开次数、日期及可能存在的阅读进度字段；**不包含 PDF 文件本体，也不包含 IndexedDB 中的缩略图**，封面可在新版本重新生成。由于可能包含私密链接和本地路径，**不要把备份上传到公开仓库**。本地 PDF 路径迁移到另一台设备后也未必仍然有效。

@@ -193,3 +193,17 @@ test('Cloud Sync keeps mode visible while retrying and reports batch success or 
   assert.equal(status.dataset.state,'error');
   setLocale('zh-CN');
 });
+
+test('library settings can be mounted inline and popup links to backup management',async()=>{
+  const full=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  const dialog=installSettings(full,undefined,async()=>({ok:true,state:'disabled',mode:'off'}),{inline:true});
+  assert.equal(dialog.parentElement.id,'settings-mount');
+  assert.equal(dialog.querySelector('.about-close').hidden,true);
+  assert.ok(dialog.classList.contains('settings-page'));
+  dialog.show=()=>{dialog.open=true;};
+  full.querySelector('#open-settings').click();
+  assert.equal(dialog.open,true);
+  const popup=new JSDOM(await readFile('src/popup.html','utf8')).window.document;
+  const compact=installSettings(popup);
+  assert.equal(compact.querySelector('.settings-backup-link a').getAttribute('href'),'library.html#settings');
+});

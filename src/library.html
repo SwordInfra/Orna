@@ -11,16 +11,15 @@
   <header class="site-header">
     <div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt="" width="37" height="37"><div><strong>Orna</strong><small>YOUR READING SPACE</small></div></div>
     <div class="library-about-entry"><button data-account-entry type="button" class="outline account-entry">登录</button>
-      <button id="open-settings" class="outline header-action" type="button" aria-haspopup="dialog">设置</button><button id="open-about" class="outline header-action" type="button" aria-haspopup="dialog">关于</button>
+      <button id="open-settings" class="outline header-action" type="button" aria-controls="view-settings" aria-pressed="false">设置</button><button id="open-about" class="outline header-action" type="button" aria-haspopup="dialog">关于</button>
     </div>
   </header>
   <main class="library-main">
     <nav class="top-tabs library-tabs" aria-label="功能">
-      <button class="top-tab" type="button" data-view="add" aria-selected="false">添加记录</button>
-      <button class="top-tab active" type="button" data-view="records" aria-selected="true">我的记录</button>
+      <button class="top-tab" type="button" data-view="add" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8m-4-4h8"/></svg>添加记录</button>
+      <button class="top-tab active" type="button" data-view="records" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m16 5 3-1 4 15-3 1z"/></svg>我的记录</button>
     </nav>
     <section id="view-add" class="tab-view" hidden>
-      <div class="page-intro"><span class="eyebrow">NEW RECORD</span><h1>添加记录</h1></div>
       <div class="panel library-add-panel">
         <nav class="add-methods" aria-label="添加方式">
           <button type="button" class="add-method active" data-add-method="tabs" aria-pressed="true">已打开的页面</button>
@@ -47,17 +46,6 @@
     </section>
     <section id="view-records" class="tab-view">
       <div id="records-header" class="records-header">
-        <div class="page-intro records-intro">
-          <div><span class="eyebrow">MY RECORDS</span><h1>我的记录</h1></div>
-          <div class="record-data-actions">
-            <div class="export-backup-group" role="group" aria-label="导出备份">
-              <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
-              <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
-            </div>
-            <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
-            <input id="backup-file" type="file" accept=".json,application/json" aria-label="选择 Orna 备份文件" hidden>
-          </div>
-        </div>
         <div id="reading-views" class="reading-views" role="group" aria-label="阅读状态筛选"></div>
         <div class="toolbar">
           <div class="toolbar-search">
@@ -75,6 +63,29 @@
         <nav id="pagination" class="record-pagination" aria-label="记录分页" hidden></nav>
         <p id="records-status" class="status" role="status" aria-live="polite"></p>
       </div>
+    </section>
+    <section id="view-settings" class="tab-view" aria-labelledby="settings-title" hidden>
+      <div id="settings-mount"></div>
+      <section class="settings-card" aria-labelledby="backup-settings-title">
+        <h3 id="backup-settings-title">备份与恢复</h3>
+        <div class="settings-item">
+          <div><strong>导出备份</strong><p>将阅读记录、类别及阅读进度保存为备份文件</p></div>
+          <div class="record-data-actions">
+            <div class="export-backup-group" role="group" aria-label="导出备份">
+              <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
+              <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="settings-item">
+          <div><strong>导入备份</strong><p>从已有备份文件恢复阅读记录</p></div>
+          <div class="record-data-actions">
+            <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
+            <input id="backup-file" type="file" accept=".json,application/json" aria-label="选择 Orna 备份文件" hidden>
+          </div>
+        </div>
+        <p id="backup-status" class="status" role="status" aria-live="polite"></p>
+      </section>
     </section>
   </main>
   <div id="export-error" class="export-error" role="alert" hidden></div>
