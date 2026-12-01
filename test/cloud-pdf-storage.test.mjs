@@ -14,7 +14,7 @@ const token='a'.repeat(43),userId='user';
 const settings={user_id:userId,sync_mode:'orna_cloud',store_online_pdfs:true,online_pdf_preference:'source'};
 async function setup(){
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
-  const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64);
+  const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
   let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
   const browser={storage:{local:{get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch))}},permissions:{contains:async()=>allowed}};
@@ -137,4 +137,15 @@ test('a failed manual retry exposes the yellow error again and can be retried',a
   assert.equal((await f.api.retry(book.id)).accepted,true);await f.api.sync();
   assert.equal((await f.api.snapshot()).records.book.status,'error');
   assert.equal(f.requests.filter(r=>r[0]===book.url).length,3);
+});
+
+test('signed read URLs are reused briefly, but never across preference, title or login changes',async()=>{
+ const f=await setup();await f.api.configure({...settings,online_pdf_preference:'cloud'});
+ const count=()=>f.requests.filter(r=>r[0].endsWith('/open-direct')).length;
+ const first=await f.api.open(book);assert.ok(first);assert.equal(count(),1);
+ assert.deepEqual(await f.api.open(book),first);assert.equal(count(),1);
+ await f.api.open({...book,title:'Renamed'});assert.equal(count(),2);
+ await f.api.configure({...settings,online_pdf_preference:'source'});assert.equal(await f.api.open(book),null);
+ await f.api.configure({...settings,online_pdf_preference:'cloud'});await f.api.open(book);assert.equal(count(),3);
+ f.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+100000};assert.equal(await f.api.open(book),null);
 });

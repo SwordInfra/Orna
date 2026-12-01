@@ -23,13 +23,12 @@ Cloud progress remains associated with the SwordLab account. Account deletion
 cascades; contact SwordLab for deletion requests. No end-to-end encryption claim:
 an account-scoped URL hash can be guessed for known URLs.
 
-The background queue serializes progress synchronization with library writes.
+The background priority queue serializes progress synchronization with library writes. Continue reading is foreground work; it cancels in-flight cooperative background I/O and overtakes queued automatic refreshes, without interrupting durable mutations. Aborted requests preserve CAS and dirty pages for retry on the ordinary sync cycle.
 Startup, network recovery (when the worker is awake), and a two-minute
 fallback alarm, record-list refresh and Sync now reconcile all saved online PDFs
 in requests of up to 20 records each. Adding an online PDF schedules
 a targeted sync; Continue reading first reconciles the selected record (even
-outside any other batch), with a five-second cloud request deadline
-and local fallback. An already open reader is focused without navigation.
+outside any other batch), with a 30-second account-scoped settings/per-record progress cache. A stale cache triggers a pull-only request bounded to 650 ms (1.5 s when no saved page exists); pushes are deferred. If the request times out, the last local page is used, and the background cycle retries without moving an open reader. An already open reader is focused without navigation.
 Captured native page changes trigger a two-second debounce, then targeted
 sync in batches of 20; closing a tab triggers a native snapshot and flush.
 Edge native page capture still depends on the 30-second sampling alarm or
@@ -145,3 +144,6 @@ unchanged and does not carry original URLs, titles or local paths.
 
 ## Source and cloud reader handoff
 The normalized original URL remains the logical progress identity. Switching to/from R2, renewing a signed URL or renaming a cloud object changes the Edge native key, not the logical record. Before opening the target with the canonical page fragment, Orna persists a target-specific restore guard; initialization at page one cannot overwrite a later page before restoration is confirmed or a subsequent different page is observed. Native capture continues after confirmation, including backward navigation to page one. If Edge never persists a restored page and the first observed row is page one, initialization and an intentional jump to page one are indistinguishable; the saved page is retained conservatively until a different page is observed. No native database writes are performed.
+
+## Continue reading latency
+A live reader is focused first. Native snapshots may be reused for two seconds; tab close, account changes and relink invalidate the cache. Otherwise the pre-open native read has a 250 ms cooperative deadline, while normal background sampling retains its original timeout. The pre-open sample is reused for restoration instead of reading SQLite twice again after a pull. A private signed R2 GET link is held only in worker memory for up to two minutes, bounded by its real signing expiry minus one minute; it is scoped to account, settings version, record identity/title and observed catalog revision. Cache use requires recently verified settings; absent links are requested with a one-second deadline and fall back to the source URL. No signature or URL is logged or exported. The service-worker console emits [Orna] Continue reading stage timings (queueMs, nativeMs, progressMs, signingMs, totalMs) without book identifiers. The timings end at tab creation, not PDF rendering. These deadlines are cooperative I/O budgets, not hard guarantees on browser scheduling or other durable mutations.

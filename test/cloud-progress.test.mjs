@@ -136,3 +136,18 @@ test('changing URL preference does not erase an observed progress revision or lo
   s.data.books=[book(40)];s.setPreference('cloud');await s.client.sync();
   assert.equal(s.data.books[0].progress.page,72);
 });
+
+test('read-only foreground sync pulls a remote page or defers the local push without losing the CAS baseline',async()=>{
+  const s=setup();s.setMode('orna_cloud');await s.client.sync();
+  const key=await recordKey('a',s.data.books[0]);
+  s.data.books=[book(44)];
+  const before=s.calls.filter(([p])=>p.endsWith('/push')).length;
+  await s.client.sync({bookIds:['local'],pullOnly:true});
+  assert.equal(s.data.books[0].progress.page,44);assert.equal(s.getRemote().page,12);
+  assert.equal(s.calls.filter(([p])=>p.endsWith('/push')).length,before);
+  assert.equal(s.data[CLOUD_KEY].known[key].revision,1);
+  await s.client.sync({bookIds:['local']});assert.equal(s.getRemote().page,44);
+  s.setRemote({...s.getRemote(),page:27,revision:s.getRemote().revision+1});
+  await s.client.sync({bookIds:['local'],pullOnly:true});
+  assert.equal(s.data.books[0].progress.page,27);
+});
