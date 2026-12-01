@@ -97,7 +97,7 @@ function canvasJpeg(canvas) {
   });
 }
 const jobs = new Map();
-export async function ensureCover(book, { permissionChecked = false } = {}) {
+export async function ensureCover(book, { permissionChecked = false, onPageCount } = {}) {
   if (book?.kind === 'web') throw new Error('网页无需生成 PDF 封面');
   if (!book?.tracked || !book.id) throw new Error('只支持已添加的记录');
   if (jobs.has(book.id)) return jobs.get(book.id);
@@ -122,6 +122,7 @@ export async function ensureCover(book, { permissionChecked = false } = {}) {
     let pdf;
     try {
       pdf = await task.promise;
+      onPageCount?.(pdf.numPages);
       const page = await pdf.getPage(1);
       const viewport = page.getViewport({ scale: 1 });
       const scale = Math.min(SCALE_MAX.width / viewport.width, SCALE_MAX.height / viewport.height, 1);

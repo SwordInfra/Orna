@@ -128,7 +128,10 @@ function scheduleCover(book, { force = false } = {}) {
         }
         throw error;
       } finally { clearTimeout(timer); }
-      const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready' });
+      const previous=coverStatuses[book.id];
+      const pageCount=result.pageCount??(previous?.url===book.url?previous.pageCount:undefined);
+      const metadata=!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
+      const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata });
       // A removal during rendering must not resurrect a cached webpage cover.
       if (!retained && web && result.rich) {
         await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id});
