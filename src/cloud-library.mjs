@@ -1,3 +1,4 @@
+import {createRecordStore} from './record-store.mjs';
 // Account-scoped catalog sync. All storage writes are serialized by the caller.
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {recordKind,normalizePdfUrl,normalizeWebUrl} from './core.mjs';
@@ -62,6 +63,7 @@ async function entries(user,books,shelves){
 }
 const fresh=userId=>({userId,mode:'orna_cloud',cursor:0,known:{},deletes:{},pending:{},consentRequired:false});
 export function createCloudLibrary(storage){
+  const records=createRecordStore(storage);
   async function deletionPatch({books=[],shelves=[]}){
     const saved=(await storage.get([LIBRARY_KEY,ACCOUNT_KEY,'ornaCloudProgressV1']));
     const state=saved[LIBRARY_KEY],credential=saved[ACCOUNT_KEY];
@@ -78,7 +80,7 @@ export function createCloudLibrary(storage){
     return {[LIBRARY_KEY]:{...state,deletes}};
   }
   async function sync({userId,mode,settingsUpdatedAt,active,request,consent=false,attach=false}){
-    let {books=[],shelves=[],[LIBRARY_KEY]:state}=await storage.get(['books','shelves',LIBRARY_KEY]);
+    let {books=[],shelves=[],[LIBRARY_KEY]:state}=await records.list(['shelves',LIBRARY_KEY]);
     if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
     if(mode!=='orna_cloud'){
       if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,deletes:{},pending:{}}});
@@ -89,7 +91,8 @@ export function createCloudLibrary(storage){
     state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
     const check=async()=>{if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});};
     const call=async(op,body)=>{await check();const result=await request(op,body);await check();if(!result)throw Object.assign(Error('Signed out'),{code:'signed-out'});return result;};
-    const save=async(patch={})=>{await check();await storage.set({...patch,[LIBRARY_KEY]:state});};
+    let persistedBooks=books;
+    const save=async({books:next,...patch}={})=>{await check();if(next){await records.replace(next,{...patch,[LIBRARY_KEY]:state},persistedBooks);persistedBooks=next;}else await storage.set({...patch,[LIBRARY_KEY]:state});};
     if(consent){const result=await call('consent',{version:1});if(result.version!==1)throw Error('Invalid consent response');}
     // No metadata leaves the device before an authenticated, consented pull.
     let page=await call('list',{after:state.cursor});

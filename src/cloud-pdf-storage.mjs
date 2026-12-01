@@ -1,3 +1,4 @@
+import {createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
 import {cloudPdfUrl} from './cloud-progress.mjs';
@@ -49,6 +50,7 @@ async function* readPdfParts(response,controller){
 }
 export function createPdfStorage(browser,fetcher=fetch){
   const storage=browser.storage.local;
+  const recordStore=createRecordStore(storage);
   let config=null,running=null,queue=Promise.resolve(),activeBook=null;
   const pendingRetries=new Map(),readLinks=new Map();
   let signingVersion;
@@ -119,9 +121,10 @@ export function createPdfStorage(browser,fetcher=fetch){
   }
   async function eligible(c,cfg,book,key){
     if(!await active(c,cfg))return false;
-    const {books=[],[LIBRARY_KEY]:catalog}=await storage.get(['books',LIBRARY_KEY]);
+    const {[LIBRARY_KEY]:catalog}=await storage.get(LIBRARY_KEY);
+    const saved=await recordStore.get(book.id);
     return catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired&&catalog.known?.[key]?.payload?.url===book.url&&
-      books.some(b=>b.id===book.id&&cloudPdfUrl(b)===book.url);
+      cloudPdfUrl(saved)===book.url;
   }
   async function process(c,cfg,book,key,force=false){
     let session,controller;
@@ -190,9 +193,9 @@ export function createPdfStorage(browser,fetcher=fetch){
       try{
         const cfg=config,c=await credential();
         if(!cfg?.enabled||scope!==cfg.scope||!c||!await active(c,cfg))continue;
-        const {books=[]}=await storage.get('books');
-        const book=books.find(b=>b.id===id&&b.type!=='local'&&cloudPdfUrl(b));
-        if(book){pendingRetries.delete(id);await runBook(c,cfg,book,true);continue;}
+        const book=await recordStore.get(id);
+        if(!book||book.type==='local'||!cloudPdfUrl(book))continue;
+        pendingRetries.delete(id);await runBook(c,cfg,book,true);
       }finally{if(pendingRetries.get(id)===scope)pendingRetries.delete(id);}
     }
   }
@@ -202,7 +205,7 @@ export function createPdfStorage(browser,fetcher=fetch){
       if(automatic){
         const cfg=config,c=await credential();
         if(cfg?.enabled&&c&&await active(c,cfg)){
-          const {books=[],[LIBRARY_KEY]:catalog}=await storage.get(['books',LIBRARY_KEY]);
+          const {books=[],[LIBRARY_KEY]:catalog}=await recordStore.list([LIBRARY_KEY]);
           if(catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
             const state=await rawSnapshot();
             const list=books.filter(b=>b.type!=='local'&&cloudPdfUrl(b)).sort((a,b)=>{

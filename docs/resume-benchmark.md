@@ -73,3 +73,26 @@ the previous baseline. This is why the 20 ms end-to-end target is not yet
 met. Further work should reduce full-array storage reads and writes before
 claiming constant-time opens. Cold-index construction is outside these warm
 measurements; the API count and revision reconciliation are unchanged.
+
+## Independent record storage (0.0.26)
+
+The persistent layout is now one `book:<id>` key per record, plus an
+identity-only `bookIndex`. Both sync modes use the same local store.
+The foreground pull reads only selected records; page changes persist only
+changed record keys and the corresponding cloud CAS state. Background
+native recovery, catalog views and backup operations can still enumerate
+records. The old books array is not read or migrated: reinstall required.
+
+First run of the same warm, zero-injected-delay harness, ms:
+
+| Records | 0.0.24 P50 | 0.0.26 P50 | 0.0.26 P95 | Storage read P50 |
+|---:|---:|---:|---:|---:|
+| 1 | 1.9 | 2.0 | 2.8 | 0.4 |
+| 100 | 4.6 | 2.0 | 4.4 | 0.6 |
+| 1000 | 28.4 | 3.8 | 5.1 | 2.3 |
+| 5000 | 153.3 | 11.7 | 21.4 | 9.1 |
+
+The benchmark now asserts bounded full-record reads on the warm resume
+path and records the number of record keys read/written. Index validation
+and the remaining account-scoped cloud metadata are still size-dependent.
+No production network or browser-render latency is included.

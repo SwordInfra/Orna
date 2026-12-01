@@ -1,3 +1,4 @@
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -7,7 +8,7 @@ import {setLocale,localizeStatic} from '../src/i18n.mjs';
 
 test('welcome opens once on fresh install; updates, repeated install events and old users never reopen it',async()=>{
   const opened=[]; const data={};
-  const api={runtime:{getURL:path=>'chrome-extension://test/'+path},tabs:{create:async args=>opened.push(args)},storage:{local:{get:async()=>({...data}),set:async patch=>Object.assign(data,patch)}}};
+  const api={runtime:{getURL:path=>'chrome-extension://test/'+path},tabs:{create:async args=>opened.push(args)},storage:{local:fixtureStorage(data)}};
   assert.equal(await openWelcomeOnInstall({reason:'install'},api),true);
   assert.equal(await openWelcomeOnInstall({reason:'install'},api),false);
   for(const reason of ['update','chrome_update','shared_module_update']) assert.equal(await openWelcomeOnInstall({reason},api),false);

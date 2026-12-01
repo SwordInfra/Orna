@@ -71,7 +71,7 @@ async function sync(d){
     return state.syncState!=='syncing'&&state;
   },'in-flight cloud batch');
 }
-const book=d=>d.lib.evaluate(url=>chrome.storage.local.get('books').then(x=>(x.books||[]).find(b=>b.url===url)),url);
+const book=d=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(x=>(x.books||[]).find(b=>b.url===url)),url);
 async function viewerPage(d){
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
   if(!target)return null;
