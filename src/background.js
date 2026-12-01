@@ -176,17 +176,17 @@ chrome.permissions.onAdded.addListener(() => {
 
 const queue=createPriorityQueue();
 function serialWrite(fn,options){return queue.run(fn,options);}
-const SETTINGS_FRESH_MS=30000, PROGRESS_FRESH_MS=30000, NATIVE_FRESH_MS=2000;
+const SETTINGS_FRESH_MS=30000, NATIVE_FRESH_MS=2000;
 let nativeCache=null,nativeEpoch=0;
 function invalidateNativeCache(){nativeCache=null;nativeEpoch++;}
 async function readingFreshness(book){
   const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
   const scope=await pdfStorage.sessionScope();
-  const settings=Boolean(scope&&cfg?.settingsScope===scope&&Date.now()-cfg.settingsCheckedAt<SETTINGS_FRESH_MS);
-  if(!settings)return {settings:false,progress:false};
-  if(cfg.mode!=='orna_cloud')return {settings:true,progress:true};
+  const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&Date.now()-cfg.settingsCheckedAt<SETTINGS_FRESH_MS);
+  if(!settings)return {settings:false};
+  if(cfg.mode!=='orna_cloud')return {settings:true,disabled:true};
   const key=await recordKey(cfg.userId,book),known=cfg.known?.[key];
-  return {settings:true,progress:known?.bookId===book.id&&Date.now()-known.checkedAt<PROGRESS_FRESH_MS,dirty:known?.page!==book.progress?.page};
+  return {settings:true,dirty:known?.page!==book.progress?.page};
 }
 
 async function init() {
@@ -310,19 +310,22 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       }
       timings.nativeMs=Math.round(performance.now()-start);
       start=performance.now();
-      let freshness={settings:false,progress:false},needsSync=false;
+      let freshness={settings:false},needsSync=false;
       if(cloudPdfUrl(existing)){
         const {books:current=[]}=await chrome.storage.local.get('books');
         const currentBook=current.find(b=>b.id===existing.id)||existing;
         freshness=await readingFreshness(currentBook);
-        timings.progressCache=freshness.settings&&freshness.progress;
-        if(!timings.progressCache&&await pdfStorage.sessionScope()){
-          // One bounded pull when the cached progress/config is not fresh.
-          // Never wait for a push, and do not let timeout launch a late write.
-          try{await cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)});}catch{}
+        timings.settingsCache=freshness.settings;
+        if(!freshness.disabled&&await pdfStorage.sessionScope()){
+          // Every new reader needs a fresh remote revision: a second device
+          // may have moved backward immediately after our previous pull.
+          // Only settings are cached; never wait for a foreground push.
+          try{
+            const result=await cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)});
+            needsSync=result.state!=='enabled'&&result.state!=='disabled';
+          }catch{needsSync=true;}
           const {books:latest=[]}=await chrome.storage.local.get('books');
           freshness=await readingFreshness(latest.find(b=>b.id===existing.id)||existing);
-          needsSync=!freshness.settings||!freshness.progress;
         }
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }

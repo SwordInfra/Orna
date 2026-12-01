@@ -47,9 +47,20 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
     return result;
   }
   const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});
-  async function prepare({attach=false,signal}={}){
+  async function prepare({attach=false,signal,useCachedSettings=false}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
+    // Only the foreground read-only path may reuse a recently verified
+    // configuration. Every normal sync still fetches authoritative settings.
+    if(useCachedSettings&&!attach&&pdfStorage){
+      const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+      const scope=await pdfStorage.sessionScope();
+      if(scope&&cfg?.settingsScope===scope&&cfg.mode==='orna_cloud'&&
+        Date.now()-cfg.settingsCheckedAt<30000&&(await credential())?.token===c.token){
+        signal?.throwIfAborted();
+        return {state:'enabled',mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
+      }
+    }
     const remote=await settings(c,signal);
     if(!remote||(await credential())?.token!==c.token)return {state:'signed-out'};
     const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
@@ -114,7 +125,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
   async function sync(options={}){
-    const prepared=await prepare({signal:options.signal});
+    const prepared=await prepare({signal:options.signal,useCachedSettings:options.pullOnly===true});
     if(prepared.state!=='enabled'){
       if(library&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
       return publicStatus(prepared);

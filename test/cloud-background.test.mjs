@@ -13,7 +13,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const local={...online,id:'local',type:'local',url:'file:///tmp/a.pdf'};
   const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const order=[];
-  let offline=false,preference='source',signingDelay=0;
+  let offline=false,preference='source',signingDelay=0,remotePage=86,remoteRevision=1;
   const originalFetch=globalThis.fetch;
   const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
@@ -35,7 +35,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       assert.deepEqual(JSON.parse(options.body),{keys:[key]});
-      return Response.json({records:[{key,page:86,revision:1}]});
+      return Response.json({records:[{key,page:remotePage,revision:remoteRevision}]});
     }
     assert.fail('unexpected network request '+url);
   };
@@ -56,7 +56,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(data.books[0].progress.page,86);
     order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.deepEqual(order,['https://example.test/a.pdf#page=86']);
+    assert.deepEqual(order,['pull','https://example.test/a.pdf#page=86']);
     order.length=0;
     assert.equal((await open('local')).ok,true);
     assert.deepEqual(order,['file:///tmp/a.pdf#page=5']);
@@ -87,6 +87,14 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal((await open('online')).ok,true);
     assert.equal(order.at(-1),cloudURL+'#page=86');
     assert.equal(data.books[0].cloudReader.nativeKey,undefined);
+    // Another device can move backward immediately after our last pull.
+    // Fresh configuration must never make cached progress authoritative.
+    remotePage=2;remoteRevision=2;order.length=0;
+    assert.equal((await open('online')).ok,true);
+    assert.equal(order.at(-1),cloudURL+'#page=2');
+    assert.equal(data.books[0].progress.page,2);
+    assert.ok(order.includes('pull'));
+    assert.ok(!order.includes('settings'));
   }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
 });
 
@@ -216,7 +224,7 @@ test('continue reading preempts an in-flight background full sync without waitin
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,online_pdf_preference:'source',store_online_pdfs:true});
     if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
-      if(blocked){entered();await new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>{aborted=true;reject(opts.signal.reason);},{once:true}));}
+      if(blocked){blocked=false;entered();await new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>{aborted=true;reject(opts.signal.reason);},{once:true}));}
       return Response.json({records:[{key,page:45,revision:1}]});
     }
     assert.fail('unexpected request '+url);
