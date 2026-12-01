@@ -31,7 +31,7 @@ const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
-const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh()});
+const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh(),onLocalEnabled:()=>scheduleLibrarySync().catch(()=>{})});
 const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;

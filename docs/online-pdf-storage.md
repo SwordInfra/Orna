@@ -15,3 +15,15 @@ Click a yellow cloud icon in the library or popup to manually retry the correspo
 The independent Console Sync local PDFs opt-in allows streaming saved local files after file-URL permission and catalog consent. The account-scoped catalog UUID identifies the file across devices; absolute paths are never sent. A confirmed archive retains its Local PDF type and local filter membership; a separate cloud indicator shows storage state. Local and online PDFs both show grey before the first status check or upload, including when cloud sync is off; only confirmed storage shows the purple check. The original local file and path remain untouched and can be opened when signed out or offline. On devices without a local path, the source row displays Orna Cloud; the user may optionally relink a local copy. A restored device uses a fresh signed R2 URL and the account-scoped progress key derived from the local UUID, without relinking. Disabling the local opt-in pauses cloud access while preserving existing archives until deletion or Disable Cloud Sync.
 
 The service worker restores account-scoped persisted storage settings before automatic archive scans, including after MV3 suspension. A status-check timestamp or retry counter alone does not invalidate the record list. Cloud-only visible changes patch the affected record icons without replacing covers; permission-denied and unlinked local PDFs have explanatory tooltips.
+
+### Local upload trigger regression
+
+Enabling local PDF storage during a settings refresh schedules the catalog reconciliation and archive scan immediately instead of waiting for the independent progress alarm. Unchanged settings do not schedule another scan. The local source type and original device path remain unchanged.
+
+For a cross-repository integration check, install dependencies in both checkouts and Chromium with its runtime libraries, then run:
+
+```sh
+PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 SWORDLAB_WEBSITE_DIR=/path/to/swordlab-website node test/browser-local-pdf-storage.mjs
+```
+
+The test uses a disposable browser profile, the backend Worker and its actual D1 migrations, isolated Miniflare D1/R2 bindings and an actual multipart-sized local PDF. Only the network transport is routed to the fixture. It asserts the settings-alarm-only trigger, uploading and stored DOM states, two part transfers, byte-identical content and no local path in the remote catalog. It does not access production credentials or data.
