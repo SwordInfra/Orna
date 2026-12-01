@@ -97,3 +97,12 @@ A test-only probe checks the public top-level tab accessibility tree,
 normal scripting and webNavigation interfaces against actual viewer
 ground truth. It does not attach to protected frames or bypass restrictions.
 No new production permission is proposed or granted.
+
+
+[Run 46595791190](https://github.com/SwordInfra/Orna/actions/runs/46595791190)
+verified that the extension sees only the outer frame, its scrollTop stays
+zero, and its top-level accessibility tree has five nodes without a page
+control, for local and online PDFs. A follow-up tests the public
+sessions API and outer history state, including closing and restoring
+both a fragment-based and a fragment-free PDF after genuine scrolling.
+Session restoration alone cannot serve as a page-number API.

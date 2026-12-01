@@ -119,7 +119,7 @@ async function observePageApi(lib,url,label,expected){
         const results=await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},func:()=>{
           const viewer=document.querySelector('pdf-viewer');
           const scroller=document.scrollingElement;
-          return {viewerPresent:!!viewer,scrollTop:scroller?.scrollTop??null,scrollHeight:scroller?.scrollHeight??null,viewportHeight:innerHeight};
+          return {viewerPresent:!!viewer,scrollTop:scroller?.scrollTop??null,scrollHeight:scroller?.scrollHeight??null,viewportHeight:innerHeight,historyStatePresent:history.state!==null,historyStateKeys:history.state&&typeof history.state==='object'?Object.keys(history.state):[]};
         }});
         out.scripting=results.map(r=>({frameId:r.frameId,...r.result}));
       }catch(e){out.scripting={error:e.message};}
@@ -143,6 +143,35 @@ async function observePageApi(lib,url,label,expected){
   }catch(error){sample.error=error.message;}
   (report.pageApiProbe??=[]).push(sample);
   console.log('PAGE_API_PROBE',JSON.stringify(sample));
+}
+// Check the documented session API only after closing a synthetic PDF.
+// A restored viewer is measured by the external test oracle, not by the
+// extension. A stale URL fragment must never be interpreted as progress.
+async function observeSessionRestore(lib,url,previousPage){
+  if(!apiProbe)return;
+  const sample={previousPage,result:'unverified'};
+  let restoredTarget;
+  try{
+    const entry=await wait(()=>evaluate(lib.sessionId,`chrome.sessions.getRecentlyClosed({maxResults:25}).then(items=>{
+      const tab=items.find(item=>item.tab?.url===${JSON.stringify(url)})?.tab;
+      return tab?{id:tab.sessionId,url:tab.url,keys:Object.keys(tab).sort()}:null;
+    })`),'closed PDF session',10000);
+    sample.urlFragment=new URL(entry.url).hash;
+    sample.publicTabFields=entry.keys;
+    const result=await evaluate(lib.sessionId,`chrome.sessions.restore(${JSON.stringify(entry.id)}).then(s=>({tabId:s.tab?.id,url:s.tab?.url}))`);
+    if(!Number.isInteger(result.tabId))throw Error('No restored tab');
+    restoredTarget=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url),'restored session tab');
+    sample.restoredPage=(await visiblePage('restored session native PDF')).page;
+    sample.result=sample.restoredPage===previousPage?'viewer-restored-page':'viewer-did-not-restore-page';
+  }catch(error){sample.error=error.message;}
+  finally{
+    if(restoredTarget){
+      await closeTab(restoredTarget.targetId);
+      await wait(async()=>!(await viewer()),'restored session viewer closed');
+    }
+  }
+  (report.sessionProbe??=[]).push(sample);
+  console.log('SESSION_PROBE',JSON.stringify(sample));
 }
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
@@ -188,11 +217,11 @@ try{
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    manifest.permissions=[...new Set([...manifest.permissions,'debugger','scripting','webNavigation'])];
+    manifest.permissions=[...new Set([...manifest.permissions,'debugger','scripting','webNavigation','sessions'])];
     // Limit script host access to the loopback fixture and existing file access.
     manifest.host_permissions=[...new Set([...manifest.host_permissions,'http://127.0.0.1/*'])];
     await writeFile(manifestPath,JSON.stringify(manifest));
-    report.researchPermission='test-only debugger, scripting, webNavigation; loopback and local fixture';
+    report.researchPermission='test-only debugger, scripting, webNavigation, sessions; loopback and local fixture';
   }
   const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
@@ -238,11 +267,25 @@ try{
   passed('native viewer page and extension-visible tab URL differ after scroll',{nativePage:turned.page,tabUrlFragment:'#page=6',privateApi:'unavailable'});
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'old native viewer closed');
+  await observeSessionRestore(lib,url+'#page=6',turned.page);
   tab=await openPdf(url);
   const reopened=await visiblePage('online reopen without fragment');
   passed('native same-URL reopen observation',{previous:turned.page,reopened:reopened.page});
+  let sessionPage;
+  if(apiProbe){
+    await chrome.send('Page.bringToFront',{},tab.sessionId);
+    sessionPage=await wait(async()=>{
+      const v=await viewer();
+      if(v&&v.page>1)return v.page;
+      await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
+      await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
+      await sleep(500);return false;
+    },'native scroll without initial fragment');
+    await observePageApi(lib,url,'online-no-fragment-after-scroll',sessionPage);
+  }
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'online viewer closed');
+  if(apiProbe)await observeSessionRestore(lib,url,sessionPage);
 
   tab=await openPdf(localUrl+'#page=4');
   await visiblePage('local native #page=4',4);
