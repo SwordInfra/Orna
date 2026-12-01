@@ -404,3 +404,39 @@ test('first open on a new device restores remote progress before native viewer w
     assert.deepEqual(calls,['pull'],'cached settings must never be refreshed per resume');
   }finally{globalThis.fetch=original;}
 });
+
+test('restored local PDF opens the cloud copy at synced page without a device path',async()=>{
+  const localId=crypto.randomUUID();
+  const payload={kind:'record',source:'local_pdf',url:null,local_id:localId,content_hash:null,title:'Local PDF',category_id:null,reading_status:'reading',created_at:100};
+  const row={key:await libraryKey('user',payload),payload,revision:1,sequence:1,mutation_id:crypto.randomUUID(),updated_at:100};
+  const key=await recordKey('user',{kind:'pdf',type:'local',tracked:true,cloudLocalId:localId,url:''});
+  const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+row.key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/local.pdf?X-Amz-Signature='+'b'.repeat(64);
+  const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const urls=[],originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,sync_local_pdfs:true,store_online_pdfs:false});
+    if(url.endsWith('/library/list'))return Response.json({records:[row],next_cursor:1,has_more:false});
+    if(url.endsWith('/progress/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
+    if(url.endsWith('/pdf/'+row.key))return Response.json({status:'stored'});
+    if(url.endsWith('/open-direct'))return Response.json({url:signed});
+    assert.fail('Unexpected request '+url);
+  };
+  globalThis.chrome={
+    storage:{local:fixtureStorage(data)},
+    permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
+    alarms:{create:async()=>{},onAlarm:event()},
+    runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
+  };
+  try{
+    await import('../src/background.js?restore-local-pdf');
+    const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+    assert.equal((await send('sync')).syncState,'success');
+    assert.equal(data.books[0].url,'');assert.equal(data.books[0].progress.page,86);
+    const result=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+    assert.equal(result.ok,true,result.error);
+    assert.equal(urls.at(-1),signed+'#page=86');
+    assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
+    assert.ok(data.books[0].cloudReader.path);
+  }finally{globalThis.fetch=originalFetch;}
+});

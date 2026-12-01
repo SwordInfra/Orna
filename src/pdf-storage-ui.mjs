@@ -1,4 +1,5 @@
-import {cloudPdfUrl} from './cloud-progress.mjs';
+import {cloudPdfUrl,cloudLocalPdf} from './cloud-progress.mjs';
+import {cloudStoredLocal} from './core.mjs';
 // Keep the canonical Orna Cloud silhouette from assets/orna-cloud.svg
 // (Lucide, ISC; attribution retained in the original asset).
 // All state layers share one 24-unit canvas; retry changes only data-status.
@@ -21,8 +22,8 @@ function cloudStatusSvg(doc){
   return svg;
 }
 export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
-  if(book.type==='local'||!cloudPdfUrl(book))return null;
-  const status=entry?.title===book.title&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
+  if(!cloudPdfUrl(book)&&!(cloudLocalPdf(book)&&entry))return null;
+  const status=(cloudStoredLocal(book,entry)||entry?.title===book.title)&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
   const label=t({stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
   const icon=doc.createElement(status==='error'?'button':'span');
   icon.className='pdf-cloud-icon';icon.dataset.status=status;
@@ -50,7 +51,7 @@ export function createRecordUrlGroup(doc,book,entry,t=s=>s,onRetry=()=>{}){
   const icon=createPdfCloudIcon(doc,book,entry,t,onRetry);
   if(icon)group.append(icon);
   const file=doc.createElement('span');file.className='file-origin';
-  file.textContent=book.url||t('本地文件待关联');file.title=file.textContent;
+  file.textContent=cloudStoredLocal(book,entry)?'Orna Cloud':book.url||t('本地文件待关联');file.title=file.textContent;
   group.append(file);
   return group;
 }

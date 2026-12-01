@@ -2,7 +2,7 @@
 
 The first version synchronizes the current page of explicitly saved online PDFs
 with identical normalized URLs, not library contents. Each device must already
-have the record. Local PDFs and webpages are outside the synchronization scope.
+have the record. Saved local PDFs also synchronize pages when Sync local PDFs is enabled and catalog consent is granted, using an account-scoped local UUID rather than a path. Webpages remain outside the progress scope.
 Third-party cloud storage and native Chrome progress capture are separate work. No document or plaintext URL
 leaves the browser via this service.
 
@@ -34,8 +34,7 @@ sync in batches of 20; closing a tab triggers a native snapshot and flush.
 Edge native page capture still depends on the 30-second sampling alarm or
 explicit refresh/close; Chromium exposes no direct native PDF page-change
 event. The service worker can suspend, so the periodic alarm is retained as
-a durable fallback; local progress remains in storage. Only changed page
-numbers are pushed. Local PDFs and ordinary webpages remain local.
+a durable fallback; local progress remains in storage. Only changed page numbers are pushed. Local PDFs require the separate local sync preference; ordinary webpages have no PDF page progress.
 An initial match, newly observed revision or conflicting push uses the server's
 confirmed page, not the maximum page or client clock. Subsequent navigation can
 go forward or backward. Applying a different remote page sets the native

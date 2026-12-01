@@ -32,7 +32,7 @@ function duration(seconds=0){
 export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date.now(),pdfStorageStatus,onRetry}={}){
   const result=el(doc,'div','record-details');
   const line=el(doc,'div','record-progress-line');
-  line.append(el(doc,'span','source-tag',t(recordLabel(book))));
+  line.append(el(doc,'span','source-tag',t(recordLabel(book,pdfStorageStatus))));
   const page=book.progress?.page;
   // Only display a total from the actual PDF or a validated detailed progress record.
   const total=(book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined)??book.progress?.pageCount??(coverStatus.url&&coverStatus.url!==book.url?undefined:coverStatus.pageCount);

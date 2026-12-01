@@ -214,3 +214,13 @@ test('index excludes distinct URLs that hash to a colliding key and rebuilds whe
     await sync();assert.equal(pulls(),2);
   }finally{subtle.digest=original;}
 });
+
+test('local PDF progress key is account scoped and independent of device file path',async()=>{
+  const local={...book(),type:'local',cloudLocalId:crypto.randomUUID(),url:'file:///Users/example/private.pdf'};
+  const key=await recordKey('a',local);
+  assert.match(key,/^[A-Za-z0-9_-]{43}$/);
+  assert.equal(await recordKey('a',{...local,id:'restored',url:''}),key);
+  assert.equal(await recordKey('a',{...local,url:'file:///C:/another.pdf'}),key);
+  assert.notEqual(await recordKey('b',local),key);
+  assert.notEqual(await recordKey('a',{...local,cloudLocalId:crypto.randomUUID()}),key);
+});

@@ -169,21 +169,21 @@ export async function fetchNativeSnapshot(url,keys,fetcher=fetch,signal){
 }
 
 function nativeKeys(book){
-  const keys=[edgePdfRecordId(book.url)];
+  const keys=book.url?[edgePdfRecordId(book.url)]:[];
   if(typeof book.cloudReader?.nativeKey==='string')keys.push(book.cloudReader.nativeKey);
   return [...new Set(keys)];
 }
 export function progressKeys(books){
-  return new Set(books.filter(b=>b.tracked&&b.url&&recordKind(b)==='pdf').flatMap(nativeKeys));
+  return new Set(books.filter(b=>b.tracked&&(b.url||b.cloudReader?.nativeKey)&&recordKind(b)==='pdf').flatMap(nativeKeys));
 }
 
 export function applyNativeProgress(books,samples,now=Date.now()){
   // A 32-bit native key can collide. Never assign one row to two saved URLs.
   const counts=new Map();
-  for(const b of books)if(b.tracked&&b.url&&recordKind(b)==='pdf'){for(const key of nativeKeys(b))counts.set(key,(counts.get(key)||0)+1);}
+  for(const b of books)if(b.tracked&&(b.url||b.cloudReader?.nativeKey)&&recordKind(b)==='pdf'){for(const key of nativeKeys(b))counts.set(key,(counts.get(key)||0)+1);}
   let changed=false;
   const next=books.map(book=>{
-    if(!book.tracked||!book.url||recordKind(book)!=='pdf')return book;
+    if(!book.tracked||(!book.url&&!book.cloudReader?.nativeKey)||recordKind(book)!=='pdf')return book;
     const keys=nativeKeys(book).filter(key=>counts.get(key)===1);
     if(!keys.length)return book;
     const handoff=book.nativeProgressRestore==='armed'&&book.nativeProgressRestoreSource==='url-handoff';
@@ -260,7 +260,7 @@ export function armRestore(book,baselineKnown=true){
 export function prepareReaderHandoff(book,targetUrl,alias,samples,baselineKnown=true,sampledKeys){
   if(recordKind(book)!=='pdf')return book;
   const destination=edgePdfRecordId(targetUrl);
-  const previous=book.nativeReaderKey||book.cloudReader?.nativeKey||edgePdfRecordId(book.url);
+  const previous=book.nativeReaderKey||book.cloudReader?.nativeKey||(book.url?edgePdfRecordId(book.url):null);
   const aliased=alias?{...book,cloudReader:alias}:book;
   if(destination===previous)return armRestore(aliased,baselineKnown);
   const out={...aliased,nativeReaderKey:destination};

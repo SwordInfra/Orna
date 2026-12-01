@@ -1,4 +1,5 @@
 import {createRecordStore,recordChanges} from './record-store.mjs';
+import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
@@ -456,10 +457,10 @@ function recordRow(book) {
   categoryPickers.push(picker);
   const actions = text('div', 'row-actions', '');
   const {coverLink,button:open} = createRecordReadActions(document,book,preview,async()=>{
-    if(!book.url){openRelink(book);return;}
+    if(!book.url&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id])){openRelink(book);return;}
     try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
-  });
+  },{pdfStorageStatus:state.pdfStorageStatuses[book.id]});
   const menu = createReadingStatusMenu(document, book, {
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
@@ -469,7 +470,7 @@ function recordRow(book) {
   });
   const more = createReadingStatusMenu(document,book,{
     categoryMount,
-    onRelink:!isWeb&&book.type==='local'?()=>openRelink(book):undefined,
+    onRelink:!isWeb&&book.type==='local'&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id])?()=>openRelink(book):undefined,
     onRemove: async () => {
       if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});
@@ -484,7 +485,7 @@ function recordRow(book) {
   return row;
 }
 function renderCover(book, target) {
-  if(!book.url)return;
+  if(!book.url&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id]))return;
   const token = renderToken;
   const status = state.coverStatuses[book.id];
   const isCurrent = () => target.isConnected && token === renderToken;

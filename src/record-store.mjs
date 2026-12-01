@@ -6,7 +6,7 @@ export const BOOK_PREFIX='book:';
 export const bookKey=id=>BOOK_PREFIX+id;
 export const recordChanges=changes=>Object.keys(changes).some(k=>k===BOOK_INDEX||k.startsWith(BOOK_PREFIX));
 export function identity(book){
-  return {id:book.id,url:book.url,tracked:book.tracked,kind:book.kind==='web'?'web':'pdf',...(book.cloudReader?{cloudReader:book.cloudReader}:{})};
+  return {id:book.id,url:book.url,tracked:book.tracked,kind:book.kind==='web'?'web':'pdf',...(book.type==='local'&&book.cloudLocalId?{type:'local',cloudLocalId:book.cloudLocalId}:{}),...(book.cloudReader?{cloudReader:book.cloudReader}:{})};
 }
 const equal=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
 export function createRecordStore(storage){

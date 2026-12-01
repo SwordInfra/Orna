@@ -53,3 +53,14 @@ test('PDF metadata is independent of cover failure; stale metadata is ignored',(
   assert.equal(createRecordMetadata(d,withCount,failed).querySelector('.record-progress-percent').textContent,'21%');
   assert.equal(createRecordMetadata(d,{...withCount,url:'https://example.org/other.pdf'},failed).querySelector('.record-progress-percent'),null);
 });
+
+test('uploaded local PDF is shown as online, without exposing its original path',()=>{
+  const local={...book,tracked:true,type:'local',url:'file:///Users/private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const stored={status:'stored',title:local.title};
+  const meta=createRecordMetadata(doc(),local,{},{pdfStorageStatus:stored});
+  assert.equal(meta.querySelector('.source-tag').textContent,'在线 PDF');
+  assert.equal(meta.querySelector('.file-origin').textContent,'Orna Cloud');
+  assert.equal(meta.querySelector('.pdf-cloud-icon').dataset.status,'stored');
+  assert.ok(!meta.textContent.includes('file:///'));
+  assert.equal(createRecordMetadata(doc(),local,{},{pdfStorageStatus:{status:'uploading',title:local.title}}).querySelector('.source-tag').textContent,'本地 PDF');
+});

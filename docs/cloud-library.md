@@ -14,14 +14,11 @@ The first full catalog sync requires a one-time account-wide confirmation:
 saved online PDF/web URLs, titles, category IDs/names, reading status,
 creation time and local PDF descriptors (UUID and optional content hash) are
 stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
-application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history or local absolute paths. Optional [online PDF storage](online-pdf-storage.md) is separate. The record list and Settings
+application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history or local absolute paths. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 
-Local PDFs restored on another device appear as unlinked records, with a
-manual relink action. Their original paths remain device-local. Automatic
-file fingerprint discovery and local PDF progress cross-device synchronization
-remain Phase 4 work; a manually linked file is not content-verified yet.
+Local PDFs restored on another device without an archive appear as unlinked records with a manual relink action. When Sync local PDFs is enabled and the archive is confirmed, they appear as online PDFs and open directly from the private cloud copy at the synced page. Their original paths remain device-local. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
 Reading-duration/open-count statistics and covers remain local.
 
 ## Protocol

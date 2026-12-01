@@ -1,4 +1,4 @@
-import { recordKind } from './core.mjs';
+import { recordSource } from './core.mjs';
 
 export const READING_THRESHOLD_SECONDS = 300;
 export const READING_STATUSES = Object.freeze(['unread', 'reading', 'finished']);
@@ -28,11 +28,11 @@ export function readingStatusCounts(books) {
   }
   return counts;
 }
-export function filterReadingRecords(books, {readingView='all',category='all',source='all',search=''} = {}) {
+export function filterReadingRecords(books, {readingView='all',category='all',source='all',search='',pdfStorageStatuses={}} = {}) {
   const term = search.trim().toLocaleLowerCase();
   return books.filter(book => book.tracked === true &&
     (readingView === 'all' || getReadingStatus(book) === readingView) &&
     (category === 'all' || book.shelfId === category) &&
-    (source === 'all' || (source === 'web' ? recordKind(book) === 'web' : recordKind(book) === 'pdf' && book.type === source)) &&
+    (source === 'all' || recordSource(book,pdfStorageStatuses[book.id])===source) &&
     (!term || (book.title + ' ' + book.url).toLocaleLowerCase().includes(term)));
 }
