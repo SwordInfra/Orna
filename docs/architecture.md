@@ -130,3 +130,10 @@ without exposing credentials or callback parameters.
 - Account ownership is independent of a local library. No records, files,
   URLs, thumbnails, paths, or Google Drive credentials are transmitted to
   SwordLab by this feature. A future sync protocol requires its own design.
+
+
+### PDF cover and document metadata
+
+PDF downloads use a 20-second inactivity deadline reset by actual incoming bytes, not a whole-file deadline. The background renderer watchdog also resets on increasing byte counts and successful PDF metadata parsing; it remains bounded when a parser or renderer hangs. A previously archived PDF may use a freshly signed Orna Cloud R2 GET URL, independent of the user's reading-source preference. Signed URLs are transient and never used as book identities. Without Cloud Sync (or a stored PDF), the authorized original URL or local file is the source.
+
+The total page count is persisted in the individual local record as `pdfMetadata` (bound to the original record URL), independently of the locally cached JPEG. A thumbnail-render error does not discard an already parsed total. Legacy cover states remain readable and old missing totals are recovered once when the record is displayed, while failures remain eligible for background recovery. This avoids a catalog-wide metadata migration on service-worker startup. Cloud metadata and thumbnail replication are a separate protocol evolution; local cache remains available without an account or network connection.

@@ -23,6 +23,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let offscreenOpened = false;
   let onlinePermission = false;
   let coverFailure = null;
+  let coverPageCount;
   let initialOffscreenListenerMiss = true;
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
@@ -52,7 +53,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
             throw new Error('Could not establish connection. Receiving end does not exist.');
           }
           renderedCovers.push(message.book);
-          return coverFailure ? { ok: false, error: coverFailure } : { ok: true, rich: message.book.kind === 'web' };
+          return coverFailure ? { ok: false, error: coverFailure, pageCount:coverPageCount } : { ok: true, pageCount:coverPageCount, rich: message.book.kind === 'web' };
         }
         throw new Error('Unexpected extension runtime message');
       }
@@ -240,16 +241,20 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
 
   // A failed background render is reported and can be explicitly retried.
   coverFailure = '测试：PDF 下载被拒绝';
+  coverPageCount=1000;
   currentTab.url = 'file:///Users/test/retry-cover.pdf';
   response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   await waitForCoverState(response.book.id, 'error');
   assert.match(local.coverStatuses[response.book.id].error, /下载被拒绝/);
+  assert.equal(local.books.find(b=>b.id===response.book.id).pdfMetadata.pageCount,1000,'total survives cover failure without Cloud Sync');
+  coverPageCount=undefined;
   coverFailure = null;
   const retry = await action('generate-cover', { bookId: response.book.id });
   assert.equal(retry.ok, true);
   await waitForCoverState(response.book.id, 'ready');
   assert.equal(local.coverStatuses[response.book.id].error, undefined);
+  assert.equal(local.books.find(b=>b.id===response.book.id).pdfMetadata.pageCount,1000);
 
   // Reconcile stale status from a previous renderer or an interrupted worker.
   const recoveredId = response.book.id;
@@ -261,6 +266,23 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     await waitForCover(recoveredId);
     assert.equal(renderedCovers.length, before + 1, 'missing cover must be recovered');
   }
+  // A visible legacy cached cover requests only its missing page metadata.
+  // A complete record must not enter the renderer again for that request.
+  let beforeMetadata=renderedCovers.length;
+  assert.equal((await action('recover-cover',{bookId:recoveredId,missing:false})).queued,false);
+  await pause();
+  assert.equal(renderedCovers.length,beforeMetadata);
+  // A different legacy record with a cached cover but no total gets one recovery.
+  const legacyBook=local.books.find(b=>b.id!==recoveredId&&b.kind!=='web'&&b.type==='local'&&!b.pdfMetadata);
+  assert.ok(legacyBook);
+  local.coverStatuses[legacyBook.id]={state:'ready',rendererVersion:2};
+  coverPageCount=123;
+  assert.equal((await action('recover-cover',{bookId:legacyBook.id,missing:false})).queued,true);
+  for(let i=0;i<40&&renderedCovers.length===beforeMetadata;i++)await pause();
+  await waitForCover(legacyBook.id);
+  assert.equal(local.books.find(b=>b.id===legacyBook.id).pdfMetadata.pageCount,123);
+  assert.equal((await action('recover-cover',{bookId:legacyBook.id,missing:false})).queued,false);
+  coverPageCount=undefined;
   coverFailure = 'new error';
   await action('generate-cover', {bookId: recoveredId});
   await waitForCoverState(recoveredId, 'error');

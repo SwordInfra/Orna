@@ -1,6 +1,6 @@
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
-import {createPdfStorage} from './cloud-pdf-storage.mjs';
+import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudProgress,cloudPdfUrl,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
@@ -20,7 +20,8 @@ import {
   normalizePdfUrl, cloudReaderPath, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
-import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
+import {createCoverWatchdog} from './cover-transfer.mjs';
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
@@ -43,6 +44,13 @@ async function syncCloudFallback(){
 const coverJobs = new Map();
 let offscreenOpening = null;
 let coverQueue = Promise.resolve();
+const coverWatchdogs=new Map();
+chrome.runtime.onMessage.addListener((message,sender)=>{
+  if(message?.namespace==='orna-cover-progress'&&sender.id===chrome.runtime.id&&sender.url===chrome.runtime.getURL('src/offscreen.html')){
+    coverWatchdogs.get(message.jobId)?.report(message);
+  }
+  return false;
+});
 
 // Only render covers for the user's explicitly saved records. The offscreen
 // renderer runs independently of the extension popup's short lifetime.
@@ -64,18 +72,22 @@ async function openCoverRenderer() {
   return offscreenOpening;
 }
 
-async function setCoverStatus(bookId, status) {
+async function setCoverStatus(bookId, status, expectedUrl) {
   return serialWrite(async () => {
     const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
-    if(!(await records.get(bookId))?.tracked)return false;
+    const current=await records.get(bookId);
+    if(!current?.tracked||(expectedUrl!==undefined&&current.url!==expectedUrl))return false;
     const next = { ...status, rendererVersion: COVER_RENDERER_VERSION };
-    if (JSON.stringify(coverStatuses[bookId]) === JSON.stringify(next)) return true;
-    await chrome.storage.local.set({ coverStatuses: { ...coverStatuses, [bookId]: next } });
+    const patch=JSON.stringify(coverStatuses[bookId])===JSON.stringify(next)?{}:{coverStatuses:{...coverStatuses,[bookId]:next}};
+    const pageCount=next.pageCount;
+    const book=Number.isSafeInteger(pageCount)&&pageCount>0&&next.url===current.url
+      ? {...current,pdfMetadata:{url:current.url,pageCount}} : current;
+    await records.update(book,current,patch);
     return true;
-  });
+  },{background:true});
 }
 
-async function renderInOffscreen(book) {
+async function renderInOffscreen(book, jobId, needPageCount, sourceUrl) {
   // createDocument() may resolve just before the document's module registers
   // its message listener. Retry that startup race without retrying real PDF
   // parsing/permission errors.
@@ -85,10 +97,10 @@ async function renderInOffscreen(book) {
       const response = await chrome.runtime.sendMessage({
         namespace: 'weblibrary-offscreen',
         type: 'render-cover',
-        book
+        book, jobId, needPageCount, sourceUrl
       });
       if (!response) throw new Error('封面渲染进程尚未就绪');
-      if (!response.ok) throw new Error(response.error || '第一页封面渲染失败');
+      if (!response.ok) throw Object.assign(new Error(response.error || '第一页封面渲染失败'),{pageCount:response.pageCount});
       return response;
     } catch (error) {
       lastError = error;
@@ -109,33 +121,37 @@ function scheduleCover(book, { force = false } = {}) {
   const job = coverQueue.catch(() => {}).then(async () => {
     // Removed records must not be downloaded or rendered.
     const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
-    if(!(await records.get(book.id))?.tracked)return;
+    const current=await records.get(book.id);
+    if(!current?.tracked||current.url!==book.url)return;
     if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)) return;
+    const previous=coverStatuses[book.id];
+    let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
+    const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
     try {
-      if (!await mayReadCoverSource(book.url)) {
-        await setCoverStatus(book.id, { state: 'permission-required' });
+      const cloud=web||book.type==='local'?null:await pdfStorage.open(book,{forCover:true,signal:AbortSignal.timeout(5000)});
+      if (!cloud&&!await mayReadCoverSource(book.url)) {
+        await setCoverStatus(book.id, { state: 'permission-required',...metadata() },book.url);
         return;
       }
-      if (!await setCoverStatus(book.id, { state: 'rendering' })) return;
+      if (!await setCoverStatus(book.id, { state: 'rendering',...metadata() },book.url)) return;
       await openCoverRenderer();
-      let timer, result;
+      let watchdog, result;
+      const jobId=crypto.randomUUID();
       try {
-        result = await Promise.race([
-          renderInOffscreen(book),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('封面生成超时')), 45000);
-          })
-        ]);
+        const timeout=new Promise((_,reject)=>{
+          watchdog=createCoverWatchdog(()=>reject(new Error('封面生成超时')));
+          coverWatchdogs.set(jobId,watchdog);
+        });
+        result=await Promise.race([renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url),timeout]);
+        pageCount=result.pageCount??watchdog.pageCount??pageCount;
       } catch (error) {
+        pageCount=error.pageCount??watchdog?.pageCount??pageCount;
         if (error.message === '封面生成超时') {
           await chrome.offscreen.closeDocument().catch(() => {});
         }
         throw error;
-      } finally { clearTimeout(timer); }
-      const previous=coverStatuses[book.id];
-      const pageCount=result.pageCount??(previous?.url===book.url?previous.pageCount:undefined);
-      const metadata=!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
-      const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata });
+      } finally { watchdog?.stop();coverWatchdogs.delete(jobId); }
+      const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata() },book.url);
       // A removal during rendering must not resurrect a cached webpage cover.
       if (!retained && web && result.rich) {
         await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id});
@@ -144,8 +160,8 @@ function scheduleCover(book, { force = false } = {}) {
       await setCoverStatus(book.id, {
         state: web ? 'web-fallback' : 'error',
         error: error?.message || '封面生成失败',
-        at: Date.now()
-      });
+        at: Date.now(),...metadata()
+      },book.url);
     }
   }).finally(() => coverJobs.delete(book.id));
   coverJobs.set(book.id, job);
@@ -156,6 +172,17 @@ function scheduleCover(book, { force = false } = {}) {
 // Cloud-restored records need locally generated covers, just like enrollments.
 chrome.storage.onChanged?.addListener((changes,area)=>{
   if(area!=='local')return;
+  if(changes[PDF_STORAGE_KEY]){
+    const {oldValue,newValue}=changes[PDF_STORAGE_KEY];
+    for(const [id,entry] of Object.entries(newValue?.records||{})){
+      if(entry.status!=='stored'||oldValue?.records?.[id]?.status==='stored')continue;
+      Promise.resolve(coverJobs.get(id)).catch(()=>{}).then(async()=>{
+        const book=await records.get(id);
+        const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id];
+        if(book?.tracked&&['error','permission-required'].includes(status?.state))return scheduleCover(book,{force:true});
+      }).catch(()=>{});
+    }
+  }
   if(changes[ACCOUNT_KEY]){invalidateNativeCache();serialWrite(async()=>{
     const {books=[]}=await records.list();
     const scope=await pdfStorage.sessionScope();
@@ -227,7 +254,9 @@ const ready = init().catch(error => {
 ready.then(async () => {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
-    if (book.tracked && (recordKind(book) === 'web' ? !['ready','web-fallback'].includes(coverStatuses[book.id]?.state) : shouldRecoverCover(coverStatuses[book.id]))) {
+    const status=coverStatuses[book.id];
+    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status);
+    if (book.tracked && recover) {
       scheduleCover(book).catch(console.error);
     }
   }
@@ -342,6 +371,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         const currentBook=await records.get(existing.id)||existing;
         freshness=await readingFreshness(currentBook,loginScope);
         timings.settingsCache=freshness.settings;
+        // A newly enrolled/restored record may have neither a local page nor
+        // settings yet. Give this one cold start a bounded chance to restore
+        // the remote page; a known local page never waits for settings.
+        if(!freshness.settings&&!Number.isSafeInteger(currentBook.progress?.page)){
+          await cloudProgress.status(AbortSignal.timeout(650));
+          freshness=await readingFreshness(currentBook,loginScope);
+        }
         if(!freshness.settings)scheduleSettingsRefresh({onlyMissing:true});
         else if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
           // Both read endpoints enforce their own server-side authorization.
@@ -445,10 +481,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
     }
     case 'generate-cover':
     case 'recover-cover': {
-      const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
-      const book = books.find(item => item.id === message.bookId && item.tracked === true);
-      if (!book) throw new Error('记录不存在。');
-      if (message.type === 'recover-cover' && (recordKind(book) === 'web' ? coverStatuses[book.id]?.state !== 'ready' : !shouldRecoverCover(coverStatuses[book.id], { missing: true }))) {
+      const book=await records.get(message.bookId);
+      if (!book?.tracked) throw new Error('记录不存在。');
+      const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
+      const status=coverStatuses[book.id],missing=message.missing!==false;
+      const recover=recordKind(book)==='web'?missing&&status?.state==='ready':
+        shouldRecoverCover(status,{missing,missingPageCount:missingCoverPageCount(book,status)});
+      if (message.type === 'recover-cover' && !recover) {
         return { queued: false };
       }
       scheduleCover(book, { force: true }).catch(console.error);
