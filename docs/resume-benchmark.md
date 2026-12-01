@@ -38,7 +38,7 @@ Storage read time overlaps the business stages. The warm source path performs 26
 ## Follow-up priorities
 
 1. Avoid hashing and sorting the entire library for a selected-record pull; reduce repeated storage reads and unnecessary status writes. Target complexity independent of library size for lookup, then assess persistence cost.
-2. Combine settings, fresh progress and optional signed link into a single Resume API. Retain a fresh remote revision check on every enabled new reader; do not introduce a stale progress cache.
+2. Refresh settings independently every 30 seconds, and send the fresh progress pull and optional signing request concurrently. Retain the independent protocols and fresh remote revision check on every enabled new reader; do not introduce a stale progress cache.
 3. Narrow native cache invalidation to relevant reader lifecycle events, and overlap independent read-only work where safe. Never parallelize conflicting storage commits.
 4. Collect production authenticated API and R2 data-plane timings separately with a dedicated test account, and actual browser measurements on user devices. Do not interpret synthetic 100 ms delays as a production network baseline.
 
@@ -96,3 +96,26 @@ The benchmark now asserts bounded full-record reads on the warm resume
 path and records the number of record keys read/written. Index validation
 and the remaining account-scoped cloud metadata are still size-dependent.
 No production network or browser-render latency is included.
+
+
+## Concurrent independent requests (0.0.27)
+
+Settings use a persisted account-scoped snapshot, refreshed on a dedicated
+30-second alarm. Automatic progress and catalog synchronization consume this
+snapshot; the existing two-minute fallback alarm is unchanged. Foreground
+reading never fetches settings, even if the cache is stale; without a valid
+account-scoped snapshot it opens locally and schedules a background refresh.
+Every new cloud-backed reader obtains a fresh signed URL concurrently with
+the fresh progress pull. No aggregate API or D1 migration is introduced.
+
+First harness run (100 ms injected per request; 30 measured samples):
+
+| Case | Prior serial P50 | Concurrent P50 |
+|---|---:|---:|
+| Source, cached settings | 103.2 | 103.3 |
+| Source, stale settings | 204.4 | 102.9 |
+| Cloud, stale settings + new signature | 306.3 | 106.4 |
+
+Each new cloud-backed reader performs exactly one pull and one signing
+request, zero foreground settings requests. These are synthetic network
+delays, not production browser/render latency. Stage timers overlap.
