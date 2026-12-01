@@ -34,7 +34,8 @@ const server=createServer((req,res)=>{
   if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':bytes.length,'cache-control':'no-store'});return res.end(bytes);}
   res.writeHead(200,{'content-type':'text/html'});res.end('<title>Orna web fixture</title>');
 });
-let chrome;
+let chrome,portal;
+const chooserReady=join(temp,"portal-ready"),chooserReceipt=join(temp,"portal-receipt");
 async function wait(fn,label,ms=30000){
   const end=Date.now()+ms;let error;
   while(Date.now()<end){try{const result=await fn();if(result)return result;}catch(e){error=e.message;}await sleep(200);}
@@ -42,7 +43,7 @@ async function wait(fn,label,ms=30000){
 }
 function launch(){
   // Chrome 137+ disallows --load-extension in official builds. Use the
-  // actual extensions manager's Load unpacked folder chooser in Xvfb.
+  // actual extensions manager's Load unpacked via the isolated XDG portal.
   const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
@@ -118,51 +119,11 @@ async function installFromManager(id){
   await evaluate(settings.sessionId,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})');
   await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getProfileConfiguration().then(c=>c.inDeveloperMode===true)'),'developer mode enabled');
   await chrome.send('Target.activateTarget',{targetId:settings.targetId});
-  // Open the genuine Chrome file chooser. X11 keyboard events select the
-  // same folder a human would select; no profile preferences are patched.
-  const selection=chrome.send('Runtime.evaluate',{expression:'chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})',awaitPromise:true,returnByValue:true,userGesture:true},settings.sessionId,45000);
-  selection.catch(()=>{});
-  const xdo=(...args)=>execFileSync('xdotool',args,{encoding:'utf8'}).trim();
-  const chooserTitle=/extension directory|load extension|select folder|choose folder|select a folder/i;
-  const focus=()=>{try{return xdo('getwindowfocus','getwindowname');}catch{return '';}};
-  const dialog=await wait(()=>{
-    const title=focus();
-    return chooserTitle.test(title)&&title;
-  },'native folder chooser',8000);
-  const window=xdo('getwindowfocus');
-  report.folderChooser=dialog;
-  xdo('windowactivate','--sync',window);
-  // GTK's location entry can navigate to a directory rather than accept it.
-  // Navigate to the parent, select the payload folder in the file list, and
-  // activate the chooser's actual Open/Select action.
-  xdo('key','--clearmodifiers','ctrl+l');
-  await sleep(500);
-  xdo('key','--clearmodifiers','ctrl+a');
-  xdo('type','--clearmodifiers','--delay','5',temp+'/');
-  xdo('key','--clearmodifiers','Return');
-  await sleep(1000);
-  xdo('key','--clearmodifiers','Tab');
-  await sleep(300);
-  if(chooserTitle.test(focus())){
-    xdo('type','--clearmodifiers','--delay','50','extension');
-    await sleep(500);
-    await sleep(300);
-  }
-  if(chooserTitle.test(focus()))xdo('key','--clearmodifiers','alt+o');
-  await sleep(1000);
-  if(chooserTitle.test(focus())){
-    // Most GTK file choosers place the positive action bottom-right.
-    const geo=xdo('getwindowgeometry','--shell',window);
-    report.chooserGeometry=geo;
-    const w=Number(geo.match(/WIDTH=(\d+)/)?.[1]),h=Number(geo.match(/HEIGHT=(\d+)/)?.[1]);
-    if(w&&h)xdo('mousemove','--window',window,String(w-65),String(h-25),'click','1');
-    await sleep(1000);
-    if(chooserTitle.test(focus())&&w&&h)xdo('mousemove','--window',window,String(w-65),'25','click','1');
-  }
-  report.chooserAfterSelection=focus();
-  const chosen=await selection;
+  // Substitute only the OS folder selection, not Chrome's installer.
+  const chosen=await chrome.send('Runtime.evaluate',{expression:'chrome.developerPrivate.loadUnpacked({failQuietly:true,populateError:true})',awaitPromise:true,returnByValue:true,userGesture:true},settings.sessionId,30000);
   assert.ok(!chosen.exceptionDetails,JSON.stringify(chosen.exceptionDetails));
   assert.ok(!chosen.result.value,JSON.stringify(chosen.result.value));
+  report.folderChooser=await readFile(chooserReceipt,'utf8');
   const registered=await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+'&&x.state==="ENABLED"))'),'persistent unpacked registration');
   report.installRegistration={state:registered.state,location:registered.location};
   await closeTab(settings.targetId);
@@ -179,6 +140,11 @@ try{
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
   const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
+  portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
+  await wait(async()=>{
+    if(portal.exitCode!==null)throw Error('test portal exited: '+portal.exitCode);
+    return (await readFile(chooserReady,'utf8'))==='ready';
+  },'isolated file chooser portal ready',5000);
   chrome=launch();
   const version=await chrome.send('Browser.getVersion');report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
@@ -250,7 +216,7 @@ try{
 } catch(error){
   report.error=error.stack||String(error);throw error;
 } finally{
-  await chrome?.stop().catch(()=>{});server.closeAllConnections();await new Promise(r=>server.close(r));
+  await chrome?.stop().catch(()=>{});portal?.kill();server.closeAllConnections();await new Promise(r=>server.close(r));
   if(process.env.ORNA_CHROME_REPORT)await writeFile(process.env.ORNA_CHROME_REPORT,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
   await rm(temp,{recursive:true,force:true});
