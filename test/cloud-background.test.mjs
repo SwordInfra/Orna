@@ -68,6 +68,13 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(order.at(-1),'https://example.test/a.pdf#page=86');
     assert.equal(data.books[0].nativeReaderKey,edgePdfRecordId(online.url));
     assert.equal(data.books[0].cloudReader,undefined);
+    // Chrome can still restore the canonical page without inventing an Edge
+    // native database identity on an unsupported browser.
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Chrome/158.0'}});
+    order.length=0;preference='cloud';
+    assert.equal((await open('online')).ok,true);
+    assert.equal(order.at(-1),cloudURL+'#page=86');
+    assert.equal(data.books[0].cloudReader.nativeKey,undefined);
   }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
 });
 
