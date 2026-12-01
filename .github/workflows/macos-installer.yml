@@ -81,7 +81,7 @@ jobs:
         run: bash installer/macos/scripts/test-release-policy.sh
       - name: Test native installer core
         run: |
-          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Sources/ExtensionArchive.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
+          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Sources/ExtensionArchive.swift installer/macos/Sources/NativeActivation.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests"
       - name: Configure Developer ID and notarization
         if: needs.preflight.outputs.publish == 'true' && env.RELEASE_SIGNING == 'notarized'

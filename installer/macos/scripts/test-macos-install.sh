@@ -19,6 +19,7 @@ test ! -e "$MOUNT/Orna.app"
 test ! -e "$COMPANION/Contents/Resources/Extension"
 test -f "$COMPANION/Contents/Resources/UpdatePublicKey.txt"
 test -f "$COMPANION/Contents/Resources/ExtensionPublicKey.txt"
+test -f "$COMPANION/Contents/Resources/swordlab.png"
 codesign --verify --deep --strict "$MOUNT/Orna Installer.app"
 codesign --verify --deep --strict "$COMPANION"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$MOUNT/Orna Installer.app/Contents/Info.plist")" = dev.swordlab.orna.installer

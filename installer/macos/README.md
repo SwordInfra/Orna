@@ -14,17 +14,33 @@ On first installation the setup panel offers Chrome and Edge: enable Developer
 mode, then drag the extension folder or select Load unpacked. Click Done
 after adding Orna. You can eject the DMG.
 
-The permanent Orna.app offers Check for updates, Reload Browser Extension,
-browser setup and Uninstall. Check for updates reads the two signed release
-feeds and compares their versions independently. Extension-only updates
-download a ZIP and replace only the managed extension directory, without
-restarting the app. Native-only updates download a DMG, replace only the
-native app and restart it. Keep the browser registration and fixed extension
-ID/path to retain local reading data. The installed-version marker requests
-a reload in the direct-distribution extension; manual Reload remains available.
+The permanent Orna.app automatically checks for updates on launch. The
+compact window contains Software Update, Browsers and a collapsed Advanced
+section. It uses the original SwordLab brand asset and wordmark gradient from
+the studio website. Uninstall lives exclusively in Advanced, and its native
+confirmation sheet defaults to Cancel. First installation offers inline browser
+selection, a setup guide with a drag source, or Set up later.
+
+Extension-only updates download a signed ZIP and replace only the managed
+extension directory. Native-only updates replace the app and restart it.
+The signed feeds and versions remain independent. Keep the browser registration
+and fixed extension ID/path to retain local reading data.
+
+Direct-distribution extensions independently check for activation every 30
+seconds and on startup. On macOS, the existing signed Orna executable is also
+a short-lived Native Messaging host (no daemon), registered for the pinned
+extension ID only. It reports the managed version and records actual running
+version acknowledgements per browser/profile. Only version, browser and a random
+local profile identifier are exchanged; no PDF, record or account data. Store
+builds do not request the nativeMessaging permission. The local version marker
+remains a fallback; activation retries at most three times per version pair with
+a 60-second cooldown. An explicit Retry activation starts a fresh retry budget.
+The UI distinguishes installed files from confirmed browser activation. A
+closed browser activates on its next launch. If a legacy extension cannot
+reload itself, one manual reload via Manage may be necessary to migrate.
 Repair downloads a fresh signed extension if it is missing.
 
-Uninstall removes the app by default; optionally remove managed extension
+Uninstall removes the app and its native activation host registration by default; optionally remove managed extension
 files too. Browser profiles, local reading storage and cloud records are not
 traversed. Removing the extension through Chrome/Edge can delete browser data.
 No upgrade compatibility or bridge is provided for the old bundled DMG

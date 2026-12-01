@@ -17,6 +17,8 @@ test('installer payload has pinned ID, only runtime files and no source maps', a
     assert.equal(manifest.version, original.version);
     assert.deepEqual(JSON.parse(await readFile(join(output, 'installed-version.json'))),{version:manifest.version});
     assert.equal(original.key, undefined, 'store builds must not use direct distribution ID');
+    assert.ok(manifest.permissions.includes('nativeMessaging'));
+    assert.ok(!original.permissions.includes('nativeMessaging'), 'native host is direct-distribution only');
     const key = Buffer.from(manifest.key, 'base64');
     assert.equal(createPublicKey({key, format:'der', type:'spki'}).asymmetricKeyType, 'rsa');
     const id = createHash('sha256').update(key).digest('hex').slice(0, 32).replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c,16)));
