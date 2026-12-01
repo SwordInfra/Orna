@@ -13,15 +13,6 @@ private final class ManagerContent: NSView {
     override var isFlipped: Bool { true }
 }
 private let brandPurple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
-private final class DangerButton: NSButton {
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
-        (dark ? NSColor(srgbRed: 0.58, green: 0.38, blue: 0.41, alpha: 1) : NSColor(srgbRed: 216/255.0, green: 160/255.0, blue: 168/255.0, alpha: 1)).setStroke()
-        path.stroke()
-        super.draw(dirtyRect)
-    }
-}
 private final class StudioWordmark: NSControl {
     override var isFlipped: Bool { false }
     private let mark = Bundle.main.url(forResource: "swordlab", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
@@ -75,7 +66,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
     private var activationTarget: String?
     private var activationStarted = Date()
     private var activationRetry = false
-    private let uninstallButton = DangerButton(frame: .zero)
+    private let uninstallButton = OrnaActionButton(title: "Uninstall…", style: .destructive)
 
     init(application: URL, version: String) {
         self.application = application
@@ -165,13 +156,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         advancedItems.append(separator(405))
         advancedItems.append(label("Uninstall Orna", NSRect(x: 38, y: 418, width: 210, height: 18), bold: true))
         advancedItems.append(label("Remove Orna from this Mac.", NSRect(x: 38, y: 438, width: 245, height: 18), size: 11))
-        uninstallButton.title = "Uninstall…"
         uninstallButton.target = self; uninstallButton.action = #selector(uninstall)
-        uninstallButton.isBordered = false
-        uninstallButton.contentTintColor = .systemRed
-        uninstallButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        uninstallButton.imagePosition = .imageLeft
-        uninstallButton.frame = NSRect(x: 281, y: 420, width: 121, height: 32)
+        uninstallButton.frame = NSRect(x: 281, y: 422, width: 121, height: OrnaActionButton.secondaryHeight)
         content.addSubview(uninstallButton); advancedItems.append(uninstallButton)
         footer.frame = NSRect(x: 24, y: 410, width: 392, height: 28)
         footer.setAccessibilityLabel("SwordLab website")
@@ -219,7 +205,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         captureNativeUISnapshots(content, name: "manager")
         setExpanded(true, animate: false)
         captureNativeUISnapshots(content, name: "manager-advanced")
-        let open = !uninstallButton.isHidden && content.bounds.contains(uninstallButton.frame) && content.bounds.contains(footer.frame)
+        let open = !uninstallButton.isHidden && content.bounds.contains(uninstallButton.frame) && content.bounds.contains(footer.frame) && uninstallButton.verifyDestructiveRendering()
         setExpanded(false, animate: false)
         return collapsed && open && uninstallButton.isHidden && content.bounds.contains(footer.frame)
     }

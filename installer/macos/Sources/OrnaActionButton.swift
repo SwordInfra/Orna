@@ -4,10 +4,12 @@ import AppKit
 /// but a full-height painted surface. AppKit's rounded bezel is a fixed-size
 /// system glyph: increasing its frame alone does not increase its visible height.
 final class OrnaActionButton: NSButton {
-    enum Style: Equatable { case primary, secondary }
+    enum Style: Equatable { case primary, secondary, destructive }
     static let primaryHeight: CGFloat = 36
     static let secondaryHeight: CGFloat = 32
     private let style: Style
+    private static let trashIconSize: CGFloat = 12
+    private static let iconGap: CGFloat = 6
 
     init(title: String, style: Style, target: AnyObject? = nil, action: Selector? = nil) {
         self.style = style
@@ -17,7 +19,7 @@ final class OrnaActionButton: NSButton {
         self.action = action
         isBordered = false
         setButtonType(.momentaryPushIn)
-        font = .systemFont(ofSize: 13, weight: style == .primary ? .semibold : .medium)
+        font = .systemFont(ofSize: style == .destructive ? 12 : 13, weight: style == .primary ? .semibold : .medium)
         alignment = .center
         focusRingType = .exterior
     }
@@ -34,6 +36,39 @@ final class OrnaActionButton: NSButton {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
     }
 
+    private var dangerInk: NSColor {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? NSColor(srgbRed: 1, green: 169/255.0, blue: 169/255.0, alpha: 1)
+                    : NSColor(srgbRed: 166/255.0, green: 28/255.0, blue: 47/255.0, alpha: 1)
+    }
+    private var dangerBorder: NSColor {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return dark ? NSColor(srgbRed: 149/255.0, green: 97/255.0, blue: 105/255.0, alpha: 1)
+                    : NSColor(srgbRed: 216/255.0, green: 160/255.0, blue: 168/255.0, alpha: 1)
+    }
+
+    private func drawTrash(at origin: NSPoint, color: NSColor) {
+        let size = Self.trashIconSize
+        // Use an explicit 12 pt line icon, not the NSButton cell's intrinsic
+        // image size. Map top-down coordinates in either AppKit orientation.
+        func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            NSPoint(x: origin.x + x, y: origin.y + (isFlipped ? y : size - y))
+        }
+        let path = NSBezierPath()
+        path.lineWidth = 1.15
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: point(1, 3)); path.line(to: point(11, 3))
+        path.move(to: point(4, 3)); path.line(to: point(4, 1))
+        path.line(to: point(8, 1)); path.line(to: point(8, 3))
+        path.move(to: point(2.5, 3)); path.line(to: point(3.2, 11))
+        path.line(to: point(8.8, 11)); path.line(to: point(9.5, 3))
+        path.move(to: point(5, 5)); path.line(to: point(5, 9))
+        path.move(to: point(7, 5)); path.line(to: point(7, 9))
+        color.setStroke()
+        path.stroke()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let pressed = cell?.isHighlighted == true
         let textColor: NSColor
@@ -45,11 +80,14 @@ final class OrnaActionButton: NSButton {
         case .secondary:
             (pressed ? NSColor.selectedControlColor : NSColor.controlBackgroundColor).setFill()
             textColor = isEnabled ? .labelColor : .disabledControlTextColor
+        case .destructive:
+            (pressed && isEnabled ? dangerInk.withAlphaComponent(0.08) : NSColor.controlBackgroundColor).setFill()
+            textColor = isEnabled ? dangerInk : dangerInk.withAlphaComponent(0.45)
         }
         let path = outline
         path.fill()
-        if style == .secondary {
-            NSColor.separatorColor.setStroke()
+        if style != .primary {
+            (style == .destructive ? dangerBorder : NSColor.separatorColor).setStroke()
             path.lineWidth = 1
             path.stroke()
         }
@@ -59,8 +97,15 @@ final class OrnaActionButton: NSButton {
         ]
         let text = title as NSString
         let size = text.size(withAttributes: attrs)
-        text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
-                  withAttributes: attrs)
+        var textX = bounds.midX - size.width / 2
+        if style == .destructive {
+            let iconSize = Self.trashIconSize
+            let groupWidth = iconSize + Self.iconGap + size.width
+            let groupX = bounds.midX - groupWidth / 2
+            drawTrash(at: NSPoint(x: groupX, y: bounds.midY - iconSize / 2), color: textColor)
+            textX = groupX + iconSize + Self.iconGap
+        }
+        text.draw(at: NSPoint(x: textX, y: bounds.midY - size.height / 2), withAttributes: attrs)
     }
 
     override func highlight(_ flag: Bool) {
@@ -75,6 +120,49 @@ final class OrnaActionButton: NSButton {
 
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { outline.fill() }
+
+    /// Verify the actual destructive control in both appearances: its glyph
+    /// and title have room for symmetric padding, red foreground pixels are
+    /// visible, and the center is not a solid danger-colored fill.
+    func verifyDestructiveRendering() -> Bool {
+        guard style == .destructive, bounds.height >= Self.secondaryHeight else { return false }
+        let attrs: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 12)]
+        let titleWidth = (title as NSString).size(withAttributes: attrs).width
+        guard bounds.width >= titleWidth + Self.trashIconSize + Self.iconGap + 20 else { return false }
+        let original = appearance
+        defer { appearance = original }
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            appearance = NSAppearance(named: name)
+            needsDisplay = true
+            guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds),
+                  bitmap.pixelsHigh > 0, bitmap.pixelsWide > 0 else { return false }
+            cacheDisplay(in: bounds, to: bitmap)
+            let sx = CGFloat(bitmap.pixelsWide) / bounds.width
+            let sy = CGFloat(bitmap.pixelsHigh) / bounds.height
+            let ink = dangerInk
+            func matches(_ color: NSColor?) -> Bool {
+                guard let color = color?.usingColorSpace(.sRGB) else { return false }
+                return abs(color.redComponent - ink.redComponent) < 0.17 &&
+                       abs(color.greenComponent - ink.greenComponent) < 0.17 &&
+                       abs(color.blueComponent - ink.blueComponent) < 0.17 &&
+                       color.alphaComponent > 0.8
+            }
+            let iconX = bounds.midX - (Self.trashIconSize + Self.iconGap + titleWidth) / 2
+            var iconPixels = 0
+            var textPixels = 0
+            for y in Int(4 * sy)..<Int((bounds.height - 4) * sy) {
+                for x in Int(10 * sx)..<Int((bounds.width - 10) * sx) {
+                    if matches(bitmap.colorAt(x: x, y: y)) {
+                        if CGFloat(x) / sx < iconX + Self.trashIconSize { iconPixels += 1 }
+                        else if CGFloat(x) / sx > iconX + Self.trashIconSize + Self.iconGap { textPixels += 1 }
+                    }
+                }
+            }
+            if iconPixels < 4 || textPixels < 4 ||
+                matches(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(5 * sy))) { return false }
+        }
+        return true
+    }
 
     /// Run on the actual AppKit control, not just its frame. The uninterrupted
     /// vertical band avoids the label and samples the rendered pixels at 1x/2x.

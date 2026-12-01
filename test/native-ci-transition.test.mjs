@@ -60,3 +60,13 @@ test('both native windows compile the same full-height action button instead of 
   assert.match(manager,/action\.verifyRenderedHeight\(/);
   assert.match(installer,/primary\.verifyRenderedHeight\(/);
 });
+
+test('uninstall shares the custom action renderer rather than the native image/title layout',()=>{
+  const manager=read('installer/macos/Sources/main.swift');
+  const button=read('installer/macos/Sources/OrnaActionButton.swift');
+  assert.match(manager,/let uninstallButton = OrnaActionButton\(title: "Uninstall…", style: \.destructive\)/);
+  assert.doesNotMatch(manager,/class DangerButton|uninstallButton\.image\s*=|uninstallButton\.imagePosition\s*=/);
+  assert.match(button,/case \.destructive:/);
+  assert.match(button,/trashIconSize: CGFloat = 12/);
+  assert.match(manager,/uninstallButton\.verifyDestructiveRendering\(/);
+});
