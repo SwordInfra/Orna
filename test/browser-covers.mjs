@@ -982,10 +982,31 @@ try {
   console.log('PASS about: version, developer, local documents, modal and both feature tabs');
   // Actual computed styles use the shared violet palette in every extension
   // view. Real thumbnails and semantic success/error states remain distinct.
-  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(248, 246, 252)');
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
   assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
-  assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
+  assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
+  async function assertFlatRecords(theme){
+    await page.mouse.move(0,0);
+    const layout=await page.evaluate(()=>{
+      const style=selector=>getComputedStyle(document.querySelector(selector));
+      const canvas=style('body').backgroundColor;
+      const row=style('.record-row'), group=style('.record-rows');
+      const headerButtons=[...document.querySelectorAll('.library-about-entry > .outline')].map(el=>el.getBoundingClientRect());
+      return {
+        unified:['.site-header','.library-tabs','#view-records','.records-header'].every(selector=>style(selector).backgroundColor===canvas),
+        flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
+        divider:row.borderBottomWidth==='1px',
+        compact:style('.record-read').minWidth==='0px' && style('.record-status-menu summary').minWidth==='0px',
+        equalButtons:headerButtons.length===2 && Math.abs(headerButtons[0].width-headerButtons[1].width)<1 && headerButtons[0].height===headerButtons[1].height,
+        canvas
+      };
+    });
+    assert.deepEqual(layout,{unified:true,flat:true,divider:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(255, 255, 255)'});
+    if(shots)await page.screenshot({path:join(shots,'flat-records-'+theme+'.png')});
+  }
+  await assertFlatRecords('light');
+
   await page.locator('#open-settings').click();
   await page.locator('#settings-dialog #open-about').click();
   assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
@@ -1004,6 +1025,7 @@ try {
   await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
   assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(29, 24, 41)');
   assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 19, 33)');
+  await assertFlatRecords('dark');
   for(const filename of ['account','welcome','privacy','licenses','changelog']){
     const themed=await context.newPage();
     await themed.goto('chrome-extension://'+id+'/src/'+filename+'.html');
