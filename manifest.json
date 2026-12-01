@@ -6,7 +6,6 @@
   "minimum_chrome_version": "120",
   "permissions": [
     "tabs",
-    "activeTab",
     "storage",
     "alarms",
     "idle",
@@ -26,6 +25,7 @@
     }
   },
   "options_page": "src/library.html",
+  "optional_permissions": ["activeTab"],
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*"

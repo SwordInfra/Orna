@@ -1,7 +1,7 @@
 import {createRecordStore} from './record-store.mjs';
 import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
-import { extensionSettingsUrl } from './browser/identity.mjs';
+import { extensionSettingsUrl, supportsVisualProgress, hasVisualPermission, requestVisualPermission } from './browser/identity.mjs';
 export { extensionSettingsUrl };
 
 // onInstalled is distinct from startup and upgrade; existing installations
@@ -27,16 +27,22 @@ export function installWelcome(doc = document, api = chrome) {
   const accessStatus = doc.querySelector('#welcome-access-status');
   const filesStatus = doc.querySelector('#welcome-files-status');
   const win = doc.defaultView;
-  let busy = false, generation = 0;
+  const visual=doc.querySelector('#welcome-visual');
+  const visualStatus=doc.querySelector('#welcome-visual-status');
+  const supported=supportsVisualProgress(win.navigator.userAgent);
+  doc.querySelector('#welcome-visual-row').hidden=!supported;
+  if(supported)doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
+  let busy = false, visualBusy=false, generation = 0;
   function status(element, message) {
     element.textContent = message;
     element.hidden = !message;
   }
   async function refresh() {
     const revision = ++generation;
-    const [web, local] = await Promise.allSettled([
+    const [web, local, visualGrant] = await Promise.allSettled([
       api.permissions.contains({origins:[...COVER_ORIGINS]}),
-      api.extension.isAllowedFileSchemeAccess()
+      api.extension.isAllowedFileSchemeAccess(),
+      supported?hasVisualPermission(api):false
     ]);
     if (revision !== generation) return;
     const granted = web.status === 'fulfilled' && web.value;
@@ -48,6 +54,10 @@ export function installWelcome(doc = document, api = chrome) {
     files.dataset.granted = String(allowed);
     if (granted) status(accessStatus,'');
     if (allowed) status(filesStatus,'');
+    const visualAllowed=visualGrant.status==='fulfilled'&&visualGrant.value;
+    visual.textContent=t(visualAllowed?'已授权':'授权');
+    visual.disabled=!supported||visualBusy||visualAllowed;
+    if(visualAllowed)status(visualStatus,'');
   }
   access.addEventListener('click', async () => {
     if (busy || access.disabled) return;
@@ -63,6 +73,14 @@ export function installWelcome(doc = document, api = chrome) {
       busy = false;
       await refresh();
     }
+  });
+  visual.addEventListener('click',async()=>{
+    if(!supported||visualBusy||visual.disabled)return;
+    visualBusy=true;visual.disabled=true;
+    try{
+      if(!await requestVisualPermission(api))status(visualStatus,t('未授权，仍可正常收藏。'));
+    }catch{status(visualStatus,t('授权失败，请重试。'));}
+    finally{visualBusy=false;await refresh();}
   });
   files.addEventListener('click', async () => {
     if (files.disabled) return;

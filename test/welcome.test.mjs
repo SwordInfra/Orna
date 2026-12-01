@@ -73,3 +73,25 @@ test('welcome has localized optional actions; requests only after explicit click
 test('no automatic authorization prompt in normal record interfaces',async()=>{
   for(const file of ['src/popup.js','src/library.js'])assert.doesNotMatch(await readFile(file,'utf8'),/offerOnce|claim-cover-intro|permissions\.request/);
 });
+
+test('Chrome alone offers optional page tracking permission, and only after explicit click',async()=>{
+  const html=await readFile('src/welcome.html','utf8');
+  for(const [ua,expected] of [['Mozilla Chrome/158.0',true],['Mozilla Chrome/158.0 Edg/158.0',false]]){
+    const doc=new JSDOM(html).window.document;
+    Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:ua});
+    const requests=[];let granted=false;
+    const api={runtime:{id:'test'},permissions:{contains:async details=>details.permissions?granted:false,request:async details=>{requests.push(details);granted=true;return true;}},extension:{isAllowedFileSchemeAccess:async()=>false},tabs:{create:async()=>{}}};
+    const controller=installWelcome(doc,api);await controller.refresh();
+    const row=doc.querySelector('#welcome-visual-row'),button=doc.querySelector('#welcome-visual');
+    assert.equal(row.hidden,!expected);
+    assert.equal(requests.length,0);
+    if(expected){
+      button.click();await new Promise(r=>setTimeout(r,0));
+      assert.deepEqual(requests,[{permissions:['activeTab']}]);
+      assert.equal(button.disabled,true);
+    }else{
+      button.click();await new Promise(r=>setTimeout(r,0));
+      assert.equal(requests.length,0);
+    }
+  }
+});
