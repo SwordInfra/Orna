@@ -1,3 +1,4 @@
+import {BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
 // Controlled unit-level benchmark: real background/Cloud Sync modules,
 // synthetic storage, tabs and API responses. No browser or production IO.
 import assert from 'node:assert/strict';
@@ -26,13 +27,13 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
  const target=books[0],lk=await libraryKey(user,{kind:'record',source:'online_pdf',url:target.url});
  const signDate=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
  const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user+'/'+lk+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+signDate+'&X-Amz-Expires=7200';
- const data={books,shelves:[{id:'reading',name:'未分类'}],coverStatuses:Object.fromEntries(books.map(b=>[b.id,{state:'ready'}])),nativeProgressDb:profile+'Pdf/pdfSQLite'};
+ const data={[BOOK_INDEX]:books.map(identity),...Object.fromEntries(books.map(b=>[bookKey(b.id),b])),shelves:[{id:'reading',name:'未分类'}],coverStatuses:Object.fromEntries(books.map(b=>[b.id,{state:'ready'}])),nativeProgressDb:profile+'Pdf/pdfSQLite'};
  if(loggedIn)data[ACCOUNT_KEY]={token,expiresAt:Date.now()+3600000};
  const session={nativeProgressDiscovery:{db:profile+'Pdf/pdfSQLite'}};
  let metrics=null,opened;
  const measure=(label,start)=>{if(metrics){metrics[label]=(metrics[label]||0)+performance.now()-start;metrics[label+'Count']=(metrics[label+'Count']||0)+1;}};
- const get=store=>async keys=>{const start=performance.now();const names=Array.isArray(keys)?keys:[keys];const result=Object.fromEntries(names.map(k=>[k,structuredClone(store[k])]));measure('storageRead',start);return result;};
- const set=store=>async patch=>{const start=performance.now();Object.assign(store,structuredClone(patch));measure('storageWrite',start);};
+ const get=store=>async keys=>{const start=performance.now();const names=Array.isArray(keys)?keys:[keys];const result=Object.fromEntries(names.map(k=>[k,structuredClone(store[k])]));if(metrics)metrics.recordReads=(metrics.recordReads||0)+names.filter(k=>k.startsWith('book:')).length;measure('storageRead',start);return result;};
+ const set=store=>async patch=>{const start=performance.now();Object.assign(store,structuredClone(patch));if(metrics)metrics.recordWrites=(metrics.recordWrites||0)+Object.keys(patch).filter(k=>k.startsWith('book:')).length;measure('storageWrite',start);};
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:edge?'Edg/158.0':'Chrome/158.0'}});
  globalThis.chrome={storage:{local:{get:get(data),set:set(data)},session:{get:get(session),set:set(session)}},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>edge},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event(),getPlatformInfo:async()=>({os:'linux'})},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>{if(metrics)metrics.tabQueryCount=(metrics.tabQueryCount||0)+1;return [];},create:async({url})=>{opened=url;}}};
  globalThis.fetch=async(url,opts)=>{
@@ -54,7 +55,7 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
  for(let i=0;i<35;i++){
    if(cold&&data[CLOUD_KEY])data[CLOUD_KEY].settingsCheckedAt=0;
    // Changing title invalidates the cached signed link without touching the settings TTL.
-   if(signMiss)data.books[0].title="Renamed "+i;
+   if(signMiss)data[bookKey(target.id)].title="Renamed "+i;
    if(edge&&cold)chrome.tabs.onUpdated.emit(1,{url:'about:blank'},{id:1,url:'about:blank'});
    metrics={};const start=performance.now();const result=await call('open-record');metrics.wall=performance.now()-start;
    assert.equal(result.ok,true,result.error);
@@ -63,10 +64,11 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
    assert.equal(metrics.pullCount||0,loggedIn&&!local?1:0);
    if(edge)assert.equal(metrics.nativeReads||0,cold?2:0);
    if(cloud){assert.ok(opened.includes('.r2.cloudflarestorage.com/'));assert.equal(metrics.signCount||0,signMiss?1:0);}
+   if(!edge||!cold)assert.ok((metrics.recordReads||0)<=5,'single resume must not load the catalog records');
    if(i>=5)rows.push({...metrics,...result.timings});
    metrics=null;
  }
- const fields=['wall','queueMs','nativeMs','progressMs','signingMs','storageRead','storageWrite','settings','pull','sign','storageReadCount','storageWriteCount','tabQueryCount','nativeReads','settingsCount','pullCount','signCount'];
+ const fields=['wall','queueMs','nativeMs','progressMs','signingMs','storageRead','storageWrite','settings','pull','sign','storageReadCount','storageWriteCount','recordReads','recordWrites','tabQueryCount','nativeReads','settingsCount','pullCount','signCount'];
  const summary=Object.fromEntries(fields.map(k=>[k,summarize(rows.map(r=>r[k]||0))]));
  report.scenarios.push({name,count,delay,summary,samples:rows});
 }

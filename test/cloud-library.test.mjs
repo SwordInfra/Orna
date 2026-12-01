@@ -1,3 +1,5 @@
+import {createRecordStore} from '../src/record-store.mjs';
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudLibrary,LIBRARY_KEY} from '../src/cloud-library.mjs';
@@ -30,10 +32,10 @@ function fixture(){
   };
   function device(initial=base()){
     const data={...clone(initial),[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
-    const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,clone(data[k])])),set:async patch=>Object.assign(data,clone(patch))};
+    const storage=fixtureStorage(data);
     const client=createCloudLibrary(storage);
     const sync=(options={})=>client.sync({userId:'a',mode:'orna_cloud',active:async()=>true,request:(op,body)=>request('a',op,body),...options});
-    async function remove(id){const books=data.books.filter(b=>b.id!==id);await storage.set({books,...await client.deletionPatch({books:data.books.filter(b=>b.id===id)})});}
+    async function remove(id){const books=data.books.filter(b=>b.id!==id);await createRecordStore(storage).replace(books,await client.deletionPatch({books:data.books.filter(b=>b.id===id)}));}
     return {data,client,sync,remove};
   }
   return {device,calls,accounts,setFail:v=>fail=v,lose:()=>lose=true};

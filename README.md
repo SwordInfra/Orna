@@ -163,3 +163,5 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 ## Direct distribution on macOS
 
 Install Orna.app once, then use Check for updates in Applications to upgrade the app and extension. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
+
+- [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.

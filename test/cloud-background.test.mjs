@@ -1,3 +1,4 @@
+import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
@@ -40,7 +41,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.fail('unexpected network request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,data[key]])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},
     extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
@@ -117,7 +118,7 @@ test('background exposes automatic and manual sync outcomes without duplicate re
     assert.fail('unexpected network request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,data[key]])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},
     extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
@@ -166,7 +167,7 @@ test('record-list refresh pulls remote progress without opening any PDF',async()
     assert.fail('unexpected request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,data[key]])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},
     extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
@@ -197,7 +198,7 @@ test('fresh signed-in storage restores cloud catalog before pulling the PDF page
     assert.fail('Unexpected request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,structuredClone(data[key])])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
     runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
@@ -230,7 +231,7 @@ test('continue reading preempts an in-flight background full sync without waitin
     assert.fail('unexpected request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,structuredClone(data[key])])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
     runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
@@ -268,7 +269,7 @@ test('a stale cached page uses a bounded pull and opens locally if the API is sl
     assert.fail('unexpected request '+url);
   };
   globalThis.chrome={
-    storage:{local:{get:async k=>Object.fromEntries((Array.isArray(k)?k:[k]).map(key=>[key,structuredClone(data[key])])),set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data)},
     permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
     runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
@@ -296,7 +297,7 @@ test('unsigned and expired sessions open online and local PDFs without entering 
   const reads=[],requests=[],urls=[],originalFetch=globalThis.fetch;
   globalThis.fetch=async url=>{requests.push(url);throw Error('No network');};
   globalThis.chrome={
-    storage:{local:{get:async k=>{const keys=Array.isArray(k)?k:[k];reads.push(...keys);return Object.fromEntries(keys.map(key=>[key,structuredClone(data[key])]));},set:async patch=>Object.assign(data,structuredClone(patch))}},
+    storage:{local:fixtureStorage(data,{onRead:keys=>reads.push(...keys)})},
     permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async()=>{},onAlarm:event()},
     runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},
