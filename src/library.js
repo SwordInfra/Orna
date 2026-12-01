@@ -1,3 +1,4 @@
+import {installSettingsNavigation} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
@@ -31,6 +32,9 @@ installAccountEntry();
 const addToast = createToast(document);
 $('#open-settings').addEventListener('click', () => show('settings'));
 const settingsPage = installSettings(document, language, undefined, {inline:true,theme});
+const settingsNavigation = installSettingsNavigation(document);
+let returnView='records';
+$('#exit-settings').addEventListener('click',()=>{show(returnView);$('#open-settings').focus();});
 installAbout(document, chrome.runtime.getManifest());
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
@@ -88,6 +92,8 @@ $('#relink-pdf-form').addEventListener('submit',async event=>{
 });
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
+  const enteringSettings=view==='settings'&&state.view!=='settings';
+  if (enteringSettings) returnView=state.view;
   state.view = view;
   document.querySelectorAll('.top-tab').forEach(button => {
     const active = button.dataset.view === view;
@@ -97,6 +103,9 @@ function show(view) {
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
   $('#view-settings').hidden = view !== 'settings';
+  $('.library-tabs').hidden = view === 'settings';
+  $('#settings-nav').hidden = view !== 'settings';
+  if (enteringSettings) settingsNavigation.reset();
   $('#open-settings').setAttribute('aria-pressed',String(view==='settings'));
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
   if (view === 'settings') window.history.replaceState(null,'',window.location.pathname+window.location.search+'#settings');
