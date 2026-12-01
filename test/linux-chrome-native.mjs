@@ -41,8 +41,8 @@ async function wait(fn,label,ms=30000){
   throw Error('Timed out: '+label+(error?' ('+error+')':''));
 }
 function launch(){
-  // Chrome 137+ disallows --load-extension in official builds. The supported
-  // CDP pipe installation path is available only in this isolated test process.
+  // Chrome 137+ disallows --load-extension in official builds. Use the
+  // actual extensions manager's directory drop, with CDP as test input.
   const p=spawn(executable,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+profile,'--window-size=1200,850','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
   p.stderr.on('data',x=>{stderr=(stderr+x).slice(-4000);});
@@ -112,11 +112,19 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
-async function enableDeveloperMode(){
+async function installFromManager(id){
   const settings=await newTab('chrome://extensions/');
   await wait(()=>evaluate(settings.sessionId,'typeof chrome.developerPrivate?.updateProfileConfiguration==="function"'),'Chrome extension settings');
   await evaluate(settings.sessionId,'chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})');
   await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getProfileConfiguration().then(c=>c.inDeveloperMode===true)'),'developer mode enabled');
+  await chrome.send('Target.activateTarget',{targetId:settings.targetId});
+  const data={items:[],files:[payload],dragOperationsMask:1};
+  for(const type of ['dragEnter','dragOver','drop']){
+    await chrome.send('Input.dispatchDragEvent',{type,x:600,y:300,data},settings.sessionId);
+    await sleep(300);
+  }
+  const registered=await wait(()=>evaluate(settings.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+'&&x.state==="ENABLED"))'),'persistent directory drop registration');
+  report.installRegistration={state:registered.state,location:registered.location};
   await closeTab(settings.targetId);
 }
 async function grantFiles(id){
@@ -134,8 +142,7 @@ try{
   chrome=launch();
   const version=await chrome.send('Browser.getVersion');report.product=version.product;
   assert.doesNotMatch(version.userAgent,/Edg\//);
-  await enableDeveloperMode();
-  assert.equal((await chrome.send('Extensions.loadUnpacked',{path:payload})).id,id);
+  await installFromManager(id);
   let lib=await openLibrary(id);
   assert.equal(await evaluate(lib.sessionId,'typeof chrome.pdfViewerPrivate'),'undefined');
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
@@ -188,7 +195,7 @@ try{
   // Do not reinstall on restart: verify the existing registration first.
   const manager=await newTab('chrome://extensions/');
   await wait(()=>evaluate(manager.sessionId,'typeof chrome.developerPrivate?.getExtensionsInfo==="function"'),'extension manager after restart');
-  const registration=await evaluate(manager.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+')||null)');
+  const registration=await wait(()=>evaluate(manager.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+')||null)'),'persistently installed extension after restart');
   report.restartRegistration=registration?{state:registration.state,disableReasons:registration.disableReasons,location:registration.location}:null;
   assert.equal(registration?.state,'ENABLED',JSON.stringify(report.restartRegistration));
   await closeTab(manager.targetId);
