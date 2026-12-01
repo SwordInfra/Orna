@@ -26,6 +26,7 @@ import {createCoverWatchdog} from './cover-transfer.mjs';
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
+const UPDATE_ALARM='orna-installed-update';
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
@@ -242,6 +243,7 @@ async function init() {
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+  if(chrome.runtime.getManifest?.().key&&!await chrome.alarms.get?.(UPDATE_ALARM))await chrome.alarms.create(UPDATE_ALARM,{periodInMinutes:0.5});
   if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
   if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
 }
@@ -261,6 +263,11 @@ ready.then(async () => {
     }
   }
 }).catch(console.error);
+function scheduleInstalledUpdate(){
+  if(!chrome.runtime.getManifest?.().key)return;
+  serialWrite(async signal=>{await ready;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
+}
+ready.then(scheduleInstalledUpdate).catch(console.error);
 
 async function updateKnownTab(tab) {
   const url = tab?.url || tab?.pendingUrl;
@@ -708,8 +715,9 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
   if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
+  if(alarm.name===UPDATE_ALARM)scheduleInstalledUpdate();
   if (alarm.name === ALARM_NAME) {
-    readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;try{await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);}finally{if(!signal.aborted)await checkInstalledUpdate();}},{background:true})).catch(console.error);
+    readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(console.error);
   }
 });
 

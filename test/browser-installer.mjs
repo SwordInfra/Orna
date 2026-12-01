@@ -50,7 +50,7 @@ try{
   const originalWorker=context.serviceWorkers().find(w=>new URL(w.url()).host===expected);
   assert.ok(originalWorker);
   // Trigger the same alarm that the background worker polls in production.
-  await page.evaluate(()=>chrome.alarms.create('reading-tick',{when:Date.now()+100}));
+  await page.evaluate(()=>chrome.alarms.create('orna-installed-update',{when:Date.now()+100}));
   // A reload destroys the original service worker and all extension pages.
   // Wait for its observable teardown instead of polling a stale worker handle.
   const deadline=Date.now()+45000;

@@ -5,169 +5,319 @@ let destination = ExtensionInstaller.destination()
 let installer = ExtensionInstaller()
 let sourceApp = Bundle.main.bundleURL
 let args = Array(CommandLine.arguments.dropFirst())
+if args.first?.hasPrefix("chrome-extension://") == true { exit(args.first == NativeActivation.origin ? NativeActivation.run() : 1) }
 if args == ["--mode-only"] { print("manager"); exit(0) }
 
+// Native controls retain macOS keyboard navigation and light/dark appearance.
+private final class ManagerContent: NSView {
+    override var isFlipped: Bool { true }
+}
+private let brandPurple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
+private final class DangerButton: NSButton {
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+        (dark ? NSColor(srgbRed: 0.58, green: 0.38, blue: 0.41, alpha: 1) : NSColor(srgbRed: 216/255.0, green: 160/255.0, blue: 168/255.0, alpha: 1)).setStroke()
+        path.stroke()
+        super.draw(dirtyRect)
+    }
+}
+private final class StudioWordmark: NSControl {
+    override var isFlipped: Bool { false }
+    private let mark = Bundle.main.url(forResource: "swordlab", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let font = NSFont.systemFont(ofSize: 18, weight: .heavy)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .kern: -0.8]
+        let sword = "Sword" as NSString, lab = "Lab" as NSString
+        let sw = sword.size(withAttributes: attrs).width
+        let lw = lab.size(withAttributes: attrs).width
+        let x = (bounds.width - sw - lw - 29) / 2
+        mark?.draw(in: NSRect(x: x, y: 2, width: 24, height: 24))
+        // Use the same diagonal wordmark gradient as the website; only Sword is colored.
+        let start = dark ? NSColor(srgbRed: 217/255.0, green: 187/255.0, blue: 246/255.0, alpha: 1) : brandPurple
+        let end = dark ? NSColor(srgbRed: 168/255.0, green: 118/255.0, blue: 220/255.0, alpha: 1) : NSColor(srgbRed: 71/255.0, green: 33/255.0, blue: 146/255.0, alpha: 1)
+        let pattern = NSImage(size: NSSize(width: max(1, sw), height: 24), flipped: false) { rect in
+            NSGradient(starting: start, ending: end)?.draw(in: rect, angle: -45)
+            return true
+        }
+        var swordAttrs = attrs
+        swordAttrs[.foregroundColor] = NSColor(patternImage: pattern)
+        sword.draw(at: NSPoint(x: x+29, y: 4), withAttributes: swordAttrs)
+        var labAttrs = attrs
+        labAttrs[.foregroundColor] = dark ? NSColor(srgbRed: 248/255.0, green: 243/255.0, blue: 253/255.0, alpha: 1) : NSColor(srgbRed: 48/255.0, green: 36/255.0, blue: 63/255.0, alpha: 1)
+        lab.draw(at: NSPoint(x: x+29+sw, y: 4), withAttributes: labAttrs)
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { NSWorkspace.shared.open(URL(string: "https://swordlab.dev/")!) }
+}
 final class CompanionWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     let application: URL
     let version: String
-    private let status = NSTextField(wrappingLabelWithString: "Check for the latest version.")
-    private let reloadButton = NSButton(title: "Reload Browser Extension", target: nil, action: nil)
+    private let status = NSTextField(labelWithString: "Checking for updates…")
+    private let detail = NSTextField(wrappingLabelWithString: "")
     private let versionLabel = NSTextField(labelWithString: "")
-    private let updateHeading = NSTextField(labelWithString: "Software Update")
     private let action = NSButton(title: "Check for updates", target: nil, action: nil)
+    private let progress = NSProgressIndicator()
+    private let advanced = NSButton(title: "Advanced", target: nil, action: nil)
+    private let chevron = NSImageView()
+    private let advancedCard = NSBox()
+    private let footer = StudioWordmark(frame: .zero)
+    private var advancedItems: [NSView] = []
+    private var expanded = false
+    private var browserLabels: [NSTextField] = []
+    private var browserButtons: [NSButton] = []
     private var releases: [UpdateRelease] = []
     private var busy = false
     private var setup: SetupWindow?
-    private let uninstallButton = NSButton(title: "Uninstall…", target: nil, action: nil)
+    private var timer: Timer?
+    private var activationTarget: String?
+    private var activationStarted = Date()
+    private var activationRetry = false
+    private let uninstallButton = DangerButton(frame: .zero)
 
     init(application: URL, version: String) {
         self.application = application
         self.version = version
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 520),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 442),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Orna"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 520))
+        let content = ManagerContent(frame: NSRect(x: 0, y: 0, width: 440, height: 442))
         window.contentView = content
-        func label(_ title: String, _ frame: NSRect, size: CGFloat = 13, bold: Bool = false, centered: Bool = false) {
+        func label(_ title: String, _ frame: NSRect, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
             let text = NSTextField(labelWithString: title)
-            text.font = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-            text.alignment = centered ? .center : .left
+            text.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
             text.textColor = bold ? .labelColor : .secondaryLabelColor
             text.frame = frame
             content.addSubview(text)
+            return text
         }
-        func button(_ title: String, _ frame: NSRect, _ selector: Selector) -> NSButton {
-            let b = NSButton(title: title, target: self, action: selector)
-            b.frame = frame
-            b.bezelStyle = .rounded
-            content.addSubview(b)
-            return b
+        func card(_ box: NSBox, _ frame: NSRect) {
+            box.frame = frame; box.boxType = .custom; box.cornerRadius = 9
+            box.fillColor = .controlBackgroundColor; box.borderColor = .separatorColor
+            content.addSubview(box)
         }
-        let icon = NSImageView(frame: NSRect(x: 184, y: 424, width: 72, height: 72))
+        func separator(_ y: CGFloat, _ x: CGFloat = 38, _ width: CGFloat = 364) -> NSBox {
+            let box = NSBox(frame: NSRect(x: x, y: y, width: width, height: 1))
+            box.boxType = .separator; content.addSubview(box); return box
+        }
+        let icon = NSImageView(frame: NSRect(x: 24, y: 20, width: 54, height: 54))
         icon.image = NSApplication.shared.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         content.addSubview(icon)
-        label("Orna", NSRect(x: 24, y: 386, width: 392, height: 34), size: 25, bold: true, centered: true)
-        versionLabel.frame = NSRect(x: 24, y: 361, width: 392, height: 20)
-        versionLabel.alignment = .center
+        _ = label("Orna", NSRect(x: 91, y: 23, width: 325, height: 30), size: 25, bold: true)
+        versionLabel.frame = NSRect(x: 91, y: 55, width: 325, height: 20)
         versionLabel.textColor = .secondaryLabelColor
+        versionLabel.font = .systemFont(ofSize: 12)
         content.addSubview(versionLabel)
         refreshVersion()
-        // Attach controls directly to the window content. Do not rely on
-        // NSBox's implicit content-view sizing for essential actions.
-        updateHeading.frame = NSRect(x: 24, y: 328, width: 392, height: 20)
-        updateHeading.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(updateHeading)
-        status.frame = NSRect(x: 24, y: 287, width: 392, height: 36)
-        status.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        status.alignment = .left
-        status.textColor = .secondaryLabelColor
+        _ = label("Software Update", NSRect(x: 24, y: 96, width: 392, height: 20), bold: true)
+        card(NSBox(), NSRect(x: 24, y: 120, width: 392, height: 100))
+        status.frame = NSRect(x: 38, y: 132, width: 364, height: 20)
+        status.font = .systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(status)
-        action.target = self
-        action.action = #selector(updateAction)
-        action.bezelStyle = .rounded
-        action.bezelColor = NSColor(srgbRed: 0.44, green: 0.31, blue: 0.79, alpha: 1)
-        action.frame = NSRect(x: 24, y: 253, width: 392, height: 32)
+        detail.frame = NSRect(x: 38, y: 153, width: 364, height: 27)
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        content.addSubview(detail)
+        action.target = self; action.action = #selector(updateAction)
+        action.bezelStyle = .rounded; action.bezelColor = brandPurple
+        action.frame = NSRect(x: 37, y: 180, width: 366, height: 32)
         content.addSubview(action)
-        reloadButton.target = self
-        reloadButton.action = #selector(reloadBrowser)
-        reloadButton.bezelStyle = .rounded
-        reloadButton.frame = NSRect(x: 24, y: 213, width: 392, height: 30)
-        content.addSubview(reloadButton)
-        label("Browsers", NSRect(x: 24, y: 190, width: 200, height: 20), bold: true)
+        progress.frame = NSRect(x: 40, y: 191, width: 360, height: 10)
+        progress.style = .bar; progress.isIndeterminate = true; progress.isHidden = true
+        content.addSubview(progress)
+        _ = label("Browsers", NSRect(x: 24, y: 235, width: 392, height: 20), bold: true)
+        card(NSBox(), NSRect(x: 24, y: 259, width: 392, height: 90))
         for (index, browser) in InstallerBrowser.allCases.enumerated() {
-            let y = CGFloat(151 - 40 * index)
+            let y = CGFloat(267 + 44 * index)
             let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID)
-            if let installed = installed {
-                let browserIcon = NSImageView(frame: NSRect(x: 24, y: y, width: 27, height: 27))
-                browserIcon.image = NSWorkspace.shared.icon(forFile: installed.path)
-                browserIcon.imageScaling = .scaleProportionallyDown
-                content.addSubview(browserIcon)
-            }
-            label(browser.name == "Chrome" ? "Google Chrome" : "Microsoft Edge",
-                  NSRect(x: 60, y: y + 4, width: 235, height: 20), size: 13, bold: true)
-            let manage = button("Manage", NSRect(x: 316, y: y - 1, width: 100, height: 30),
-                                browser == .chrome ? #selector(openChrome) : #selector(openEdge))
+            let browserIcon = NSImageView(frame: NSRect(x: 38, y: y+5, width: 27, height: 27))
+            browserIcon.image = installed.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+            browserIcon.imageScaling = .scaleProportionallyDown
+            content.addSubview(browserIcon)
+            _ = label(browser.name == "Chrome" ? "Google Chrome" : "Microsoft Edge",
+                      NSRect(x: 77, y: y, width: 228, height: 17), size: 13, bold: true)
+            browserLabels.append(label("Checking status…", NSRect(x: 77, y: y+18, width: 235, height: 17), size: 11))
+            let manage = NSButton(title: "Manage", target: self, action: browser == .chrome ? #selector(openChrome) : #selector(openEdge))
+            manage.bezelStyle = .inline; manage.contentTintColor = brandPurple
+            manage.frame = NSRect(x: 325, y: y+2, width: 77, height: 27)
             manage.isEnabled = installed != nil
+            browserButtons.append(manage)
+            content.addSubview(manage)
         }
-        _ = button("Set up browser", NSRect(x: 24, y: 64, width: 155, height: 30), #selector(showSetup))
-        uninstallButton.target = self
-        uninstallButton.action = #selector(uninstall)
-        uninstallButton.bezelStyle = .rounded
+        _ = separator(304)
+        card(advancedCard, NSRect(x: 24, y: 365, width: 392, height: 40))
+        advanced.target = self; advanced.action = #selector(toggleAdvanced)
+        advanced.isBordered = false; advanced.alignment = .left
+        advanced.font = .systemFont(ofSize: 13, weight: .medium)
+        advanced.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        advanced.imagePosition = .imageLeft
+        advanced.frame = NSRect(x: 37, y: 370, width: 366, height: 30)
+        content.addSubview(advanced)
+        chevron.frame = NSRect(x: 386, y: 379, width: 12, height: 12)
+        chevron.contentTintColor = .secondaryLabelColor
+        content.addSubview(chevron)
+        advancedItems.append(separator(405))
+        advancedItems.append(label("Uninstall Orna", NSRect(x: 38, y: 418, width: 210, height: 18), bold: true))
+        advancedItems.append(label("Remove Orna from this Mac.", NSRect(x: 38, y: 438, width: 245, height: 18), size: 11))
+        uninstallButton.title = "Uninstall…"
+        uninstallButton.target = self; uninstallButton.action = #selector(uninstall)
+        uninstallButton.isBordered = false
         uninstallButton.contentTintColor = .systemRed
-        uninstallButton.frame = NSRect(x: 261, y: 64, width: 155, height: 30)
-        content.addSubview(uninstallButton)
-        label("SwordLab · swordlab.dev", NSRect(x: 24, y: 18, width: 392, height: 20), size: 11, centered: true)
+        uninstallButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        uninstallButton.imagePosition = .imageLeft
+        uninstallButton.frame = NSRect(x: 281, y: 420, width: 121, height: 32)
+        content.addSubview(uninstallButton); advancedItems.append(uninstallButton)
+        footer.frame = NSRect(x: 24, y: 410, width: 392, height: 28)
+        footer.setAccessibilityLabel("SwordLab website")
+        footer.toolTip = "swordlab.dev"
+        content.addSubview(footer)
+        setExpanded(false, resize: false)
         configureMenu()
+        refreshBrowserStatus()
         window.center()
     }
+    private func setExpanded(_ value: Bool, resize: Bool = true, animate: Bool = true) {
+        expanded = value
+        advancedItems.forEach { $0.isHidden = !value }
+        advancedCard.frame.size.height = value ? 100 : 40
+        footer.frame.origin.y = value ? 470 : 410
+        chevron.image = NSImage(systemSymbolName: value ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        advanced.setAccessibilityLabel(value ? "Advanced, expanded" : "Advanced, collapsed")
+        if resize {
+            let target = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 440, height: value ? 502 : 442))
+            var frame = window.frame
+            frame.origin.y += frame.height - target.height
+            frame.size.height = target.height
+            window.setFrame(frame, display: true, animate: animate && window.isVisible)
+        }
+    }
+    @objc private func toggleAdvanced() { setExpanded(!expanded) }
     private func configureMenu() {
         let menu = NSMenu()
         let root = NSMenuItem()
         menu.addItem(root)
         let items = NSMenu(title: "Orna")
         root.submenu = items
-        for (title, selector) in [("Check for Updates…", #selector(checkForUpdates)), ("Reload Browser Extension…", #selector(reloadBrowser)), ("Uninstall Orna…", #selector(uninstall))] {
-            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
-            item.target = self
-            items.addItem(item)
-        }
+        let item = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        item.target = self; items.addItem(item)
         items.addItem(.separator())
         items.addItem(withTitle: "Quit Orna", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApplication.shared.mainMenu = menu
     }
     func verifyUI() -> Bool {
         guard let content = window.contentView else { return false }
-        let controls = [action, reloadButton, uninstallButton]
-        let required = ["Check for updates", "Reload Browser Extension", "Uninstall…"]
-        let menuTitles = NSApplication.shared.mainMenu?.items.first?.submenu?.items.map(\.title) ?? []
-        return zip(controls, required).allSatisfy { pair in
-            let (button, title) = pair
-            return button.title == title && button.superview === content && !button.isHidden && button.isEnabled &&
-            content.bounds.contains(button.frame) && button.target === self && button.action != nil
-        } && ["Check for Updates…", "Reload Browser Extension…", "Uninstall Orna…"].allSatisfy(menuTitles.contains)
+        let collapsed = uninstallButton.isHidden && !advanced.isHidden && content.bounds.contains(advanced.frame) &&
+            action.title == "Check for updates" && content.bounds.contains(action.frame) && !action.isHidden &&
+            !(NSApplication.shared.mainMenu?.items.first?.submenu?.items.map(\.title).contains("Uninstall Orna…") ?? true)
+        setExpanded(true, animate: false)
+        let open = !uninstallButton.isHidden && content.bounds.contains(uninstallButton.frame) && content.bounds.contains(footer.frame)
+        setExpanded(false, animate: false)
+        return collapsed && open && uninstallButton.isHidden && content.bounds.contains(footer.frame)
+    }
+    func monitorActivation() {
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshBrowserStatus() }
+        refreshBrowserStatus()
+    }
+    private func refreshBrowserStatus() {
+        let disk = (try? installer.manifest(at: destination).version)
+        let running = NSWorkspace.shared.runningApplications
+        var waiting = false, confirmed = 0, pendingLaunch = false
+        for (index, browser) in InstallerBrowser.allCases.enumerated() {
+            let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID) != nil
+            let live = running.contains { $0.bundleIdentifier == browser.bundleID }
+            let reports = NativeActivation.reports(browser)
+            let fresh = reports.filter { Date().timeIntervalSince1970 - $0.seen < 90 }
+            let last = reports.max { $0.seen < $1.seen }
+            let text: String
+            if !installed { text = "Not installed" }
+            else if !live {
+                text = last != nil && disk != nil && last?.version != disk ? "Update on next launch" : last.map { $0.version + " · Last seen" } ?? "Not running"
+                if last != nil && last?.version != disk { pendingLaunch = true }
+            } else if !fresh.isEmpty, let disk = disk, fresh.allSatisfy({ $0.version == disk }) {
+                text = disk + " · Active"; confirmed += 1
+            } else if let old = fresh.first(where: { $0.version != disk }) {
+                text = old.version + " · Activating…"; waiting = true
+            } else {
+                text = "Awaiting version confirmation"; waiting = true
+            }
+            browserLabels[index].stringValue = text
+        }
+        guard let target = activationTarget else { return }
+        if waiting && Date().timeIntervalSince(activationStarted) < 200 {
+            setStatus("Activating update…", detail: "Waiting for browser version confirmation.")
+            return
+        }
+        activationTarget = nil
+        activationRetry = waiting
+        action.title = waiting ? "Retry activation" : "Check for updates"
+        progress.stopAnimation(nil); progress.isHidden = true; action.isHidden = false; action.isEnabled = true
+        uninstallButton.isEnabled = true; busy = false
+        if waiting {
+            setStatus("Activation not confirmed", detail: "Open Manage if the browser still shows an old version.")
+        } else if pendingLaunch || confirmed == 0 {
+            setStatus("Update installed", detail: "Version " + target + " will activate on next launch.")
+        } else {
+            setStatus("Update complete", detail: "Orna " + target + " is active.", success: true)
+        }
+    }
+    private func waitForActivation() {
+        refreshVersion()
+        guard let disk = try? installer.manifest(at: destination).version else { return }
+        activationTarget = disk; activationStarted = Date(); activationRetry = false
+        action.isHidden = true; progress.isHidden = false; progress.startAnimation(nil)
+        busy = true; uninstallButton.isEnabled = false
+        refreshBrowserStatus()
     }
     @objc func checkForUpdates() {
         guard !busy else { return }
-        releases = []
+        releases = []; activationRetry = false
         action.title = "Check for updates"
         updateAction()
     }
-    @objc func reloadBrowser() {
-        guard !busy else { return }
-        BrowserReload.open()
-    }
-    private func setStatus(_ message: String, error: Bool = false, success: Bool = false) {
+    private func setStatus(_ message: String, detail explanation: String = "", error: Bool = false, success: Bool = false) {
         status.stringValue = message
-        status.textColor = error ? .systemRed : success ? .systemGreen : .secondaryLabelColor
+        detail.stringValue = explanation
+        status.textColor = error ? .systemRed : success ? .systemGreen : .labelColor
     }
     private func refreshVersion() {
         versionLabel.stringValue = "Extension \((try? installer.manifest(at: destination).version) ?? "not installed") · App \(version)"
     }
     func showUpdated() {
-        setStatus("Orna is updated. If your browser still shows an old version, reload it below.", success: true)
+        waitForActivation()
     }
     @objc func updateAction() {
         guard !busy else { return }
+        if activationRetry {
+            do {
+                let disk = try installer.manifest(at: destination).version
+                try NativeActivation.requestRetry(version: disk)
+                waitForActivation()
+            } catch { setStatus("Could not retry activation", detail: error.localizedDescription, error: true) }
+            return
+        }
         busy = true
         action.isEnabled = false
         uninstallButton.isEnabled = false
-        reloadButton.isEnabled = false
         let selected = releases
+        action.isHidden = true; progress.isHidden = false; progress.startAnimation(nil)
         setStatus(selected.isEmpty ? "Checking for updates…" : "Downloading and installing…")
         let installedApp = application
         let installedVersion = version
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             defer {
-                self.busy = false
-                self.action.isEnabled = true
-                self.uninstallButton.isEnabled = true
-                self.reloadButton.isEnabled = true
+                if self.activationTarget == nil {
+                    self.busy = false
+                    self.action.isEnabled = true; self.action.isHidden = false
+                    self.progress.stopAnimation(nil); self.progress.isHidden = true
+                    self.uninstallButton.isEnabled = true
+                }
             }
             do {
                 let client = try UpdateClient()
@@ -187,8 +337,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
                         }.value
                         restartOrna(at: installedApp, setup: false, updated: true)
                     } else {
-                        self.setStatus("Extension updated. Reload Orna in your browser.", success: true)
-                        self.refreshVersion()
+                        self.waitForActivation()
                         if installer.needsBrowserSetup(at: destination), let manifest = try? installer.manifest(at: destination) {
                             self.setup = SetupWindow(version: manifest.version, folder: destination)
                             self.setup?.window.makeKeyAndOrderFront(nil)
@@ -204,10 +353,14 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
                     self.releases = available
                     self.action.title = available.isEmpty ? "Check for updates" : "Update now"
                     let descriptions = available.map { ($0.kind == .installer ? "App " : "Extension ") + $0.version }
-                    self.setStatus(available.isEmpty ? "Orna is up to date." : descriptions.joined(separator: " · ") + " available.", success: true)
+                    if available.isEmpty {
+                        self.setStatus("You're up to date", detail: "You have the latest version of Orna.", success: true)
+                    } else {
+                        self.setStatus(descriptions.joined(separator: " · ") + " available", detail: "Download and install the latest version.")
+                    }
                 }
             } catch {
-                self.setStatus(error.localizedDescription, error: true)
+                self.setStatus("Update failed", detail: error.localizedDescription, error: true)
             }
         }
     }
@@ -217,33 +370,36 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             if error != nil { DispatchQueue.main.async { self.setStatus("Could not open \(browser.name).", error: true) } }
         }
     }
-    @objc func openChrome() { openBrowser(.chrome) }
-    @objc func openEdge() { openBrowser(.edge) }
+    @objc func openChrome() { if installer.needsBrowserSetup(at: destination) { showSetup() } else { openBrowser(.chrome) } }
+    @objc func openEdge() { if installer.needsBrowserSetup(at: destination) { showSetup() } else { openBrowser(.edge) } }
     @objc func uninstall() {
         guard !busy else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Uninstall Orna?"
-        alert.informativeText = "Keep your browser data, or export a backup before removing the extension."
-        alert.addButton(withTitle: "Uninstall")
-        alert.addButton(withTitle: "Cancel")
+        alert.informativeText = "This will remove Orna from your Mac. Local reading history and cloud records will not be deleted."
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\r"
+        let remove = alert.addButton(withTitle: "Uninstall")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
         let checkbox = NSButton(checkboxWithTitle: "Also remove browser extension files", target: nil, action: nil)
         checkbox.state = .off
-        checkbox.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        alert.accessoryView = checkbox
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            try installer.uninstall(application: application, extensionFolder: destination, removeExtension: checkbox.state == .on)
-            let done = NSAlert()
-            done.messageText = "Orna uninstalled"
-            if checkbox.state == .on { done.informativeText = "Remove the inactive extension in your browser if needed." }
-            done.runModal()
-            NSApplication.shared.terminate(nil)
-        } catch {
-            setStatus(error.localizedDescription, error: true)
-            if !FileManager.default.fileExists(atPath: application.path) {
-                NSAlert(error: error).runModal()
+        checkbox.frame = NSRect(x: 0, y: 28, width: 340, height: 24)
+        let warning = NSTextField(wrappingLabelWithString: "Removing the extension separately in your browser may delete local reading records.")
+        warning.font = .systemFont(ofSize: 11); warning.textColor = .secondaryLabelColor
+        warning.frame = NSRect(x: 0, y: 0, width: 340, height: 27)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 52))
+        accessory.addSubview(checkbox); accessory.addSubview(warning)
+        alert.accessoryView = accessory
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self = self, response == .alertSecondButtonReturn else { return }
+            do {
+                try installer.uninstall(application: self.application, extensionFolder: destination, removeExtension: checkbox.state == .on)
+                NativeActivation.unregister(application: self.application)
                 NSApplication.shared.terminate(nil)
+            } catch {
+                self.setStatus("Could not uninstall", detail: error.localizedDescription, error: true)
             }
         }
     }
@@ -256,8 +412,8 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
         if setup == nil { setup = SetupWindow(version: manifest.version, folder: destination) }
         setup?.window.makeKeyAndOrderFront(nil)
     }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
-    func windowWillClose(_ notification: Notification) { NSApplication.shared.terminate(nil) }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !busy || activationTarget != nil }
+    func windowWillClose(_ notification: Notification) { timer?.invalidate(); NSApplication.shared.terminate(nil) }
 }
 
 // Wait for the running bundle to exit before launching the newly installed app.
@@ -316,8 +472,10 @@ do {
         print("PASS: resolved installed app and visible manager controls and menu")
         exit(0)
     }
+    do { try NativeActivation.register(application: target) } catch { NSLog("Orna native activation registration failed: \(error.localizedDescription)") }
+    manager.monitorActivation()
     manager.window.makeKeyAndOrderFront(nil)
-    if args.contains("--setup") || installer.needsBrowserSetup(at: destination) { manager.showSetup() }
+    if args.contains("--setup") { manager.showSetup() }
     if args.contains("--updated") { manager.showUpdated() }
     else { manager.checkForUpdates() }
     withExtendedLifetime(manager) { app.run() }

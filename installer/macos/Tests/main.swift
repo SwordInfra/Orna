@@ -246,3 +246,28 @@ precondition(!installer.needsBrowserSetup(at: setupFolder))
 precondition(installer.shouldPresentBrowserSetup(intent: .install, folder: setupFolder))
 precondition(!installer.shouldPresentBrowserSetup(intent: .update, folder: setupFolder))
 print("PASS: setup is pending until explicitly completed")
+
+// Native messaging status is scoped to the browser and anonymous profile.
+let activationFolder = root.appendingPathComponent("Activation")
+let activationProfile = UUID().uuidString
+let reportData = try JSONSerialization.data(withJSONObject: ["version": "1.0.0", "browser": "chrome", "profile": activationProfile])
+let response = try NativeActivation.receive(reportData, root: activationFolder, folder: dest)
+let reply = try JSONSerialization.jsonObject(with: response) as! [String: String]
+precondition(reply["version"] == "1.1.0")
+precondition(reply["generation"] == "")
+precondition(NativeActivation.reports(.chrome, root: activationFolder).map(\.version) == ["1.0.0"])
+precondition(NativeActivation.reports(.edge, root: activationFolder).isEmpty)
+try NativeActivation.requestRetry(version: "1.1.0", root: activationFolder)
+let retryData = try NativeActivation.receive(reportData, root: activationFolder, folder: dest)
+let retryReply = try JSONSerialization.jsonObject(with: retryData) as! [String: String]
+precondition(UUID(uuidString: retryReply["generation"] ?? "") != nil)
+let newReport = try JSONSerialization.data(withJSONObject: ["version": "1.1.0", "browser": "chrome", "profile": activationProfile])
+_ = try NativeActivation.receive(newReport, root: activationFolder, folder: dest)
+precondition(NativeActivation.reports(.chrome, root: activationFolder).map(\.version) == ["1.1.0"])
+for malformed in [["version":"bad","browser":"chrome","profile":activationProfile], ["version":"1.0.0","browser":"../edge","profile":activationProfile], ["version":"1.0.0","browser":"edge","profile":"../file"]] {
+    do {
+        _ = try NativeActivation.receive(JSONSerialization.data(withJSONObject: malformed), root: activationFolder, folder: dest)
+        fatalError("Expected invalid native message rejection")
+    } catch {}
+}
+print("PASS: native activation host, version ACK, independent browser reports, retry generation and input validation")

@@ -13,6 +13,7 @@ APP="$WORK/image/Orna.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/extension-public-key.txt" "$APP/Contents/Resources/ExtensionPublicKey.txt"
 cp "$ROOT/update-public-key.txt" "$APP/Contents/Resources/UpdatePublicKey.txt"
+cp "$ROOT/assets/swordlab.png" "$APP/Contents/Resources/swordlab.png"
 mkdir "$WORK/Orna.iconset"
 for SIZE in 16 32 128 256 512; do
   sips -z "$SIZE" "$SIZE" "$ROOT/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
@@ -20,7 +21,7 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/Orna.iconset" -o "$APP/Contents/Resources/Orna.icns"
 for ARCH in arm64 x86_64; do
-  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/BrowserReload.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
+  xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)" "$ROOT/Sources/InstallerCore.swift" "$ROOT/Sources/SetupWindow.swift" "$ROOT/Sources/UpdateClient.swift" "$ROOT/Sources/ExtensionArchive.swift" "$ROOT/Sources/NativeActivation.swift" "$ROOT/Sources/main.swift" -o "$WORK/manager-$ARCH"
 done
 xcrun lipo -create "$WORK/manager-arm64" "$WORK/manager-x86_64" -output "$APP/Contents/MacOS/Orna"
 xcrun lipo "$APP/Contents/MacOS/Orna" -verify_arch arm64 x86_64

@@ -59,11 +59,16 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     private let primary = NSButton(title: "", target: nil, action: nil)
     private let secondary = NSButton(title: "Cancel", target: nil, action: nil)
     private let progress = NSProgressIndicator()
+    private let information = NSBox()
+    private let extensionVersion = NSTextField(labelWithString: "Latest available")
+    private var informationItems: [NSView] = []
+    private var browserItems: [NSView] = []
+    private let purple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
+    private var releaseVersion: String?
     private var intent: InstallIntent = .blocked
     private var busy = false
     private var complete = false
     private var showSetup = false
-    private var needsReload = false
     private var installedUpdate = false
     private var setup: SetupWindow?
     init(target: URL, nativeVersion: String, distributionKey: String, folder: URL = ExtensionInstaller.destination()) {
@@ -90,21 +95,47 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         version.textColor = .secondaryLabelColor
         version.alignment = .center
         content.addSubview(version)
-        let location = NSBox(frame: NSRect(x: 32, y: 145, width: 336, height: 44))
-        location.boxType = .custom
-        location.cornerRadius = 9
-        location.fillColor = .controlBackgroundColor
-        location.borderColor = .separatorColor
-        location.contentViewMargins = .zero
-        content.addSubview(location)
-        let folderIcon = NSImageView(frame: NSRect(x: 12, y: 10, width: 24, height: 24))
-        folderIcon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        folderIcon.contentTintColor = .systemPurple
-        location.contentView?.addSubview(folderIcon)
-        let locationLabel = NSTextField(labelWithString: target.path.hasPrefix("/Applications/") ? "Applications" : "Your Applications")
-        locationLabel.frame = NSRect(x: 44, y: 12, width: 274, height: 20)
-        location.contentView?.addSubview(locationLabel)
-        status.frame = NSRect(x: 32, y: 96, width: 336, height: 43)
+        func card(_ box: NSBox, frame: NSRect) {
+            box.frame = frame; box.boxType = .custom; box.cornerRadius = 9
+            box.fillColor = .controlBackgroundColor; box.borderColor = .separatorColor
+            content.addSubview(box)
+        }
+        func label(_ title: String, frame: NSRect, right: Bool = false, medium: Bool = false) -> NSTextField {
+            let field = NSTextField(labelWithString: title)
+            field.font = .systemFont(ofSize: 12, weight: medium ? .medium : .regular)
+            field.textColor = medium ? .labelColor : .secondaryLabelColor
+            field.alignment = right ? .right : .left
+            field.frame = frame; content.addSubview(field); return field
+        }
+        card(information, frame: NSRect(x: 32, y: 129, width: 336, height: 70))
+        informationItems.append(information)
+        informationItems.append(label("Extension", frame: NSRect(x: 46, y: 171, width: 135, height: 18)))
+        extensionVersion.frame = NSRect(x: 175, y: 171, width: 179, height: 18)
+        extensionVersion.alignment = .right
+        extensionVersion.font = .systemFont(ofSize: 12, weight: .medium)
+        content.addSubview(extensionVersion); informationItems.append(extensionVersion)
+        let separator = NSBox(frame: NSRect(x: 46, y: 164, width: 308, height: 1))
+        separator.boxType = .separator
+        content.addSubview(separator); informationItems.append(separator)
+        informationItems.append(label("Install to", frame: NSRect(x: 46, y: 141, width: 120, height: 18)))
+        informationItems.append(label(target.path.hasPrefix("/Applications/") ? "Applications" : "Your Applications", frame: NSRect(x: 166, y: 141, width: 188, height: 18), right: true, medium: true))
+        for (index, browser) in InstallerBrowser.allCases.enumerated() {
+            let y = CGFloat(162 - index * 39)
+            let box = NSBox()
+            card(box, frame: NSRect(x: 32, y: y, width: 336, height: 35)); browserItems.append(box)
+            let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleID)
+            let icon = NSImageView(frame: NSRect(x: 44, y: y+7, width: 22, height: 22))
+            icon.image = application.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+            content.addSubview(icon); browserItems.append(icon)
+            browserItems.append(label(browser == .chrome ? "Google Chrome" : "Microsoft Edge", frame: NSRect(x: 77, y: y+9, width: 195, height: 18), medium: true))
+            let button = NSButton(title: "Set up", target: self, action: browser == .chrome ? #selector(setupChrome) : #selector(setupEdge))
+            button.bezelStyle = .inline; button.contentTintColor = purple
+            button.frame = NSRect(x: 281, y: y+5, width: 73, height: 25)
+            button.isEnabled = application != nil
+            content.addSubview(button); browserItems.append(button)
+        }
+        browserItems.forEach { $0.isHidden = true }
+        status.frame = NSRect(x: 32, y: 88, width: 336, height: 38)
         status.alignment = .center
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
@@ -116,7 +147,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         content.addSubview(progress)
         primary.frame = NSRect(x: 32, y: 48, width: 336, height: 34)
         primary.bezelStyle = .rounded
-        primary.bezelColor = NSColor(srgbRed: 0.44, green: 0.31, blue: 0.79, alpha: 1)
+        primary.bezelColor = purple
         primary.target = self
         primary.action = #selector(performAction)
         primary.keyEquivalent = "\r"
@@ -129,12 +160,24 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         content.addSubview(secondary)
         refresh()
         window.center()
+        // The DMG intentionally contains no extension; get the signed release
+        // version for display without downloading or installing the payload.
+        Task { @MainActor [weak self] in
+            guard let self = self, let bundle = Bundle(url: source),
+                  let client = try? UpdateClient(bundle: bundle),
+                  let release = try? await client.check(kind: .extensionPackage) else { return }
+            self.releaseVersion = release.version
+            if !self.busy && !self.complete { self.refresh() }
+        }
     }
     private func refresh() {
         do {
             secondary.title = "Cancel"
             intent = try installer.intent(incoming: nativeVersion, key: distributionKey, application: target, extensionFolder: folder)
-            version.stringValue = "Downloads the latest Orna extension"
+            version.stringValue = "A simple yet powerful browser-native reader."
+            extensionVersion.stringValue = releaseVersion ?? "Latest available"
+            informationItems.forEach { $0.isHidden = false }
+            browserItems.forEach { $0.isHidden = true }
             primary.isEnabled = true
             status.stringValue = ""
             status.textColor = .secondaryLabelColor
@@ -144,7 +187,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 heading.stringValue = "Update Orna"; primary.title = "Update"
                 version.stringValue = "\(try installer.applicationVersion(at: target)) → \(nativeVersion) (installer)"
             case .open:
-                heading.stringValue = "Already installed"; primary.title = "Open Orna"; secondary.title = "Done"
+                heading.stringValue = "Orna is installed"; primary.title = "Open Orna"; secondary.title = "Done"
+                extensionVersion.stringValue = (try? installer.manifest(at: folder).version) ?? "Installed"
             case .newer:
                 heading.stringValue = "Newer version installed"; primary.title = "Open Orna"; secondary.title = "Done"
                 version.stringValue = "Installed \(try installer.applicationVersion(at: target))"
@@ -160,13 +204,14 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             status.stringValue = error.localizedDescription; status.textColor = .systemRed
         }
     }
-    private func openManager() {
+    private func openManager(skipSetup: Bool = false) {
         guard !busy else { return }
         busy = true
         primary.isEnabled = false
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        if installer.needsBrowserSetup(at: folder) { config.arguments = ["--setup"] }
+        if skipSetup { config.arguments = ["--skip-setup"] }
+        else if installer.needsBrowserSetup(at: folder) { config.arguments = ["--setup"] }
         else if installedUpdate { config.arguments = ["--updated"] }
         NSWorkspace.shared.openApplication(at: target, configuration: config) { _, error in
             DispatchQueue.main.async {
@@ -177,27 +222,31 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             }
         }
     }
-    private func presentSetup() {
+    private func presentSetup(browser: InstallerBrowser? = nil) {
         if setup == nil {
             setup = SetupWindow(version: (try? installer.manifest(at: folder).version) ?? "", folder: folder) { [weak self] in
                 self?.openManager()
             }
         }
         setup?.window.makeKeyAndOrderFront(nil)
+        if let browser = browser { setup?.open(browser) }
     }
+    @objc private func setupChrome() { presentSetup(browser: .chrome) }
+    @objc private func setupEdge() { presentSetup(browser: .edge) }
     private func finishInstallation(_ installed: String, configure: Bool) {
         complete = true
         showSetup = configure
-        needsReload = !configure
-        installedUpdate = needsReload
-        heading.stringValue = configure ? "Set up your browser" : "Installation complete"
-        version.stringValue = "Orna \(installed)"
-        status.stringValue = configure ? "Enable Developer mode and drag Orna into your browser." : "Reload Orna to finish the update."
+        installedUpdate = !configure
+        heading.stringValue = configure ? "Connect your browser" : "Orna is installed"
+        version.stringValue = configure ? "Add Orna to your preferred browser." : "Everything is ready."
+        status.stringValue = ""
         status.textColor = .secondaryLabelColor
-        primary.title = configure ? "Set up browser" : "Reload Browser Extension"
+        extensionVersion.stringValue = installed
+        informationItems.forEach { $0.isHidden = configure }
+        browserItems.forEach { $0.isHidden = !configure }
+        primary.title = configure ? "Continue" : "Open Orna"
         primary.isEnabled = true
-        secondary.title = "Open Orna"
-        if configure { presentSetup() }
+        secondary.title = configure ? "Set up later" : "Done"
     }
     #if ORNA_PREVIEW
     func verifyFirstInstallUI(payload: URL) throws -> Bool {
@@ -205,14 +254,15 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         let configure = installer.shouldPresentBrowserSetup(intent: intent, folder: folder)
         let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
         finishInstallation(installed, configure: configure)
-        return primary.title == "Set up browser" && primary.isEnabled &&
-            setup?.window.isVisible == true && setup?.verifyUI() == true
+        guard primary.title == "Continue", primary.isEnabled, secondary.title == "Set up later",
+              browserItems.allSatisfy({ !$0.isHidden }), informationItems.allSatisfy({ $0.isHidden }) else { return false }
+        presentSetup()
+        return setup?.window.isVisible == true && setup?.verifyUI() == true
     }
     #endif
     @objc private func performAction() {
         guard !busy else { return }
         if complete && showSetup { presentSetup(); return }
-        if complete && needsReload { BrowserReload.open(); return }
         if !complete { refresh() }
         if complete || intent == .open || intent == .newer {
             openManager()
@@ -228,7 +278,13 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         let target = self.target, folder = self.folder
         busy = true
         heading.stringValue = intent == .update ? "Updating Orna…" : "Installing Orna…"
-        status.stringValue = ""
+        version.stringValue = "Downloading and verifying Orna"
+        status.stringValue = "Installing browser extension"
+        informationItems.forEach { $0.isHidden = true }
+        browserItems.forEach { $0.isHidden = true }
+        primary.title = "Installing…"
+        secondary.title = "Please keep this window open"
+        secondary.frame = NSRect(x: 75, y: 10, width: 250, height: 28)
         progress.isHidden = false
         progress.startAnimation(nil)
         primary.isEnabled = false
@@ -243,6 +299,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 self.busy = false
                 self.progress.stopAnimation(nil); self.progress.isHidden = true
                 self.secondary.isEnabled = true
+                self.secondary.frame = NSRect(x: 125, y: 10, width: 150, height: 28)
                 switch result {
                 case .success(let installed):
                     self.finishInstallation(installed, configure: self.showSetup)
@@ -256,7 +313,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
     }
     @objc private func close() {
         guard !busy else { return }
-        if complete { openManager() }
+        if complete && showSetup { openManager(skipSetup: true) }
         else { NSApplication.shared.terminate(nil) }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
