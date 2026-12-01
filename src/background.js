@@ -334,7 +334,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
       if(await focusOpenRecord(scopedBook)){timings.reusedTab=true;return finish();}
       start=performance.now();
-      const cloud=await pdfStorage.open(book,{signal:AbortSignal.timeout(1000),allowCached:freshness.settings});
+      const cloud=await pdfStorage.open(book,{signal:AbortSignal.timeout(3000),allowCached:freshness.settings});
       timings.signingMs=Math.round(performance.now()-start);
       const target=cloud?{...book,url:cloud.url}:book;
       const alias=cloud?{path:cloudReaderPath(cloud.url),...nativeKeyForCloudReader(cloud.url),scope:cloud.scope}:null;
