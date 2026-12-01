@@ -187,6 +187,7 @@ assert.equal(progress.status,200);assert.equal((await progress.json()).results[0
 // from the private cloud catalog, with the original local files still present.
 await ctx.close();
 await rm(pdf);await rm(pdf2);
+const restoreCallStart=calls.length;
 ctx=await launch('fresh-profile');
 await routeBackend(ctx);
 page=await openLibrary(ctx);
@@ -214,5 +215,6 @@ for(const b of restoredBooks){
  assert.ok(blob.size>0&&blob.type==='image/jpeg');
 }
 assert.ok(calls.filter(c=>c.method==='GET'&&c.op.startsWith('pdf-metadata/')&&c.op.endsWith('/cover')&&c.status===200).length>=2);
+assert.equal(calls.slice(restoreCallStart).filter(c=>c.op.endsWith('/open-direct')).length,0,'restoring thumbnails must not request original PDF URLs');
 console.log('PASS both fresh-profile covers and page counts recovered from D1/R2 with original PDF files deleted');
 }finally{await ctx?.close();await mf.dispose();await rm(temp,{recursive:true,force:true});}
