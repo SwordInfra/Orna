@@ -4,7 +4,7 @@ import { createOptionPicker } from './categories.mjs';
 import { t, localizeStatic, getLanguagePreference } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
 export function installAbout(doc = document, manifest = chrome.runtime.getManifest()) {
-  const entry = doc.querySelector('#open-about');
+  const entry = doc.querySelector('#settings-dialog #open-about');
   const existing = doc.querySelector('#about-dialog');
   if (existing) return existing;
   if (!entry) return null;
@@ -42,7 +42,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
 }
 
 // Shared Settings dialog for the toolbar popup and full library page.
-export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false} = {}) {
+export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme} = {}) {
   const existing = doc.querySelector('#settings-dialog');
   if (existing) return existing;
   const entry = doc.querySelector('#open-settings');
@@ -58,7 +58,9 @@ export function installSettings(doc = document, language, send = message => chro
     <h3 id="settings-general-title">常规</h3>
     <dl class="about-details">
       <div class="about-language-row"><dt id="ui-language-label">界面语言</dt><dd><div id="ui-language"></div></dd></div>
+      <div class="about-theme-row"><dt id="ui-theme-label">外观</dt><dd><div id="ui-theme"></div></dd></div>
     </dl>
+    <p id="theme-error" class="language-error" role="alert" hidden></p>
     <p id="language-error" class="language-error" role="alert" hidden></p>
     <div class="settings-item settings-local-file" hidden>
       <div><strong>本地 PDF 访问权限</strong><p>允许读取电脑中已收藏的 PDF 文件内容</p></div>
@@ -82,6 +84,7 @@ export function installSettings(doc = document, language, send = message => chro
       </div>
     </section>
     ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
+    <section class="settings-card"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
 `;
   localizeStatic(dialog);
   (inline ? doc.querySelector('#settings-mount') : doc.body).append(dialog);
@@ -105,6 +108,27 @@ export function installSettings(doc = document, language, send = message => chro
   });
   mount.querySelector('.category-trigger').setAttribute('aria-labelledby','ui-language-label');
   if (!language) picker.setDisabled(true);
+  const themeError = dialog.querySelector('#theme-error');
+  const themeMount = dialog.querySelector('#ui-theme');
+  const themePicker = createOptionPicker(themeMount, {
+    initialValue:theme?.preference ?? 'system',
+    options:[{id:'system',name:t('跟随系统')},{id:'light',name:t('浅色')},{id:'dark',name:t('深色')}],
+    async onSelect(value) {
+      themeError.hidden = true;
+      if (!theme || value === theme.preference) return;
+      themePicker.setDisabled(true);
+      try { await theme.select(value); }
+      catch {
+        themePicker.select(theme.preference);
+        themeError.textContent=t('切换外观失败，请重试。');
+        themeError.hidden=false;
+      } finally { themePicker.setDisabled(false); }
+    }
+  });
+  themeMount.querySelector('.category-trigger').setAttribute('aria-labelledby','ui-theme-label');
+  if (!theme) themePicker.setDisabled(true);
+  theme?.subscribe(value=>themePicker.select(value));
+  dialog.addEventListener('close',()=>{themePicker.close();themeError.hidden=true;});
   doc.addEventListener('ui-language-preference-change', event => picker.select(event.detail));
   dialog.addEventListener('close', () => { picker.close(); error.hidden = true; });
   if (inline) entry.addEventListener('click', () => { if (!dialog.open) dialog.show(); });
