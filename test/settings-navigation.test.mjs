@@ -10,7 +10,15 @@ test('full settings has separate navigation and six ordered nonduplicated sectio
   const ids=['general','appearance','permissions','cloud','backup','about'];
   const nav=doc.querySelector('#settings-nav');
   assert.ok(nav?.hidden);
-  assert.ok(nav.querySelector('#exit-settings'));
+  assert.equal(nav.querySelector('#exit-settings'),null);
+  const back=doc.querySelector('.site-header #exit-settings');
+  assert.ok(back?.hidden);
+  assert.equal(back.querySelector('span').textContent,'我的记录');
+  assert.equal(back.getAttribute('href'),'library.html#records');
+  const account=new JSDOM(await readFile('src/account.html','utf8')).window.document;
+  assert.equal(back.className,account.querySelector('#account-back').className);
+  assert.equal(back.innerHTML,account.querySelector('#account-back').innerHTML);
+  assert.equal(doc.querySelector('.site-header .brand').innerHTML,account.querySelector('.site-header .brand').innerHTML);
   assert.deepEqual([...nav.querySelectorAll('[data-settings-section]')].map(b=>b.dataset.settingsSection),ids);
   assert.deepEqual([...dialog.querySelectorAll(':scope > .settings-card')].map(s=>s.id),ids.map(id=>'settings-'+id));
   for(const [control,section] of [['#ui-language','general'],['#ui-theme','appearance'],['#settings-file-access','permissions'],['[data-cover-authorization]','permissions'],['#settings-cloud-mode','cloud'],['#export-backup','backup'],['#import-backup','backup'],['#open-about','about']]){

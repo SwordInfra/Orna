@@ -60,7 +60,7 @@ async function action(type){
     render(result);
     if(type==='login'&&result.state==='signed-in'){
       // Login completion returns to the library; ordinary Account visits stay here.
-      try{await returnToRecords(true);}catch{window.location.replace($('account-back').href+'#signed-in');}
+      try{await returnToRecords(true);}catch{window.location.replace(chrome.runtime.getURL('src/library.html')+'#signed-in');}
     }
     if(result.revoked===false)setStatus('已在本机退出，但远端会话撤销失败。','error');
   }catch(error){

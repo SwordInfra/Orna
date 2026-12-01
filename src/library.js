@@ -1,4 +1,4 @@
-import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
+import {createRecordUrlGroup,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation} from './settings-navigation.mjs';
@@ -36,8 +36,13 @@ const addToast = createToast(document);
 $('#open-settings').addEventListener('click', () => show('settings'));
 const settingsPage = installSettings(document, language, undefined, {inline:true,theme});
 const settingsNavigation = installSettingsNavigation(document);
-let returnView='records';
-$('#exit-settings').addEventListener('click',()=>{show(returnView);$('#open-settings').focus();});
+let recordsScrollTop=0;
+$('#exit-settings').addEventListener('click',event=>{
+  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+  event.preventDefault();
+  show('records');
+  $('#open-settings').focus({preventScroll:true});
+});
 installAbout(document, chrome.runtime.getManifest());
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
@@ -96,7 +101,8 @@ $('#relink-pdf-form').addEventListener('submit',async event=>{
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
   const enteringSettings=view==='settings'&&state.view!=='settings';
-  if (enteringSettings) returnView=state.view;
+  const previousView=state.view;
+  if (previousView==='records'&&view!=='records') recordsScrollTop=$('#records-scroll').scrollTop;
   state.view = view;
   document.querySelectorAll('.top-tab').forEach(button => {
     const active = button.dataset.view === view;
@@ -108,6 +114,9 @@ function show(view) {
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
   $('#settings-nav').hidden = view !== 'settings';
+  $('#exit-settings').hidden = view !== 'settings';
+  $('.library-about-entry').hidden = view === 'settings';
+  if (view==='records'&&previousView!=='records') $('#records-scroll').scrollTop=recordsScrollTop;
   if (enteringSettings) settingsNavigation.reset();
   $('#open-settings').setAttribute('aria-pressed',String(view==='settings'));
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
@@ -417,13 +426,7 @@ function recordRow(book) {
   }));
   const origin = text('div', 'source-meta', '');
   origin.append(text('span', 'source-tag', t(recordLabel(book))));
-  const file = text('span', 'file-origin', book.url||t('本地文件待关联'));
-  file.title = book.url||t('本地文件待关联');
-  const urlGroup=text('span','source-url-group','');
-  urlGroup.append(file);
-  const cloudIcon=createPdfCloudIcon(document,book,state.pdfStorageStatuses[book.id],t,retryPdfStorage);
-  if(cloudIcon)urlGroup.append(cloudIcon);
-  origin.append(urlGroup);
+  origin.append(createRecordUrlGroup(document,book,state.pdfStorageStatuses[book.id],t,retryPdfStorage));
   description.append(origin);
   const meta = text('div', 'record-meta', '');
   meta.append(createReadingStatusLabel(document, book));
