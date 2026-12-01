@@ -31,26 +31,40 @@
     </nav>
     <section id="view-add" class="tab-view" hidden>
       <div class="panel library-add-panel">
+        <h2 class="add-page-title">添加记录</h2>
+        <p class="add-page-description">将想阅读的内容添加到 Orna</p>
         <nav class="add-methods" aria-label="添加方式">
-          <button type="button" class="add-method active" data-add-method="tabs" aria-pressed="true">已打开的页面</button>
-          <button type="button" class="add-method" data-add-method="link" aria-pressed="false">添加链接</button>
+          <button type="button" class="add-method active" data-add-method="link" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l2-2"/></svg><span>在线链接</span></button>
+          <button type="button" class="add-method" data-add-method="local" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></svg><span>本地 PDF</span></button>
         </nav>
-        <div id="opened-pdfs" class="opened-list"><p class="empty">正在查找已打开的页面…</p></div>
-        <p id="opened-count" class="muted opened-count"></p>
-        <form id="add-link-fields" hidden novalidate>
+        <form id="add-link-fields" novalidate>
+          <div id="link-url-field">
+            <label for="online-url" class="field-label">网页 / PDF 链接</label>
+            <input id="online-url" type="url" placeholder="https://..." aria-label="网页或 PDF 链接">
+            <p class="add-field-hint">支持网页链接和在线 PDF</p>
+          </div>
+          <div id="local-pdf-field" hidden>
+            <div id="local-pdf-empty" class="local-pdf-empty">
+              <div class="local-pdf-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></svg></div>
+              <strong>选择本地 PDF 文件</strong>
+              <p>从电脑中选择你想阅读的 PDF</p>
+              <button id="browse-local-pdf" type="button" class="outline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg><span>浏览文件</span></button>
+            </div>
+            <div id="local-pdf-selection" class="local-pdf-selection" hidden>
+              <div class="local-pdf-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6"/></svg><span>PDF</span></div>
+              <div class="local-pdf-info"><strong id="local-pdf-name"></strong><small id="local-pdf-path"></small></div>
+              <button id="replace-local-pdf" type="button" class="outline">更换</button>
+              <button id="remove-local-pdf" type="button" class="icon-button" aria-label="移除文件" title="移除文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+            </div>
+          </div>
           <div class="link-add-actions">
             <div id="link-category-field">
-              <span id="link-category-label" class="field-label">类别</span>
+              <span id="link-category-label" class="field-label">添加到类别</span>
               <div id="link-add-menu"></div>
+              <input id="link-new-category" type="text" maxlength="40" placeholder="输入新类别名称" aria-label="新类别名称" hidden disabled>
             </div>
-            <div id="link-url-field">
-              <label for="online-url" class="field-label">网页 / PDF 链接</label>
-              <input id="online-url" type="url" placeholder="https://... / file:///..." aria-label="网页或 PDF 链接">
-            </div>
-            <button id="browse-local-pdf" type="button" class="outline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg><span>浏览文件</span></button>
             <button id="link-submit" type="submit" class="primary" disabled>＋ 添加</button>
           </div>
-          <input id="link-new-category" type="text" maxlength="40" placeholder="输入新类别名称" aria-label="新类别名称" hidden disabled>
         </form>
       </div>
     </section>
