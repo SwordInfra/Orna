@@ -119,11 +119,37 @@ final class OrnaActionButton: NSButton {
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { outline.fill() }
 
+    /// The bitmap context is explicitly 8-bit premultiplied RGBA in sRGB.
+    /// Sample its bytes directly: NSBitmapImageRep.colorAt/usingColorSpace
+    /// can fail even when the diagnostic PNG contains the exact expected RGB.
+    private struct VerificationBitmap {
+        let pixelsWide: Int
+        let pixelsHigh: Int
+        let bytesPerRow: Int
+        let bytes: Data
+        let image: NSBitmapImageRep
+
+        func matches(x: Int, y: Int, red: Int, green: Int, blue: Int,
+                     tolerance: Int = 17, minimumAlpha: Int = 230) -> Bool {
+            guard x >= 0, y >= 0, x < pixelsWide, y < pixelsHigh else { return false }
+            let offset = y * bytesPerRow + x * 4
+            let alpha = Int(bytes[offset + 3])
+            guard alpha >= minimumAlpha, alpha > 0 else { return false }
+            // Undo premultiplication before comparing the sRGB components.
+            func component(_ index: Int) -> Int {
+                (Int(bytes[offset + index]) * 255 + alpha / 2) / alpha
+            }
+            return abs(component(0) - red) <= tolerance &&
+                   abs(component(1) - green) <= tolerance &&
+                   abs(component(2) - blue) <= tolerance
+        }
+    }
+
     /// Render the same draw(_:) implementation used on screen into an
     /// explicit 2x sRGB bitmap. View caching is window-server dependent and
     /// can return empty or composited pixels before the AppKit event loop
     /// runs (as in the command-line installer smoke test).
-    private func renderForVerification(appearance name: NSAppearance.Name) -> NSBitmapImageRep? {
+    private func renderForVerification(appearance name: NSAppearance.Name) -> VerificationBitmap? {
         guard let appearance = NSAppearance(named: name),
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let scale: CGFloat = 2
@@ -133,7 +159,7 @@ final class OrnaActionButton: NSButton {
               let context = CGContext(data: nil, width: width, height: height,
                                       bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: colorSpace,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.scaleBy(x: scale, y: scale)
         if isFlipped {
@@ -152,14 +178,18 @@ final class OrnaActionButton: NSButton {
         appearance.performAsCurrentDrawingAppearance {
             self.draw(self.bounds)
         }
-        guard let image = context.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: image)
+        context.flush()
+        guard let image = context.makeImage(), let data = context.data else { return nil }
+        return VerificationBitmap(pixelsWide: width, pixelsHigh: height,
+                                  bytesPerRow: context.bytesPerRow,
+                                  bytes: Data(bytes: data, count: context.bytesPerRow * height),
+                                  image: NSBitmapImageRep(cgImage: image))
     }
 
-    private func logVerificationFailure(_ bitmap: NSBitmapImageRep, appearance: NSAppearance.Name, reason: String) {
+    private func logVerificationFailure(_ bitmap: VerificationBitmap, appearance: NSAppearance.Name, reason: String) {
         NSLog("Button '%@' [%@] verification failed: %@", title, appearance.rawValue, reason)
         guard let directory = ProcessInfo.processInfo.environment["ORNA_NATIVE_UI_SCREENSHOTS"],
-              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+              let png = bitmap.image.representation(using: .png, properties: [:]) else { return }
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         let name = style == .destructive ? "uninstall" : "primary"
         do {
@@ -184,33 +214,20 @@ final class OrnaActionButton: NSButton {
             }
             let sx = CGFloat(bitmap.pixelsWide) / bounds.width
             let sy = CGFloat(bitmap.pixelsHigh) / bounds.height
-            let ink = NSColor.white.usingColorSpace(.sRGB)!
-            func matches(_ color: NSColor?) -> Bool {
-                guard let color = color?.usingColorSpace(.sRGB) else { return false }
-                return abs(color.redComponent - ink.redComponent) < 0.17 &&
-                       abs(color.greenComponent - ink.greenComponent) < 0.17 &&
-                       abs(color.blueComponent - ink.blueComponent) < 0.17 &&
-                       color.alphaComponent > 0.8
-            }
             let iconX = bounds.midX - (Self.trashIconSize + Self.iconGap + titleWidth) / 2
             var iconPixels = 0
             var textPixels = 0
             for y in Int(4 * sy)..<Int((bounds.height - 4) * sy) {
                 for x in Int(10 * sx)..<Int((bounds.width - 10) * sx) {
-                    if matches(bitmap.colorAt(x: x, y: y)) {
+                    if bitmap.matches(x: x, y: y, red: 255, green: 255, blue: 255, tolerance: 43, minimumAlpha: 205) {
                         if CGFloat(x) / sx < iconX + Self.trashIconSize { iconPixels += 1 }
                         else if CGFloat(x) / sx > iconX + Self.trashIconSize + Self.iconGap { textPixels += 1 }
                     }
                 }
             }
-            let fill = dangerFill
             let x = Int(10 * sx)
             let redPixels = (0..<bitmap.pixelsHigh).filter { y in
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
-                return abs(color.redComponent - fill.redComponent) < 0.07 &&
-                       abs(color.greenComponent - fill.greenComponent) < 0.07 &&
-                       abs(color.blueComponent - fill.blueComponent) < 0.07 &&
-                       color.alphaComponent > 0.9
+                bitmap.matches(x: x, y: y, red: 166, green: 28, blue: 47)
             }.count
             if iconPixels < 4 || textPixels < 4 ||
                 CGFloat(redPixels) / CGFloat(bitmap.pixelsHigh) < 0.90 {
@@ -218,6 +235,7 @@ final class OrnaActionButton: NSButton {
                     reason: "red rows \(redPixels)/\(bitmap.pixelsHigh); white icon pixels \(iconPixels); white text pixels \(textPixels)")
                 return false
             }
+            NSLog("PASS: %@ [%@] red rows %ld/%ld, white icon %ld, white text %ld", title, name.rawValue, redPixels, bitmap.pixelsHigh, iconPixels, textPixels)
         }
         return true
     }
@@ -234,20 +252,15 @@ final class OrnaActionButton: NSButton {
                 return false
             }
             let x = Int(12 * CGFloat(bitmap.pixelsWide) / bounds.width)
-            var purplePixels = 0
-            for y in 0..<bitmap.pixelsHigh {
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                if abs(color.redComponent - 117/255.0) < 0.07 &&
-                   abs(color.greenComponent - 65/255.0) < 0.07 &&
-                   abs(color.blueComponent - 187/255.0) < 0.07 && color.alphaComponent > 0.9 {
-                    purplePixels += 1
-                }
-            }
+            let purplePixels = (0..<bitmap.pixelsHigh).filter { y in
+                bitmap.matches(x: x, y: y, red: 117, green: 65, blue: 187)
+            }.count
             if CGFloat(purplePixels) / CGFloat(bitmap.pixelsHigh) < 0.90 {
                 logVerificationFailure(bitmap, appearance: name,
                     reason: "purple rows \(purplePixels)/\(bitmap.pixelsHigh)")
                 return false
             }
+            NSLog("PASS: %@ [%@] purple rows %ld/%ld", title, name.rawValue, purplePixels, bitmap.pixelsHigh)
         }
         return true
     }
