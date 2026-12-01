@@ -13,8 +13,8 @@ import {createServer} from 'node:http';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const temp=await mkdtemp(join(tmpdir(),'wl-progress-browser-'));
 const extension=join(temp,'extension');
-const pathA=join(temp,'Device A','book.pdf'),pathB=join(temp,'Device B','renamed.pdf');
-const urlA=pathToFileURL(pathA).href,urlB=pathToFileURL(pathB).href;
+const pathA=join(temp,'Device A','book.pdf');
+const urlA=pathToFileURL(pathA).href;
 function pdf(){
  const objects=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],kids=[];
  for(let n=1;n<=12;n++){
@@ -98,7 +98,7 @@ async function openAt(page,url,selector='.primary.small-button'){
 }
 try{
  await mkdir(extension);for(const p of ['src','vendor','_locales','manifest.json'])await cp(join(root,p),join(extension,p),{recursive:true});
- for(const p of [pathA,pathB]){await mkdir(join(p,'..'),{recursive:true});await writeFile(p,pdf());}
+ for(const p of [pathA]){await mkdir(join(p,'..'),{recursive:true});await writeFile(p,pdf());}
  const dbA=await dbPath('browser-a'),dbB=await dbPath('browser-b');
  updateDb(dbA,urlA,8,1234);updateDb(dbB,urlA,2,555);
  let page=await launch('browser-a');
@@ -129,36 +129,36 @@ try{
  await page.locator('#backup-file').setInputFiles(backupPath);
  await page.locator('#backup-status').filter({hasText:/Restore complete|恢复完成|Restored/}).waitFor();
  await page.locator('#exit-settings').click();
- await page.locator('.pdf-reading-progress').filter({hasText:'Page 9'}).waitFor();
+ // The restored source is accessible, so wait for the actual 12-page PDF
+ // metadata as well as the imported reading page before checking stale rows.
+ await page.locator('.pdf-reading-progress').filter({hasText:/^Page 9 \/ 12$/}).waitFor();
  const saved=await send(page,'refresh-native-progress');
  assert.equal(saved.sampled,true,JSON.stringify(saved));
  assert.equal(saved.updated,0);
  await page.locator('.record-row .record-more-menu summary').click();
- await page.locator('[data-relink-pdf]').click();
- await page.locator('#relink-pdf-path').fill(pathB);
- await page.locator('#relink-pdf-form button[type="submit"]').click();
- await page.locator('#relink-pdf-dialog').waitFor({state:'hidden'});
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
- updateDb(dbB,urlB,3,777);
+ assert.equal(await page.locator('[data-relink-pdf]').count(),0);
+ await page.locator('.record-row .record-more-menu summary').click();
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
+ updateDb(dbB,urlA,3,777);
  await send(page,'refresh-native-progress');
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
- await openAt(page,urlB+'#page=9','.cover-read');
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
+ await openAt(page,urlA+'#page=9','.cover-read');
  // Edge may not persist the restored page itself. The unchanged pre-open row
  // must not win, while a later genuine native row can be captured.
  await send(page,'refresh-native-progress');
- assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
- updateDb(dbB,urlB,6,779);await send(page,'refresh-native-progress');
- await page.locator('.pdf-reading-progress').filter({hasText:'Page 6'}).waitFor();
+ assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
+ updateDb(dbB,urlA,6,779);await send(page,'refresh-native-progress');
+ await page.locator('.pdf-reading-progress').filter({hasText:/^Page 6 \/ 12$/}).waitFor();
  const newBackup=await send(page,'export-backup');
  assert.equal(newBackup.backup.records[0].progress.page,6);
- assert.equal(newBackup.backup.records[0].url,urlB);
- // An old backup for the same relinked path must not overwrite later capture.
- const old=structuredClone(snapshot);old.records[0].url=urlB;
+ assert.equal(newBackup.backup.records[0].url,urlA);
+ // An old backup for the same restored source path must not overwrite later capture.
+ const old=structuredClone(snapshot);old.records[0].url=urlA;
  await send(page,'import-backup',{backup:old});
  assert.equal((await send(page,'export-backup')).backup.records[0].progress.page,6);
  // The live reader has a different page from the saved backup. Reuse it
  // even across windows and never replace its URL with #page=6.
- const pdfUrl=urlB+'#page=11';
+ const pdfUrl=urlA+'#page=11';
  const pdfWindow=await page.evaluate(url=>chrome.windows.create({url,focused:true,type:'normal'}),pdfUrl);
  const pdfTab=pdfWindow.tabs[0].id;
  await waitForAsync(page,async({id,url})=>{const t=await chrome.tabs.get(id);return t.url===url&&t.status==='complete';},{id:pdfTab,url:pdfUrl});
@@ -200,5 +200,5 @@ try{
  assert.equal(await webPage.locator('#state').textContent(),'Preserved');
  await popup.close();
  console.log('PASS existing PDF and webpage tabs reused across windows, original page and DOM preserved, both record interfaces');
- console.log('PASS two independent browser profiles: actual file fetch, display, export/import, stale guard, local relink, native resume URL, backward reading and re-export');
+ console.log('PASS two independent browser profiles: actual file fetch, display, export/import, stale guard, source path restore, native resume URL, backward reading and re-export');
 }finally{await ctx?.close();await new Promise(resolve=>server.close(resolve));await rm(temp,{recursive:true,force:true});}

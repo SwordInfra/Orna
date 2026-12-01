@@ -26,7 +26,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = statusLabel(status);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink, categoryMount, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -96,7 +96,6 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, onRelink
       if(!details.open){categoryMount.hidden=true;move.setAttribute('aria-expanded','false');}
     });
   }
-  if(onRelink)addAction(t('重新关联 PDF'),onRelink,undefined,'link').dataset.relinkPdf='true';
   if(onRemove)addAction(t('删除记录'),onRemove,undefined,'trash').classList.add('danger');
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {

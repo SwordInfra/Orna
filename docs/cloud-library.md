@@ -18,7 +18,7 @@ application-layer encryption is used. Library metadata synchronization itself do
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 
-Local PDFs restore their original file URL. If the path is not accessible on the current device, a cloud archive can be opened or the file can be manually relinked. Legacy records with no source path remain unlinked until a device with a valid association syncs them. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. A device-specific relink preserves the original cloud source URL. Automatic file fingerprint discovery remains future work; a manually linked file is not content-verified yet.
+Local PDFs restore their original file URL. If the path is not accessible on the current device, a cloud archive can be opened when available. Legacy records with no source path and no cloud archive cannot be opened until a device with the original source path syncs them. When Sync local PDFs is enabled and the archive is confirmed, they retain the local PDF type, show a cloud-storage indicator and can open directly from the private cloud copy at the synced page. The canonical cloud source URL is preserved independently of existing device paths.
 Reading-duration/open-count statistics and covers remain local.
 
 ## Protocol
@@ -63,5 +63,5 @@ descriptors and local identity. Imports still accept earlier versions.
 Unit and mocked background tests cover empty-device restore (including more
 than one page of results), consent, metadata edits, category and record
 deletion, offline/lost-response retries, conflict handling, account and
-mode isolation, local PDF source path restoration, backup/relink and post-restore
+mode isolation, local PDF source path restoration, backup/source restore and post-restore
 page pull. Independent-host production acceptance remains tracked by #64.

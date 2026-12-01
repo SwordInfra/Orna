@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
-import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,markImportedProgress,armRestore,prepareReaderHandoff,readingUrl,relinkLocalPdf,fetchNativeSnapshot} from '../src/native-progress.mjs';
+import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,markImportedProgress,armRestore,prepareReaderHandoff,readingUrl,fetchNativeSnapshot} from '../src/native-progress.mjs';
 import {createBackup,mergeBackup} from '../src/backup.mjs';
 
 const source='file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf';
@@ -94,22 +94,11 @@ test('Edge can restore a page without persisting it; a new native row after resu
  assert.equal(baseline.nativeProgressRestore,'armed');
  assert.equal(applyNativeProgress([baseline],sample(9,201),3000)[0].progress.page,9);
 });
-test('relink keeps ID, history and imported progress; rejects nonlocal and existing paths',()=>{
- const b={...record,progress:{version:2,page:8,updatedAt:1000}};
- const next=relinkLocalPdf([b],b.id,'/Users/other/Books/renamed.pdf');
- assert.equal(next[0].url,'file:///Users/other/Books/renamed.pdf');
- assert.equal(next[0].id,b.id);
- assert.deepEqual(next[0].progress,b.progress);
- assert.equal(next[0].nativeProgressRestore,'pending');
- assert.equal(readingUrl(next[0]),next[0].url+'#page=8');
- for(const u of ['https://example.org/a.pdf','/tmp/a.txt','relative.pdf'])assert.throws(()=>relinkLocalPdf([b],b.id,u));
- assert.throws(()=>relinkLocalPdf([b,{...record,id:'b',url:'file:///tmp/b.pdf'}],b.id,'/tmp/b.pdf'));
-});
-test('full library has no experimental profile configuration UI; retains local PDF relink',async()=>{
+test('full library has no experimental profile configuration UI; has no local PDF relink',async()=>{
  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
  assert.equal(doc.querySelector('#native-progress-settings'),null);
  assert.equal(doc.querySelector('#native-progress-dialog'),null);
- assert.ok(doc.querySelector('#relink-pdf-dialog'));
+ assert.equal(doc.querySelector('#relink-pdf-dialog'),null);
 });
 
 test('source/cloud/signed URL renewal/rename handoffs protect the canonical page from native initialization',()=>{
