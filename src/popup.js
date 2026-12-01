@@ -9,7 +9,8 @@ import { installCoverAuthorization } from './cover-authorization.mjs';
 import { installAbout, installSettings } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
-import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
+import {createRecordReadActions} from './record-actions.mjs';
+import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 import { createOptionPicker } from './categories.mjs';
@@ -191,7 +192,6 @@ function renderRecords() {
   for (const book of books) {
     const row = document.createElement('div');
     row.className = 'compact-row';
-    row.title = t('继续阅读');
     const cover = document.createElement('span');
     cover.className = 'cover-mini';
     cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
@@ -217,17 +217,18 @@ function renderRecords() {
     if(!book.url)detail.textContent=t('本地文件待关联');
     const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryPdfStorage);
     if(cloudIcon)detail.append(' ',cloudIcon);
-    body.append(title, detail, createReadingStatusLabel(document, book));
-    const arrow = document.createElement('button');
-    arrow.type='button';
-    arrow.textContent = '↗';
-    arrow.className = 'arrow-light compact-open';
-    arrow.setAttribute('aria-label',t('打开记录：{0}',book.title));
-    row.append(cover, body, arrow);
+    body.append(title, detail);
+    const {coverLink,button:arrow,open}=createRecordReadActions(document,book,cover,async()=>{
+      if(!book.url){await chrome.runtime.openOptionsPage();return;}
+      try {await command('open-record',{bookId:book.id});}
+      catch(error){const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);}
+    },{compact:true});
+    row.append(coverLink,body,arrow);
+    // Preserve the existing compact row shortcut without opening a record
+    // when interacting with its title editor or cloud retry control.
     row.addEventListener('click',event=>{
-      if(event.target.closest('.title-edit-button,.inline-title-input'))return;
-      if(!book.url){chrome.runtime.openOptionsPage();return;}
-      command('open-record',{bookId:book.id}).catch(error=>{const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);});
+      if(event.target.closest('button,input,.inline-title-editor,.pdf-cloud-icon'))return;
+      open();
     });
     if (recordKind(book) === 'web') renderWebFallback(book, cover);
     coverFor(book, cover);

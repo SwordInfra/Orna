@@ -87,9 +87,9 @@ async function seedLegacyHint(page,path){
  await page.evaluate(url=>chrome.storage.local.set({nativeProgressDb:url}),pathToFileURL(path).href);
  assert.equal(await page.locator('#native-progress-settings').count(),0);
 }
-async function openAt(page,url){
+async function openAt(page,url,selector='.primary.small-button'){
  const expected=ctx.waitForEvent('page');
- await page.locator('.record-row .primary.small-button').click();
+ await page.locator('.record-row '+selector).click();
  const opened=await expected;
  await opened.waitForURL(url);
  assert.equal(opened.url(),url);
@@ -132,7 +132,7 @@ try{
  const saved=await send(page,'refresh-native-progress');
  assert.equal(saved.sampled,true,JSON.stringify(saved));
  assert.equal(saved.updated,0);
- await page.locator('.record-row .reading-status-menu summary').click();
+ await page.locator('.record-row .record-more-menu summary').click();
  await page.locator('[data-relink-pdf]').click();
  await page.locator('#relink-pdf-path').fill(pathB);
  await page.locator('#relink-pdf-form button[type="submit"]').click();
@@ -141,7 +141,7 @@ try{
  updateDb(dbB,urlB,3,777);
  await send(page,'refresh-native-progress');
  assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9');
- await openAt(page,urlB+'#page=9');
+ await openAt(page,urlB+'#page=9','.cover-read');
  // Edge may not persist the restored page itself. The unchanged pre-open row
  // must not win, while a later genuine native row can be captured.
  await send(page,'refresh-native-progress');
@@ -175,7 +175,12 @@ try{
  await webPage.evaluate(()=>document.querySelector('#state').textContent='Preserved');
  await page.bringToFront();
  const webCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
- await page.locator('.record-row').filter({hasText:webBook.title}).locator('.primary.small-button').click();
+ const webRow=page.locator('.record-row').filter({hasText:webBook.title});
+ assert.equal(await webRow.locator('.record-read').textContent(),'Read');
+ await webRow.locator('.record-read').click();
+ await assertActive(page,webTab,webUrl);
+ await page.bringToFront();
+ await webRow.locator('.cover-read').click();
  await assertActive(page,webTab,webUrl);
  assert.equal(await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length)),webCount);
  assert.equal(await webPage.locator('#state').textContent(),'Preserved');
@@ -183,7 +188,12 @@ try{
  await popup.goto(new URL('popup.html',page.url()).href);
  await popup.locator('.top-tab[data-view="records"]').click();
  const popupCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
- await popup.locator('.compact-record').filter({hasText:webBook.title}).locator('.compact-open').click();
+ const compact=popup.locator('.compact-record').filter({hasText:webBook.title});
+ assert.equal(await compact.locator('.compact-open').textContent(),'Read');
+ await compact.locator('.compact-open').click();
+ await assertActive(page,webTab,webUrl);
+ await popup.bringToFront();
+ await compact.locator('.cover-read').click();
  await assertActive(page,webTab,webUrl);
  assert.equal(await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length)),popupCount);
  assert.equal(await webPage.locator('#state').textContent(),'Preserved');

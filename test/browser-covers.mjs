@@ -356,7 +356,7 @@ try {
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===9);
 
-  await articleRow.locator('summary').click();
+  await articleRow.locator('.record-status-menu summary').click();
   await articleRow.locator('[data-reading-status="finished"]').click();
   await waitForAsync(page, id => chrome.storage.local.get('books').then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
@@ -516,6 +516,7 @@ try {
   assert.equal(await scroller.evaluate(el=>el.scrollTop),recordScroll);
   // The last row's dropdown is not clipped by the list or viewport.
   const last=rows.last();
+  await last.locator('.record-more-menu summary').click();
   await last.locator('.inline-category .category-trigger').click();
   const rowMenu=last.locator('.category-popover');
   const panel=await rowMenu.boundingBox();
@@ -948,7 +949,7 @@ try {
   // view. Real thumbnails and semantic success/error states remain distinct.
   assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(248, 246, 252)');
   assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
-  assert.equal(await page.locator('.record-row .primary').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
+  assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
   await page.locator('#open-settings').click();
   await page.locator('#settings-dialog #open-about').click();

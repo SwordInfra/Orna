@@ -142,7 +142,7 @@ test('web bookmarks share record navigation and never require PDF cover renderin
   assert.ok(libraryJs.includes("renderWebFallback(book, preview)"));
   assert.ok(libraryJs.includes("else renderCover(book, preview)"));
   assert.ok(popupJs.includes("renderWebFallback(book, cover)"));
-  assert.ok(libraryJs.includes("isWeb ? t('打开网页') : t('继续阅读')"));
+  assert.ok(libraryJs.includes("createRecordReadActions(document,book,preview"));
   assert.ok(popupJs.includes("target.url"));
   assert.ok(libraryJs.includes("command('open-record',{bookId:book.id})"));
   assert.ok(popupJs.includes("command('open-record',{bookId:book.id})"));
