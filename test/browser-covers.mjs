@@ -368,6 +368,7 @@ try {
   assert.ok(await pdfRow.locator('[data-move-category] svg').isVisible());
   assert.ok(await pdfRow.locator('.danger svg').isVisible());
   assert.equal(await pdfRow.locator('.inline-category').isVisible(),false);
+  assert.ok((await pdfRow.locator('.record-more-menu .reading-menu-panel').boundingBox()).width<=170);
   if(shots)await pdfRow.locator('.record-more-menu .reading-menu-panel').screenshot({path:join(shots,'more-actions.png')});
   await pdfRow.locator('.record-more-menu summary').click();
   console.log('PASS approved record layout: ordered metadata, real progress, aligned actions and menu icons');
@@ -986,23 +987,31 @@ try {
   assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
   assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
+  // A single search result is also the last row: no trailing divider.
+  assert.equal(await page.locator('.record-row').count(),1);
+  assert.equal(await page.locator('.record-row').evaluate(el=>getComputedStyle(el).borderBottomWidth),'0px');
+  await page.locator('#search').fill('');
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>1);
   async function assertFlatRecords(theme){
     await page.mouse.move(0,0);
     const layout=await page.evaluate(()=>{
       const style=selector=>getComputedStyle(document.querySelector(selector));
       const canvas=style('body').backgroundColor;
       const row=style('.record-row'), group=style('.record-rows');
+      const rows=[...document.querySelectorAll('.record-row')];
+      const buttons=rows.map(row=>['.record-read','.record-status-menu summary'].map(selector=>row.querySelector(selector).getBoundingClientRect()));
       const headerButtons=[...document.querySelectorAll('.library-about-entry > .outline')].map(el=>el.getBoundingClientRect());
       return {
         unified:['.site-header','.library-tabs','#view-records','.records-header'].every(selector=>style(selector).backgroundColor===canvas),
         flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
-        divider:row.borderBottomWidth==='1px',
+        divider:rows.length>1 && rows.every((row,i)=>getComputedStyle(row).borderBottomWidth===(i===rows.length-1?'0px':'1px')),
+        equalRecordButtons:buttons.every(([a,b])=>Math.abs(a.width-b.width)<1 && Math.abs(a.height-b.height)<1),
         compact:style('.record-read').minWidth==='0px' && style('.record-status-menu summary').minWidth==='0px',
         equalButtons:headerButtons.length===2 && Math.abs(headerButtons[0].width-headerButtons[1].width)<1 && headerButtons[0].height===headerButtons[1].height,
         canvas
       };
     });
-    assert.deepEqual(layout,{unified:true,flat:true,divider:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(255, 255, 255)'});
+    assert.deepEqual(layout,{unified:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(255, 255, 255)'});
     if(shots)await page.screenshot({path:join(shots,'flat-records-'+theme+'.png')});
   }
   await assertFlatRecords('light');

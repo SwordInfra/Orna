@@ -852,3 +852,22 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 @media(max-width:480px) {
   .library #view-records .record-row { min-height:0; padding:12px 0; }
 }
+
+/* Read and status are equal-width peers; the third action remains icon-sized.
+   Intrinsic grid sizing accommodates longer translated status/relink labels. */
+.library #view-records .row-actions {
+  display:grid; grid-template-columns:1fr 1fr 33px; align-items:center;
+}
+.library #view-records .record-read,
+.library #view-records .record-status-menu summary {
+  width:100%; height:31px; min-height:31px; white-space:nowrap;
+}
+.library #view-records .record-more-menu .reading-menu-panel {
+  width:160px; max-width:calc(100vw - 8px);
+}
+.library #view-records .record-more-menu .reading-menu-panel:has(.inline-category:not([hidden])) {
+  width:220px;
+}
+@media(max-width:480px) {
+  .library #view-records .record-controls { grid-column:1 / -1; }
+}

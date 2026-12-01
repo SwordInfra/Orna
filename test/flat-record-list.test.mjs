@@ -14,3 +14,10 @@ test('full records view uses a single theme-aware canvas with divider-only rows'
   assert.match(css,/\.library #view-records \.record-row\s*\{[^}]*border-bottom:\s*1px solid var\(--line\)/);
   assert.match(css,/\.library #view-records \.record-read\s*\{[^}]*background:\s*transparent/);
 });
+
+test('record Read and status use equal intrinsic grid tracks and more menu expands only for category editing',async()=>{
+  const css=await readFile('src/styles.css','utf8');
+  assert.match(css,/\.library #view-records \.row-actions\s*\{[^}]*grid-template-columns:\s*1fr 1fr 33px/);
+  assert.match(css,/\.library #view-records \.record-more-menu \.reading-menu-panel\s*\{[^}]*width:\s*160px/);
+  assert.match(css,/\.library #view-records \.record-more-menu \.reading-menu-panel:has\(\.inline-category:not\(\[hidden\]\)\)\s*\{[^}]*width:\s*220px/);
+});
