@@ -1,4 +1,4 @@
-import {createPdfCloudIcon,readPdfStorageStatuses} from './pdf-storage-ui.mjs';
+import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 let pdfStorageStatuses={};
 import {initTheme} from './theme.mjs';
@@ -215,7 +215,7 @@ function renderRecords() {
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
     detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
     if(!book.url)detail.textContent=t('本地文件待关联');
-    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t);
+    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryPdfStorage);
     if(cloudIcon)detail.append(' ',cloudIcon);
     body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('button');
