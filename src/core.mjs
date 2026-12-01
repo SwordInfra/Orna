@@ -1,7 +1,7 @@
 /* Pure metadata helpers shared by the background worker and extension pages.
    A record is tracked only if the user explicitly enrolled it. */
 export function normalizePdfUrl(raw, { allowSuffixlessOnline = false } = {}) {
-  if (!raw || typeof raw !== 'string') return null;
+  if (!raw || typeof raw !== 'string' || cloudReaderPath(raw)) return null;
   try {
     const url = new URL(raw.trim());
     if (!['file:', 'http:', 'https:'].includes(url.protocol)) return null;
@@ -19,14 +19,22 @@ export function recordKind(book) {
   return book.kind === 'web' ? 'web' : 'pdf';
 }
 export function normalizeWebUrl(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (typeof raw !== 'string' || !raw.trim() || cloudReaderPath(raw)) return null;
   try {
     const url = new URL(raw.trim());
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
     return url.href;
   } catch { return null; }
 }
+export function cloudReaderPath(raw){
+  try{
+    const u=new URL(raw);
+    if(u.origin==='https://swordlab.dev'&&/^\/api\/orna\/v1\/pdf\/[A-Za-z0-9_-]{43}\/content$/.test(u.pathname)&&u.searchParams.has('ticket'))return u.pathname;
+  }catch{}
+  return null;
+}
 export function describeRecordUrl(raw, kind) {
+  if(cloudReaderPath(raw))return null;
   if (kind !== undefined && !['pdf', 'web'].includes(kind)) return null;
   const pdf = kind === 'web' ? null : normalizePdfUrl(raw, { allowSuffixlessOnline: kind === 'pdf' });
   if (pdf) return {url: pdf, kind: 'pdf'};
@@ -35,6 +43,8 @@ export function describeRecordUrl(raw, kind) {
   return web ? {url: web, kind: 'web'} : null;
 }
 export function findTrackedRecord(books, raw) {
+  const alias=cloudReaderPath(raw);
+  if(alias)return books.find(b=>b.tracked===true&&recordKind(b)==='pdf'&&b.cloudReader?.path===alias);
   const web = normalizeWebUrl(raw);
   const pdf = normalizePdfUrl(raw, { allowSuffixlessOnline: true });
   return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)

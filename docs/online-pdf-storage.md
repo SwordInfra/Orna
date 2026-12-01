@@ -1,0 +1,7 @@
+# Store online PDFs
+
+Orna Cloud catalog consent and the separate Console Store online PDFs opt-in are both required. After catalog reconciliation, a bounded asynchronous pass checks saved online PDFs by their existing account-scoped catalog key. No source request contains SwordLab credentials or browser cookies. Missing host permission leaves the icon grey; an invalid document or failed request turns it yellow; server-confirmed storage turns it purple. The periodic sync retries and rotates through records. Only PDF bytes (up to 32 MiB per document) are archived; local PDFs, web bookmarks and untracked content are excluded.
+
+Original URL remains the record identity and default native reader URL. Console Preferred PDF URL may select Cloud URL for newly opened tabs; unavailable cloud copies fall back to the original. Cloud reads use an expiring, record-scoped, revocable read ticket rather than the account bearer. Already-open readers are reused. Edge native progress maps the cloud URL to the same record without storing the ticket in the library or backup. This mapping depends on Edge's native progress support; production native-reader restart/range behavior needs browser acceptance.
+
+The server owns the object key and current catalog title. See the SwordLab backend online PDF storage protocol. Turning off Store online PDFs pauses storage and cloud reading, retaining existing archives until Cloud Sync is disabled or the record is deleted.

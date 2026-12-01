@@ -124,7 +124,7 @@ test('Settings exposes export and import controls without replacing native PDF r
   assert.match(js, /import-backup/);
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/background.js','utf8');
-  assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(book\)\}\)/);
+  assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });

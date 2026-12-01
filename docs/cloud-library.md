@@ -14,8 +14,7 @@ The first full catalog sync requires a one-time account-wide confirmation:
 saved online PDF/web URLs, titles, category IDs/names, reading status,
 creation time and local PDF descriptors (UUID and optional content hash) are
 stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
-application-layer encryption, PDF bytes, covers, native database, browsing
-history or local absolute paths are uploaded. The record list and Settings
+application-layer encryption is used. Library metadata synchronization itself does not upload PDF bytes, covers, native database, browsing history or local absolute paths. Optional [online PDF storage](online-pdf-storage.md) is separate. The record list and Settings
 expose the consent action. Progress-only synchronization continues until the
 user confirms. Already-consented accounts are restored automatically.
 

@@ -1,5 +1,8 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "PDF 已存储到云端":"PDF stored in cloud",
+  "PDF 云存储失败":"PDF cloud storage failed",
+  "PDF 尚未存储到云端":"PDF not stored in cloud",
   "登录": "Sign in",
   "登录成功": "Signed in successfully",
   "账号": "Account",
@@ -23,7 +26,7 @@ export const EN = Object.freeze({
   "关联此设备的阅读记录和进度": "Attach this device’s reading records and progress",
   "账号已切换，请确认是否将本机阅读记录和进度同步到当前账号。": "Account changed. Confirm before syncing local reading records and progress to this account.",
   "同意并同步记录": "Agree and sync records",
-  "完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传 PDF 正文、本地路径或封面。": "Library sync stores saved links, titles, categories and reading status on SwordLab (not end-to-end encrypted). PDF contents, local paths and covers are not uploaded.",
+  "完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传本地路径或封面；在线 PDF 正文仅在单独启用云存储后上传。": "Library sync stores saved links, titles, categories and reading status on SwordLab (not end-to-end encrypted). Local paths and covers are not uploaded. Online PDF contents are uploaded only when PDF storage is separately enabled.",
   "本地文件待关联": "Local file needs linking",
   "请先重新关联本地 PDF。": "Relink the local PDF first.",
   "关联此设备的阅读进度": "Attach this device's reading progress",

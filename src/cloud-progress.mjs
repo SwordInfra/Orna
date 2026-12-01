@@ -19,7 +19,7 @@ export async function recordKey(userId,book){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
-export function createCloudProgress(browser,fetcher=fetch,{library}={}){
+export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage}={}){
   const storage=browser.storage.local;
   const credential=async()=>{
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
@@ -77,6 +77,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library}={}){
       cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},cursor:0,lastSyncAt:null};
       await storage.set({[CLOUD_KEY]:cfg,...updates});
     }
+    if(pdfStorage)await pdfStorage.configure(remote,c.token);
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
     return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};
   }
@@ -113,6 +114,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library}={}){
       if(library&&bookIds===undefined){
         catalog=await librarySync(prepared,{signal,consent,attach});
         if(catalog.accountChanged)return {state:'account-changed',mode:prepared.mode};
+        if(pdfStorage&&!catalog.consentRequired)void pdfStorage.sync().catch(()=>{});
       }else if(library){
         const status=await library.status(prepared.userId);
         if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
