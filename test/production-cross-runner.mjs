@@ -22,7 +22,7 @@ const url='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.p
 const temp=await mkdtemp(join(tmpdir(),'orna-cross-runner-'));
 const payload=join(temp,'extension');
 const digest=value=>createHash('sha256').update(value).digest('hex');
-const report={role,mode,run,attempt,host:digest(hostname()),boot:digest((await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim()),cases:[],result:'failed'};
+const report={role,mode,run,attempt,commit:process.env.GITHUB_SHA,host:digest(hostname()),boot:digest((await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim()),cases:[],result:'failed'};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async(fn,label,ms=45000)=>{
   const end=Date.now()+ms;let last;

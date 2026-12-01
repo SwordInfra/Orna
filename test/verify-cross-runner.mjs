@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-const [dir,mode]=process.argv.slice(2);
+const [dir,mode,pair='edge']=process.argv.slice(2);
+assert.ok(['edge','mixed'].includes(pair));
 const [a,b]=await Promise.all(['A','B'].map(async role=>JSON.parse(await readFile(join(dir,'cross-runner-'+role+'.json'),'utf8'))));
 assert.equal(a.role,'A');assert.equal(b.role,'B');
 for(const r of [a,b]){
@@ -12,6 +13,12 @@ for(const r of [a,b]){
 }
 assert.equal(a.run,b.run);assert.equal(a.attempt,b.attempt);assert.equal(a.version,b.version);
 assert.notEqual(a.boot,b.boot,'different Linux boot identities required');
+if(pair==='mixed'){
+  assert.match(a.edge,/^Microsoft Edge /,'Runner A must use Microsoft Edge');
+  assert.match(b.browser,/^Google Chrome /,'Runner B must use Google Chrome');
+  assert.match(a.commit,/^[0-9a-f]{40}$/);
+  assert.equal(a.commit,b.commit,'same release source commit required');
+}
 // Hosted VMs may share a default hostname. The kernel boot ID is per boot;
 // the two GitHub-hosted matrix jobs have independently provisioned VMs.
 console.log('Host labels:',a.host===b.host?'same default hostname':'different hostnames');
@@ -24,6 +31,7 @@ if(mode==='production'){
   assert.notEqual(a.first.deviceId,a.reverse.deviceId);
   assert.ok(a.cases.some(c=>c.name==='A restores B page 3 from production'));
   assert.ok(b.cases.some(c=>c.name==='B restores A page 7 from production'));
+  if(pair==='mixed')assert.ok(b.cases.some(c=>c.name==='Chrome restart preserves login and restores page 3'));
   console.log('PASS: independent hosts, production authenticated D1 round trip A7 → B7 → B3 → A3');
 }else{
   assert.ok(a.cases.some(c=>c.name==='native online PDF capture'));

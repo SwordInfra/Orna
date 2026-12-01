@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'test/production-cross-runner.mjs'
+      - 'test/linux-chrome-native.mjs'
+      - 'test/chrome-file-chooser-portal.py'
+      - '.github/actions/prepare-chrome/**'
       - 'test/production-cloud-auth*.mjs'
       - 'test/verify-cross-runner.mjs'
       - '.github/workflows/production-cross-runner.yml'
@@ -22,14 +25,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-edge
+        if: matrix.role == 'A'
         with:
           role: ${{ matrix.role }}
-      - name: Verify independent native capture (no production credentials)
+      - uses: ./.github/actions/prepare-chrome
+        if: matrix.role == 'B'
+      - name: Verify independent Edge native capture (no production credentials)
+        if: matrix.role == 'A'
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: smoke
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
         run: node test/production-cross-runner.mjs
+      - name: Verify independent Chrome native capture (no production credentials)
+        if: matrix.role == 'B'
+        env:
+          ORNA_CHROME_CROSS_SMOKE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/cross-runner-B.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -49,7 +62,7 @@ jobs:
           pattern: independent-smoke-*
           path: evidence
           merge-multiple: true
-      - run: node test/verify-cross-runner.mjs evidence smoke
+      - run: node test/verify-cross-runner.mjs evidence smoke mixed
   production:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: orna-production-acceptance

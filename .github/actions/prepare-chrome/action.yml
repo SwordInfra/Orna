@@ -1,0 +1,25 @@
+name: Prepare isolated Linux Chrome
+description: Install real Google Chrome and desktop test dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - name: Install actual Google Chrome stable
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v google-chrome-stable >/dev/null; then
+          curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$RUNNER_TEMP/chrome.deb"
+          sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
+        fi
+        google-chrome-stable --version
+    - name: Prepare isolated desktop and file chooser portal
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi xdotool

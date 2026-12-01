@@ -3,14 +3,16 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir,hostname} from 'node:os';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
-const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1';
+const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
+const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke;
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
@@ -189,7 +191,7 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
-async function enableVisualTracking(id,lib,tab,book,expected){
+async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
@@ -234,9 +236,9 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   assert.equal((await findBook(lib,book.id)).progress.page,expected);
   const turned=await wait(async()=>{
     const v=await viewer();
-    if(v&&v.page>expected)return v.page;
+    if(v&&(targetPage===undefined?v.page>expected:v.page===targetPage))return v.page;
     await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
+    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:targetPage===undefined?1000:(v&&v.page<targetPage?550:-550)},tab.sessionId);
     await sleep(500);return false;
   },'visual acceptance real scroll');
   await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
@@ -244,6 +246,7 @@ async function enableVisualTracking(id,lib,tab,book,expected){
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'visual viewer closed');
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'tab opt-in removed');
+  return turned;
 }
 async function installFromManager(id){
   const settings=await newTab('chrome://extensions/');
@@ -304,6 +307,22 @@ try{
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
+  if(crossSmoke){
+    const digest=v=>createHash('sha256').update(v).digest('hex');
+    const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
+    assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
+    Object.assign(report,{role:'B',mode:'smoke',run,attempt,commit:process.env.GITHUB_SHA,
+      host:digest(hostname()),boot:digest((await readFile('/proc/sys/kernel/random/boot_id','utf8')).trim()),
+      version:await evaluate(lib.sessionId,'chrome.runtime.getManifest().version')});
+    const sharedUrl='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run+'-'+attempt;
+    const online=(await command(lib,'enroll-link',{url:sharedUrl,title:'Orna acceptance fixture'})).book;
+    const tab=await openPdf(sharedUrl+'#page=7');
+    await visiblePage('actual Chrome smoke PDF page 7',7);
+    const finalPage=await enableVisualTracking(id,lib,tab,online,7,3);
+    assert.equal(finalPage,3);
+    passed('native online PDF capture',{page:finalPage});
+    report.result='passed';
+  }else{
   const online=(await command(lib,'enroll-link',{url})).book;
   const local=(await command(lib,'enroll-link',{url:localUrl})).book;
   const web=(await command(lib,'enroll-link',{url:origin+'/article'})).book;
@@ -398,6 +417,7 @@ try{
     await enableVisualTracking(id,lib,tab,online,7);
   }
   report.result='passed';
+  }
 } catch(error){
   report.error=error.stack||String(error);throw error;
 } finally{
