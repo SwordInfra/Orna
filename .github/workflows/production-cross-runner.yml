@@ -4,6 +4,7 @@ on:
     paths:
       - 'test/production-cross-runner.mjs'
       - 'test/linux-chrome-native.mjs'
+      - 'test/native-pdf-fixture.mjs'
       - 'test/chrome-file-chooser-portal.py'
       - '.github/actions/prepare-chrome/**'
       - 'test/production-cloud-auth*.mjs'
@@ -27,6 +28,7 @@ on:
         options:
           - progress
           - library_storage
+          - local_pdf_storage
       direction:
         description: Library archive upload direction
         type: choice

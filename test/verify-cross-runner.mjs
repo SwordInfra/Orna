@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {verifyLibraryStorage} from './library-storage-evidence.mjs';
+import {verifyLibraryStorage,verifyLocalPdfStorage} from './library-storage-evidence.mjs';
 const [dir,mode,pair='edge',scenario='progress',direction='edge_to_chrome']=process.argv.slice(2);
-assert.ok(['progress','library_storage'].includes(scenario));
+assert.ok(['progress','library_storage','local_pdf_storage'].includes(scenario));
 assert.ok(['edge','mixed'].includes(pair));
 const [a,b]=await Promise.all(['A','B'].map(async role=>JSON.parse(await readFile(join(dir,'cross-runner-'+role+'.json'),'utf8'))));
 assert.equal(a.role,'A');assert.equal(b.role,'B');
@@ -27,7 +27,10 @@ console.log('Host labels:',a.host===b.host?'same default hostname':'different ho
 if(mode==='production'){
   assert.match(a.account,/^[0-9a-f]{64}$/);
   assert.equal(a.account,b.account);
-  if(scenario==='library_storage'){
+  if(scenario==='local_pdf_storage'){
+    assert.equal(pair,'mixed');verifyLocalPdfStorage(a,b,direction);
+    console.log('PASS: independent hosts, missing local source, R2 integrity, shared ID and native local progress round trip');
+  }else if(scenario==='library_storage'){
     assert.equal(pair,'mixed');
     verifyLibraryStorage(a,b,direction);
     console.log('PASS: independent hosts, catalog restore, R2 integrity and reverse metadata sync');

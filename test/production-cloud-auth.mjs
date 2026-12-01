@@ -34,25 +34,27 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     const {user}=await (await request('/api/orna/v1/account/me',{bearer:true})).json();
     const settings=await (await request('/api/orna/v1/settings',{bearer:true})).json();
     if(!user?.id||settings.user_id!==user.id||settings.sync_mode!=='orna_cloud')throw Error('Acceptance account must be verified and have Orna Cloud enabled');
+    async function ensurePdfStorage(local){
+      const desired=local?{local:true}:{online:true,preference:'cloud'};
+      for(let attempt=0;attempt<3;attempt++){
+        const current=await (await request('/api/orna/v1/settings',{bearer:true})).json();
+        if(current.user_id!==user.id||current.sync_mode!=='orna_cloud'||typeof current.sync_local_pdfs!=='boolean'||typeof current.store_online_pdfs!=='boolean'||!['source','cloud'].includes(current.online_pdf_preference)||!Number.isSafeInteger(current.updated_at))throw Error('Invalid acceptance account settings');
+        const patch={sync_mode:'orna_cloud',sync_local_pdfs:local||current.sync_local_pdfs,
+          store_online_pdfs:!local||current.store_online_pdfs,
+          online_pdf_preference:local?current.online_pdf_preference:'cloud',expected_updated_at:current.updated_at};
+        if(current.sync_local_pdfs===patch.sync_local_pdfs&&current.store_online_pdfs===patch.store_online_pdfs&&current.online_pdf_preference===patch.online_pdf_preference)return desired;
+        try{
+          const saved=await (await request('/api/orna/v1/settings',{bearer:true,body:patch})).json();
+          if(saved.user_id!==user.id||saved.sync_mode!==patch.sync_mode||saved.sync_local_pdfs!==patch.sync_local_pdfs||saved.store_online_pdfs!==patch.store_online_pdfs||saved.online_pdf_preference!==patch.online_pdf_preference)throw Error('Acceptance settings update not confirmed');
+          return desired;
+        }catch(error){if(error.status!==409||attempt===2)throw error;}
+      }
+      throw Error('Acceptance settings update conflicted');
+    }
     return {token,expiresAt:result.expires_at,userId:user.id,close,
       pdfPolicy:{online:settings.store_online_pdfs===true,preference:settings.online_pdf_preference==='cloud'?'cloud':'source'},
-      async ensureOnlinePdfStorage(){
-        const desired={online:true,preference:'cloud'};
-        for(let attempt=0;attempt<3;attempt++){
-          const current=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-          if(current.user_id!==user.id||current.sync_mode!=='orna_cloud'||typeof current.sync_local_pdfs!=='boolean'||typeof current.store_online_pdfs!=='boolean'||!Number.isSafeInteger(current.updated_at))throw Error('Invalid acceptance account settings');
-          if(current.store_online_pdfs===true&&current.online_pdf_preference==='cloud')return desired;
-          try{
-            const saved=await (await request('/api/orna/v1/settings',{bearer:true,body:{
-              sync_mode:'orna_cloud',sync_local_pdfs:current.sync_local_pdfs,store_online_pdfs:true,
-              online_pdf_preference:'cloud',expected_updated_at:current.updated_at
-            }})).json();
-            if(saved.user_id!==user.id||saved.sync_mode!=='orna_cloud'||saved.sync_local_pdfs!==current.sync_local_pdfs||saved.store_online_pdfs!==true||saved.online_pdf_preference!=='cloud')throw Error('Acceptance settings update not confirmed');
-            return desired;
-          }catch(error){if(error.status!==409||attempt===2)throw error;}
-        }
-        throw Error('Acceptance settings update conflicted');
-      },
+      ensureOnlinePdfStorage:()=>ensurePdfStorage(false),
+      ensureLocalPdfStorage:()=>ensurePdfStorage(true),
       async pull(key){const {records}=await (await request('/api/orna/v1/progress/pull',{body:{keys:[key]},bearer:true})).json();return records?.find(r=>r.key===key)||null;}};
   }catch(e){await close();throw e;}
 }

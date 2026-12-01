@@ -42,7 +42,7 @@ function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
       writes.push(body);
       assert.equal(body.sync_mode,'orna_cloud');
       assert.equal(body.expected_updated_at,settings.updated_at);
-      assert.equal(body.sync_local_pdfs,settings.sync_local_pdfs);
+      if(body.store_online_pdfs!==settings.store_online_pdfs||body.online_pdf_preference!==settings.online_pdf_preference)assert.equal(body.sync_local_pdfs,settings.sync_local_pdfs);
       if(conflicts-->0){settings={...settings,sync_local_pdfs:true,updated_at:settings.updated_at+1};return new Response(null,{status:409});}
       const {expected_updated_at,...patch}=body;
       settings={...settings,...patch,updated_at:expected_updated_at+1};
@@ -83,4 +83,11 @@ test('already configured account needs no settings mutation',async()=>{
   const f=fake({policy:{store_online_pdfs:true,online_pdf_preference:'cloud'}}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
   assert.deepEqual(await s.ensureOnlinePdfStorage(),{online:true,preference:'cloud'});
   assert.equal(f.writes.length,0);await s.close();
+});
+
+test('local PDF scenario enables only local storage and preserves online preferences',async()=>{
+  const f=fake({policy:{store_online_pdfs:true,online_pdf_preference:'source'}}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
+  assert.deepEqual(await s.ensureLocalPdfStorage(),{local:true});
+  assert.deepEqual(f.writes,[{sync_mode:'orna_cloud',sync_local_pdfs:true,store_online_pdfs:true,online_pdf_preference:'source',expected_updated_at:10}]);
+  await s.ensureLocalPdfStorage();assert.equal(f.writes.length,1);await s.close();
 });
