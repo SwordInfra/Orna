@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {edgePdfRecordId} from '../src/native-progress.mjs';
-import {waitForAsync} from './browser-wait.mjs';
+import {waitForAsync,waitForContextPage} from './browser-wait.mjs';
 import {createServer} from 'node:http';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const temp=await mkdtemp(join(tmpdir(),'wl-progress-browser-'));
@@ -171,8 +171,7 @@ try{
  const webWindow=await page.evaluate(url=>chrome.windows.create({url,focused:true,type:'normal'}),webUrl);
  const webTab=webWindow.tabs[0].id;
  await waitForAsync(page,async({id,url})=>{const t=await chrome.tabs.get(id);return t.url===url&&t.status==='complete';},{id:webTab,url:webUrl});
- const webPage=ctx.pages().find(p=>p.url()===webUrl);
- assert.ok(webPage);
+ const webPage=await waitForContextPage(ctx,webUrl);
  await webPage.evaluate(()=>document.querySelector('#state').textContent='Preserved');
  await page.bringToFront();
  const webCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));

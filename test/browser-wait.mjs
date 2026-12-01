@@ -14,3 +14,16 @@ export async function waitForAsync(page, predicate, arg, {timeout=15000,polling=
   } while(performance.now()<deadline);
   throw new Error('Async browser condition timed out: '+predicate.toString());
 }
+
+// Chrome can report a completed load before Playwright attaches the Page.
+export async function waitForContextPage(context, url, {timeout=15000,polling=50}={}) {
+  const deadline=performance.now()+timeout;
+  do {
+    const page=context.pages().find(p=>!p.isClosed()&&p.url()===url);
+    if(page) return page;
+    const remaining=deadline-performance.now();
+    if(remaining<=0) break;
+    await delay(Math.min(polling,remaining));
+  } while(performance.now()<deadline);
+  throw new Error('Context page discovery timed out: '+url);
+}
