@@ -183,7 +183,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         }
     }
     private func openManager() {
-        guard !busy else { return }
+        guard !busy, setup?.window.isVisible != true else { return }
         busy = true
         primary.isEnabled = false
         let config = NSWorkspace.OpenConfiguration()
@@ -207,7 +207,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         }) { return }
         setup = SetupWindow(version: version, folder: folder,
                             onDone: { [weak self] in self?.openManager() },
-                            onLater: { [weak self] in self?.openManager() })
+                            onLater: { [weak self] in self?.openManager() },
+                            onDismiss: { NSApplication.shared.terminate(nil) })
         window.orderOut(nil)
         setup?.present()
     }
@@ -234,14 +235,35 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         var states: [InstallerBrowser: BrowserSetupState.Status] = [:]
         let initial = BrowserSetupState.Status(developer: .disabled, registration: .missing, profile: "Default", running: true, version: nil, verified: false)
         var deferred = false
+        var finished = false
+        var dismissed = false
         var opened: [InstallerBrowser] = []
         let fixture = SetupWindow(version: installed, folder: folder, available: [.chrome, .edge],
                                   inspect: { states[$0] ?? initial },
                                   openBrowser: { opened.append($0) },
-                                  onLater: { deferred = true })
+                                  onDone: { finished = true },
+                                  onLater: { deferred = true },
+                                  onDismiss: { dismissed = true })
         fixture.present()
-        return primary.title == "Open Orna" && primary.verifyRenderedHeight() && fixture.verifyUI() &&
-            fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }) && deferred && opened == [.chrome, .edge, .edge]
+        guard primary.title == "Open Orna", primary.verifyRenderedHeight(), fixture.verifyUI(),
+              fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }),
+              deferred, !finished, !dismissed, opened == [.chrome, .edge, .edge] else { return false }
+        // Closing the panel is not the same as clicking Set up later.
+        let pending = SetupWindow(version: installed, folder: folder, available: [.chrome],
+                                  inspect: { _ in initial }, openBrowser: { _ in },
+                                  onDone: { finished = true }, onLater: { finished = true },
+                                  onDismiss: { dismissed = true })
+        pending.present()
+        pending.window.close()
+        guard dismissed, !finished else { return false }
+        // Reaching ready state must leave the wizard on screen until an explicit action.
+        let ready = BrowserSetupState.Status(developer: .enabled, registration: .installed, profile: "Default", running: true, version: installed, verified: true)
+        let completed = SetupWindow(version: installed, folder: folder, available: [.chrome],
+                                    inspect: { _ in ready }, openBrowser: { _ in },
+                                    onDone: { finished = true })
+        completed.present()
+        guard completed.window.isVisible, !finished, completed.verifyUI() else { return false }
+        return completed.verifyExplicitFinish() && finished
     }
     #endif
     @objc private func performAction() {

@@ -20,6 +20,18 @@ test ! -e "$COMPANION/Contents/Resources/Extension"
 test -f "$COMPANION/Contents/Resources/UpdatePublicKey.txt"
 test -f "$COMPANION/Contents/Resources/ExtensionPublicKey.txt"
 test -f "$COMPANION/Contents/Resources/swordlab.png"
+HOST="$COMPANION/Contents/Helpers/OrnaNativeHost"
+test -x "$HOST"
+codesign --verify --strict "$HOST"
+xcrun lipo "$HOST" -verify_arch arm64 x86_64
+# Invalid or incomplete native requests must exit immediately without any GUI.
+python3 - "$HOST" <<'PYHOST'
+import subprocess, sys
+host = sys.argv[1]
+for args in [[], ["chrome-extension://wrong/"], ["chrome-extension://ilpahamkhcndfjpjjoolljlidffdfgof/"]]:
+    p = subprocess.run([host, *args], input=b"", capture_output=True, timeout=5)
+    assert p.returncode == 1 and not p.stdout, (args, p.returncode, p.stdout)
+PYHOST
 codesign --verify --deep --strict "$MOUNT/Orna Installer.app"
 codesign --verify --deep --strict "$COMPANION"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$MOUNT/Orna Installer.app/Contents/Info.plist")" = dev.swordlab.orna.installer
