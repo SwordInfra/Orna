@@ -46,3 +46,13 @@ test('export is silent on success and shows only a temporary error toast',async(
   assert.doesNotMatch(handler,/records-status|备份已生成/);
   assert.match(handler,/showExportError/);
 });
+
+test('all full-library views share the original centered maximum width',async()=>{
+  const css=await readFile('src/styles.css','utf8');
+  assert.match(css,/\.library-main\s*\{[^}]*max-width:\s*1180px/);
+  assert.match(css,/\.library-main\s*\{[^}]*margin:\s*0 auto/);
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  for(const selector of ['.library-tabs','#view-records','#view-add','#view-settings']) {
+    assert.equal(doc.querySelector(selector).parentElement,doc.querySelector('.library-main'));
+  }
+});

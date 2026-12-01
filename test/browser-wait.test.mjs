@@ -14,3 +14,15 @@ test('async browser wait rejects an unmet condition and propagates browser error
   await assert.rejects(waitForAsync(page,async()=>false,undefined,{timeout:15,polling:1}),/timed out/);
   await assert.rejects(waitForAsync(page,async()=>{throw new Error('browser closed')},undefined),/browser closed/);
 });
+
+test('context page discovery waits for delayed target attachment and navigation',async()=>{
+  const {waitForContextPage}=await import('./browser-wait.mjs');
+  const expected='http://127.0.0.1/article#chapter';
+  const unrelated={url:()=> 'about:blank',isClosed:()=>false};
+  let calls=0;
+  const target={url:()=>calls<3?'about:blank':expected,isClosed:()=>false};
+  const context={pages:()=>++calls===1?[unrelated]:[unrelated,target]};
+  assert.equal(await waitForContextPage(context,expected,{polling:1,timeout:1000}),target);
+  assert.equal(calls,3);
+  await assert.rejects(waitForContextPage(context,'http://missing.invalid/',{polling:1,timeout:15}),/timed out/);
+});

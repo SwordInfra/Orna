@@ -412,6 +412,29 @@ try {
   // A long library has a single scrolling record region. Every control
   // stays at the exact same viewport coordinate while the user wheels.
   const originalViewport=page.viewportSize();
+  await page.setViewportSize({width:1600,height:720});
+  const centeredLayout=()=>page.evaluate(()=>{
+    const main=document.querySelector('.library-main').getBoundingClientRect();
+    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+    const visible=[...document.querySelectorAll('.library-main > .tab-view')].find(el=>!el.hidden).getBoundingClientRect();
+    const brand=document.querySelector('.site-header .brand').getBoundingClientRect();
+    return {width:main.width,left:main.left,right:document.documentElement.clientWidth-main.right,navLeft:nav.left,contentRight:visible.right,mainRight:main.right,brandLeft:brand.left};
+  });
+  const assertCentered=async()=>{
+    const centered=await centeredLayout();
+    assert.equal(centered.width,1180);
+    assert.ok(centered.left>=190,JSON.stringify(centered));
+    assert.ok(Math.abs(centered.left-centered.right)<1,JSON.stringify(centered));
+    assert.equal(centered.navLeft,centered.left);
+    assert.equal(centered.brandLeft,centered.left);
+    assert.equal(centered.contentRight,centered.mainRight);
+  };
+  await assertCentered();
+  await page.locator('[data-view="add"]').click();
+  await assertCentered();
+  await page.locator('#open-settings').click();
+  await assertCentered();
+  await page.locator('[data-view="records"]').click();
   await page.setViewportSize({width:1280,height:720});
   const headerRects=()=>page.evaluate(()=>Object.fromEntries(
     ['.site-header','.library-tabs','#reading-views','#category-filter','#search'].map(selector=>{
