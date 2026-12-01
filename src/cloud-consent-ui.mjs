@@ -10,7 +10,7 @@ export function installLibraryConsent(doc=document,api=chrome){
   const panel=doc.createElement('section');
   panel.className='library-consent';panel.hidden=true;
   const note=doc.createElement('p');
-  note.textContent=t('完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传 PDF 正文、本地路径或封面。');
+  note.textContent=t('完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传本地路径或封面；在线 PDF 正文仅在单独启用云存储后上传。');
   const button=doc.createElement('button');button.className='outline';button.type='button';
   button.textContent=t('同意并同步记录');
   panel.append(note,button);mount.before(panel);

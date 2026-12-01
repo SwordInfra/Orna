@@ -1,4 +1,5 @@
 import {createInstalledUpdateCheck} from './installed-update.mjs';
+import {createPdfStorage} from './cloud-pdf-storage.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudProgress,cloudPdfUrl} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
@@ -7,14 +8,14 @@ import {installAccountBackground} from './account-background.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {resolveEdgeProgressDb} from './edge-profile.mjs';
-import {fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
+import {edgePdfRecordId,fetchNativeSnapshot,progressKeys,applyNativeProgress,markImportedProgress,armRestore,readingUrl,relinkLocalPdf} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
-  normalizePdfUrl, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
+  normalizePdfUrl, cloudReaderPath, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover } from './cover-state.mjs';
@@ -24,7 +25,8 @@ const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const CLOUD_ALARM='orna-cloud-progress';
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary}));
+const pdfStorage=createPdfStorage(chrome);
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async()=>{
   await ready;
   return cloudProgress.sync({bookIds});
@@ -145,7 +147,14 @@ function scheduleCover(book, { force = false } = {}) {
 
 // Cloud-restored records need locally generated covers, just like enrollments.
 chrome.storage.onChanged?.addListener((changes,area)=>{
-  if(area!=='local'||!changes.books)return;
+  if(area!=='local')return;
+  if(changes[ACCOUNT_KEY])serialWrite(async()=>{
+    const {books=[]}=await chrome.storage.local.get('books');
+    const scope=await pdfStorage.sessionScope();
+    const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
+    if(next.some((b,i)=>b!==books[i]))await chrome.storage.local.set({books:next});
+  }).catch(()=>{});
+  if(!changes.books)return;
   const old=new Map((changes.books.oldValue||[]).map(b=>[b.id,b.url]));
   for(const book of changes.books.newValue||[]){
     if(book.tracked&&book.url&&old.get(book.id)!==book.url)scheduleCover(book).catch(console.error);
@@ -210,7 +219,7 @@ ready.then(async () => {
 
 async function updateKnownTab(tab) {
   const url = tab?.url || tab?.pendingUrl;
-  if (!describeRecordUrl(url)) return;
+  if (!describeRecordUrl(url)&&!cloudReaderPath(url)) return;
   await serialWrite(async () => {
     await ready;
     const { books = [] } = await chrome.storage.local.get('books');
@@ -223,17 +232,23 @@ async function updateKnownTab(tab) {
 // Profile discovery is automatic and local; failure never changes a page.
 async function refreshNativeProgress() {
   const {books=[],nativeProgressDb:previousDb}=await chrome.storage.local.get(['books','nativeProgressDb']);
-  const keys=progressKeys(books);
+  const scope=books.some(b=>b.cloudReader)?await pdfStorage.sessionScope():null;
+  let activeBooks=books.map(b=>{
+    if(!b.cloudReader||scope&&b.cloudReader.scope===scope)return b;
+    const out={...b};delete out.cloudReader;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;
+  });
+  if(activeBooks.every((b,i)=>b===books[i]))activeBooks=books;
+  const keys=progressKeys(activeBooks);
   if(!keys.size)return {sampled:false,updated:0};
   let db;
   try{
     db=await resolveEdgeProgressDb(books);
     if(!db)return {sampled:false,updated:0};
     const samples=await fetchNativeSnapshot(db,keys);
-    const baseline=db!==previousDb?books.map(book=>{
+    const baseline=db!==previousDb?activeBooks.map(book=>{
       if(book.nativeProgressRestore!=='armed')return book;
       const next={...book};delete next.nativeProgressSample;return next;
-    }):books;
+    }):activeBooks;
     const next=applyNativeProgress(baseline,samples);
     if(next!==books){
       await chrome.storage.local.set({books:next});
@@ -262,7 +277,8 @@ async function handleAction(message) {
       if(!existing.url)throw Error('请先重新关联本地 PDF。');
       // A live reader is authoritative: do not reload, jump to a stored
       // page or arm a restore merely because the user switches back to it.
-      if(await focusOpenRecord(existing))return {opened:true};
+      const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==await pdfStorage.sessionScope()?{...existing,cloudReader:undefined}:existing;
+      if(await focusOpenRecord(scopedExisting))return {opened:true};
       let refreshed=recordKind(existing)==='pdf'?await refreshNativeProgress():{sampled:false};
       if(cloudPdfUrl(existing)){
         // Resolve this document immediately, not whichever batch the
@@ -280,9 +296,13 @@ async function handleAction(message) {
       const book=books.find(b=>b.id===message.bookId&&b.tracked);
       if(!book)throw Error('记录不存在。');
       // Native progress collection may take time; check again before create.
-      if(await focusOpenRecord(book))return {opened:true};
-      await chrome.tabs.create({url:readingUrl(book)});
-      const armed=armRestore(book,refreshed.sampled);
+      const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
+      if(await focusOpenRecord(scopedBook))return {opened:true};
+      const cloud=await pdfStorage.open(book);
+      const target=cloud?{...book,url:cloud.url}:book;
+      const aliased=cloud?{...book,cloudReader:{path:new URL(cloud.url).pathname,nativeKey:edgePdfRecordId(cloud.url),scope:cloud.scope}}:book;
+      await chrome.tabs.create({url:readingUrl(target)});
+      const armed=armRestore(aliased,refreshed.sampled);
       if(armed!==book)await chrome.storage.local.set({books:books.map(b=>b.id===book.id?armed:b)});
       return {opened:true};
     }
@@ -513,6 +533,11 @@ async function readingTick() {
   });
 }
 
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.namespace!=='orna-pdf-storage'||message.type!=='snapshot'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
+  pdfStorage.snapshot().then(({records})=>reply({ok:true,records}),()=>reply({ok:false}));
+  return true;
+});
 let manualCloudSync=null;
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;

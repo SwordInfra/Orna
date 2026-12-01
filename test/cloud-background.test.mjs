@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey} from '../src/cloud-progress.mjs';
+import {libraryKey} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
 function event(){
   const listeners=[];
@@ -11,13 +12,16 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const local={...online,id:'local',type:'local',url:'file:///tmp/a.pdf'};
   const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const order=[];
-  let offline=false;
+  let offline=false,preference='source';
   const originalFetch=globalThis.fetch;
   const key=await recordKey('user',online);
+  const cloudKey=await libraryKey('user',{kind:'record',source:'online_pdf',url:online.url});
+  const cloudURL='https://swordlab.dev/api/orna/v1/pdf/'+cloudKey+'/content?ticket=test';
   globalThis.fetch=async(url,options)=>{
     if(offline)throw Error('offline');
     order.push(url.split('/').at(-1));
-    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1});
+    if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,store_online_pdfs:true,online_pdf_preference:preference});
+    if(url.endsWith('/open'))return Response.json({url:cloudURL});
     if(url.endsWith('/library/list'))return Response.json({error:'library_consent_required'},{status:403});
     if(url.endsWith('/pull')){
       assert.deepEqual(JSON.parse(options.body),{keys:[key]});
@@ -45,6 +49,11 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     order.length=0;offline=true;
     assert.equal((await open('online')).ok,true);
     assert.deepEqual(order,['https://example.test/a.pdf#page=86']);
+    order.length=0;offline=false;preference='cloud';
+    assert.equal((await open('online')).ok,true);
+    assert.equal(order.at(-1),cloudURL+'#page=86');
+    assert.equal(data.books[0].url,online.url);
+    assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).pathname);
   }finally{globalThis.fetch=originalFetch;}
 });
 

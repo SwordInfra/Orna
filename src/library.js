@@ -1,3 +1,6 @@
+import {createPdfCloudIcon,readPdfStorageStatuses} from './pdf-storage-ui.mjs';
+import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
+
 import {installSettingsNavigation} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
@@ -45,7 +48,7 @@ backupInfo.querySelector('[data-close-backup-info]').addEventListener('click',()
 installReadingMenuDismiss(document);
 const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
-  categories: [], records: [], knownPdfTabs: [], coverStatuses: {}
+  categories: [], records: [], knownPdfTabs: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
 const urls = new Set();
 const categoryPickers = [];
@@ -147,11 +150,12 @@ const categoryManager = createCategoryManager(document,{
 
 async function load() {
   const version=++loadVersion;
-  const data = await chrome.storage.local.get(['books', 'shelves', 'coverStatuses']);
+  const [data,pdfStatuses] = await Promise.all([chrome.storage.local.get(['books', 'shelves', 'coverStatuses']),readPdfStorageStatuses()]);
   if(version!==loadVersion) return;
   state.records = (data.books || []).filter(book => book.tracked === true);
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
   state.coverStatuses = data.coverStatuses || {};
+  state.pdfStorageStatuses=pdfStatuses||{};
   refreshAddRows();
   linkForm.refresh(state.categories);
   categoryManager.refresh();
@@ -415,7 +419,11 @@ function recordRow(book) {
   origin.append(text('span', 'source-tag', t(recordLabel(book))));
   const file = text('span', 'file-origin', book.url||t('本地文件待关联'));
   file.title = book.url||t('本地文件待关联');
-  origin.append(file);
+  const urlGroup=text('span','source-url-group','');
+  urlGroup.append(file);
+  const cloudIcon=createPdfCloudIcon(document,book,state.pdfStorageStatuses[book.id],t);
+  if(cloudIcon)urlGroup.append(cloudIcon);
+  origin.append(urlGroup);
   description.append(origin);
   const meta = text('div', 'record-meta', '');
   meta.append(createReadingStatusLabel(document, book));
@@ -537,7 +545,7 @@ function renderCover(book, target) {
   }).catch(() => fallback());
 }
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
+  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
 });
 load().catch(console.error);
 

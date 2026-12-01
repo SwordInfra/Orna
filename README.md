@@ -104,7 +104,7 @@ When an explicitly enrolled PDF is added, Orna automatically schedules a backgro
 
 ## Local-only privacy
 
-All records are user-selected. In Off mode metadata stays in `chrome.storage.local` (including the original URL/file path). Cover JPEGs remain local in IndexedDB. The optional Orna Cloud mode synchronizes the reading catalog after explicit consent and online PDF pages; it never uploads local file paths, file contents or covers, or inspects untracked PDFs.
+All records are user-selected. In Off mode metadata stays in `chrome.storage.local` (including the original URL/file path). Cover JPEGs remain local in IndexedDB. The optional Orna Cloud mode synchronizes the reading catalog after explicit consent and online PDF pages; it never uploads local file paths, local PDF contents or covers, or inspects untracked PDFs. When Store online PDFs is explicitly enabled, authorized saved online PDFs may be archived in private cloud storage.
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
@@ -156,7 +156,7 @@ modify reading records.
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
 
-Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design](docs/cloud-progress.md).
+Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design](docs/cloud-progress.md), and [online PDF storage](docs/online-pdf-storage.md).
 
 ## Direct distribution on macOS
 

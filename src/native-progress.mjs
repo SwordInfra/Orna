@@ -164,8 +164,13 @@ export async function fetchNativeSnapshot(url,keys,fetcher=fetch){
   }catch{throw Error(DB_ERROR);}
 }
 
+function nativeKeys(book){
+  const keys=[edgePdfRecordId(book.url)];
+  if(typeof book.cloudReader?.nativeKey==='string')keys.push(book.cloudReader.nativeKey);
+  return [...new Set(keys)];
+}
 export function progressKeys(books){
-  return new Set(books.filter(b=>b.tracked&&b.url&&recordKind(b)==='pdf').map(b=>edgePdfRecordId(b.url)));
+  return new Set(books.filter(b=>b.tracked&&b.url&&recordKind(b)==='pdf').flatMap(nativeKeys));
 }
 
 function nextTimestamp(book,now){return Math.max(now,Math.min(Number.MAX_SAFE_INTEGER,(book.progress?.updatedAt??0)+1));}
@@ -173,15 +178,18 @@ function nextTimestamp(book,now){return Math.max(now,Math.min(Number.MAX_SAFE_IN
 export function applyNativeProgress(books,samples,now=Date.now()){
   // A 32-bit native key can collide. Never assign one row to two saved URLs.
   const counts=new Map();
-  for(const b of books)if(b.tracked&&b.url&&recordKind(b)==='pdf'){const key=edgePdfRecordId(b.url);counts.set(key,(counts.get(key)||0)+1);}
+  for(const b of books)if(b.tracked&&b.url&&recordKind(b)==='pdf'){for(const key of nativeKeys(b))counts.set(key,(counts.get(key)||0)+1);}
   let changed=false;
   const next=books.map(book=>{
     if(!book.tracked||!book.url||recordKind(book)!=='pdf')return book;
-    const key=edgePdfRecordId(book.url),row=samples.get(key);
-    if(counts.get(key)!==1)return book;
+    const keys=nativeKeys(book).filter(key=>counts.get(key)===1);
+    if(!keys.length)return book;
+    const row=keys.map(key=>samples.get(key)).filter(Boolean).sort((a,b)=>b.stamp-a.stamp)[0];
     if(row&&(!Number.isSafeInteger(row.page)||row.page<1||row.page>MAX_PAGE))return book;
     const sample=row??null;
     const previous=book.nativeProgressSample;
+    // A freshly issued ticket has no native row yet. Never fall back to a stale source row.
+    if(book.cloudReader&&row&&previous&&row.stamp<previous.stamp)return book;
     const same=previous===sample||Boolean(previous&&sample&&previous.stamp===sample.stamp&&previous.page===sample.page);
     const observe=()=>{if(same)return book;changed=true;return {...book,nativeProgressSample:sample};};
     if(book.nativeProgressRestore==='pending'){

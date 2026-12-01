@@ -1,3 +1,6 @@
+import {createPdfCloudIcon,readPdfStorageStatuses} from './pdf-storage-ui.mjs';
+import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
+let pdfStorageStatuses={};
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
@@ -128,16 +131,17 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 
 async function load() {
   const version = ++loadVersion;
-  const [tabs,data,allowed] = await Promise.all([
+  const [tabs,data,allowed,pdfStatuses] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
     chrome.storage.local.get(['books','shelves','coverStatuses']),
-    chrome.extension.isAllowedFileSchemeAccess()
+    chrome.extension.isAllowedFileSchemeAccess(),readPdfStorageStatuses()
   ]);
   if (version !== loadVersion) return;
   const [tab] = tabs;
   activeTab = tab;
   fileAllowed = allowed;
   coverStatuses = data.coverStatuses || {};
+  pdfStorageStatuses=pdfStatuses||{};
   records = (data.books || []).filter(book=>book.tracked === true);
   picker.refresh(categoryOptions(data.shelves || []));
   const existing = findTrackedRecord(records,tab?.url);
@@ -211,6 +215,8 @@ function renderRecords() {
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
     detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
     if(!book.url)detail.textContent=t('本地文件待关联');
+    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t);
+    if(cloudIcon)detail.append(' ',cloudIcon);
     body.append(title, detail, createReadingStatusLabel(document, book));
     const arrow = document.createElement('button');
     arrow.type='button';
@@ -286,7 +292,7 @@ $('#add-form').addEventListener('submit',event=>{
   add().catch(error=>message(translateError(error)));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses)) load().catch(console.error);
+  if (area === 'local' && (changes.books || changes.shelves || changes.coverStatuses || changes[PDF_STORAGE_KEY] || changes.swordlabAccountCredential)) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
 
