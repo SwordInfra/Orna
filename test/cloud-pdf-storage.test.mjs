@@ -4,7 +4,7 @@ import {JSDOM} from 'jsdom';
 import {createPdfStorage,PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {createPdfCloudIcon} from '../src/pdf-storage-ui.mjs';
+import {createPdfCloudIcon,createRecordUrlGroup} from '../src/pdf-storage-ui.mjs';
 import {findTrackedRecord,describeRecordUrl} from '../src/core.mjs';
 import {edgePdfRecordId,progressKeys,applyNativeProgress} from '../src/native-progress.mjs';
 
@@ -75,6 +75,24 @@ test('cloud icon states share a single accessible outline and do not appear for 
   assert.equal(createPdfCloudIcon(document,{...book,type:'local'},null),null);
   assert.equal(createPdfCloudIcon(document,{...book,kind:'web'},null),null);
 });
+test('online PDF cloud status precedes the URL, with the complete URL retained for hover',()=>{
+  const {document}=new JSDOM('').window;
+  const longBook={...book,url:'https://example.test/'+ 'a'.repeat(2000)+'.pdf'};
+  for(const status of ['missing','stored','error','uploading']){
+    const group=createRecordUrlGroup(document,longBook,{status,title:longBook.title});
+    assert.equal(group.firstElementChild.className,'pdf-cloud-icon');
+    assert.equal(group.firstElementChild.dataset.status,status);
+    assert.equal(group.lastElementChild.className,'file-origin');
+    assert.equal(group.lastElementChild.textContent,longBook.url);
+    assert.equal(group.lastElementChild.title,longBook.url);
+  }
+  for(const other of [{...book,type:'local',url:'file:///book.pdf'},{...book,kind:'web'}]){
+    const group=createRecordUrlGroup(document,other,null);
+    assert.equal(group.children.length,1);
+    assert.equal(group.firstElementChild.className,'file-origin');
+  }
+});
+
 test('native cloud reader is an alias, never a second enrolled URL; progress remains on original record',async()=>{
   const {api}=await setup();await api.configure({...settings,online_pdf_preference:'cloud'});
   const {url,scope}=await api.open(book);

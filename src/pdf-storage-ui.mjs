@@ -21,6 +21,17 @@ export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
   icon.setAttribute('aria-label',label);icon.title=label;
   return icon;
 }
+// Keep the status action before the flexible URL so even a truncated link
+// never moves or obscures the cloud indicator.
+export function createRecordUrlGroup(doc,book,entry,t=s=>s,onRetry=()=>{}){
+  const group=doc.createElement('span');group.className='source-url-group';
+  const icon=createPdfCloudIcon(doc,book,entry,t,onRetry);
+  if(icon)group.append(icon);
+  const file=doc.createElement('span');file.className='file-origin';
+  file.textContent=book.url||t('本地文件待关联');file.title=file.textContent;
+  group.append(file);
+  return group;
+}
 export async function readPdfStorageStatuses(api=chrome){
   try{
     const result=await api.runtime.sendMessage({namespace:'orna-pdf-storage',type:'snapshot'});

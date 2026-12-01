@@ -50,6 +50,11 @@ test('opening Account while signed in does not navigate; explicit login reuses a
     assert.equal(document.getElementById('account-status').textContent,'Signed in');
     assert.equal(document.getElementById('account-avatar').textContent,'读');
     assert.deepEqual(events,[]);
+    assert.equal(document.querySelector('#account-back span').textContent,'My records');
+    document.getElementById('account-back').click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(events,[['update',2,{active:true,url:'chrome-extension://orna/src/library.html#records'}],['window',3,{focused:true}],['remove',1]]);
+    events.length=0;
     await document.getElementById('account-logout').onclick();
     await document.getElementById('account-login').onclick();
     assert.deepEqual(events,[['update',2,{active:true,url:'chrome-extension://orna/src/library.html#signed-in'}],['window',3,{focused:true}],['remove',1]]);
