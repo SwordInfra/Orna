@@ -1,6 +1,60 @@
 import AppKit
 import Foundation
 
+final class StudioWordmark: NSControl {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityLabel("SwordLab")
+        setAccessibilityRole(.link)
+        toolTip = "swordlab.dev"
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var isFlipped: Bool { false }
+    private let mark = Bundle.main.url(forResource: "swordlab", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let font = NSFont.systemFont(ofSize: 18, weight: .heavy)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .kern: -0.8]
+        let sword = "Sword" as NSString, lab = "Lab" as NSString
+        let sw = sword.size(withAttributes: attrs).width
+        let lw = lab.size(withAttributes: attrs).width
+        let x = (bounds.width - sw - lw - 29) / 2
+        mark?.draw(in: NSRect(x: x, y: 2, width: 24, height: 24))
+        // Use the same diagonal wordmark gradient as the website; only Sword is colored.
+        let start = dark ? NSColor(srgbRed: 217/255.0, green: 187/255.0, blue: 246/255.0, alpha: 1) : NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
+        let end = dark ? NSColor(srgbRed: 168/255.0, green: 118/255.0, blue: 220/255.0, alpha: 1) : NSColor(srgbRed: 71/255.0, green: 33/255.0, blue: 146/255.0, alpha: 1)
+        let pattern = NSImage(size: NSSize(width: max(1, sw), height: 24), flipped: false) { rect in
+            NSGradient(starting: start, ending: end)?.draw(in: rect, angle: -45)
+            return true
+        }
+        var swordAttrs = attrs
+        swordAttrs[.foregroundColor] = NSColor(patternImage: pattern)
+        sword.draw(at: NSPoint(x: x+29, y: 4), withAttributes: swordAttrs)
+        var labAttrs = attrs
+        labAttrs[.foregroundColor] = dark ? NSColor(srgbRed: 248/255.0, green: 243/255.0, blue: 253/255.0, alpha: 1) : NSColor(srgbRed: 48/255.0, green: 36/255.0, blue: 63/255.0, alpha: 1)
+        lab.draw(at: NSPoint(x: x+29+sw, y: 4), withAttributes: labAttrs)
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { NSWorkspace.shared.open(URL(string: "https://swordlab.dev/")!) }
+}
+private func setupImage(_ name: String) -> NSImage? {
+    Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "setup").flatMap { NSImage(contentsOf: $0) }
+}
+private func setupBrowserID(_ browser: InstallerBrowser) -> String { browser == .chrome ? "chrome" : "edge" }
+final class DeveloperModeIllustration: NSImageView {
+    let browser: InstallerBrowser
+    init(browser: InstallerBrowser, frame: NSRect) {
+        self.browser = browser
+        super.init(frame: frame)
+        image = setupImage("developer-" + setupBrowserID(browser))
+        imageScaling = .scaleProportionallyUpOrDown
+        setAccessibilityElement(true)
+        setAccessibilityLabel(browser == .chrome ? "Chrome Extensions: Developer mode switch in the top-right corner." : "Edge Extensions: Developer mode switch in the left sidebar.")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
 /// The manual guide uses the existing purple palette in both appearances.
 private enum DragGuideStyle {
     static let purple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
@@ -9,21 +63,7 @@ private enum DragGuideStyle {
             ? NSColor(srgbRed: 203/255.0, green: 173/255.0, blue: 243/255.0, alpha: 1)
             : NSColor(srgbRed: 86/255.0, green: 49/255.0, blue: 143/255.0, alpha: 1)
     }
-    static func dashed(_ path: NSBezierPath, color: NSColor = ink) {
-        path.setLineDash([5, 4], count: 2, phase: 0)
-        path.lineWidth = 1.5
-        color.setStroke()
-        path.stroke()
-    }
-    static func text(_ title: String, in rect: NSRect, size: CGFloat, weight: NSFont.Weight = .regular,
-                     color: NSColor = .labelColor, center: Bool = true) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = center ? .center : .left
-        (title as NSString).draw(in: rect, withAttributes: [
-            .font: NSFont.systemFont(ofSize: size, weight: weight),
-            .foregroundColor: color, .paragraphStyle: paragraph
-        ])
-    }
+
 }
 
 /// The left-hand card is the actual dragging source, not just an illustration.
@@ -47,26 +87,7 @@ final class ExtensionDragView: NSView, NSDraggingSource {
         addCursorRect(bounds, cursor: .openHand)
     }
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
-        NSColor.controlBackgroundColor.setFill()
-        shape.fill()
-        DragGuideStyle.dashed(shape)
-        let folderBack = NSBezierPath()
-        folderBack.move(to: NSPoint(x: 25, y: 28))
-        folderBack.line(to: NSPoint(x: 46, y: 28))
-        folderBack.line(to: NSPoint(x: 54, y: 36))
-        folderBack.line(to: NSPoint(x: 86, y: 36))
-        folderBack.line(to: NSPoint(x: 86, y: 71))
-        folderBack.line(to: NSPoint(x: 25, y: 71))
-        folderBack.close()
-        NSColor(srgbRed: 169/255.0, green: 125/255.0, blue: 224/255.0, alpha: 1).setFill()
-        folderBack.fill()
-        DragGuideStyle.purple.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 25, y: 40, width: 61, height: 35), xRadius: 5, yRadius: 5).fill()
-        NSColor(srgbRed: 226/255.0, green: 201/255.0, blue: 252/255.0, alpha: 1).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 44, y: 49, width: 23, height: 16), xRadius: 3, yRadius: 3).fill()
-        DragGuideStyle.text("Orna", in: NSRect(x: 4, y: 82, width: bounds.width-8, height: 17), size: 13, weight: .semibold, color: DragGuideStyle.ink)
-        DragGuideStyle.text("Drag this folder", in: NSRect(x: 3, y: 100, width: bounds.width-6, height: 15), size: 10, color: .secondaryLabelColor)
+        setupImage("drag-folder")?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
     override func mouseDown(with event: NSEvent) { }
     override func mouseDragged(with event: NSEvent) {
@@ -101,40 +122,9 @@ final class ExtensionDropIllustration: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override func draw(_ dirtyRect: NSRect) {
-        let browserRect = NSRect(x: 39, y: 5, width: bounds.width-40, height: bounds.height-10)
-        let shape = NSBezierPath(roundedRect: browserRect, xRadius: 8, yRadius: 8)
-        NSColor.controlBackgroundColor.setFill(); shape.fill()
-        NSColor.separatorColor.setStroke(); shape.stroke()
-        let separator = NSBezierPath()
-        separator.move(to: NSPoint(x: 39, y: 28))
-        separator.line(to: NSPoint(x: bounds.width-1, y: 28))
-        separator.stroke()
-        for (i, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
-            color.withAlphaComponent(0.65).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 48 + CGFloat(i)*9, y: 14, width: 5, height: 5)).fill()
-        }
-        DragGuideStyle.text(browser.extensionsURL.absoluteString, in: NSRect(x: 77, y: 10, width: bounds.width-80, height: 15), size: 9, color: .secondaryLabelColor)
-        DragGuideStyle.text("Extensions", in: NSRect(x: 50, y: 35, width: bounds.width-57, height: 18), size: 12, weight: .semibold, center: false)
-        let target = NSRect(x: 50, y: 58, width: bounds.width-62, height: bounds.height-77)
-        let drop = NSBezierPath(roundedRect: target, xRadius: 6, yRadius: 6)
-        DragGuideStyle.purple.withAlphaComponent(0.08).setFill(); drop.fill()
-        DragGuideStyle.dashed(drop)
-        let upload = NSBezierPath()
-        upload.move(to: NSPoint(x: target.midX, y: target.minY+12))
-        upload.line(to: NSPoint(x: target.midX, y: target.minY+25))
-        upload.move(to: NSPoint(x: target.midX-6, y: target.minY+18))
-        upload.line(to: NSPoint(x: target.midX, y: target.minY+12))
-        upload.line(to: NSPoint(x: target.midX+6, y: target.minY+18))
-        DragGuideStyle.ink.setStroke(); upload.lineWidth = 1.6; upload.stroke()
-        DragGuideStyle.text("Drop here", in: NSRect(x: target.minX, y: target.minY+29, width: target.width, height: 16), size: 11, weight: .semibold, color: DragGuideStyle.ink)
-        let arrow = NSBezierPath()
-        arrow.move(to: NSPoint(x: 3, y: 68))
-        arrow.curve(to: NSPoint(x: 60, y: 85), controlPoint1: NSPoint(x: 25, y: 68), controlPoint2: NSPoint(x: 32, y: 85))
-        DragGuideStyle.dashed(arrow)
-        let tip = NSBezierPath()
-        tip.move(to: NSPoint(x: 50, y: 78)); tip.line(to: NSPoint(x: 60, y: 85)); tip.line(to: NSPoint(x: 50, y: 92))
-        DragGuideStyle.ink.setStroke(); tip.lineWidth = 2; tip.lineCapStyle = .round; tip.stroke()
+        setupImage("drag-" + setupBrowserID(browser))?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
+
 }
 
 private final class SetupContent: NSView {
@@ -161,6 +151,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     private var scrollView: NSScrollView?
     private var fallbackExpanded = false
     private var activeDragKey: String?
+    private var renderedStageKey: String?
     private var autoOpenedDragKey: String?
     private var isDraggingFolder = false
     private let openBrowser: ((InstallerBrowser) -> Void)?
@@ -181,7 +172,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         let browsers = available ?? InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
         self.available = browsers
         self.selected = preferred.map { browsers.contains($0) ? Set([$0]) : Set(browsers) } ?? Set(browsers)
-        self.expanded = preferred ?? browsers.first
+        self.expanded = preferred.flatMap { browsers.contains($0) ? $0 : nil } ?? browsers.first
         self.inspect = inspect ?? { browser in
             BrowserSetupState.inspect(browser, folder: folder, running: NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == browser.bundleID })
         }
@@ -222,7 +213,10 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             autoOpenedDragKey = nil
             fallbackExpanded = false
         }
-        render()
+        let stageKey = expanded.flatMap { browser in statuses[browser].map { browser.bundleID + ":" + $0.profile + ":" + String($0.stage) } }
+        let resetScroll = stageKey != renderedStageKey
+        renderedStageKey = stageKey
+        render(resetScroll: resetScroll)
         autoOpenDragStep()
     }
 
@@ -245,9 +239,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         open(browser)
     }
 
-    private func render() {
+    private func render(resetScroll: Bool = false) {
         let content = SetupContent(frame: NSRect(x: 0, y: 0, width: 440, height: 500))
-        let previousScrollY = scrollView?.contentView.bounds.minY ?? 0
+        let previousScrollY = resetScroll ? 0 : (scrollView?.contentView.bounds.minY ?? 0)
         setupContent = content
         func label(_ text: String, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat = 20,
                    size: CGFloat = 12, bold: Bool = false, color: NSColor = .labelColor, center: Bool = false) {
@@ -280,11 +274,12 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         label(allSelectedReady ? "You’re all set!" : "Set up your browsers", x: 24, y: 75, w: 392, h: 30, size: 22, bold: true, center: true)
         label(allSelectedReady ? "Your selected browsers are ready to use." : "Select the browsers you want to use with Orna.", x: 24, y: 108, w: 392, size: 12, color: .secondaryLabelColor, center: true)
         var y: CGFloat = 142
+        var activeGuideY: CGFloat?
         drag = nil
         for (index, browser) in available.enumerated() {
             guard let status = statuses[browser] else { continue }
-            let open = expanded == browser && selected.contains(browser)
-            let details: CGFloat = !open ? 0 : status.stage == 0 ? 178 : status.stage == 1 ? (fallbackExpanded ? 477 : 395) : status.stage == 2 ? 174 : 100
+            let open = expanded == browser && selected.contains(browser) && !allSelectedReady
+            let details: CGFloat = !open ? 0 : status.stage == 0 ? 470 : status.stage == 1 ? (fallbackExpanded ? 477 : 395) : status.stage == 2 ? 217 : 100
             let height: CGFloat = 58 + details
             card(NSRect(x: 24, y: y, width: 392, height: height), active: open)
             let check = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSelection(_:)))
@@ -300,7 +295,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             let summary = status.verified ? (status.running ? "Ready to use" : "Ready · Last verified") : selected.contains(browser) ? "\(status.stage) of 3 steps completed" : "Not selected"
             label(summary, x: 102, y: y+29, w: 255, size: 11, color: status.verified ? .systemGreen : purple)
             let expand = NSButton(title: "", target: self, action: #selector(toggleExpanded(_:)))
-            expand.tag = index; expand.isBordered = false; expand.isEnabled = selected.contains(browser)
+            expand.tag = index; expand.isBordered = false; expand.isEnabled = selected.contains(browser) && !allSelectedReady
             expand.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: "Expand " + browser.name)
             expand.frame = NSRect(x: 373, y: y+12, width: 31, height: 32)
             content.addSubview(expand)
@@ -310,7 +305,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
                 var stepY = y+68
                 label("Profile: " + status.profile, x: 38, y: stepY, w: 364, h: 17, size: 11, color: .secondaryLabelColor)
                 stepY += 22
-                let names = ["Developer mode", "Install Orna extension", "Verify installation"]
+                let names = ["Enable Developer mode", "Install Orna extension", "Verify installation"]
                 for i in 0..<3 {
                     let done = i < status.stage
                     let active = i == status.stage
@@ -325,11 +320,25 @@ final class SetupWindow: NSObject, NSWindowDelegate {
                     if active {
                         switch i {
                         case 0:
-                            let hint = status.developer == .unknown ? "Unable to verify Developer mode. Open Extensions and turn it on." : "Developer mode is off. Open Extensions and turn it on."
-                            label(hint, x: 62, y: stepY, w: 342, h: 32, size: 11, color: .secondaryLabelColor)
-                            _ = button("Open Extensions", x: 62, y: stepY+34, w: 342, action: #selector(openExtensions(_:)), style: .primary, tag: index)
-                            stepY += 76
+                            activeGuideY = stepY
+                            let guide = NSBox(frame: NSRect(x: 38, y: stepY, width: 366, height: 358))
+                            guide.boxType = .custom; guide.cornerRadius = 9
+                            guide.fillColor = purple.withAlphaComponent(0.07)
+                            guide.borderColor = purple.withAlphaComponent(0.38)
+                            content.addSubview(guide)
+                            label("Turn on Developer mode", x: 48, y: stepY+9, w: 346, h: 22, size: 16, bold: true, color: DragGuideStyle.ink)
+                            label("1. Open " + browser.name + " Extensions.", x: 48, y: stepY+35, w: 346, h: 18, size: 12)
+                            content.addSubview(DeveloperModeIllustration(browser: browser, frame: NSRect(x: 48, y: stepY+59, width: 346, height: 194)))
+                            let location = browser == .chrome ? "in the top-right corner." : "in the left sidebar."
+                            label("2. Turn on Developer mode " + location, x: 48, y: stepY+257, w: 346, h: 31, size: 12)
+                            _ = button("Open " + browser.name + " Extensions", x: 50, y: stepY+289, w: 342, action: #selector(openExtensions(_:)), style: .primary, tag: index)
+                            let waiting = NSProgressIndicator(frame: NSRect(x: 55, y: stepY+339, width: 12, height: 12))
+                            waiting.style = .spinning; waiting.controlSize = .small
+                            waiting.isIndeterminate = true; content.addSubview(waiting); waiting.startAnimation(nil)
+                            label("Waiting for Developer mode to be enabled…", x: 74, y: stepY+337, w: 327, h: 19, size: 11, color: DragGuideStyle.ink)
+                            stepY += 363
                         case 1:
+                            activeGuideY = stepY
                             let panelHeight: CGFloat = 247
                             let guide = NSBox(frame: NSRect(x: 38, y: stepY, width: 366, height: panelHeight))
                             guide.boxType = .custom; guide.cornerRadius = 9
@@ -369,9 +378,19 @@ final class SetupWindow: NSObject, NSWindowDelegate {
                                 stepY += 82
                             }
                         default:
-                            label("Waiting for Orna to confirm its running version. Enable or reload Orna in Extensions if needed.", x: 62, y: stepY, w: 342, h: 32, size: 11, color: .secondaryLabelColor)
-                            _ = button("Open Extensions", x: 62, y: stepY+34, w: 342, action: #selector(openExtensions(_:)), tag: index)
-                            stepY += 72
+                            activeGuideY = stepY
+                            let guide = NSBox(frame: NSRect(x: 38, y: stepY, width: 366, height: 110))
+                            guide.boxType = .custom; guide.cornerRadius = 9
+                            guide.fillColor = purple.withAlphaComponent(0.07)
+                            guide.borderColor = purple.withAlphaComponent(0.38)
+                            content.addSubview(guide)
+                            let waiting = NSProgressIndicator(frame: NSRect(x: 49, y: stepY+12, width: 13, height: 13))
+                            waiting.style = .spinning; waiting.controlSize = .small; waiting.isIndeterminate = true
+                            content.addSubview(waiting); waiting.startAnimation(nil)
+                            label("Verifying installation…", x: 69, y: stepY+8, w: 325, h: 22, size: 14, bold: true, color: DragGuideStyle.ink)
+                            label("Waiting for Orna to confirm its running version. Enable or reload Orna in Extensions if needed.", x: 49, y: stepY+32, w: 344, h: 34, size: 11, color: .secondaryLabelColor)
+                            _ = button("Open Extensions", x: 50, y: stepY+70, w: 342, action: #selector(openExtensions(_:)), tag: index)
+                            stepY += 114
                         }
                     }
                 }
@@ -393,9 +412,14 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         primary = button("Open Orna", x: 24, y: y, w: 392, action: #selector(done), style: .primary)
         primary?.isEnabled = allSelectedReady
         y += 44
-        let later = NSButton(title: "Set up later", target: self, action: #selector(finishLater))
-        later.bezelStyle = .inline; later.frame = NSRect(x: 120, y: y, width: 200, height: 28)
-        content.addSubview(later)
+        if !allSelectedReady {
+            let later = NSButton(title: "Set up later", target: self, action: #selector(finishLater))
+            later.bezelStyle = .inline; later.frame = NSRect(x: 120, y: y, width: 200, height: 28)
+            content.addSubview(later)
+            y += 36
+        }
+        let footer = StudioWordmark(frame: NSRect(x: 24, y: y, width: 392, height: 28))
+        content.addSubview(footer)
         let height = y+40
         let screen = window.screen ?? NSScreen.main
         let availableHeight = screen.map { window.contentRect(forFrameRect: $0.visibleFrame).height - 24 } ?? height
@@ -425,7 +449,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         if let scroll = scrollView {
             content.frame = NSRect(x: 0, y: 0, width: 440, height: height)
             // Keep the drag source visible on short screens and preserve user scroll on refresh.
-            let preferredY = drag.map { max(0, $0.frame.minY - 90) } ?? 0
+            let preferredY = activeGuideY.map { max(0, $0 - 110) } ?? 0
             let scrollY = previousScrollY > 0 ? previousScrollY : preferredY
             let limit = max(0, height - scroll.contentView.bounds.height)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: min(scrollY, limit)))
@@ -453,7 +477,14 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     }
     @objc private func openExtensions(_ sender: NSButton) {
         guard available.indices.contains(sender.tag) else { return }
-        open(available[sender.tag])
+        let browser = available[sender.tag]
+        if statuses[browser]?.stage == 0, let screen = window.screen ?? NSScreen.main {
+            var frame = window.frame
+            // Do not cover the illustrated switch with the floating installer.
+            frame.origin.x = browser == .edge ? max(screen.visibleFrame.minX, screen.visibleFrame.maxX - frame.width - 16) : screen.visibleFrame.minX + 16
+            window.setFrame(frame, display: true)
+        }
+        open(browser)
     }
     func open(_ browser: InstallerBrowser) {
         if let openBrowser = openBrowser { openBrowser(browser); return }
@@ -505,6 +536,8 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             BrowserSetupState.Status(developer: developer, registration: registration, profile: "Default", running: true, version: verified ? version : nil, verified: verified)
         }
         guard available == [.chrome, .edge], !allSelectedReady, primary?.isEnabled == false else { return false }
+        guard verifyDeveloperGuide(browser: .chrome) else { return false }
+        if let content = setupContent { captureNativeUISnapshots(content, name: "setup-developer-chrome") }
         setStatus(.chrome, state(.enabled, .missing))
         refresh()
         guard verifyDragGuide(browser: .chrome), primary?.isEnabled == false,
@@ -523,6 +556,8 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         setStatus(.chrome, state(.enabled, .installed, true))
         refresh()
         guard expanded == .edge, primary?.isEnabled == false else { return false }
+        guard verifyDeveloperGuide(browser: .edge) else { return false }
+        if let content = setupContent { captureNativeUISnapshots(content, name: "setup-developer-edge") }
         setStatus(.edge, state(.enabled, .missing))
         refresh()
         guard verifyDragGuide(browser: .edge), autoOpenedDragKey == dragStepKey else { return false }
@@ -550,6 +585,15 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         return !window.isVisible
     }
 
+    private func verifyDeveloperGuide(browser: InstallerBrowser) -> Bool {
+        guard let content = setupContent, let image = content.subviews.compactMap({ $0 as? DeveloperModeIllustration }).first,
+              image.browser == browser, image.image != nil, image.frame.width >= 330,
+              primary?.isEnabled == false, verifyUI() else { return false }
+        let buttons = content.subviews.compactMap { $0 as? NSButton }
+        return buttons.contains { $0.title == "Open " + browser.name + " Extensions" } &&
+            content.subviews.compactMap({ $0 as? NSProgressIndicator }).contains { $0.style == .spinning }
+    }
+
     private func verifyDragGuide(browser: InstallerBrowser) -> Bool {
         guard let content = setupContent, let source = drag, source.folder == folder,
               let diagram = content.subviews.compactMap({ $0 as? ExtensionDropIllustration }).first,
@@ -571,8 +615,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         captureNativeUISnapshots(content, name: "browser-setup")
         let buttons = content.subviews.compactMap { $0 as? NSButton }
         return primary.isEnabled == allSelectedReady && content.bounds.contains(primary.frame) &&
+            content.subviews.contains { $0 is StudioWordmark } &&
             content.subviews.allSatisfy { content.bounds.contains($0.frame) } &&
-            buttons.contains { $0.title == "Set up later" && content.bounds.contains($0.frame) } &&
+            buttons.contains { $0.title == "Set up later" && content.bounds.contains($0.frame) } == !allSelectedReady &&
             buttons.filter { $0.title == "Open Orna" }.count == 1 &&
             !buttons.contains { ["Done","Continue"].contains($0.title) } &&
             (drag == nil || content.bounds.contains(drag!.frame))

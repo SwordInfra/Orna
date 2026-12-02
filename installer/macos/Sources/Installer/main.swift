@@ -47,7 +47,7 @@ if args.count == 3 && args[0] == "--online-smoke" {
 #endif
 
 final class InstallerWindow: NSObject, NSWindowDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 374),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 408),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let target: URL
     let folder: URL
@@ -77,7 +77,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         window.title = "Orna Installer"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 374))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 408))
         window.contentView = content
         let icon = NSImageView(frame: NSRect(x: 164, y: 270, width: 72, height: 72))
         icon.image = NSApplication.shared.applicationIconImage
@@ -137,6 +137,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         secondary.action = #selector(close)
         secondary.keyEquivalent = "\u{1b}"
         content.addSubview(secondary)
+        for view in content.subviews { view.frame.origin.y += 34 }
+        content.addSubview(StudioWordmark(frame: NSRect(x: 32, y: 4, width: 336, height: 28)))
         refresh()
         window.center()
         // The DMG intentionally contains no extension; get the signed release
@@ -176,6 +178,10 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 heading.stringValue = "Newer version installed"; primary.title = "Install"; primary.isEnabled = false
                 status.stringValue = "Download the latest installer to continue."
             }
+            if (intent == .open || intent == .newer) && needsBrowserSetup() {
+                primary.title = "Set up browsers"; secondary.title = "Cancel"
+                status.stringValue = "Browser setup is not complete."
+            }
         } catch {
             intent = .blocked
             heading.stringValue = "Installation unavailable"; primary.title = "Install"; primary.isEnabled = false
@@ -199,12 +205,15 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
             }
         }
     }
-    private func presentSetup(version: String) {
+    private func needsBrowserSetup() -> Bool {
         let browsers = InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
         let running = NSWorkspace.shared.runningApplications
-        if !browsers.isEmpty && browsers.allSatisfy({ browser in
+        return browsers.isEmpty || !browsers.allSatisfy { browser in
             BrowserSetupState.inspect(browser, folder: folder, running: running.contains { $0.bundleIdentifier == browser.bundleID }).verified
-        }) { return }
+        }
+    }
+    private func presentSetup(version: String) {
+        guard needsBrowserSetup() else { return }
         setup = SetupWindow(version: version, folder: folder,
                             onDone: { [weak self] in self?.openManager() },
                             onLater: { [weak self] in self?.openManager() },
@@ -221,9 +230,15 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         status.textColor = .secondaryLabelColor
         extensionVersion.stringValue = installed
         informationItems.forEach { $0.isHidden = false }
-        primary.title = "Open Orna"
+        let pending = needsBrowserSetup()
+        primary.title = pending ? "Set up browsers" : "Open Orna"
         primary.isEnabled = true
-        secondary.title = "Done"
+        secondary.title = pending ? "Cancel" : "Done"
+        if pending {
+            heading.stringValue = "Set up your browsers"
+            version.stringValue = "Orna files are installed. Complete browser setup."
+            status.stringValue = "Browser setup is not complete."
+        }
     }
     #if ORNA_PREVIEW
     func verifyFirstInstallUI(payload: URL) throws -> Bool {
@@ -232,6 +247,9 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         guard primary.verifyRenderedHeight() else { throw InstallFailure(message: "Installer primary button failed rendered-height verification.") }
         let installed = try installer.install(payload: payload, destination: folder, companion: source, applicationDestination: target)
         finishInstallation(installed, configure: true)
+        // Existing managed files without a registered browser must not bypass setup.
+        let reopened = InstallerWindow(target: target, nativeVersion: nativeVersion, distributionKey: distributionKey, folder: folder)
+        guard reopened.intent == .open, reopened.primary.title == "Set up browsers" else { return false }
         var states: [InstallerBrowser: BrowserSetupState.Status] = [:]
         let initial = BrowserSetupState.Status(developer: .disabled, registration: .missing, profile: "Default", running: true, version: nil, verified: false)
         var deferred = false
@@ -245,7 +263,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                                   onLater: { deferred = true },
                                   onDismiss: { dismissed = true })
         fixture.present()
-        guard primary.title == "Open Orna", primary.verifyRenderedHeight(), fixture.verifyUI(),
+        guard primary.title == (needsBrowserSetup() ? "Set up browsers" : "Open Orna"), primary.verifyRenderedHeight(), fixture.verifyUI(),
               fixture.verifyTransitions(version: installed, setStatus: { states[$0] = $1 }),
               deferred, !finished, !dismissed, opened == [.chrome, .edge, .edge] else { return false }
         // Closing the panel is not the same as clicking Set up later.
@@ -272,7 +290,9 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         if complete || intent == .open || intent == .newer {
             do { try NativeActivation.register(application: target) }
             catch { status.stringValue = error.localizedDescription; status.textColor = .systemRed; return }
-            openManager()
+            if needsBrowserSetup() {
+                presentSetup(version: (try? installer.manifest(at: folder).version) ?? "")
+            } else { openManager() }
             return
         }
         guard primary.isEnabled, [.install, .update, .repair].contains(intent) else { return }
@@ -290,7 +310,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         informationItems.forEach { $0.isHidden = true }
         primary.title = "Installing…"
         secondary.title = "Please keep this window open"
-        secondary.frame = NSRect(x: 75, y: 10, width: 250, height: 28)
+        secondary.frame = NSRect(x: 75, y: 44, width: 250, height: 28)
         progress.isHidden = false
         progress.startAnimation(nil)
         primary.isEnabled = false
@@ -305,7 +325,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 self.busy = false
                 self.progress.stopAnimation(nil); self.progress.isHidden = true
                 self.secondary.isEnabled = true
-                self.secondary.frame = NSRect(x: 125, y: 10, width: 150, height: 28)
+                self.secondary.frame = NSRect(x: 125, y: 44, width: 150, height: 28)
                 switch result {
                 case .success(let installed):
                     do { try NativeActivation.register(application: self.target) }
@@ -316,7 +336,7 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                         return
                     }
                     self.finishInstallation(installed, configure: configure)
-                    if configure { self.presentSetup(version: installed) }
+                    if self.needsBrowserSetup() { self.presentSetup(version: installed) }
                 case .failure(let error):
                     self.refresh()
                     self.status.stringValue = error.localizedDescription

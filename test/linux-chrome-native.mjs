@@ -1,9 +1,10 @@
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,readdir,cp} from 'node:fs/promises';
 import {tmpdir,hostname} from 'node:os';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -11,13 +12,14 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-export async function runChromeNative({acceptance,prepareManifest}={}){
+export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
 const temp=await mkdtemp(join(tmpdir(),'orna-chrome-native-'));
 const profile=join(temp,'profile'),payload=join(temp,'extension');
+const candidate=join(temp,'candidate');
 const report={browser:execFileSync(executable,['--version'],{encoding:'utf8'}).trim(),scope:'Google Chrome stable / isolated Linux profile / local PDF fixtures / real Orna distribution',cases:[],result:'failed'};
 assert.match(report.browser,/^Google Chrome /);
 const passed=(name,details={})=>{report.cases.push({name,...details});console.log('PASS',name,JSON.stringify(details));};
@@ -288,9 +290,10 @@ try{
   await writeFile(file,bytes);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
-  if(visualAcceptance){
-    const manifestPath=join(payload,'manifest.json');
+  if(oldPayload)await cp(oldPayload,payload,{recursive:true});
+  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',oldPayload?candidate:payload],{stdio:'inherit'});
+  if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
+    const manifestPath=join(dir,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
     assert.ok(manifest.optional_permissions.includes('activeTab'));
     assert.ok(!manifest.permissions.includes('activeTab'));
@@ -368,6 +371,16 @@ try{
       },
       async track(tab,book,from,to){return enableVisualTracking(id,lib,tab,book,from,to);},
       async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},
+      async upgrade(){
+        assert.ok(oldPayload,'real old payload required');
+        const worker=await wait(async()=>(await targets()).find(t=>t.type==='service_worker'&&t.url==='chrome-extension://'+id+'/src/background.js'),'old Chrome worker');
+        const versions=await replaceUpgradePayload(payload,candidate,join(temp,'old-extension'));
+        await evaluate(lib.sessionId,'chrome.alarms.create("orna-installed-update",{when:Date.now()+100})');
+        await wait(async()=>!(await targets()).some(t=>t.targetId===worker.targetId),'old Chrome worker reloaded',45000);
+        lib=await openLibrary(id);
+        assert.equal(await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),versions.to);
+        return versions;
+      },
       async restart(){
         await chrome.stop();chrome=launch();
         await chrome.send('Browser.getVersion',{},undefined,45000);
