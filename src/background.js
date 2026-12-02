@@ -3,6 +3,7 @@ import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createNativeUpdateController} from './native-update.mjs';
+import {createUpdateResume} from './update-resume.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
@@ -34,7 +35,8 @@ const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const UPDATE_ALARM='orna-installed-update';
 const REMOTE_UPDATE_ALARM='orna-remote-update';
-const nativeUpdate=createNativeUpdateController(chrome,{activate:()=>scheduleInstalledUpdate(true)});
+const updateResume=createUpdateResume(chrome);
+const nativeUpdate=createNativeUpdateController(chrome,{activate:()=>scheduleInstalledUpdate(true),resume:updateResume});
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
@@ -315,10 +317,15 @@ function scheduleRemoteUpdate(){
   nativeUpdate.maintainHost().catch(()=>{});
 }
 ready.then(scheduleRemoteUpdate).catch(()=>{});
+ready.then(()=>updateResume.restore()).catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-native-update')return false;
   if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
-  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
+  if(message.type==='completion'){
+    updateResume.claim(sender).then(version=>reply({ok:true,version}),()=>reply({ok:false}));
+    return true;
+  }
+  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version,sender),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
   if(!Object.hasOwn({status:1,check:1,install:1,dismiss:1},message.type))return false;
   action().then(state=>reply({ok:true,state}),async()=>reply({ok:false,state:await nativeUpdate.status()}));
   return true;

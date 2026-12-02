@@ -24,7 +24,7 @@ export function verifyLocalPdfStorage(a,b,direction){
   assert.ok(['edge_to_chrome','chrome_to_edge'].includes(direction));
   const [sender,receiver,source,target]=direction==='edge_to_chrome'?[a,b,'Edge','Chrome']:[b,a,'Chrome','Edge'];
   for(const r of [a,b]){
-    assert.equal(r.scenario,'local_pdf_storage');assert.equal(r.direction,direction);
+    assert.ok(['local_pdf_storage','cloud_upgrade'].includes(r.scenario));assert.equal(r.scenario,a.scenario);assert.equal(r.direction,direction);
     assert.match(r.file?.sha256||'',/^[a-f0-9]{64}$/);
     assert.ok(Number.isSafeInteger(r.file.bytes)&&r.file.bytes>0);
     assert.equal(r.record?.kind,'pdf');assert.equal(r.record.type,'local');

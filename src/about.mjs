@@ -1,3 +1,4 @@
+import {createAboutUpdateCard} from './native-update-ui.mjs';
 import { extensionSettingsUrl } from './browser/identity.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
@@ -19,13 +20,8 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
     <div class="about-brand">
       <img src="assets/icon-128.png" width="64" height="64" alt="">
       <h2 id="about-title">Orna</h2>
-      <span class="about-version"></span>
       <p>你的私人阅读空间</p>
     </div>
-    <dl class="about-details">
-      <div><dt>开发者</dt><dd>SwordLab</dd></div>
-      <div><dt>数据存储</dt><dd>本地存储 · 可选进度同步</dd></div>
-    </dl>
     <nav class="about-links" aria-label="关于 Orna">
       <a data-about-document href="welcome.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7a2 2 0 0 1 2 2v14a3 3 0 0 0-3-3H4zM13 6a2 2 0 0 1 2-2h5v13h-4a3 3 0 0 0-3 3"/></svg><span>使用引导</span><b aria-hidden="true">›</b></a>
       <a data-about-contact href="mailto:dj@swordlab.dev"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>联系开发者<small>dj@swordlab.dev</small></span><b aria-hidden="true">›</b></a>
@@ -35,7 +31,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
       <a data-about-document href="changelog.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7M3 3v6h6M12 7v5l3 2"/></svg><span>版本更新记录</span><b aria-hidden="true">›</b></a>
     </nav>
     <p class="about-copyright">© 2026 SwordLab</p>`;
-  dialog.querySelector('.about-version').textContent = 'VERSION ' + manifest.version;
+  dialog.querySelector('.about-brand').after(createAboutUpdateCard(doc,manifest));
   localizeStatic(dialog);
   doc.body.append(dialog);
   bindDialog(entry, dialog);
