@@ -17,7 +17,7 @@ export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now
   return async function check(signal){
     if(checking||signal?.aborted)return false;
     const manifest=browser.runtime.getManifest?.();
-    if(!manifest?.key)return false;
+    if(!manifest?.key||manifest.update_url)return false;
     checking=true;
     try{
       let version, generation="";

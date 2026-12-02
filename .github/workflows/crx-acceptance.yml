@@ -1,12 +1,28 @@
 name: CRX macOS acceptance
 on:
   pull_request:
-    paths: ['test/crx-acceptance/**', '.github/workflows/crx-acceptance.yml']
+    paths: ['test/crx-acceptance/**', 'scripts/crx_package.py', 'scripts/build-installer-payload.mjs', 'scripts/crx-macos-trigger.mjs', 'test/crx-macos-trigger.test.mjs', 'test/crx-package-test.py', '.github/workflows/crx-acceptance.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  scope:
+    name: Determine native acceptance scope (Linux)
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/crx-macos-trigger.test.mjs
+      - id: scope
+        run: node scripts/crx-macos-trigger.mjs
   payload:
+    needs: scope
     name: Build complete Orna payload (Linux)
     runs-on: ubuntu-latest
     steps:
@@ -18,17 +34,20 @@ jobs:
       - run: npm ci
       - name: Unit tests and production-format payload
         run: |
+          python3 test/crx-package-test.py
           python3 test/crx-acceptance/prepare_test.py
           node --test test/crx-acceptance/*.test.mjs
           node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
       - uses: actions/upload-artifact@v4
+        if: needs.scope.outputs.macos == 'true'
         with:
           name: full-orna-experiment-payload
           path: ${{ runner.temp }}/orna-payload/
           if-no-files-found: error
   ordinary-profile:
     name: HTTPS full payload / ${{ matrix.browser }}
-    needs: payload
+    needs: [scope, payload]
+    if: needs.scope.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 15
     strategy:

@@ -11,3 +11,17 @@ The harness disconnects CDP while observing idle activation and records whether 
 The CRX distribution will be a new installation channel. Legacy extension-ID
 continuity and existing-user migration are out of scope. The new production
 signing key and ID must remain stable across releases (#164).
+
+Phase 2 reuses the release-format CRX builder, independent signature/ZIP verifier
+and profile generator in `scripts/crx_package.py`. The acceptance harness uses
+a disposable identity and temporary trusted origin, and adds only its test
+status page and marker. It does not publish a production release.
+
+## CI scope
+
+The workflow first checks incremental PR paths on Linux. Only package/profile
+generation or native harness changes allocate macOS runners; explicit
+workflow dispatch always runs both. New and reopened PRs check the full diff.
+Unrelated follow-up pushes do not repeat expensive native acceptance.
+See [release operations](../../docs/crx-release.md#native-acceptance-cadence)
+for the required pre-cutover gate and manual rerun rules.

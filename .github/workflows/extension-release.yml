@@ -9,6 +9,9 @@ on:
       - '_locales/**'
       - 'scripts/build-installer-payload.mjs'
       - 'scripts/build-extension-zip.py'
+      - 'scripts/crx_package.py'
+      - 'scripts/crx-release.mjs'
+      - 'scripts/test-crx-build.py'
       - 'scripts/extension-release.mjs'
       - 'scripts/release-version.mjs'
       - 'installer/macos/*key.txt'
@@ -29,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.version.outputs.publish }}
+      crx_publish: ${{ steps.crx_version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,9 +45,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/extension-release.mjs --check
+      - name: Check independent CRX release version
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ORNA_CRX_RELEASE_ENABLED == 'true'
+        id: crx_version
+        env:
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crx-release.mjs --check
+      - name: Explain staged CRX publication
+        if: github.ref == 'refs/heads/main' && vars.ORNA_CRX_RELEASE_ENABLED != 'true'
+        run: echo 'CRX production publication disabled until signing identity and public endpoints are configured.'
   validate-release:
     needs: preflight
-    if: needs.preflight.outputs.publish == 'true'
+    if: needs.preflight.outputs.publish == 'true' || needs.preflight.outputs.crx_publish == 'true'
     uses: ./.github/workflows/validate.yml
   package:
     needs: preflight
@@ -94,3 +110,55 @@ jobs:
           set -euo pipefail
           version=$(node -p "require('./manifest.json').version")
           node scripts/extension-release.mjs --publish "$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip" "$RUNNER_TEMP/update.json"
+
+  crx-package:
+    needs: preflight
+    if: github.event_name == 'pull_request' || needs.preflight.outputs.crx_publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test CRX packaging and publication
+        run: |
+          python3 test/crx-package-test.py
+          node --test test/crx-release.test.mjs
+      - name: Build common extension payload
+        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/crx-payload"
+      - name: Verify full production-format package with disposable identity
+        run: python3 scripts/test-crx-build.py "$RUNNER_TEMP/crx-payload"
+      - uses: actions/upload-artifact@v4
+        if: needs.preflight.outputs.crx_publish == 'true'
+        with:
+          name: orna-crx-unsigned-payload
+          path: ${{ runner.temp }}/crx-payload/
+          if-no-files-found: error
+  crx-publish:
+    needs: [preflight, validate-release, crx-package]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.preflight.outputs.crx_publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: orna-crx-unsigned-payload
+          path: ${{ runner.temp }}/crx-payload
+      - name: Sign and verify release on Linux
+        env:
+          ORNA_CRX_SIGNING_KEY: ${{ secrets.ORNA_CRX_SIGNING_KEY }}
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
+        run: python3 scripts/crx_package.py build "$RUNNER_TEMP/crx-payload" "$RUNNER_TEMP/crx-release"
+      - name: Publish immutable artifacts and verified update XML
+        env:
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crx-release.mjs --publish "$RUNNER_TEMP/crx-release"

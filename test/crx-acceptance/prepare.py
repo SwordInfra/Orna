@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """Generate two disposable CRX3 releases and one ordinary profile. No product key."""
-import base64
-import hashlib
-import io
 import json
 import pathlib
-import plistlib
-import struct
 import subprocess
 import sys
-import uuid
-import zipfile
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]/'scripts'))
+from crx_package import (build_crx, verify_crx, public_der, extension_id, make_zip, production_manifest, profile_bytes, load_payload)
 
 ROOT = pathlib.Path(sys.argv[1]).resolve()
 BROWSER = sys.argv[2]
@@ -36,62 +32,27 @@ PROFILE = 'dev.swordlab.experimental.crx.' + BROWSER
 TITLE = 'Orna CRX Test ' + BROWSER
 ROOT.mkdir(parents=True, exist_ok=True)
 
-def openssl(*args, data=None):
-    return subprocess.run(['openssl', *args], input=data, stdout=subprocess.PIPE, check=True).stdout
-
-def varint(n):
-    b = bytearray()
-    while n >= 128:
-        b.append((n & 127) | 128)
-        n >>= 7
-    b.append(n)
-    return bytes(b)
-
-def field(n, value):
-    return varint(n << 3 | 2) + varint(len(value)) + value
-
 key = ROOT / 'disposable-key.pem'
-openssl('genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', str(key))
-public = openssl('pkey', '-in', str(key), '-pubout', '-outform', 'DER')
-raw_id = hashlib.sha256(public).digest()[:16]
-eid = ''.join(chr(97 + int(c, 16)) for c in raw_id.hex())
-for version in VERSIONS:
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-        if PAYLOAD:
-            for path in sorted(PAYLOAD.rglob('*')):
-                if path.is_symlink(): raise ValueError('Unexpected symlink')
-                if path.is_file() and path.relative_to(PAYLOAD).as_posix() not in ('manifest.json','installed-version.json'):
-                    z.write(path,path.relative_to(PAYLOAD).as_posix())
-        manifest = {**original, 'name': TITLE, 'version': version,
-                    'key': base64.b64encode(public).decode(),
-                    'update_url': URL + 'update.xml',
-                    'permissions': [p for p in original.get('permissions',[]) if p != 'nativeMessaging']}
-        z.writestr('manifest.json', json.dumps(manifest))
-        z.writestr('installed-version.json', json.dumps({'version':version}))
-        z.writestr('status.html', '<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><script src="status.js"></script>')
-        z.writestr('status.js', """document.querySelector('#version').textContent=chrome.runtime.getManifest().version;
+subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+key.chmod(0o600)
+public = public_der(key)
+eid = extension_id(public)
+try:
+    for version in VERSIONS:
+        files=load_payload(PAYLOAD) if PAYLOAD else {}
+        manifest=production_manifest({**original,'name':TITLE,'version':version},public,URL)
+        files['manifest.json']=json.dumps(manifest).encode()
+        files['installed-version.json']=json.dumps({'version':version}).encode()
+        files['status.html']=b'<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><script src="status.js"></script>'
+        files['status.js']=b"""document.querySelector('#version').textContent=chrome.runtime.getManifest().version;
 document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((status,details)=>{
  document.querySelector('#result').textContent=JSON.stringify({status,details,error:chrome.runtime.lastError?.message});
-});""")
-    body = archive.getvalue()
-    signed = field(1, raw_id)
-    message = b'CRX3 SignedData\0' + struct.pack('<I', len(signed)) + signed + body
-    signature = openssl('dgst', '-sha256', '-sign', str(key), data=message)
-    proof = field(1, public) + field(2, signature)
-    header = field(2, proof) + field(10000, signed)
-    (ROOT / ('orna-test-' + version + '.crx')).write_bytes(b'Cr24' + struct.pack('<II', 3, len(header)) + header + body)
-key.unlink()
-prefs = {'ExtensionInstallSources': [SOURCE], 'ExtensionInstallAllowlist': [eid]}
-payload = {'PayloadType': 'com.apple.ManagedClient.preferences', 'PayloadVersion': 1,
-           'PayloadIdentifier': PROFILE + '.preferences', 'PayloadUUID': str(uuid.uuid4()).upper(),
-           'PayloadDisplayName': TITLE,
-           'PayloadContent': {DOMAIN: {'Forced': [{'mcx_preference_settings': prefs}]}}}
-profile = {'PayloadType': 'Configuration', 'PayloadVersion': 1, 'PayloadIdentifier': PROFILE,
-           'PayloadUUID': str(uuid.uuid4()).upper(), 'PayloadDisplayName': TITLE,
-           'PayloadDescription': 'Disposable test. Only one extension ID and the temporary test install source.',
-           'PayloadOrganization': 'SwordLab experiment', 'PayloadScope': 'User',
-           'PayloadRemovalDisallowed': False, 'PayloadContent': [payload]}
-(ROOT / 'test.mobileconfig').write_bytes(plistlib.dumps(profile))
+});"""
+        package=build_crx(make_zip(files),key,public)
+        if verify_crx(package,public,version,URL,experiment=True)!=eid: raise ValueError('Experiment identity mismatch')
+        (ROOT / ('orna-test-' + version + '.crx')).write_bytes(package)
+finally:
+    key.unlink(missing_ok=True)
+(ROOT/'test.mobileconfig').write_bytes(profile_bytes(BROWSER,eid,URL,sources=[SOURCE],experiment=True))
 (ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE}))
 print(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE}))
