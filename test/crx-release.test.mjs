@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {releaseMetadata,updateXML,parseUpdateXML,publishCRX,PROFILE_NAMES,CRX_BASE} from '../scripts/crx-release.mjs';
+import {releaseMetadata,updateXML,parseUpdateXML,publishCRX,PROFILE_NAMES,CRX_BASE,requestPublic} from '../scripts/crx-release.mjs';
 const id='a'.repeat(32),hash='b'.repeat(64),version='0.0.57';
 const meta=()=>releaseMetadata({id,sha256:hash,version,size:1024});
 test('strict update XML binds one stable identity and immutable package URL',()=>{
@@ -33,4 +33,20 @@ test('pointer change during staging stops publication',async()=>{
  await assert.rejects(publishCRX({release:meta(),archive:'package',profiles:{edge:'a',chrome:'b'},feed:'feed',
  current:async()=>++checks===1?null:{version:'0.0.58',id,sha256:hash},put:async x=>writes.push(x.key),verifyPublic:async()=>{}}),/changed/);
  assert.ok(!writes.includes('orna/crx/update.xml'));
+});
+
+test('public CRX verification follows exactly one account-bound presigned R2 redirect',async()=>{
+ const account='a'.repeat(32),key=meta().key,seen=[];
+ const dest='https://'+account+'.r2.cloudflarestorage.com/swordlab-downloads/'+key+'?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=test&X-Amz-Date=20261202T010000Z&X-Amz-SignedHeaders=host&X-Amz-Expires=600&X-Amz-Signature='+'b'.repeat(64);
+ const fetcher=async(url,opts)=>{seen.push([url,opts.redirect]);return seen.length===1?new Response(null,{status:307,headers:{location:dest}}):new Response('crx');};
+ assert.equal(await (await requestPublic(key,{account,fetcher})).text(),'crx');
+ assert.deepEqual(seen,[['https://assets.swordlab.dev/'+key,'manual'],[dest,'error']]);
+ for(const bad of [dest.replace(account,'c'.repeat(32)),dest.replace('swordlab-downloads','orna-storage'),dest.replace('600','3600'),dest.replace('/Orna-0.0.57.crx','/other.crx')]){
+  let count=0;
+  await assert.rejects(requestPublic(key,{account,fetcher:async()=>{count++;return new Response(null,{status:307,headers:{location:bad}})}}),/Invalid R2 redirect/);
+  assert.equal(count,1);
+ }
+ await assert.rejects(requestPublic(key,{account,fetcher:async()=>new Response('proxied')}),/Expected signed R2 redirect/);
+ assert.equal((await requestPublic(key,{account,fetcher:async()=>new Response(null,{status:404})})).status,404);
+ assert.equal(await (await requestPublic('orna/crx/update.xml',{account,fetcher:async()=>new Response('xml')})).text(),'xml');
 });

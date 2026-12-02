@@ -44,15 +44,17 @@ class CRXPackage(unittest.TestCase):
             with self.assertRaises(ValueError): verify_crx(build_crx(make_zip(modified),self.key,self.pub),self.pub,'0.0.57')
     def test_profile_is_narrow_stable_and_removable(self):
         for browser,domain in [('edge','com.microsoft.Edge'),('chrome','com.google.Chrome')]:
-            data=profile_bytes(browser,self.eid)
-            self.assertEqual(data,profile_bytes(browser,self.eid))
+            data=profile_bytes(browser,self.eid,r2_account='a'*32)
+            self.assertEqual(data,profile_bytes(browser,self.eid,r2_account='a'*32))
             p=plistlib.loads(data)
             self.assertEqual(p['PayloadScope'],'User')
             self.assertFalse(p['PayloadRemovalDisallowed'])
             self.assertEqual(p['PayloadIdentifier'],'dev.swordlab.orna.crx.'+browser)
             content=p['PayloadContent'][0]['PayloadContent']
             self.assertEqual(list(content),[domain])
-            self.assertEqual(content[domain]['Forced'][0]['mcx_preference_settings'],{'ExtensionInstallSources':[INSTALL_PAGE+'*',ASSET_BASE+'releases/*'],'ExtensionInstallAllowlist':[self.eid]})
-        self.assertNotEqual(profile_bytes('edge',self.eid),profile_bytes('chrome',self.eid))
+            self.assertEqual(content[domain]['Forced'][0]['mcx_preference_settings'],{'ExtensionInstallSources':[INSTALL_PAGE+'*',ASSET_BASE+'releases/*','https://'+'a'*32+'.r2.cloudflarestorage.com/swordlab-downloads/orna/crx/releases/*'],'ExtensionInstallAllowlist':[self.eid]})
+        with self.assertRaises(ValueError): profile_bytes('edge',self.eid)
+        with self.assertRaises(ValueError): profile_bytes('edge',self.eid,r2_account='evil.example')
+        self.assertNotEqual(profile_bytes('edge',self.eid,r2_account='a'*32),profile_bytes('chrome',self.eid,r2_account='a'*32))
 
 if __name__=='__main__': unittest.main()

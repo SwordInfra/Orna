@@ -155,6 +155,7 @@ jobs:
       - name: Sign and verify release on Linux
         env:
           ORNA_CRX_SIGNING_KEY: ${{ secrets.ORNA_CRX_PRODUCTION_SIGNING_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
           ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
         run: python3 scripts/crx_package.py build "$RUNNER_TEMP/crx-payload" "$RUNNER_TEMP/crx-release"

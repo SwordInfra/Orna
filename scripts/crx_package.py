@@ -161,11 +161,18 @@ def verify_crx(data,pinned,version,base=ASSET_BASE,*,experiment=False):
     except (KeyError,zipfile.BadZipFile,UnicodeError,TypeError) as e: raise ValueError('Invalid CRX archive') from e
     return extension_id(public)
 
-def profile_bytes(browser,eid,base=ASSET_BASE,*,sources=None,experiment=False):
+def profile_bytes(browser,eid,base=ASSET_BASE,*,sources=None,experiment=False,r2_account=None):
     if browser not in DOMAINS or not re.fullmatch(r'[a-p]{32}',eid): raise ValueError('Invalid profile identity')
     identifier=('dev.swordlab.experimental.crx.' if experiment else 'dev.swordlab.orna.crx.')+browser
     title=('Orna CRX Test '+browser if experiment else 'Orna for '+('Microsoft Edge' if browser=='edge' else 'Google Chrome'))
-    prefs={'ExtensionInstallSources':sources if sources is not None else [INSTALL_PAGE+'*',base+'releases/*'],'ExtensionInstallAllowlist':[eid]}
+    if not experiment:
+        if sources is not None or base!=ASSET_BASE or not re.fullmatch(r'[a-f0-9]{32}',r2_account or ''):
+            raise ValueError('Production profile requires a pinned R2 account')
+        sources=[INSTALL_PAGE+'*',base+'releases/*',
+                 'https://'+r2_account+'.r2.cloudflarestorage.com/swordlab-downloads/orna/crx/releases/*']
+    elif sources is None:
+        raise ValueError('Experiment must specify its own sources')
+    prefs={'ExtensionInstallSources':sources,'ExtensionInstallAllowlist':[eid]}
     uid=lambda suffix:str(uuid.uuid5(uuid.NAMESPACE_URL,identifier+':'+eid+suffix)).upper()
     payload={'PayloadType':'com.apple.ManagedClient.preferences','PayloadVersion':1,'PayloadIdentifier':identifier+'.preferences','PayloadUUID':uid(':preferences'),'PayloadDisplayName':title,'PayloadContent':{DOMAINS[browser]:{'Forced':[{'mcx_preference_settings':prefs}]}}}
     return plistlib.dumps({'PayloadType':'Configuration','PayloadVersion':1,'PayloadIdentifier':identifier,'PayloadUUID':uid(''),'PayloadDisplayName':title,'PayloadDescription':'Allows installation of the specified Orna extension from the listed install sources. Remove this profile in System Settings to remove these settings.','PayloadOrganization':'SwordLab','PayloadScope':'User','PayloadRemovalDisallowed':False,'PayloadContent':[payload]})
@@ -200,7 +207,7 @@ def main():
         print(verify_crx(args.archive.read_bytes(),public,args.version));return
     if args.command=='verify-profiles':
         for browser in DOMAINS:
-            if (args.directory/('Orna-'+browser+'.mobileconfig')).read_bytes()!=profile_bytes(browser,extension_id(public)):
+            if (args.directory/('Orna-'+browser+'.mobileconfig')).read_bytes()!=profile_bytes(browser,extension_id(public),r2_account=os.environ.get('CLOUDFLARE_ACCOUNT_ID')):
                 raise ValueError('Configuration profile mismatch')
         return
     args.out.mkdir()
@@ -218,7 +225,7 @@ def main():
     eid=verify_crx(package,public,m['version'])
     (args.out/('Orna-'+m['version']+'.crx')).write_bytes(package)
     for browser in DOMAINS:
-        (args.out/('Orna-'+browser+'.mobileconfig')).write_bytes(profile_bytes(browser,eid))
+        (args.out/('Orna-'+browser+'.mobileconfig')).write_bytes(profile_bytes(browser,eid,r2_account=os.environ.get('CLOUDFLARE_ACCOUNT_ID')))
     print('Verified production CRX',m['version'],eid)
 
 if __name__=='__main__': main()

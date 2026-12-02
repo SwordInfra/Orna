@@ -18,28 +18,23 @@ required.
 The production artifact is independently verified for CRX3 header, pinned RSA
 public key and ID, signature, version, manifest and safe ZIP entries. Test
 packages use disposable signing identities. The macOS acceptance harness shares
-the release-format packer/verifier and uses a temporary HTTPS origin. Native
+the release-format packer/verifier and uses isolated fixtures on the official HTTPS origin. Native
 on-demand update, restart and data continuity are exercised; periodic scheduling
 and the eventual official website's installation flow are not established by
 this harness.
 
 ## Native acceptance cadence
 
-Routine plugin changes and Linux-only fixes use Linux CI. The native CRX
-workflow evaluates the incremental PR push before allocating macOS runners:
-package/profile builder or actual acceptance harness changes trigger both
-browsers; unrelated follow-up commits do not. A new or reopened PR compares
-the full PR diff. Missing comparison history fails safe. Manual dispatch
-always runs both browsers. Changes to the workflow's actual native execution
-steps or the official install policy require a manual run if the path gate
-does not trigger them.
+While the native harness is being stabilized, all ordinary pull requests use
+Linux CI, including CRX packaging and the native harness unit tests. The
+independent `CRX macOS acceptance` Action is manual-only. Dispatch it on a
+dedicated acceptance branch, run both branded browsers, and restore automatic
+change-scoped native checks in a separate PR only after it passes.
 
-Before first production cutover, require successful macOS Edge and Chrome
-acceptance for the relevant CRX implementation. A skipped job is not new
-evidence, and must not be used to ignore an earlier failure or unfinished
-acceptance. Run the workflow explicitly on the target branch if evidence
-is missing or invalidated. Routine releases after cutover do not need new
-macOS jobs unless the native integration changes.
+Merging Linux-validated changes is permitted during this period. Maintainer
+pre-release testing is distinct from public cutover. Before public release,
+require successful real Edge and Chrome installation and upgrade evidence.
+A skipped or failed job is not acceptance evidence.
 
 ## Public artifacts
 
@@ -50,7 +45,7 @@ macOS jobs unless the native integration changes.
 - `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig` and
   `Orna-chrome.mobileconfig`: separate, deterministic, user-removable macOS
   configuration profiles. They authorize the official install page and
-  CRX artifact path and specify the Orna ID. No force-install, MDM enrollment,
+  stable CRX artifact path, exact account-scoped R2 CRX object prefix, and specify the Orna ID. No force-install, MDM enrollment,
   broad wildcard domain or global blocklist. Profiles do not disable other
   existing browser policies. They are not Apple-signed profiles; the user
   explicitly reviews and approves them in System Settings.
@@ -63,7 +58,21 @@ staging. All main release jobs are serialized by the existing workflow group.
 ## Activation (repository owner)
 
 CRX publication is disabled by default; the legacy ZIP channel stays active.
-Deploy the CRX asset routes in swordlab-website first. Set up the dedicated
+Deploy the CRX asset routes in the unified swordlab-website Worker first.
+CRX and profile requests must use short-lived R2 presigned downloads (HTTP 307),
+not Worker body proxying. The release verifier follows exactly one redirect
+to the pinned account and exact immutable object path. Update XML remains a
+stable control-plane endpoint. R2 objects use no-store; content-addressed
+keys retain immutability. Keep the download bucket private and use a separate
+read-only signing credential in the website.
+
+Before production activation, independently verify real macOS Edge and Chrome
+installation, restart, and native update through the R2 signed redirect path,
+including final MIME, filename and normal user consent. The earlier
+same-origin HTTPS experiment does not establish this transport; keep the
+production release and website install switches disabled until it passes.
+Use only disposable signing identities and a random isolated `orna/crx-ci/` prefix in the existing private downloads bucket; never upload a test CRX into the production release prefix. See the [real R2 acceptance harness](../test/crx-acceptance/README.md).
+ Set up the dedicated
 production signing identity through the repository's Actions settings. Keep
 the RSA private key securely backed up outside the repository and never reuse
 the legacy installer key or a disposable test key.
