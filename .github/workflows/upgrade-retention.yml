@@ -1,0 +1,73 @@
+name: Real browser upgrade retention
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'test/upgrade-retention*'
+      - 'test/production-cross-runner.mjs'
+      - 'test/linux-chrome-native.mjs'
+      - 'test/native-pdf-fixture.mjs'
+      - 'test/chrome-file-chooser-portal.py'
+      - 'manifest.json'
+      - 'package*.json'
+      - 'vendor/**'
+      - '_locales/**'
+      - 'installer/macos/extension-*.txt'
+      - 'scripts/build-installer-payload.mjs'
+      - '.github/actions/prepare-*/**'
+      - '.github/workflows/upgrade-retention.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade-retention:
+    name: Upgrade retention (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: Edge
+            role: A
+          - browser: Chrome
+            role: B
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-edge
+        if: matrix.role == 'A'
+        with:
+          role: A
+      - uses: ./.github/actions/prepare-chrome
+        if: matrix.role == 'B'
+      - uses: actions/checkout@v4
+        with:
+          ref: 879c6b9b905f929a711369ef480176ed81614b88
+          path: upgrade-baseline
+          persist-credentials: false
+      - name: Build real 0.0.48 direct-distribution baseline
+        run: |
+          set -euo pipefail
+          npm ci --prefix upgrade-baseline
+          node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
+          node -e 'if(require(process.argv[1]).version!=="0.0.48")process.exit(1)' "$RUNNER_TEMP/old-extension/manifest.json"
+      - name: Verify upgrade without reinstalling or clearing profile
+        env:
+          ORNA_ROLE: ${{ matrix.role }}
+          ORNA_ACCEPTANCE_MODE: upgrade
+          ORNA_ACCEPTANCE_PAIR: mixed
+          ORNA_OLD_PAYLOAD: ${{ runner.temp }}/old-extension
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/upgrade-retention.json
+        run: |
+          set -euo pipefail
+          if [[ "$ORNA_ROLE" == B ]]; then
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/production-cross-runner.mjs
+          else
+            node test/production-cross-runner.mjs
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-retention-${{ matrix.browser }}
+          path: ${{ runner.temp }}/upgrade-retention.json
+          if-no-files-found: error
