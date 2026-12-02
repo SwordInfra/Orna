@@ -40,3 +40,49 @@ test('fails closed on incomplete, incorrect, extra, duplicate, or inactive polic
  }
  const valid=readPolicyRows(fixture({raw:true}));assert.equal(policyConfirmed([...valid,valid[0]],meta),false);
 });
+
+
+test('Edge-style light DOM policy rows expose complete JSON through expanded detail',()=>{
+ const doc=new JSDOM('<body><div class="policy-table"></div></body>').window.document;
+ for(const [name,value] of [['ExtensionInstallSources',sources],['ExtensionInstallAllowlist',[id]]]){
+  const row=doc.createElement('div');row.className='policy-data';doc.querySelector('.policy-table').append(row);
+  row.innerHTML='<div class="policy row"><div class="name"></div><div class="value"></div><div class="source">Platform</div><div class="scope">Current user</div><div class="level">Mandatory</div><div class="status">OK</div><button class="show-more">Show More</button></div>';
+  row.querySelector('.name').textContent=name;
+  row.querySelector('.value').textContent=JSON.stringify(value).slice(0,256)+(JSON.stringify(value).length>256?'…':'');
+  row.querySelector('button').onclick=()=>{const detail=doc.createElement('div');detail.className='value row';const cell=doc.createElement('div');cell.className='value';cell.textContent=JSON.stringify(value);detail.append(cell);row.append(detail);};
+ }
+ readPolicyRows(doc);
+ assert.equal(policyConfirmed(readPolicyRows(doc),meta),true);
+});
+
+function edgeTable({values=sources,status='OK',expand=true}={}){
+ const doc=new JSDOM('<body><div id="chrome-table" role="table" aria-label="Microsoft Edge Policies"></div></body>').window.document;
+ const table=doc.querySelector('#chrome-table');
+ for(const [name,value] of [['ExtensionInstallAllowlist',[id]],['ExtensionInstallSources',values]]){
+  const row=doc.createElement('div');row.className='c01111 c01134 entry';row.setAttribute('role','row');
+  row.innerHTML='<span role="rowheader"><a></a></span><span role="cell"></span><span role="cell">Platform</span><span role="cell">Current user</span><span role="cell">Mandatory</span><span role="cell"></span><span role="cell"><button></button></span>';
+  row.querySelector('a').textContent=name;
+  const cells=row.querySelectorAll('[role="cell"]'),full=JSON.stringify(value);
+  cells[0].textContent=full.length>256?full.slice(0,256)+'…':full;cells[0].title=cells[0].textContent;
+  cells[4].textContent=status;
+  const button=row.querySelector('button');button.setAttribute('aria-label','Show more for '+name);
+  button.onclick=()=>{
+   if(!expand)return;
+   button.setAttribute('aria-label','Show less for '+name);
+   const detail=doc.createElement('div');detail.innerHTML='<div role="row"><span role="rowheader">Value</span><span role="cell"><pre></pre></span></div>';
+   detail.querySelector('pre').textContent=JSON.stringify(value,null,2);row.after(detail);
+  };
+  table.append(row,doc.createElement('hr'));
+ }
+ return doc;
+}
+test('actual Edge role-based rows with truncated title require their own expanded JSON',()=>{
+ const doc=edgeTable();
+ assert.equal(policyConfirmed(readPolicyRows(doc),meta),false);
+ assert.equal(policyConfirmed(readPolicyRows(doc),meta),true);
+});
+test('actual Edge rows reject wrong status, extra source and unexpanded values',()=>{
+ for(const opts of [{status:'Error'},{values:[...sources,'https://wrong.example/*']},{expand:false}]){
+  const doc=edgeTable(opts);readPolicyRows(doc);assert.equal(policyConfirmed(readPolicyRows(doc),meta),false);
+ }
+});

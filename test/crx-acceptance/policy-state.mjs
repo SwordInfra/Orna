@@ -9,7 +9,7 @@ export function readPolicyRows(doc=globalThis.document){
   return Array.isArray(value)&&value.every(v=>typeof v==='string')?Array.from(value):null;
  }
  function visit(root){
-  for(const row of root.querySelectorAll('policy-row')){
+  for(const row of root.querySelectorAll('policy-row, .policy-data')){
    const content=row.shadowRoot||row;
    const summary=content.querySelector('.policy.row')||content.querySelector('.policy')||content;
    const label=summary.querySelector('#name')||summary.querySelector('.name');
@@ -25,10 +25,46 @@ export function readPolicyRows(doc=globalThis.document){
    // The short summary is usable only if it is itself complete JSON.
    if(!value)value=parse(field('.value'));
    if(!value){
-    const toggle=summary.querySelector('.toggle')||summary.querySelector('[aria-label="Show More"]')||summary.querySelector('[aria-label="Show more"]')||summary.querySelector('.show-more');
+    const toggle=summary.querySelector('.toggle')||summary.querySelector('button[aria-expanded="false"]')||summary.querySelector('[aria-label="Show More"]')||summary.querySelector('[aria-label="Show more"]')||summary.querySelector('.show-more');
     if(toggle&&row.expanded!==true&&row.getAttribute('expanded')===null)toggle.click();
    }
    rows.push({name,value,source:field('.source'),scope:field('.scope'),level:field('.level'),status:field('.messages')||field('.status')});
+  }
+  // Edge 158 uses a React-rendered ARIA table rather than policy-row.
+  // Match the real browser's row headers and columns; the title and summary
+  // are both truncated. Expanded details must belong to this exact row.
+  for(const row of root.querySelectorAll('#chrome-table [role="row"]')){
+   const header=row.querySelector(':scope > [role="rowheader"]');
+   const name=header?.textContent.trim();
+   if(!names.has(name))continue;
+   const cells=Array.from(row.querySelectorAll(':scope > [role="cell"]'));
+   if(cells.length<6)continue;
+   const summary=cells[0].textContent.trim();
+   let value=parse(summary);
+   if(!value){
+    const prefix=summary.endsWith('…')?summary.slice(0,-1):null;
+    const candidate=el=>{
+     if(!el||!prefix)return null;
+     for(const node of [el,...el.querySelectorAll('*')]){
+      const parsed=parse(node.textContent.trim());
+      if(parsed&&JSON.stringify(parsed).startsWith(prefix))return parsed;
+     }
+     return null;
+    };
+    // Scan this row and its expanded siblings, stopping at the next
+    // policy row. A value from an unrelated policy is never accepted.
+    value=candidate(row);
+    for(let detail=row.nextElementSibling;!value&&detail;detail=detail.nextElementSibling){
+     if(detail.matches('.entry')||detail.querySelector('[role="rowheader"] a[title^="ExtensionInstall"]'))break;
+     if(detail.matches('[role="row"]')&&names.has(detail.querySelector('[role="rowheader"]')?.textContent.trim()))break;
+     value=candidate(detail);
+    }
+    if(!value){
+     const toggle=cells[5].querySelector('button[aria-label="Show more for '+name+'"]');
+     if(toggle)toggle.click();
+    }
+   }
+   rows.push({name,value,source:cells[1].textContent.trim(),scope:cells[2].textContent.trim(),level:cells[3].textContent.trim(),status:cells[4].textContent.trim()});
   }
   for(const el of root.querySelectorAll('*'))if(el.shadowRoot)visit(el.shadowRoot);
  }

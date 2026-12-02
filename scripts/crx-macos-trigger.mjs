@@ -6,7 +6,8 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export function needsMacOS(paths){
- return paths.some(path=>path==='scripts/crx_package.py'||path==='scripts/build-installer-payload.mjs'||
+ return paths.some(path=>path==='scripts/crx_package.py'||path==='scripts/build-installer-payload.mjs'||path==='scripts/crx-release.mjs'||
+  path==='scripts/crx-macos-trigger.mjs'||path==='.github/workflows/crx-acceptance.yml'||
   (path.startsWith('test/crx-acceptance/')&&!/\.(?:md|test\.mjs)$/.test(path)&&!path.endsWith('_test.py')));
 }
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v)&&v!=='0'.repeat(40);

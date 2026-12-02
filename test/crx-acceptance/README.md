@@ -19,11 +19,14 @@ status page and marker. It does not publish a production release.
 
 ## CI scope
 
-Temporarily, ordinary PR checks run on Linux only. The native acceptance Action
-is independent and manual-only (`gh workflow run crx-acceptance.yml --ref
-<acceptance-branch>`). Both Edge and Chrome must pass before a separate PR
-restores automatic change-scoped macOS checks. PR Linux validation runs all
-harness unit tests and CRX packaging checks; manual test failures remain visible.
+Native acceptance runs on relevant PR changes and manual dispatch
+(`gh workflow run crx-acceptance.yml --ref <branch>`). Both Edge and Chrome
+run on macOS for package/profile, release transport, shared builder, native
+harness or workflow/scope changes. Routine changes use Linux only; Linux
+validation retains all harness unit tests and CRX package checks. Forks do
+not receive R2 credentials. A skipped job is not fresh acceptance evidence.
+The independent [passing run](https://github.com/SwordInfra/Orna/actions/runs/46886535593)
+verified on-demand updates and restart activation, not periodic scheduling.
 See [release operations](../../docs/crx-release.md#native-acceptance-cadence).
 
 ## Real transport
