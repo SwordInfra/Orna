@@ -41,3 +41,18 @@ test('direct distribution registers exactly one restricted external status liste
  const result=await new Promise(resolve=>assert.equal(listener(request,{url:'https://example.com/'},resolve),true));
  assert.deepEqual(result,{ready:false});
 });
+
+test('browser-only verification reports the running direct distribution without contacting a native host',async()=>{
+ const x=fixture({version:'0.0.55',fail:true});
+ const request={type:'orna-browser-install-status'};
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:true,version:'0.0.55',browser:'edge'});
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Chrome/158'}),{ready:true,version:'0.0.55',browser:'chrome'});
+ assert.equal(x.calls(),0);
+ assert.equal(await verifyWebInstall(x.api,{...request,extra:true},sender,{userAgent:'Edg/158'}),null);
+ assert.equal(await verifyWebInstall(x.api,request,{...sender,url:'https://evil.example/'},{userAgent:'Edg/158'}),null);
+ for(const options of [{os:'win'},{key:''}]){
+  const y=fixture(options);
+  assert.deepEqual(await verifyWebInstall(y.api,request,sender,{userAgent:'Edg/158'}),{ready:false});
+  assert.equal(y.calls(),0);
+ }
+});
