@@ -13,7 +13,7 @@ import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
-import {markImportedProgress,armRestore,readingUrl} from './native-progress.mjs';
+import {markImportedProgress,armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -464,6 +464,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         if(safeBook.progress)safeBook.nativeProgressRestore='pending';
       }
       const aliased=alias?{...safeBook,cloudReader:alias}:safeBook;
+      if(native&&alias&&safeBook.progress){
+        const baselineStart=performance.now();
+        refreshed=await sampleReaderDestination(native,safeBook,target.url,refreshed,{signal});
+        timings.handoffBaselineMs=Math.round(performance.now()-baselineStart);
+        signal?.throwIfAborted();
+        if(await pdfStorage.sessionScope()!==loginScope)throw Error('云端账号已切换，请重新打开。');
+      }
       const armed=native?native.prepareHandoff(safeBook,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
       // Save the destination alias/guard before opening, so a fast native
       // viewer cannot publish an initialization row under the old identity.
