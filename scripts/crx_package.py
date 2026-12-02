@@ -23,6 +23,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAX_BYTES=64*1024*1024
 MAX_FILES=2000
 DOMAINS={'edge':'com.microsoft.Edge','chrome':'com.google.Chrome'}
+PRODUCTION_BROWSERS = ('edge',) # Public website currently offers Edge only.
 
 def openssl(*args,data=None):
     result=subprocess.run(['openssl',*args],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -206,7 +207,7 @@ def main():
     if args.command=='verify':
         print(verify_crx(args.archive.read_bytes(),public,args.version));return
     if args.command=='verify-profiles':
-        for browser in DOMAINS:
+        for browser in PRODUCTION_BROWSERS:
             if (args.directory/('Orna-'+browser+'.mobileconfig')).read_bytes()!=profile_bytes(browser,extension_id(public),r2_account=os.environ.get('CLOUDFLARE_ACCOUNT_ID')):
                 raise ValueError('Configuration profile mismatch')
         return
@@ -224,7 +225,7 @@ def main():
         package=build_crx(make_zip(files),key,public)
     eid=verify_crx(package,public,m['version'])
     (args.out/('Orna-'+m['version']+'.crx')).write_bytes(package)
-    for browser in DOMAINS:
+    for browser in PRODUCTION_BROWSERS:
         (args.out/('Orna-'+browser+'.mobileconfig')).write_bytes(profile_bytes(browser,eid,r2_account=os.environ.get('CLOUDFLARE_ACCOUNT_ID')))
     print('Verified production CRX',m['version'],eid)
 

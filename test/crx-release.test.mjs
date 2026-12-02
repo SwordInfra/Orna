@@ -50,3 +50,12 @@ test('public CRX verification follows exactly one account-bound presigned R2 red
  assert.equal((await requestPublic(key,{account,fetcher:async()=>new Response(null,{status:404})})).status,404);
  assert.equal(await (await requestPublic('orna/crx/update.xml',{account,fetcher:async()=>new Response('xml')})).text(),'xml');
 });
+
+test('Edge-only public release does not require an unavailable Chrome profile',async()=>{
+ const trace=[];
+ assert.deepEqual(PROFILE_NAMES.map(p=>p.browser),['edge']);
+ await publishCRX({release:meta(),archive:'package',profiles:{edge:'edge-profile'},feed:'feed',current:async()=>null,
+  put:async x=>{assert.ok(x.file);trace.push(x.key);},
+  verifyPublic:async x=>{assert.ok(!x.key.includes('chrome.mobileconfig'));}});
+ assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/update.xml']);
+});
