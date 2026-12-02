@@ -178,3 +178,7 @@ For Windows 10/11 x64, see the [Windows installer and updater](installer/windows
 The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge setup. The one-time Orna Setup DMG prepares the signed extension and independent Native Host, without launching the companion; browser registration remains a user action. The official page verifies the running extension and native files through an origin-restricted status-only message. The legacy installer remains available for recovery.
 
 The browser-native installation migration is tracked in [#157](https://github.com/SwordInfra/Orna/issues/157). Version 0.0.55 introduces a separate origin-restricted `orna-browser-install-status` probe for the running macOS extension, without calling Native Messaging. The current installer-backed verification remains available during the transition; this protocol alone does not enable the new website installation or browser-only updates.
+
+### CRX distribution acceptance
+
+See [the macOS HTTPS acceptance harness](test/crx-acceptance/README.md) for the full-payload browser-native install and upgrade gate (#163).

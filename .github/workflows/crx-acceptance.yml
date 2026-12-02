@@ -1,0 +1,107 @@
+name: CRX macOS acceptance
+on:
+  pull_request:
+    paths: ['test/crx-acceptance/**', '.github/workflows/crx-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  payload:
+    name: Build complete Orna payload (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Unit tests and production-format payload
+        run: |
+          python3 test/crx-acceptance/prepare_test.py
+          node --test test/crx-acceptance/*.test.mjs
+          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-orna-experiment-payload
+          path: ${{ runner.temp }}/orna-payload/
+          if-no-files-found: error
+  ordinary-profile:
+    name: HTTPS full payload / ${{ matrix.browser }}
+    needs: payload
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        browser: [edge, chrome]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-orna-experiment-payload
+          path: ${{ runner.temp }}/orna-payload
+      - name: Install actual branded browser and experiment tools
+        shell: bash
+        run: |
+          if [[ "${{ matrix.browser }}" == edge ]]; then
+            test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
+          else
+            test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || brew install --cask google-chrome
+          fi
+          command -v cliclick || brew install cliclick
+          command -v cloudflared || brew install cloudflared
+          mkdir -p "$RUNNER_TEMP/crx-test/evidence"
+          swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/crx-test/recognize"
+      - name: Run actual macOS HTTPS profile and browser acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/crx-test"
+          tunnel=''
+          server=''
+          trap 'if [[ -n "$tunnel" ]]; then kill "$tunnel" 2>/dev/null || true; fi; if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
+          origin=''
+          # Quick Tunnels are rate-limited. Wait and retry only on a transient
+          # provisioning failure; do not run competing provisioning jobs.
+          for attempt in 1 2 3; do
+            log="$root/evidence/tunnel-$attempt.log"
+            cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2 > "$log" 2>&1 &
+            tunnel=$!
+            for i in {1..30}; do
+              origin=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" | head -1 || true)
+              [[ -n "$origin" ]] && break
+              kill -0 "$tunnel" 2>/dev/null || break
+              sleep 2
+            done
+            [[ -n "$origin" ]] && break
+            kill "$tunnel" 2>/dev/null || true
+            wait "$tunnel" 2>/dev/null || true
+            tunnel=''
+            [[ "$attempt" == 3 ]] || sleep "$((attempt * 30))"
+          done
+          [[ -n "$origin" ]] || { echo "::error::Temporary HTTPS tunnel provisioning failed"; exit 1; }
+          python3 test/crx-acceptance/prepare.py "$root" "${{ matrix.browser }}" "$origin/orna-crx-test/" "$RUNNER_TEMP/orna-payload"
+          cp "$root/metadata.json" "$root/evidence/"
+          shasum -a 256 "$root"/*.crx > "$root/evidence/crx-sha256.txt"
+          python3 test/crx-acceptance/server.py "$root" > "$root/evidence/server.log" 2>&1 &
+          server=$!
+          ready=0
+          for i in {1..25}; do
+            if curl -fsS --max-time 15 "$origin/orna-crx-test/" | grep -q 'Install test extension'; then ready=1; break; fi
+            sleep 2
+          done
+          [[ "$ready" == 1 ]]
+          node test/crx-acceptance/run.mjs "${{ matrix.browser }}" "$root"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crx-macos-${{ matrix.browser }}-https-evidence
+          path: ${{ runner.temp }}/crx-test/evidence/
+          if-no-files-found: warn
