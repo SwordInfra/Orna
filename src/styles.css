@@ -897,3 +897,9 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .update-working svg { width:15px; height:15px; animation:orna-update-spin 1.4s linear infinite; }
 @keyframes orna-update-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .update-working svg { animation:none; } }
+
+/* A durable tab keeps the update alive while the browser permission picker is open. */
+.browser-update-card { max-width:560px; margin:20px auto; padding:24px; }
+.browser-update-card h1 { font-size:20px; margin:0 0 12px; }
+.browser-update-card progress { width:100%; accent-color:var(--primary-fill); }
+.browser-update-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }

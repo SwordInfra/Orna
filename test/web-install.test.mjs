@@ -56,3 +56,14 @@ test('browser-only verification reports the running direct distribution without 
   assert.equal(y.calls(),0);
  }
 });
+
+test('browser-owned installation verification binds the running instance to its website receipt',async()=>{
+ const x=fixture({version:'0.0.56',fail:true}),token='00000000-0000-4000-8000-000000000000';
+ const record={schema:1,token,release:{kind:'extension',version:'0.0.56',sha256:'a'.repeat(64),size:123}};
+ x.api.runtime.getURL=path=>'chrome-extension://test/'+path;
+ const options={userAgent:'Edg/158',fetcher:async()=>Response.json(record)};
+ const request={type:'orna-browser-install-status',token};
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,options),{ready:true,version:'0.0.56',browser:'edge'});
+ assert.deepEqual(await verifyWebInstall(x.api,{...request,token:'10000000-0000-4000-8000-000000000000'},sender,options),{ready:false});
+ assert.equal(x.calls(),0);
+});

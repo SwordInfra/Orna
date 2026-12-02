@@ -27,7 +27,7 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
  async function status(){
   if(!await eligible())return {supported:false};
   const stored=(await browser.storage.local.get(UPDATE_STATE_KEY))[UPDATE_STATE_KEY];
-  return stored?.runningVersion===manifest.version?stored:{supported:true,runningVersion:manifest.version};
+  return stored?.runningVersion===manifest.version&&stored.channel!=='browser'?stored:{supported:true,runningVersion:manifest.version};
  }
  async function save(state){
   const value=Object.fromEntries(Object.entries({...state,runningVersion:manifest.version}).filter(([,v])=>v!==undefined));

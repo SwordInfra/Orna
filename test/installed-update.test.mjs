@@ -53,3 +53,14 @@ test('Windows direct distribution uses the native activation host',async()=>{
  const check=createInstalledUpdateCheck({runtime,storage},async()=>Response.json({version:'0.0.8'}));
  assert.equal(await check(),true);assert.equal(reports,1);assert.equal(reload,1);
 });
+
+test('browser-owned installation never contacts Native Host and reloads only after its committed receipt advances',async()=>{
+ let native=0,reload=0;const data={};
+ const runtime={getManifest:()=>({version:'0.0.56',key:'direct',permissions:['nativeMessaging']}),getURL:p=>p,getPlatformInfo:async()=>({os:'mac'}),sendNativeMessage:async()=>{native++;throw Error('unexpected host call')},reload:()=>reload++};
+ const storage={local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}};
+ const receipt={token:'install',release:{version:'0.0.56'}};
+ const check=createInstalledUpdateCheck({runtime,storage},async()=>{throw Error('must not read native marker')},{browserRecord:async()=>receipt});
+ assert.equal(await check(),false);assert.equal(native,0);
+ receipt.release.version='0.0.57';
+ assert.equal(await check(),true);assert.equal(reload,1);assert.equal(native,0);
+});

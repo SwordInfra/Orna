@@ -1,9 +1,12 @@
+import {readInstallRecord} from './browser-directory-update.mjs';
 import {browserKind} from './browser/identity.mjs';
 export const WEB_INSTALL_URL='https://swordlab.dev/products/orna/download/';
-export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.navigator?.userAgent||''}={}){
+export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.navigator?.userAgent||'',fetcher=fetch}={}){
  if(sender?.url!==WEB_INSTALL_URL&&sender?.url!==WEB_INSTALL_URL+'#macos-install')return null;
  if(sender.origin&&sender.origin!=='https://swordlab.dev')return null;
- if(!['orna-install-status','orna-browser-install-status'].includes(message?.type)||Object.keys(message).length!==1)return null;
+ if(!['orna-install-status','orna-browser-install-status'].includes(message?.type))return null;
+ const tokenRequest=message.type==='orna-browser-install-status'&&typeof message.token==='string';
+ if(Object.keys(message).length!==(tokenRequest?2:1))return null;
  const manifest=api.runtime.getManifest();
  const browser=browserKind(userAgent);
  if(!manifest.key)return {ready:false};
@@ -13,6 +16,10 @@ export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.
   // separate from the existing installer verification protocol until cutover.
   if(message.type==='orna-browser-install-status'){
    if(!/\b(?:Chrome|Edg)\//.test(userAgent))return {ready:false};
+   if(tokenRequest){
+    const receipt=await readInstallRecord(api,fetcher);
+    if(receipt?.token!==message.token||receipt.release.version!==manifest.version)return {ready:false};
+   }
    return {ready:true,version:manifest.version,browser};
   }
   if(!manifest.permissions?.includes('nativeMessaging'))return {ready:false};

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="styles.css"><link rel="icon" href="assets/icon-32.png">
+  <title>Orna · Update</title>
+  <script type="module" src="theme-page.mjs"></script>
+</head>
+<body class="welcome">
+<main class="welcome-shell">
+  <div class="brand"><img class="brand-icon" src="assets/icon-128.png" width="48" height="48" alt=""><div><strong>Orna</strong><small>SOFTWARE UPDATE</small></div></div>
+  <section class="welcome-card browser-update-card">
+    <h1>软件更新</h1>
+    <p id="update-version"></p>
+    <p id="update-message" role="status" aria-live="polite">检查中…</p>
+    <progress id="update-progress" max="1" value="0" hidden></progress>
+    <div class="browser-update-actions">
+      <button id="update-authorize" class="primary" type="button" hidden>授权</button>
+      <button id="update-cancel" class="outline" type="button" hidden>取消</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="browser-update-page.mjs"></script>
+</body></html>

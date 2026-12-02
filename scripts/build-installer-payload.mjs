@@ -15,7 +15,7 @@ const id = createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[
 if (id !== (await readFile(join(root,'installer/macos/extension-id.txt'),'utf8')).trim()) throw new Error('Direct distribution ID mismatch');
 const manifest = JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));
 if (manifest.key && manifest.key !== key) throw new Error('Unexpected manifest key');
-await writeFile(join(output,'manifest.json'), JSON.stringify({...manifest,key,externally_connectable:{matches:['https://swordlab.dev/products/orna/download/*']},permissions:[...new Set([...manifest.permissions,'nativeMessaging'])]},null,2)+'\n');
+await writeFile(join(output,'manifest.json'), JSON.stringify({...manifest,key,externally_connectable:{matches:['https://swordlab.dev/products/orna/download/*']},permissions:[...new Set([...manifest.permissions,'nativeMessaging'])],host_permissions:[...new Set([...manifest.host_permissions,'https://assets.swordlab.dev/*'])]},null,2)+'\n');
 await writeFile(join(output,'installed-version.json'), JSON.stringify({version:manifest.version})+'\n');
 async function copyRuntime(dir) {
   for (const entry of await readdir(join(root,dir),{withFileTypes:true})) {

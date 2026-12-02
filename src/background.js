@@ -3,6 +3,8 @@ import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createNativeUpdateController} from './native-update.mjs';
+import {createBrowserUpdateController} from './browser-update-controller.mjs';
+import {browserUpdateRecord} from './browser-directory-update.mjs';
 import {createUpdateResume} from './update-resume.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
@@ -32,11 +34,14 @@ registerWebInstall(chrome);
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
-const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
+const currentBrowserInstall=()=>browserUpdateRecord(chrome);
+const checkInstalledUpdate=createInstalledUpdateCheck(chrome,fetch,{browserRecord:currentBrowserInstall});
 const UPDATE_ALARM='orna-installed-update';
 const REMOTE_UPDATE_ALARM='orna-remote-update';
 const updateResume=createUpdateResume(chrome);
 const nativeUpdate=createNativeUpdateController(chrome,{activate:()=>scheduleInstalledUpdate(true),resume:updateResume});
+const browserUpdate=createBrowserUpdateController(chrome,{record:currentBrowserInstall,resume:updateResume});
+const selectedUpdate=async()=>await currentBrowserInstall()?browserUpdate:nativeUpdate;
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
@@ -291,27 +296,38 @@ ready.then(async () => {
   }
 }).catch(console.error);
 function scheduleInstalledUpdate(force=false){
-  if(!chrome.runtime.getManifest?.().key||(!force&&nativeUpdate.isInstalling()))return;
-  serialWrite(async signal=>{await ready;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
+  if(!chrome.runtime.getManifest?.().key||(!force&&(nativeUpdate.isInstalling()||browserUpdate.isInstalling())))return;
+  serialWrite(async signal=>{await ready;if(await currentBrowserInstall()&&await browserUpdate.hasActiveIntent())return;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
 }
 ready.then(()=>scheduleInstalledUpdate()).catch(console.error);
 function scheduleRemoteUpdate(){
   // Host maintenance must not block version checks or update notices.
-  nativeUpdate.check().catch(()=>{});
-  nativeUpdate.maintainHost().catch(()=>{});
+  void selectedUpdate().then(controller=>{
+    controller.check().catch(()=>{});
+    if(controller===nativeUpdate)nativeUpdate.maintainHost().catch(()=>{});
+  }).catch(()=>{});
 }
 ready.then(scheduleRemoteUpdate).catch(()=>{});
 ready.then(()=>updateResume.restore()).catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-native-update')return false;
-  if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
+  if(sender.id!==chrome.runtime.id)return false;
+  if(sender.url===chrome.runtime.getURL('src/browser-update.html')){
+    const action=message.type==='browser-finish'?browserUpdate.finish:message.type==='browser-cancel'?browserUpdate.cancel:null;
+    if(!action)return false;
+    action(message.version,sender).then(()=>reply({ok:true}),()=>reply({ok:false}));
+    return true;
+  }
+  if(![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
   if(message.type==='completion'){
     updateResume.claim(sender).then(version=>reply({ok:true,version}),()=>reply({ok:false}));
     return true;
   }
-  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version,sender),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
+  const action=controller=>({status:()=>controller.check(),check:()=>controller.check(true),install:()=>controller.install(message.version,sender),dismiss:()=>controller.dismiss(message.version)})[message.type]();
   if(!Object.hasOwn({status:1,check:1,install:1,dismiss:1},message.type))return false;
-  action().then(state=>reply({ok:true,state}),async()=>reply({ok:false,state:await nativeUpdate.status()}));
+  selectedUpdate().then(async controller=>{
+    try{reply({ok:true,state:await action(controller)});}catch{reply({ok:false,state:await controller.status()});}
+  }).catch(()=>reply({ok:false}));
   return true;
 });
 

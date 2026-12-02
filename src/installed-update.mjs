@@ -11,7 +11,7 @@ export function newer(next,current){
   }
   return false;
 }
-export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now=Date.now}={}){
+export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now=Date.now,browserRecord=async()=>null}={}){
   let checking=false;
   const stamp='ornaDirectReloadAttempt', budget='ornaDirectReloadBudget';
   return async function check(signal){
@@ -21,9 +21,14 @@ export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now
     checking=true;
     try{
       let version, generation="";
+      const receipt=await browserRecord();
+      if(receipt){
+        version=receipt.release.version;generation=receipt.token;
+        if(!newer(version,manifest.version))return false;
+      }
       // The native host is optional, direct-distribution only, and reports the actual
       // running version before returning the verified local installation version.
-      if(manifest.permissions?.includes('nativeMessaging')){
+      if(!receipt&&manifest.permissions?.includes('nativeMessaging')){
         try{
           if(['mac','win'].includes((await browser.runtime.getPlatformInfo()).os)){
             const key='ornaNativeActivationProfile';
