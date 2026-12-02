@@ -12,7 +12,7 @@ const downloadCache='no-store';
 const validVersion=v=>typeof v==='string'&&/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
 const validID=id=>typeof id==='string'&&/^[a-p]{32}$/.test(id);
 const validHash=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
-export const PROFILE_NAMES=['edge','chrome'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
+export const PROFILE_NAMES=['edge'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
 export function releaseMetadata({id,version,sha256,size}){
  if(!validID(id)||!validVersion(version)||!validHash(sha256)||!Number.isSafeInteger(size)||size<=0||size>MAX)throw Error('Invalid CRX release metadata');
  const key='orna/crx/releases/'+sha256+'/Orna-'+version+'.crx';
@@ -125,6 +125,7 @@ async function main(){
  const profiles=Object.fromEntries(PROFILE_NAMES.map(p=>[p.browser,join(dir,'Orna-'+p.browser+'.mobileconfig')]));
  const verifyPublic=async item=>{
   const expected=await readFile(item.file),response=await requestPublic(item.key);
+  if(!response.ok)throw Error('Public CRX endpoint HTTP '+response.status+': '+item.key);
   if(response.headers.get('content-type')?.split(';')[0]!==item.contentType)throw Error('Invalid public CRX artifact MIME: '+item.key);
   if(!expected.equals(await bounded(response,expected.length)))throw Error('Public CRX artifact content mismatch: '+item.key);
  };
