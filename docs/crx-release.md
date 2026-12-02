@@ -1,0 +1,85 @@
+# Self-hosted CRX3 distribution
+
+This is the second stage of [#157](https://github.com/SwordInfra/Orna/issues/157),
+tracked by [#164](https://github.com/SwordInfra/Orna/issues/164). It is a new
+installation channel with a new stable RSA signing identity. No migration of
+legacy unpacked IDs, data, or native installer settings is performed.
+
+## Release architecture
+
+The Linux extension release workflow builds the same minified Orna runtime as
+the ZIP channel. The CRX builder replaces the manifest's key and update_url,
+removes nativeMessaging and the legacy installed-version marker, and adds only
+the official installation-page handshake. It preserves the common runtime.
+Chrome and Edge use the same CRX3 bytes and extension ID. The browser verifies
+and installs updates itself; neither a Native Host nor filesystem updater is
+required.
+
+The production artifact is independently verified for CRX3 header, pinned RSA
+public key and ID, signature, version, manifest and safe ZIP entries. Test
+packages use disposable signing identities. The macOS acceptance harness shares
+the release-format packer/verifier and uses a temporary HTTPS origin. Native
+on-demand update, restart and data continuity are exercised; periodic scheduling
+and the eventual official website's installation flow are not established by
+this harness.
+
+## Public artifacts
+
+- `https://assets.swordlab.dev/orna/crx/update.xml`: one stable ID, current
+  version and immutable CRX URL, no-store.
+- `https://assets.swordlab.dev/orna/crx/releases/<sha256>/Orna-<version>.crx`:
+  shared, signed, content-addressed artifact.
+- `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig` and
+  `Orna-chrome.mobileconfig`: separate, deterministic, user-removable macOS
+  configuration profiles. They authorize the official install page and
+  CRX artifact path and specify the Orna ID. No force-install, MDM enrollment,
+  broad wildcard domain or global blocklist. Profiles do not disable other
+  existing browser policies. They are not Apple-signed profiles; the user
+  explicitly reviews and approves them in System Settings.
+
+The release script publishes and fetches back the immutable CRX and matching
+profiles before advancing the update XML. It refuses version regression,
+identity changes, conflicting same-version bytes, and a pointer changed during
+staging. All main release jobs are serialized by the existing workflow group.
+
+## Activation (repository owner)
+
+CRX publication is disabled by default; the legacy ZIP channel stays active.
+Deploy the CRX asset routes in swordlab-website first. Set up the dedicated
+production signing identity through the repository's Actions settings. Keep
+the RSA private key securely backed up outside the repository and never reuse
+the legacy installer key or a disposable test key.
+
+- Actions secret: `ORNA_CRX_SIGNING_KEY` (RSA private key in PEM).
+- Actions variable: `ORNA_CRX_PUBLIC_KEY` (base64 SPKI DER public key, not secret).
+- Actions variable: `ORNA_CRX_EXTENSION_ID` (32 lowercase a–p characters derived
+  from the first 16 bytes of SHA-256 of the SPKI DER, converting each hex nibble
+  0–f to a–p).
+- Existing Cloudflare release credentials are reused.
+- Set `ORNA_CRX_RELEASE_ENABLED` to `true` only when the signing identity,
+  public asset routing and acceptance gates are ready.
+
+The secret is supplied only to the trusted main Linux signing step. The builder
+fails if it does not match the independently pinned public key/ID or if the
+identity is the legacy one. Once the public pointer exists, it binds the
+identity across releases. Do not rotate the identity; protect and back up the
+production key. Never put private material in source control, artifacts or
+logs.
+
+Dispatch the existing Extension release workflow on main once enabled. CRX has
+its own version preflight, so enabling it does not require bumping the already
+released ZIP version merely to publish its first matching CRX.
+
+## Stage 3 handoff
+
+The website should fetch the official update XML to determine the current
+version and immutable CRX link, and use the corresponding profile for the
+detected browser. The install link is a direct browser navigation; retain the
+official install page's full referrer (the path has no sensitive query data) so
+the browser can match both approved URL patterns.
+
+After installation, call the pinned CRX ID with the external message
+`{type:'orna-crx-install-status'}` from the exact official download page.
+Require `ready:true`, `channel:'crx'`, the expected ID, browser, and version.
+Do not mark installation successful from a mere completed download.
+The website UI and legacy cutover are later stages, not part of this release.

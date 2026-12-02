@@ -4,3 +4,7 @@ node_modules/
 dist/
 coverage/
 *.zip
+
+__pycache__/
+*.pyc
+*.crx

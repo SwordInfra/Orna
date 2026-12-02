@@ -182,3 +182,11 @@ The browser-native installation migration is tracked in [#157](https://github.co
 ### CRX distribution acceptance
 
 See [the macOS HTTPS acceptance harness](test/crx-acceptance/README.md) for the full-payload browser-native install and upgrade gate (#163).
+
+
+### CRX3 production distribution (#164)
+
+See [CRX distribution and release operations](docs/crx-release.md) for the
+independent signed CRX3 channel, public artifact layout, signing identity
+configuration and staged activation. The legacy installer/ZIP channel and its
+extension ID remain unchanged while #157 is in progress.

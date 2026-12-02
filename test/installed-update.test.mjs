@@ -53,3 +53,10 @@ test('Windows direct distribution uses the native activation host',async()=>{
  const check=createInstalledUpdateCheck({runtime,storage},async()=>Response.json({version:'0.0.8'}));
  assert.equal(await check(),true);assert.equal(reports,1);assert.equal(reload,1);
 });
+
+test('browser-managed CRX does not use the legacy marker, Native Host or manual reload',async()=>{
+ const calls=[];
+ const runtime={getManifest:()=>({key:'crx',version:'0.0.57',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'}),reload:()=>calls.push('reload'),getURL:()=>calls.push('marker'),sendNativeMessage:()=>calls.push('native')};
+ assert.equal(await createInstalledUpdateCheck({runtime},()=>calls.push('fetch'))(),false);
+ assert.deepEqual(calls,[]);
+});

@@ -56,3 +56,18 @@ test('browser-only verification reports the running direct distribution without 
   assert.equal(y.calls(),0);
  }
 });
+
+test('dedicated CRX probe verifies production update channel, stable runtime identity and exact official page',async()=>{
+ const x=fixture({version:'0.0.57'});
+ x.api.runtime.id='a'.repeat(32);
+ const manifest=x.api.runtime.getManifest;
+ x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://assets.swordlab.dev/orna/crx/update.xml'});
+ const request={type:'orna-crx-install-status'};
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:true,version:'0.0.57',browser:'edge',id:'a'.repeat(32),channel:'crx'});
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Chrome/158'}),{ready:true,version:'0.0.57',browser:'chrome',id:'a'.repeat(32),channel:'crx'});
+ assert.equal(x.calls(),0);
+ assert.equal(await verifyWebInstall(x.api,request,{url:'https://evil.test/'},{userAgent:'Edg/158'}),null);
+ assert.deepEqual(await verifyWebInstall(fixture().api,request,sender,{userAgent:'Edg/158'}),{ready:false});
+ x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://elsewhere.test/update.xml'});
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:false});
+});
