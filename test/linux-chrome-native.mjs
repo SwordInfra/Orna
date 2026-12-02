@@ -1,3 +1,4 @@
+import {readAutomationPage,classifyAutomationSamples} from './chrome-automation-probe.mjs';
 import {installViewportProbe,readViewportProbe,classifyViewportSamples} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
@@ -17,6 +18,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const viewportProbe=process.env.ORNA_CHROME_VIEWPORT_PROBE==='1';
+const automationProbe=process.env.ORNA_CHROME_AUTOMATION_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
@@ -223,6 +225,42 @@ async function investigateViewportBridge(lib,origin,url,localUrl){
   assert.ok(evidence.every(r=>r.result!=='experiment-error'),'all research scenarios must actually execute');
   passed('native viewport bridge research completed',{results:evidence.map(({label,result})=>({label,result}))});
 }
+async function investigateAutomationTree(lib,url,localUrl){
+  const evidence=[];
+  for(const [label,address] of [['online',url+'#page=2'],['local',localUrl+'#page=2']]){
+    const row={label,samples:[]},tab=await openPdf(address);
+    try{
+      await visiblePage(label+' initial page',2);
+      await chrome.send('Page.bringToFront',{},tab.sessionId);
+      const read=()=>evaluate(lib.sessionId,'('+readAutomationPage.toString()+')('+JSON.stringify(address)+')');
+      let previous=2;
+      for(const targetPage of [2,5,3]){
+        const actual=targetPage===previous?previous:await scrollNativePage({
+          readPage:async()=>(await viewer())?.page,expected:previous,targetPage,
+          scroll:async(direction,notches)=>{
+            const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+            execFileSync('xdotool',['windowfocus','--sync',windows.at(-1),'mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+          }
+        });
+        let sample=await read();
+        // A newly enabled tree may be a placeholder while the native viewer
+        // builds its accessibility nodes. Poll only the same normal API.
+        if(sample.available&&!sample.error&&!sample.controls.length){
+          for(let i=0;i<4;i++){await sleep(500);sample=await read();if(sample.error||sample.controls.length)break;}
+        }
+        row.samples.push({expected:actual,...sample});
+        previous=actual;
+      }
+      row.result=classifyAutomationSamples(row.samples);
+    }catch(error){row.result='experiment-error';row.error=error.message;}
+    finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'automation probe viewer closed');}
+    evidence.push(row);
+    console.log('AUTOMATION_PAGE_PROBE',JSON.stringify(row));
+  }
+  report.automationPageProbe=evidence;
+  assert.ok(evidence.every(r=>r.samples.length===3&&r.result!=='experiment-error'),'all automation scenarios must execute');
+  passed('native tab automation research completed',{results:evidence.map(({label,result})=>({label,result}))});
+}
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
   return tab;
@@ -406,6 +444,14 @@ try{
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.visualAcceptance='automatic current release; legacy action only on historical baseline; production permissions';
   }
+  if(automationProbe){
+    const manifestPath=join(payload,'manifest.json');
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    manifest.automation=true;
+    manifest.host_permissions=['file:///*','http://127.0.0.1/*'];
+    await writeFile(manifestPath,JSON.stringify(manifest));
+    report.researchPermission='tab-scoped automation manifest; loopback and local files; no desktop access or extension debugger';
+  }
   if(viewportProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
@@ -443,7 +489,10 @@ try{
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
   if(visualAcceptance)await grantVisualAccess(id,lib);
-  if(viewportProbe){
+  if(automationProbe){
+    await investigateAutomationTree(lib,url,localUrl);
+    report.result='passed';
+  }else if(viewportProbe){
     await investigateViewportBridge(lib,origin,url,localUrl);
     report.result='passed';
   }else if(acceptance){

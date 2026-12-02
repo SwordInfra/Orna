@@ -1,0 +1,37 @@
+name: Chrome native tab automation research
+on:
+  pull_request:
+    paths:
+      - 'test/chrome-automation-probe*.mjs'
+      - '.github/workflows/chrome-automation-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, dev]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-chrome
+      - name: Install official Chrome Dev
+        if: matrix.channel == 'dev'
+        run: |
+          curl -fsSL https://dl.google.com/linux/direct/google-chrome-unstable_current_amd64.deb -o "$RUNNER_TEMP/chrome-dev.deb"
+          sudo apt-get install -y "$RUNNER_TEMP/chrome-dev.deb"
+      - name: Probe ordinary tab-scoped automation
+        env:
+          ORNA_CHROME_AUTOMATION_PROBE: '1'
+          ORNA_CHROME_EXECUTABLE: ${{ matrix.channel == 'dev' && '/usr/bin/google-chrome-unstable' || '/usr/bin/google-chrome-stable' }}
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/automation-report.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chrome-automation-${{ matrix.channel }}
+          path: ${{ runner.temp }}/automation-report.json
+          if-no-files-found: error
