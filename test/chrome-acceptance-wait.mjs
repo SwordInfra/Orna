@@ -1,0 +1,31 @@
+// Test-only bounded waits. Never substitute inferred pages or permission grants.
+import {setTimeout as sleep} from 'node:timers/promises';
+export async function waitForRecognizedPage(capture,expected,{attempts=8,pause=sleep}={}){
+  for(let i=0;i<attempts;i++){
+    const result=await capture();
+    if(result?.page){
+      if(result.page.page!==expected)throw Error('expected page '+expected+', recognized '+result.page.page);
+      return result;
+    }
+    if(i+1<attempts)await pause(750);
+  }
+  throw Error('Native toolbar page not recognized: '+expected);
+}
+export async function confirmOptionalAccess({granted,request,pending,confirm,pause=sleep}){
+  if(await granted())return;
+  for(let attempt=0;attempt<3;attempt++){
+    await request();
+    // Chromium's native extension prompt initially disables acceptance.
+    await pause(1500);
+    if(await granted())return;
+    if(await pending())await confirm(attempt);
+    for(let i=0;i<20;i++){
+      if(await granted())return;
+      if(!await pending())break;
+      await pause(200);
+    }
+    if(await granted())return;
+    if(await pending())throw Error('Native permission prompt did not settle');
+  }
+  throw Error('Native permission grant not confirmed');
+}

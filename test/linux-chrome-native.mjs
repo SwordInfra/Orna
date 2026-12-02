@@ -1,3 +1,4 @@
+import {waitForRecognizedPage,confirmOptionalAccess} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
@@ -192,14 +193,21 @@ async function grantVisualAccess(id,lib){
   await chrome.send('Page.bringToFront',{},welcome.sessionId);
   const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
-  await chrome.send('Runtime.evaluate',{expression:'document.querySelector('+JSON.stringify(selector)+').click()',userGesture:true},welcome.sessionId);
+  const request=()=>chrome.send('Runtime.evaluate',{expression:'document.querySelector('+JSON.stringify(selector)+').click()',userGesture:true},welcome.sessionId);
   if(automatic){
-    await sleep(500);
-    // Confirm the real browser's optional permission dialog using desktop input.
-    // The permission itself must be verified; no permission is injected.
-    if(!await granted())execFileSync('xdotool',['key','--clearmodifiers','Tab','Return']);
+    await confirmOptionalAccess({
+      granted,request,
+      pending:()=>evaluate(welcome.sessionId,'document.querySelector('+JSON.stringify(selector)+').disabled'),
+      confirm:async attempt=>{
+        // Default focus is Cancel. Move to the enabled Allow button and
+        // activate the focused control instead of the default Return action.
+        execFileSync('xdotool',['key','--clearmodifiers',attempt%2?'shift+Tab':'Tab','space']);
+      }
+    });
+  }else{
+    await request();
+    await wait(granted,'legacy tracking permission granted by welcome action');
   }
-  await wait(granted,'tracking permission granted by welcome action');
   await closeTab(welcome.targetId);
   return automatic;
 }
@@ -239,12 +247,14 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
   console.log('VISUAL_FOCUS',JSON.stringify(await evaluate(lib.sessionId,'(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60)}))()')));
   // Measure the production capture function with actual browser permission.
-  const metrics=await evaluate(lib.sessionId,`(async()=>{
+  const capture=()=>evaluate(lib.sessionId,`(async()=>{
     const {captureChromePage}=await import(chrome.runtime.getURL('src/browser/chrome-visual-progress.mjs'));
     const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
     return captureChromePage(chrome,tab);
   })()`);
-  if(metrics.page?.page!==expected){
+  let metrics,error;
+  try{metrics=await waitForRecognizedPage(capture,expected);}catch(e){error=e;}
+  if(error){
     // Test fixture only: log thresholded toolbar control glyphs, not the
     // document contents. This identifies layout and rasterization differences.
     await sleep(600);
@@ -271,6 +281,7 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
     })()`);
     console.log('VISUAL_GLYPH_DIAGNOSTIC',JSON.stringify(diagnostic));
   }
+  if(error)throw error;
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
