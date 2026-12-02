@@ -25,7 +25,7 @@ export function createInstalledUpdateCheck(browser,fetcher=globalThis.fetch,{now
       // running version before returning the verified local installation version.
       if(manifest.permissions?.includes('nativeMessaging')){
         try{
-          if((await browser.runtime.getPlatformInfo()).os==='mac'){
+          if(['mac','win'].includes((await browser.runtime.getPlatformInfo()).os)){
             const key='ornaNativeActivationProfile';
             let profile=(await browser.storage.local.get(key))[key];
             if(typeof profile!=='string'||!/^[-a-f0-9]{36}$/.test(profile)){

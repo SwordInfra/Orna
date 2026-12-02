@@ -45,3 +45,11 @@ test('native host failure falls back to local signed-payload marker',async()=>{
  const storage={local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}};
  assert.equal(await createInstalledUpdateCheck({runtime,storage},async()=>Response.json({version:'0.0.9'}))(),true);assert.equal(reload,1);
 });
+
+test('Windows direct distribution uses the native activation host',async()=>{
+ const data={};let reports=0,reload=0;
+ const runtime={getManifest:()=>({version:'0.0.8',key:'direct',permissions:['nativeMessaging']}),getURL:p=>p,getPlatformInfo:async()=>({os:'win'}),sendNativeMessage:async(host,request)=>{assert.equal(host,'dev.swordlab.orna');assert.equal(request.version,'0.0.8');reports++;return {version:'0.0.9'};},reload:()=>reload++};
+ const storage={local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}};
+ const check=createInstalledUpdateCheck({runtime,storage},async()=>Response.json({version:'0.0.8'}));
+ assert.equal(await check(),true);assert.equal(reports,1);assert.equal(reload,1);
+});
