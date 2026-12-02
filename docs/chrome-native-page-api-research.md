@@ -110,3 +110,27 @@ control must report its own 500px scroll and event, to establish probe validity.
 Invariant values across different native pages disprove an absolute signal;
 varying values alone are not evidence of page identity. No change to product
 code, manifest, or version. No protected-frame access by the candidate.
+
+## PDFium PageOpen runtime verification (synthetic fixtures only)
+
+After run 46856383384 (attempt 2), all six native PDF configurations
+showed invariant outer scroll offsets and no scroll events even during
+direct jumps. The plain HTML 500px scroll control succeeded. Do not
+continue treating outer scroll as a candidate.
+
+The next probe validates the PDFium document action mechanism in real
+Chrome rather than assuming the source call is observable at runtime.
+Chromium's own PDF JavaScript tests use a native Viewer beepCount counter.
+Use only synthetic PDFs: a plain negative control, a document OpenAction
+positive control, and a per-page PageOpen action. Each action calls
+app.beep(0) once. The existing external CI oracle records the counter
+after initial page 2, scrolling to page 3, and jumps to 7, 2, 9.
+No page index is encoded in the beep count. No original PDF is altered,
+no network or dialog action is used, and no extension permission changes.
+Even a positive result proves only native callback execution, not an
+extension-facing page API or a viable production transport. The external
+scripting message switch does not forward beep messages to embedders.
+
+Sources:
+- https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer.ts
+- https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer_base.ts

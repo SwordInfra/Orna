@@ -7,6 +7,7 @@ on:
       - 'test/chrome-acceptance-wait*.mjs'
       - 'test/chrome-viewport-probe*.mjs'
       - 'test/native-pdf-fixture.mjs'
+      - 'test/pdfium-page-action.test.mjs'
       - '.github/actions/prepare-chrome/**'
       - 'test/chrome-file-chooser-portal.py'
       - '.github/workflows/linux-chrome-native.yml'
@@ -55,6 +56,14 @@ jobs:
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-viewport-main-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
         continue-on-error: true
+      - name: Investigate PDFium page-open actions (synthetic fixture only)
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        env:
+          ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
+          ORNA_CHROME_PDFIUM_ACTION_PROBE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-pdfium-action-report.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
+        continue-on-error: true
       - name: Verify automatic Chrome visual progress and benchmark
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
@@ -71,4 +80,5 @@ jobs:
             ${{ runner.temp }}/orna-chrome-visual-report.json
             ${{ runner.temp }}/orna-chrome-viewport-report.json
             ${{ runner.temp }}/orna-chrome-viewport-main-report.json
+            ${{ runner.temp }}/orna-chrome-pdfium-action-report.json
           if-no-files-found: error

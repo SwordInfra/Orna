@@ -16,6 +16,7 @@ import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
+const pageActionProbe=process.env.ORNA_CHROME_PDFIUM_ACTION_PROBE==='1';
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const viewportProbe=process.env.ORNA_CHROME_VIEWPORT_PROBE==='1';
 const viewportWorld=process.env.ORNA_CHROME_VIEWPORT_WORLD||'ISOLATED';
@@ -31,7 +32,14 @@ const report={browser:execFileSync(executable,['--version'],{encoding:'utf8'}).t
 assert.match(report.browser,/^Google Chrome /);
 const passed=(name,details={})=>{report.cases.push({name,...details});console.log('PASS',name,JSON.stringify(details));};
 const bytes=fixturePdf(),file=join(temp,'local.pdf');
+const actionBytes=pageActionProbe?fixturePdf('Page action test',{pageOpenAction:true}):null;
+const positiveBytes=pageActionProbe?fixturePdf('Document action test',{documentOpenAction:true}):null;
 const server=createServer((req,res)=>{
+  if(pageActionProbe&&['/page-action.pdf','/document-action.pdf'].includes(req.url)){
+    const body=req.url==='/page-action.pdf'?actionBytes:positiveBytes;
+    res.writeHead(200,{'content-type':'application/pdf','content-length':body.length,'cache-control':'no-store'});
+    return res.end(body);
+  }
   if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':bytes.length,'cache-control':'no-store'});return res.end(bytes);}
   if(viewportProbe&&['/embed','/iframe'].includes(req.url)){
     const tag=req.url==='/embed'?'<embed type="application/pdf" src="/book.pdf#page=2" width="100%" height="100%">':'<iframe src="/book.pdf#page=2" width="100%" height="100%" style="border:0"></iframe>';
@@ -179,6 +187,60 @@ async function observeSessionRestore(lib,url,previousPage){
   }
   (report.sessionProbe??=[]).push(sample);
   console.log('SESSION_PROBE',JSON.stringify(sample));
+}
+// Native counter is accessed only by the existing external CI test oracle,
+// following Chromium's own PDF JavaScript tests. Never a product transport.
+async function investigatePdfiumActions(origin){
+  const rows=[];
+  for(const [label,path] of [['plain','/book.pdf'],['document-action','/document-action.pdf'],['page-action','/page-action.pdf']]){
+    const tab=await openPdf(origin+path+'#page=2');
+    const row={label,samples:[]};
+    try{
+      await visiblePage(label+' initial page',2);
+      const read=async()=>{
+        const native=await viewer();
+        assert.ok(native);
+        const sid=await attach(native.targetId);
+        try{
+          return await evaluate(sid,'(()=>{const v=document.querySelector("pdf-viewer");return {page:v.viewport.getMostVisiblePage()+1,beeps:Number.isInteger(v.beepCount)?v.beepCount:null};})()');
+        }finally{await chrome.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
+      };
+      await sleep(500);
+      row.samples.push({operation:'initial',...await read()});
+      const actual=await scrollNativePage({
+        readPage:async()=>(await viewer())?.page,expected:2,targetPage:3,
+        scroll:async(direction,notches)=>{
+          const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+          execFileSync('xdotool',['windowfocus','--sync',windows.at(-1),'mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+        }
+      });
+      await sleep(500);
+      row.samples.push({operation:'scroll',expected:actual,...await read()});
+      for(const target of [7,2,9]){
+        const native=await viewer();
+        assert.ok(native);
+        const sid=await attach(native.targetId);
+        try{
+          await evaluate(sid,'document.querySelector("pdf-viewer").viewport.goToPage('+String(target-1)+')');
+        }finally{await chrome.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
+        await visiblePage(label+' jump '+target,target);
+        await sleep(500);
+        row.samples.push({operation:'jump',expected:target,...await read()});
+      }
+      assert.ok(row.samples.every(s=>Number.isInteger(s.beeps)),'counter available in test oracle');
+      row.deltas=row.samples.slice(1).map((s,i)=>s.beeps-row.samples[i].beeps);
+    }catch(error){row.error=error.message;}
+    finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'action viewer closed');}
+    rows.push(row);
+    console.log('PDFIUM_ACTION_PROBE',JSON.stringify(row));
+  }
+  report.pdfiumActionProbe=rows;
+  assert.ok(rows.every(r=>!r.error),'all synthetic action scenarios executed');
+  const [plain,positive,action]=rows;
+  const validControls=plain.samples.every(s=>s.beeps===0)&&positive.samples[0].beeps>0&&positive.deltas.every(n=>n===0);
+  report.pdfiumActionConclusion={validControls,pageOpenObserved:validControls&&action.deltas.every(n=>n>0)};
+  console.log('PDFIUM_ACTION_CONCLUSION',JSON.stringify(report.pdfiumActionConclusion));
+  assert.ok(validControls,'PDF JavaScript document-action positive and plain negative controls');
 }
 // External CDP is used only as the ground-truth oracle. Candidate messages
 // come from standard extension scripting of the top-level document.
@@ -604,7 +666,10 @@ try{
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
   if(visualAcceptance)await grantVisualAccess(id,lib);
-  if(automationProbe){
+  if(pageActionProbe){
+    await investigatePdfiumActions(origin);
+    report.result='passed';
+  }else if(automationProbe){
     await investigateAutomationTree(lib,url,localUrl);
     report.result='passed';
   }else if(viewportProbe){
