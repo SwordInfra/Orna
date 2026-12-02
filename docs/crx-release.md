@@ -23,6 +23,24 @@ on-demand update, restart and data continuity are exercised; periodic scheduling
 and the eventual official website's installation flow are not established by
 this harness.
 
+## Native acceptance cadence
+
+Routine plugin changes and Linux-only fixes use Linux CI. The native CRX
+workflow evaluates the incremental PR push before allocating macOS runners:
+package/profile builder or actual acceptance harness changes trigger both
+browsers; unrelated follow-up commits do not. A new or reopened PR compares
+the full PR diff. Missing comparison history fails safe. Manual dispatch
+always runs both browsers. Changes to the workflow's actual native execution
+steps or the official install policy require a manual run if the path gate
+does not trigger them.
+
+Before first production cutover, require successful macOS Edge and Chrome
+acceptance for the relevant CRX implementation. A skipped job is not new
+evidence, and must not be used to ignore an earlier failure or unfinished
+acceptance. Run the workflow explicitly on the target branch if evidence
+is missing or invalidated. Routine releases after cutover do not need new
+macOS jobs unless the native integration changes.
+
 ## Public artifacts
 
 - `https://assets.swordlab.dev/orna/crx/update.xml`: one stable ID, current
