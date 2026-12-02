@@ -46,3 +46,10 @@ test('native hyperlink action is limited to the loopback experiment page',()=>{
  assert.equal(chooseAction(lines('127.0.0.1:8765/orna-crx-test/','Install test extension'),title,'install-link')?.text,'Install test extension');
  assert.equal(chooseAction(lines('example.com','Install test extension'),title,'install-link'),null);
 });
+
+test('only the current disposable HTTPS origin can trigger the install click',()=>{
+ const origin='sample-test.trycloudflare.com';
+ assert.equal(chooseAction(lines(origin+'/orna-crx-test/','Install test extension'),title,'install-link',{expectedHost:origin})?.text,'Install test extension');
+ assert.equal(chooseAction(lines('other.trycloudflare.com/orna-crx-test/','Install test extension'),title,'install-link',{expectedHost:origin}),null);
+ assert.equal(chooseAction(lines(origin+'.evil.example','Install test extension'),title,'install-link',{expectedHost:origin}),null);
+});

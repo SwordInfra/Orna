@@ -8,7 +8,8 @@ root = pathlib.Path(sys.argv[1])
 meta = json.loads((root / 'metadata.json').read_text())
 base = '/orna-crx-test/'
 offer = root / 'offer'
-offer.write_text('1.0.0')
+initial, updated = meta['versions']
+offer.write_text(initial)
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -17,10 +18,10 @@ class Handler(BaseHTTPRequestHandler):
             print('CRX request referer:', self.headers.get('Referer'), flush=True)
         version = offer.read_text().strip()
         if path == base:
-            mime, data = 'text/html', '<!doctype html><a id="install" href="'+base+'orna-test-1.0.0.crx">Install test extension</a>'
+            mime, data = 'text/html', '<!doctype html><a id="install" href="'+base+'orna-test-'+initial+'.crx">Install test extension</a>'
         elif path == base+'update.xml':
             mime, data = 'text/xml', '<?xml version="1.0"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0"><app appid="'+meta['id']+'"><updatecheck codebase="'+meta['url']+'orna-test-'+version+'.crx" version="'+version+'"/></app></gupdate>'
-        elif path in [base+'orna-test-1.0.0.crx',base+'orna-test-1.0.1.crx']:
+        elif path in [base+'orna-test-'+v+'.crx' for v in (initial,updated)]:
             mime, data = 'application/x-chrome-extension', (root / path.split('/')[-1]).read_bytes()
         else:
             self.send_error(404)

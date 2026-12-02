@@ -4,10 +4,14 @@ import {openSync,closeSync} from 'node:fs';
 import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
+const [initialVersion,nextVersion]=meta.versions;
+const sentinel=randomUUID();
+let sentinelWritten=false;
 const app=kind==='edge'?'Microsoft Edge':'Google Chrome';
 const executable='/Applications/'+app+'.app/Contents/MacOS/'+app;
 const scheme=kind==='edge'?'edge':'chrome';
@@ -15,12 +19,12 @@ const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false};
+const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('experiments/self-hosted-crx/ui.applescript'),appName,mode,meta.title]);
 const profileReviewState={};
-const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{}});
+const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.url).host}});
 const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
@@ -81,7 +85,18 @@ async function checkVersion(version){
  const entries=await readdir(join(profileDir,'Default','Extensions',meta.id)).catch(()=>[]);
  if(!entries.some(name=>name===version||name.startsWith(version+'_')))return false;
  const p=await context.newPage();
- try{await p.goto('chrome-extension://'+meta.id+'/status.html',{waitUntil:'domcontentloaded',timeout:5000});await p.locator('#version').waitFor({timeout:3000});return (await p.locator('#version').textContent())===version;}
+ try{
+  await p.goto('chrome-extension://'+meta.id+'/status.html',{waitUntil:'domcontentloaded',timeout:5000});
+  await p.locator('#version').waitFor({timeout:3000});
+  const runtime=await p.evaluate(async()=>{
+   const manifest=chrome.runtime.getManifest();
+   return {id:chrome.runtime.id,version:manifest.version,background:manifest.background?.service_worker,nativeMessaging:manifest.permissions?.includes('nativeMessaging')||false,sentinel:(await chrome.storage.local.get('ornaCrxAcceptanceSentinel')).ornaCrxAcceptanceSentinel};
+  });
+  if(runtime.version!==version||runtime.id!==meta.id||runtime.nativeMessaging)return false;
+  if(meta.fullPayload&&runtime.background!=='src/background.js')return false;
+  if(sentinelWritten&&runtime.sentinel!==sentinel)return false;
+  return (await p.locator('#version').textContent())===version;
+ }
  finally{await p.close();}
 }
 try{
@@ -121,28 +136,45 @@ try{
    return text.slice(start,start+400).split(/Mandatory OK/)[0]+' '+(text.slice(start,start+400).includes('Mandatory OK')?'OK':'');
   };
   const source=exactPolicy('ExtensionInstallSources'),allow=exactPolicy('ExtensionInstallAllowlist');
-  return source.includes('127.0.0.1')&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
+  return source.includes(meta.source)&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
  },30000,'browser policy not active');
  result.policyConfirmed=true;
  stage='website-install';
- const install=await page(meta.url);
+ const install=await context.newPage();
+ const response=await install.goto(meta.url,{waitUntil:'domcontentloaded'});
+ assert.ok(response?.ok(),'install page unavailable');
+ assert.equal(response.url(),meta.url);
+ if(meta.fullPayload){
+  assert.equal(new URL(response.url()).protocol,'https:');
+  const tls=await response.securityDetails();
+  assert.ok(tls?.issuer,'missing trusted HTTPS connection details');
+  await writeFile(join(evidence,'tls.json'),JSON.stringify(tls,null,2));
+  result.https=true;
+ }
  await install.bringToFront();
  // Native mouse action on the visible hyperlink, without CDP download handling.
  await until(()=>screenUI(app,'install-link').startsWith('clicked'),20000,'install hyperlink not visible');
  await screenshot('after-install-click');
  await until(async()=>{
-  try{if(await checkVersion('1.0.0'))return true;}catch{}
+  try{if(await checkVersion(initialVersion))return true;}catch{}
   try{console.log('browser UI:',screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
  result.installed=true;
+ result.nativeHostFree=true;
+ const seed=await page('chrome-extension://'+meta.id+'/status.html');
+ try{
+  await seed.evaluate(async token=>chrome.storage.local.set({ornaCrxAcceptanceSentinel:token}),sentinel);
+  sentinelWritten=true;
+ }finally{await seed.close();}
+ assert.ok(await checkVersion(initialVersion),'initial storage sentinel mismatch');
  await screenshot('browser-install');
  stage='restart';
  await stop();await launch();
- await until(()=>checkVersion('1.0.0'),25000,'extension did not remain enabled after restart');
+ await until(()=>checkVersion(initialVersion),25000,'extension did not remain enabled after restart');
  result.restartConfirmed=true;
  stage='native-update';
- await writeFile(join(root,'offer'),'1.0.1');
+ await writeFile(join(root,'offer'),nextVersion);
  const status=await page('chrome-extension://'+meta.id+'/status.html');
  try{
   await status.locator('#check').click();
@@ -163,16 +195,17 @@ try{
   const state=await updateEvidence();
   await writeFile(join(evidence,'update-state.json'),JSON.stringify(state,null,2));
   const records=[state.Preferences,state['Secure Preferences']].filter(Boolean);
-  if(!records.some(entry=>entry.manifestVersion==='1.0.1'||/^1\.0\.1(?:_|$)/.test(entry.path||'')))return false;
-  return await checkVersion('1.0.1');
- },90000,'native update did not activate signed version 1.0.1 after extension pages closed');
+  if(!records.some(entry=>entry.manifestVersion===nextVersion||entry.path===nextVersion||entry.path?.startsWith(nextVersion+'_')))return false;
+  return await checkVersion(nextVersion);
+ },90000,'native update did not activate signed target version after extension pages closed');
  assert.equal(active,true);
  result.updated=true;
  // Check a fresh browser session also loads the updated package.
  stage='updated-restart';
  await stop();await launch();
- await until(()=>checkVersion('1.0.1'),25000,'updated extension did not survive browser restart');
+ await until(()=>checkVersion(nextVersion),25000,'updated extension did not survive browser restart');
  result.updatedRestartConfirmed=true;
+ result.dataRetained=true;
  stage='passed';
 }catch(error){
  result.error=error.message;

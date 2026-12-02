@@ -1,0 +1,67 @@
+import base64
+import hashlib
+import json
+import pathlib
+import plistlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from io import BytesIO
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+def unpack(path):
+    data = path.read_bytes()
+    assert data[:4] == b'Cr24'
+    version, length = struct.unpack('<II', data[4:12])
+    assert version == 3
+    return zipfile.ZipFile(BytesIO(data[12+length:]))
+
+class FullPayload(unittest.TestCase):
+    def test_full_runtime_and_ordinary_https_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            payload = root / 'payload'
+            payload.mkdir()
+            (payload / 'src').mkdir()
+            (payload / 'src' / 'background.js').write_text('console.log("runtime")')
+            (payload / 'vendor').mkdir()
+            (payload / 'vendor' / 'library.js').write_text('const x=1')
+            (payload / 'manifest.json').write_text(json.dumps({
+                'manifest_version': 3, 'name': 'Orna', 'version': '0.0.55',
+                'permissions': ['storage', 'nativeMessaging'],
+                'key': 'old-public-key',
+                'background': {'service_worker': 'src/background.js'}
+            }))
+            (payload / 'installed-version.json').write_text('{"version":"0.0.55"}')
+            out = root / 'out'
+            url = 'https://sample-test.trycloudflare.com/orna-crx-test/'
+            subprocess.run([sys.executable, str(HERE/'prepare.py'), str(out), 'chrome', url, str(payload)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            meta = json.loads((out/'metadata.json').read_text())
+            self.assertEqual(meta['versions'], ['0.0.55', '0.0.56'])
+            self.assertEqual(meta['url'], url)
+            for v in meta['versions']:
+                with unpack(out/f'orna-test-{v}.crx') as z:
+                    manifest = json.loads(z.read('manifest.json'))
+                    self.assertEqual(manifest['version'], v)
+                    self.assertEqual(manifest['background']['service_worker'], 'src/background.js')
+                    self.assertEqual(manifest['update_url'], url+'update.xml')
+                    self.assertEqual(manifest['permissions'], ['storage'])
+                    self.assertEqual(json.loads(z.read('installed-version.json'))['version'], v)
+                    self.assertEqual(z.read('src/background.js'), b'console.log("runtime")')
+                    self.assertIn('vendor/library.js', z.namelist())
+                    self.assertIn('status.js', z.namelist())
+                    raw = hashlib.sha256(base64.b64decode(manifest['key'])).hexdigest()[:32]
+                    self.assertEqual(''.join(chr(97+int(c,16)) for c in raw), meta['id'])
+            profile = plistlib.loads((out/'test.mobileconfig').read_bytes())
+            prefs = profile['PayloadContent'][0]['PayloadContent']['com.google.Chrome']['Forced'][0]['mcx_preference_settings']
+            self.assertEqual(prefs, {'ExtensionInstallSources': [url+'*'], 'ExtensionInstallAllowlist': [meta['id']]})
+            self.assertEqual(profile['PayloadScope'], 'User')
+            self.assertFalse(profile['PayloadRemovalDisallowed'])
+            self.assertFalse((out/'disposable-key.pem').exists())
+
+if __name__ == '__main__':
+    unittest.main()

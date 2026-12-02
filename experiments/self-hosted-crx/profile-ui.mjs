@@ -35,7 +35,11 @@ export function chooseAction(lines,title,mode,state={}){
   if(titleLine&&has('Profile not installed')&&has('Double-click to review'))
    return {type:'dc',...titleLine};
  }
- if(mode==='install-link'&&has('127.0.0.1:8765/orna-crx-test/')){
+ const expectedHost=state.expectedHost||'127.0.0.1:8765';
+ if(mode==='install-link'&&lines.some(l=>{
+  const text=normal(l.text).replace(/^https?:\/\//,'');
+  return text===expectedHost||text.startsWith(expectedHost+'/orna-crx-test');
+ })){
   const link=button(['install test extension']);
   if(link)return {type:'c',...link};
  }
