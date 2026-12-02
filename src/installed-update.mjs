@@ -2,7 +2,7 @@ import {browserKind} from './browser/identity.mjs';
 // Only direct-distribution builds have a pinned manifest key and a local
 // version marker. Never consult a network URL or load remote code.
 const valid=v=>typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){2,3}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
-function newer(next,current){
+export function newer(next,current){
   if(!valid(next)||!valid(current))return false;
   const a=next.split('.').map(Number),b=current.split('.').map(Number);
   for(let i=0;i<Math.max(a.length,b.length);i++){

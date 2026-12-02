@@ -866,3 +866,14 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 @media(max-width:480px) {
   .library #view-records .record-controls { grid-column:1 / -1; }
 }
+
+/* Signed direct-distribution updates. Match the existing theme tokens. */
+.native-update-banner { display:flex; align-items:center; gap:8px; padding:8px 12px; margin:8px 16px; border:1px solid var(--accent-border); border-radius:9px; color:var(--accent-dark); background:var(--accent-pale); font-size:12px; }
+.native-update-banner[hidden], .native-update-about[hidden] { display:none; }
+.native-update-banner [data-status] { flex:1; min-width:0; font-weight:600; }
+.native-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
+.native-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
+.library .native-update-banner { max-width:1120px; margin:8px auto; }
+.native-update-about { border:1px solid var(--line); border-radius:9px; padding:12px; margin:12px 0; }
+.native-update-about p { font-size:12px; margin:6px 0 10px; }
+.native-update-about > div { display:flex; gap:8px; flex-wrap:wrap; }

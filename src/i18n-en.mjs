@@ -1,5 +1,14 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  '软件更新':'Software Update',
+  '检查更新':'Check for updates',
+  '关闭更新提示':'Dismiss update notice',
+  '正在更新 Orna…':'Updating Orna…',
+  '更新失败，请重试。':'Update failed. Please try again.',
+  '无法检查更新，请确认 Orna App 已更新。':'Unable to check. Make sure Orna App is up to date.',
+  'Orna {0} 可用':'Orna {0} is available',
+  '已是最新版本':'Up to date',
+  '立即更新':'Update now',
   'Safari 页码实验':'Safari page experiment',
   '实验性页码估算，仅保存用户确认的页码。':'Experimental page estimate; only user-confirmed pages are saved.',
   '正在读取 PDF 页面尺寸…':'Reading PDF page dimensions…',

@@ -75,8 +75,11 @@ signed feed before any package download. A changed feed requires another
 confirmation. Concurrent native-host installs share a download lock and
 all replacements retain the existing installation lock and stable identity.
 The host cannot reinstall removed extension files or downgrade them.
-The companion and installer UI remain unchanged. The extension UI and
-real Chrome/Edge end-to-end acceptance are separate follow-up work.
+The companion and installer UI remain unchanged. The extension checks every 30 minutes and on startup. The popup and library
+show a dismissible update notice, with manual check and install also available
+in About. Installation is never triggered by a remote version check. Existing
+activation polling handles reload after verified replacement. Real Chrome/Edge
+end-to-end acceptance is required before removing the companion.
 
 Uninstall removes the app and its native activation host registration by default; optionally remove managed extension
 files too. Browser profiles, local reading storage and cloud records are not
