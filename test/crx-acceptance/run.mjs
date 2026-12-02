@@ -5,6 +5,7 @@ import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {offerUpdate} from './r2-fixture.mjs';
+import {readPolicyRows,policyConfirmed} from './policy-state.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
@@ -148,14 +149,10 @@ try{
  await launch();
  const policy=await page(scheme+'://policy/');
  await until(async()=>{
-  const text=await snapshot(policy,'policy');
-  const exactPolicy=name=>{
-   const start=text.indexOf(name+' [');
-   if(start<0)return '';
-   return text.slice(start,start+1200).split(/Mandatory OK/)[0]+' '+(text.slice(start,start+1200).includes('Mandatory OK')?'OK':'');
-  };
-  const source=exactPolicy('ExtensionInstallSources'),allow=exactPolicy('ExtensionInstallAllowlist');
-  return source.includes(meta.source)&&source.includes(meta.r2Source)&&source.includes(meta.assetSource)&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
+  const rows=await policy.evaluate(readPolicyRows);
+  await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
+  await snapshot(policy,'policy');
+  return policyConfirmed(rows,meta);
  },30000,'browser policy not active');
  result.policyConfirmed=true;
  stage='website-install';
