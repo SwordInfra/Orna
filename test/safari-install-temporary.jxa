@@ -1,0 +1,46 @@
+// Drive Safari's public temporary-extension UI. No TCC database, private
+// Safari entitlement, or simulated permission grant is changed.
+function run(argv) {
+  const se=Application('System Events'), safari=Application('Safari');
+  const proc=se.applicationProcesses.byName('Safari');
+  const read=(e,k)=>{try{return String(e[k]()||'');}catch{return '';}};
+  const labels=e=>[read(e,'name'),read(e,'description'),read(e,'title'),read(e,'value')];
+  function elements(root,depth=0){
+    if(depth>8)return [];
+    let children=[];try{children=root.uiElements();}catch{}
+    return children.flatMap(e=>[e,...elements(e,depth+1)]);
+  }
+  function find(pattern,roles,seconds=10){
+    const end=Date.now()+seconds*1000;
+    do{
+      for(const w of proc.windows()){
+        const found=elements(w).find(e=>roles.includes(read(e,'role'))&&labels(e).some(s=>pattern.test(s)));
+        if(found)return found;
+      }
+      delay(.5);
+    }while(Date.now()<end);
+    throw Error('Safari UI element unavailable: '+pattern+'; '+proc.windows().map(w=>read(w,'name')).join(', '));
+  }
+  const click=(pattern,roles,seconds)=>find(pattern,roles,seconds).click();
+  safari.activate();delay(2);proc.frontmost=true;
+  se.keystroke(',',{using:['command down']});delay(2);
+  try{click(/^Developer$/i,['AXButton','AXRadioButton','AXToolbarItem'],4);}
+  catch{
+    click(/^Advanced$/i,['AXButton','AXRadioButton','AXToolbarItem'],10);
+    const show=find(/Show features for web developers|Show Develop menu/i,['AXCheckBox'],10);
+    if(read(show,'value')!=='1')show.click();
+    delay(1);
+    click(/^Developer$/i,['AXButton','AXRadioButton','AXToolbarItem'],10);
+  }
+  click(/Add Temporary Extension/i,['AXButton'],15);
+  delay(1);
+  se.keystroke('g',{using:['command down','shift down']});
+  delay(1);se.keystroke(argv[0]);delay(.6);se.keyCode(36);delay(2);se.keyCode(36);delay(2);
+  // The selection dialog may show a separate add/confirmation sheet. Report
+  // the visible permission text; accept only the test extension's own sheet.
+  const visible=()=>proc.windows().flatMap(w=>elements(w)).map(e=>labels(e).filter(Boolean).join(' | ')).filter(Boolean).slice(0,150);
+  console.log(JSON.stringify({afterSelection:visible()}));
+  try{click(/^Add Temporary Extension$|^Add Extension$/i,['AXButton'],2);}catch{}
+  delay(2);
+  console.log(JSON.stringify({afterInstall:visible()}));
+}

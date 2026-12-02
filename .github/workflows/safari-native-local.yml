@@ -1,0 +1,40 @@
+name: Safari native local PDF acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/local-pdf-source.mjs'
+      - 'scripts/build-safari-payload.mjs'
+      - 'src/cloud-pdf-storage.mjs'
+      - 'src/browser/safari-*.mjs'
+      - 'test/safari-native-*'
+      - 'test/run-safari-native.mjs'
+      - 'test/safari-install-temporary.jxa'
+      - '.github/workflows/safari-native-local.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-safari:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Record native Safari and macOS versions
+        run: |
+          sw_vers
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist || true
+      - name: Install actual Safari extension and test native local PDF bytes
+        env:
+          ORNA_SAFARI_REPORT: ${{ runner.temp }}/safari-native-report.json
+        run: node test/run-safari-native.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safari-native-local-report
+          path: ${{ runner.temp }}/safari-native-report.json
+          if-no-files-found: error
