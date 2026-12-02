@@ -16,20 +16,22 @@ const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
 const [initialVersion,nextVersion]=meta.versions;
 const sentinel=randomUUID();
 let sentinelWritten=false;
+const windows=process.platform==='win32';
+const win=windows?await import('../crx-windows-acceptance/windows.mjs'):null;
 const app=kind==='edge'?'Microsoft Edge':'Google Chrome';
-const executable='/Applications/'+app+'.app/Contents/MacOS/'+app;
+const executable=windows?win.edgeExecutable():'/Applications/'+app+'.app/Contents/MacOS/'+app;
 const scheme=kind==='edge'?'edge':'chrome';
 const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
+const result={browser:kind,platform:process.platform,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
-const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
+const ui=(appName,mode)=>windows?win.inspectUI(root,meta.title,child?.pid,'inspect'):command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
 const profileReviewState={};
-const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
-const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
+const screenUI=(appName,mode)=>windows?win.inspectUI(root,meta.title,child?.pid,'consent'):screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
+const screenshot=async name=>{try{if(windows)win.inspectUI(root,meta.title,child?.pid,'screenshot',name);else command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
  do{try{const value=await fn();if(value)return value;}catch(e){last=e;}await sleep(1000);}while(Date.now()<end);
@@ -120,31 +122,38 @@ async function checkVersion(version){
  finally{await p.close();}
 }
 try{
- assert.equal(process.platform,'darwin');
+ assert.ok(['darwin','win32'].includes(process.platform));
  assert.equal(process.env.GITHUB_ACTIONS,'true','disposable hosted runner only');
- const enrollment=command('profiles',['status','-type','enrollment']);
- await writeFile(join(evidence,'enrollment.txt'),enrollment);
- assert.match(enrollment,/MDM enrollment:\s*No/i);
- assert.match(enrollment,/Enrolled via DEP:\s*No/i);
- let domain='';
- try{domain=command('dsconfigad',['-show']);}catch{}
- assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
- stage='ordinary-profile';
- command('open',[join(root,'test.mobileconfig')]);
- await sleep(2500);
- command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
- await until(async()=>{
-  const profiles=command('profiles',['list','-type','configuration']);
-  if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
-  try{console.log('profile UI:',screenUI('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
-  return false;
- },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
- result.profileInstalled=true;
- const afterEnrollment=command('profiles',['status','-type','enrollment']);
- await writeFile(join(evidence,'enrollment-after.txt'),afterEnrollment);
- assert.match(afterEnrollment,/MDM enrollment:\s*No/i);
- assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
- await screenshot('installed-profile');
+ if(windows){
+  assert.equal(kind,'edge','Windows experiment covers the public browser');
+  stage='registry-policy';
+  await win.setupPolicy(root,meta);
+  result.registryPolicyApplied=true;
+ }else{
+  const enrollment=command('profiles',['status','-type','enrollment']);
+  await writeFile(join(evidence,'enrollment.txt'),enrollment);
+  assert.match(enrollment,/MDM enrollment:\s*No/i);
+  assert.match(enrollment,/Enrolled via DEP:\s*No/i);
+  let domain='';
+  try{domain=command('dsconfigad',['-show']);}catch{}
+  assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
+  stage='ordinary-profile';
+  command('open',[join(root,'test.mobileconfig')]);
+  await sleep(2500);
+  command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
+  await until(async()=>{
+   const profiles=command('profiles',['list','-type','configuration']);
+   if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
+   try{console.log('profile UI:',screenUI('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
+   return false;
+  },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
+  result.profileInstalled=true;
+  const afterEnrollment=command('profiles',['status','-type','enrollment']);
+  await writeFile(join(evidence,'enrollment-after.txt'),afterEnrollment);
+  assert.match(afterEnrollment,/MDM enrollment:\s*No/i);
+  assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
+  await screenshot('installed-profile');
+ }
  stage='policy';
  await launch();
  const policy=await page(scheme+'://policy/');
@@ -290,5 +299,6 @@ try{
  await stop().catch(e=>console.error('cleanup browser:',e.message));
  try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
- if(result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
+ if(windows){try{win.removePolicy(root);}catch(e){console.error('test registry cleanup:',e.message);process.exitCode=1;}}
+ else if(result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
 }

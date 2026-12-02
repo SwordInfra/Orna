@@ -25,12 +25,14 @@ function scopedEnv(){
  if(!token||!accountID(account))throw Error('CI fixture R2 write credential is unavailable');
  // Pass only the explicitly authorized token to Wrangler; do not inherit any
  // production CRX signing secret or other GitHub credentials.
- const {PATH,HOME,TMPDIR,TEMP,TMP,SystemRoot}=process.env;
- return {PATH,HOME,TMPDIR:TEMP||TMPDIR||TMP,SystemRoot,CLOUDFLARE_API_TOKEN:token,CLOUDFLARE_ACCOUNT_ID:account,CI:'true'};
+ const {PATH,HOME,TMPDIR,TEMP,TMP,SystemRoot,USERPROFILE,APPDATA,LOCALAPPDATA}=process.env;
+ return {PATH,HOME,TMPDIR:TEMP||TMPDIR||TMP,TEMP,TMP,SystemRoot,USERPROFILE,APPDATA,LOCALAPPDATA,CLOUDFLARE_API_TOKEN:token,CLOUDFLARE_ACCOUNT_ID:account,CI:'true'};
 }
 function mutate(spec,name,command,args=[]){
  if(!fixtureFiles(spec).includes(name))throw Error('Invalid fixture object');
- try{execFileSync('npx',['--yes','wrangler@4.169.1','r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args],{env:scopedEnv(),stdio:['ignore','pipe','pipe'],timeout:120000});}
+ const windows=process.platform==='win32';
+ const cli=windows?[resolve('node_modules/wrangler/bin/wrangler.js')]:['--yes','wrangler@4.169.1'];
+ try{execFileSync(windows?process.execPath:'npx',[...cli,'r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args],{env:scopedEnv(),stdio:['ignore','pipe','pipe'],timeout:120000});}
  catch{throw Error('R2 fixture '+command+' failed: '+name);}
 }
 function put(spec,name,file){
