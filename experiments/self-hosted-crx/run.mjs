@@ -1,0 +1,124 @@
+import {chromium} from 'playwright';
+import {spawn,execFileSync} from 'node:child_process';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import assert from 'node:assert/strict';
+import {setTimeout as sleep} from 'node:timers/promises';
+const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
+const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
+const app=kind==='edge'?'Microsoft Edge':'Google Chrome';
+const executable='/Applications/'+app+'.app/Contents/MacOS/'+app;
+const scheme=kind==='edge'?'edge':'chrome';
+const profileDir=join(root,'browser');
+const evidence=join(root,'evidence');
+await mkdir(evidence,{recursive:true});
+let stage='preflight',browser,child,context;
+const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false};
+const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
+const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
+const ui=(appName,mode)=>command('osascript',[resolve('experiments/self-hosted-crx/ui.applescript'),appName,mode,meta.title]);
+const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
+async function until(fn,ms,label){
+ const end=Date.now()+ms;let last;
+ do{try{const value=await fn();if(value)return value;}catch(e){last=e;}await sleep(1000);}while(Date.now()<end);
+ throw Error(label+(last?': '+last.message:''));
+}
+async function launch(){
+ await mkdir(profileDir,{recursive:true});
+ child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','about:blank'],{stdio:['ignore','ignore','inherit']});
+ const port=await until(async()=>{
+  const content=await readFile(join(profileDir,'DevToolsActivePort'),'utf8');
+  const port=Number(content.split('\n')[0]);
+  const response=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)});
+  return response.ok&&port;
+ },30000,'browser CDP not ready');
+ browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+ context=browser.contexts()[0];
+}
+async function stop(){
+ if(!child)return;
+ if(browser)await browser.close().catch(()=>{});
+ child.kill('SIGTERM');
+ await until(()=>child.exitCode!==null||child.signalCode!==null,15000,'browser did not exit');
+ child=null;browser=null;
+}
+async function page(url){const p=await context.newPage();await p.goto(url,{waitUntil:'domcontentloaded'});return p;}
+async function snapshot(p,name){
+ const content=await p.evaluate(()=>{
+  function text(node){return Array.from(node.childNodes||[]).map(x=>x.nodeType===3?x.textContent:(x.shadowRoot?text(x.shadowRoot):text(x))).join(' ')}
+  return text(document.body).replace(/\s+/g,' ');
+ });
+ await writeFile(join(evidence,name+'.txt'),content);
+ await p.screenshot({path:join(evidence,name+'.png')}).catch(()=>{});
+ return content;
+}
+async function checkVersion(version){
+ const p=await page('chrome-extension://'+meta.id+'/status.html');
+ try{await p.locator('#version').waitFor({timeout:3000});return (await p.locator('#version').textContent())===version;}
+ finally{await p.close();}
+}
+try{
+ assert.equal(process.platform,'darwin');
+ assert.equal(process.env.GITHUB_ACTIONS,'true','disposable hosted runner only');
+ const enrollment=command('profiles',['status','-type','enrollment']);
+ await writeFile(join(evidence,'enrollment.txt'),enrollment);
+ assert.match(enrollment,/MDM enrollment:\s*No/i);
+ assert.match(enrollment,/Enrolled via DEP:\s*No/i);
+ let domain='';
+ try{domain=command('dsconfigad',['-show']);}catch{}
+ assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
+ stage='ordinary-profile';
+ command('open',[join(root,'test.mobileconfig')]);
+ await sleep(2500);
+ command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
+ await until(async()=>{
+  const profiles=command('profiles',['list','-type','configuration']);
+  if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
+  try{console.log('profile UI:',ui('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
+  return false;
+ },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
+ result.profileInstalled=true;
+ await screenshot('installed-profile');
+ stage='policy';
+ await launch();
+ const policy=await page(scheme+'://policy/');
+ await until(async()=>{
+  const text=await snapshot(policy,'policy');
+  return text.includes('ExtensionInstallSources')&&text.includes('ExtensionInstallAllowlist')&&text.includes(meta.id)&&text.includes('127.0.0.1');
+ },30000,'browser policy not active');
+ result.policyConfirmed=true;
+ stage='website-install';
+ const install=await page(meta.url);
+ await install.locator('#install').click({noWaitAfter:true});
+ await until(async()=>{
+  try{if(await checkVersion('1.0.0'))return true;}catch{}
+  try{console.log('browser UI:',ui(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
+  return false;
+ },60000,'ordinary link did not install the CRX via native browser confirmation');
+ result.installed=true;
+ await screenshot('browser-install');
+ stage='restart';
+ await stop();await launch();
+ await until(()=>checkVersion('1.0.0'),25000,'extension did not remain enabled after restart');
+ result.restartConfirmed=true;
+ stage='native-update';
+ await writeFile(join(root,'offer'),'1.0.1');
+ const status=await page('chrome-extension://'+meta.id+'/status.html');
+ await status.locator('#check').click();
+ await until(()=>checkVersion('1.0.1'),90000,'native update did not activate signed version 1.0.1');
+ result.updated=true;
+ stage='passed';
+}catch(error){
+ result.error=error.message;
+ console.error('Stage failed:',stage,error);
+ await screenshot('failure');
+ for(const a of ['System Settings',app]){
+  try{await writeFile(join(evidence,a.replaceAll(' ','-')+'-ui.txt'),ui(a,'inspect'));}catch(e){console.error('UI inspection:',e.message);}
+ }
+ process.exitCode=1;
+}finally{
+ await report();
+ await stop().catch(e=>console.error('cleanup browser:',e.message));
+ // Remove only the test profile, if it was actually installed.
+ if(result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
+}

@@ -1,0 +1,49 @@
+name: Experiment - macOS self-hosted CRX
+on:
+  push:
+    branches: [experiment/macos-self-hosted-crx]
+    paths: ['experiments/self-hosted-crx/**', '.github/workflows/experiment-self-hosted-crx.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ordinary-profile:
+    name: Ordinary profile / ${{ matrix.browser }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, chrome]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install actual branded browser
+        shell: bash
+        run: |
+          if [[ "${{ matrix.browser }}" == edge ]]; then
+            test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
+          else
+            test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || brew install --cask google-chrome
+          fi
+      - name: Generate disposable signed packages and ordinary profile
+        run: python3 experiments/self-hosted-crx/prepare.py "$RUNNER_TEMP/crx-test" "${{ matrix.browser }}"
+      - name: Run actual macOS profile and browser acceptance
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/crx-test/evidence"
+          python3 experiments/self-hosted-crx/server.py "$RUNNER_TEMP/crx-test" > "$RUNNER_TEMP/crx-test/evidence/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/orna-crx-test/ && break; sleep 1; done
+          node experiments/self-hosted-crx/run.mjs "${{ matrix.browser }}" "$RUNNER_TEMP/crx-test"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crx-macos-${{ matrix.browser }}-evidence
+          path: ${{ runner.temp }}/crx-test/evidence/
+          if-no-files-found: warn
