@@ -131,6 +131,13 @@ jobs:
           # Never attempt verification of an unmatched wildcard after a failed build.
           test -s "$dmg"
           if [[ "$RELEASE_BUILD" == 1 ]]; then
+            setup="$RUNNER_TEMP/release/Orna-Setup-macOS-$version.dmg"
+          else
+            setup="$RUNNER_TEMP/release/Orna-Setup-macOS-$version-test.dmg"
+          fi
+          test -s "$setup"
+          bash installer/macos/scripts/test-web-setup.sh "$setup" "$RUNNER_TEMP/fixture/payload"
+          if [[ "$RELEASE_BUILD" == 1 ]]; then
             bash installer/macos/scripts/publish-r2.sh "$dmg" --verify-only
           fi
           ORNA_NATIVE_UI_SCREENSHOTS="$RUNNER_TEMP/native-ui" bash installer/macos/scripts/test-macos-install.sh "$dmg" "$RUNNER_TEMP/fixture/payload"
@@ -176,6 +183,6 @@ jobs:
           node scripts/release-version.mjs
           if grep -qx 'publish=true' "$GITHUB_OUTPUT"; then
             node scripts/check-public-extension.mjs
-            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP"/release/*.dmg --publish-verified
+            bash installer/macos/scripts/publish-r2.sh "$RUNNER_TEMP/release/Orna-Installer-macOS-$(cat installer/macos/version.txt).dmg" --publish-verified
           fi
           node scripts/release-version.mjs --verify
