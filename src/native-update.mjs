@@ -64,7 +64,7 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
     pending=await resume?.prepare(targetVersion,sender);
     const reply=await request({command:'installUpdate',targetVersion});
     if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===targetVersion||newer(reply.installedVersion,targetVersion)))throw Error('Update failed');
-    const state=await save({...previous,availableVersion:undefined,updating:false,restarting:true,error:null,checkedAt:now()});
+    const state=await save({...previous,availableVersion:undefined,updating:false,restarting:true,targetVersion,error:null,checkedAt:now()});
     activate();
     return state;
    }catch(error){

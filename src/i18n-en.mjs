@@ -1,6 +1,15 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
   '软件更新':'Software Update',
+  '当前版本':'Current version',
+  '最新版本':'Latest version',
+  '目标版本':'Target version',
+  '检查中…':'Checking…',
+  '正在更新…':'Updating…',
+  '重新更新':'Retry update',
+  '重新检查':'Check again',
+  '无法检查更新，请重试。':'Could not check for updates. Please try again.',
+  '更新由安装渠道管理':'Updates are managed by your installation channel',
   '检查更新':'Check for updates',
   '关闭更新提示':'Dismiss update notice',
   '正在更新 Orna…':'Updating Orna…',

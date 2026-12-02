@@ -166,7 +166,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Direct distribution on macOS
 
-Install using the macOS Installer once. Orna checks for extension updates inside the browser; after you approve an update, the new runtime reopens the initiating popup or library and briefly confirms the version that is actually running. If the browser cannot reopen the popup, the library opens instead. Background-only activation does not reopen a page. Native Host maintenance is silent; Orna.app remains an optional management and repair tool. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
+Install using the macOS Installer once. Orna checks for extension updates inside the browser; after you approve an update, the new runtime reopens the initiating popup or library and briefly confirms the version that is actually running. If the browser cannot reopen the popup, the library opens instead. Background-only activation does not reopen a page. About shows the running version and a single context-sensitive update action; unsupported installation channels still display the current version without an unavailable update button. Native Host maintenance is silent; Orna.app remains an optional management and repair tool. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
 For Windows 10/11 x64, see the [Windows installer and updater](installer/windows/README.md).
 
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.

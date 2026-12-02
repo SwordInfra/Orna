@@ -910,8 +910,10 @@ try {
   await page.locator('#settings-dialog #open-about').click();
   const about=page.locator('#about-dialog');
   await about.waitFor({state:'visible'});
-  assert.equal(await about.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
-  assert.equal(await about.locator('.about-details dd').first().textContent(),'SwordLab');
+  assert.equal(await about.locator('[data-current-version]').textContent(),manifest.version);
+  assert.equal(await about.locator('.about-brand .about-version, .about-details').count(),0);
+  assert.equal(await about.locator('.about-brand + .native-update-about').count(),1);
+  if(shots)await about.screenshot({path:join(shots,'about-library.png')});
   assert.equal(await about.locator('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
   const docLinks=await about.locator('[data-about-document]').evaluateAll(nodes=>nodes.map(node=>node.href));
   for(const [i,url] of docLinks.entries()){
@@ -935,8 +937,10 @@ try {
   await aboutPopup.locator('#settings-dialog #open-about').click();
   const smallAbout=aboutPopup.locator('#about-dialog');
   await smallAbout.waitFor({state:'visible'});
-  assert.equal(await smallAbout.locator('.about-version').textContent(),`VERSION ${manifest.version}`);
+  assert.equal(await smallAbout.locator('[data-current-version]').textContent(),manifest.version);
   assert.equal(await smallAbout.locator('#ui-language, [data-cover-authorization]').count(),0);
+  assert.equal(await smallAbout.locator('.about-brand + .native-update-about').count(),1);
+  if(shots)await smallAbout.screenshot({path:join(shots,'about-popup.png')});
   await smallAbout.locator('.about-close').click();
   const smallSettings=aboutPopup.locator('#settings-dialog');
   await smallSettings.waitFor({state:'visible'});
