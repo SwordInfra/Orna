@@ -134,3 +134,27 @@ scripting message switch does not forward beep messages to embedders.
 Sources:
 - https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer.ts
 - https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer_base.ts
+
+### PageOpen result and boundary follow-up
+
+Run 46862701602 (2e3dcdc): both synthetic controls passed. PageOpen
+counts at pages 2,3,7,2,9 were 2,2,3,4,5. One wheel sample therefore
+did not trigger a callback while all three direct jumps did.
+The Chromium engine's ScrolledToYPosition invokes CalculateVisiblePages,
+which computes the engine's most-visible index and calls SetCurrentPage.
+SetCurrentPage suppresses callbacks when the index is unchanged or the
+form/document action prerequisites are not met. The missed callback
+alone does not prove scrolling never reaches SetCurrentPage. The next
+probe records a delayed sample and individual wheel steps across the page
+boundary, without encoding page numbers into the PDF or forwarding events
+to the extension. This remains internal test evidence, not a candidate
+production API.
+
+Related CI: Chrome upgrade retention run 46862701303 failed twice at
+library initialization after payload replacement. The old worker target's
+disappearance is not sufficient proof that registration has completed
+(it can also disappear on idle shutdown). The external CI driver now
+checks the exact enabled target version in the extensions manager before
+opening the library. Retention and automatic reload evidence assertions
+remain unchanged. This is a test readiness hypothesis, not a proven
+product bug fix.

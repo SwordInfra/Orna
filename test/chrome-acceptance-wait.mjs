@@ -44,3 +44,15 @@ export async function scrollNativePage({readPage,scroll,expected,targetPage,atte
   }
   throw Error('native page did not change to the requested position');
 }
+
+// External acceptance harness only. Worker disappearance also happens on idle
+// shutdown; require the browser's exact enabled registration before opening UI.
+export async function waitForUpgradeRegistration(read,expected,{attempts=120,pause=sleep}={}){
+  let last=null;
+  for(let i=0;i<attempts;i++){
+    last=await read();
+    if(last?.version===expected&&last.state==='ENABLED')return last;
+    if(i+1<attempts)await pause(250);
+  }
+  throw Error('Chrome registration did not activate '+expected+'; last='+JSON.stringify(last));
+}

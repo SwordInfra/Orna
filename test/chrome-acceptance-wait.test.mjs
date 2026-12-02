@@ -31,3 +31,14 @@ test('native scroll uses desktop wheel input toward the actual viewer page',asyn
   assert.equal(inputs.at(-1)[1],1);
   await assert.rejects(scrollNativePage({readPage:async()=>7,scroll:async()=>{},expected:7,targetPage:3,attempts:2,pause:async()=>{}}),/native page did not change/);
 });
+
+test('upgrade readiness waits for the exact enabled registration, not worker disappearance',async()=>{
+  const {waitForUpgradeRegistration}=await import('./chrome-acceptance-wait.mjs');
+  const states=[null,{version:'0.0.48',state:'ENABLED'},{version:'0.0.57',state:'DISABLED'},{version:'0.0.57',state:'ENABLED'}];
+  let i=0;
+  const result=await waitForUpgradeRegistration(async()=>states[i++],'0.0.57',{attempts:4,pause:async()=>{}});
+  assert.deepEqual(result,states[3]);
+  assert.equal(i,4);
+  await assert.rejects(waitForUpgradeRegistration(async()=>({version:'0.0.48',state:'ENABLED'}),'0.0.57',{attempts:2,pause:async()=>{}}),/0\.0\.57.*0\.0\.48/);
+  await assert.rejects(waitForUpgradeRegistration(async()=>({version:'0.0.57',state:'DISABLED'}),'0.0.57',{attempts:2,pause:async()=>{}}),/DISABLED/);
+});

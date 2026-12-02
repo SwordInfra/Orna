@@ -1,6 +1,6 @@
 import {readAutomationPage,classifyAutomationSamples,hasCompleteAutomationEvidence} from './chrome-automation-probe.mjs';
 import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll,hasGeometryCollision,classifyOuterScroll} from './chrome-viewport-probe.mjs';
-import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
+import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage,waitForUpgradeRegistration} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
@@ -216,6 +216,17 @@ async function investigatePdfiumActions(origin){
       });
       await sleep(500);
       row.samples.push({operation:'scroll',expected:actual,...await read()});
+      await sleep(1500);
+      row.scrollSettled=await read();
+      if(label==='page-action'){
+        row.wheelBoundary=[];
+        const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+        for(let i=0;i<8;i++){
+          execFileSync('xdotool',['windowfocus','--sync',windows.at(-1),'mousemove','--window',windows.at(-1),'650','450','click','5']);
+          await sleep(450);
+          row.wheelBoundary.push(await read());
+        }
+      }
       for(const target of [7,2,9]){
         const native=await viewer();
         assert.ok(native);
@@ -228,7 +239,7 @@ async function investigatePdfiumActions(origin){
         row.samples.push({operation:'jump',expected:target,...await read()});
       }
       assert.ok(row.samples.every(s=>Number.isInteger(s.beeps)),'counter available in test oracle');
-      row.deltas=row.samples.slice(1).map((s,i)=>s.beeps-row.samples[i].beeps);
+      row.deltas=row.samples.slice(1).map((s,i)=>s.beeps-(i===1?(row.wheelBoundary?.at(-1)??row.scrollSettled).beeps:row.samples[i].beeps));
     }catch(error){row.error=error.message;}
     finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'action viewer closed');}
     rows.push(row);
@@ -713,6 +724,15 @@ try{
         const versions=await replaceUpgradePayload(payload,candidate,join(temp,'old-extension'));
         await evaluate(lib.sessionId,'chrome.alarms.create("orna-installed-update",{when:Date.now()+100})');
         await wait(async()=>!(await targets()).some(t=>t.targetId===worker.targetId),'old Chrome worker reloaded',45000);
+        // The extensions manager is an external CI observer, not a product
+        // interface. Wait for Chrome to finish registering the enabled build.
+        const settings=await newTab('chrome://extensions/?id='+id);
+        try{
+          await wait(()=>evaluate(settings.sessionId,'typeof chrome.developerPrivate?.getExtensionsInfo==="function"'),'upgrade registration observer ready');
+          const read=()=>evaluate(settings.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>{const x=xs.find(x=>x.id==='+JSON.stringify(id)+');return x?{version:x.version,state:x.state}:null})');
+          report.upgradeRegistration=await waitForUpgradeRegistration(read,versions.to);
+          console.log('UPGRADE_REGISTRATION',JSON.stringify(report.upgradeRegistration));
+        }finally{await closeTab(settings.targetId);}
         lib=await openLibrary(id);
         assert.equal(await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),versions.to);
         return versions;
