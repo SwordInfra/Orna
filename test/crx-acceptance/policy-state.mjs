@@ -9,7 +9,7 @@ export function readPolicyRows(doc=globalThis.document){
   return Array.isArray(value)&&value.every(v=>typeof v==='string')?Array.from(value):null;
  }
  function visit(root){
-  for(const row of root.querySelectorAll('policy-row')){
+  for(const row of root.querySelectorAll('policy-row, .policy-data')){
    const content=row.shadowRoot||row;
    const summary=content.querySelector('.policy.row')||content.querySelector('.policy')||content;
    const label=summary.querySelector('#name')||summary.querySelector('.name');
@@ -25,7 +25,7 @@ export function readPolicyRows(doc=globalThis.document){
    // The short summary is usable only if it is itself complete JSON.
    if(!value)value=parse(field('.value'));
    if(!value){
-    const toggle=summary.querySelector('.toggle')||summary.querySelector('[aria-label="Show More"]')||summary.querySelector('[aria-label="Show more"]')||summary.querySelector('.show-more');
+    const toggle=summary.querySelector('.toggle')||summary.querySelector('button[aria-expanded="false"]')||summary.querySelector('[aria-label="Show More"]')||summary.querySelector('[aria-label="Show more"]')||summary.querySelector('.show-more');
     if(toggle&&row.expanded!==true&&row.getAttribute('expanded')===null)toggle.click();
    }
    rows.push({name,value,source:field('.source'),scope:field('.scope'),level:field('.level'),status:field('.messages')||field('.status')});

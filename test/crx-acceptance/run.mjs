@@ -152,6 +152,27 @@ try{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
   await snapshot(policy,'policy');
+  if(!policyConfirmed(rows,meta)){
+   const shape=await policy.evaluate(()=>{
+    const matches=[];
+    function inspect(root){
+     for(const el of root.querySelectorAll('*')){
+      const t=el.textContent.trim();
+      if((t==='ExtensionInstallSources'||t==='ExtensionInstallAllowlist')&&el.children.length===0){
+       const ancestors=[];let n=el;
+       for(let i=0;n&&i<5;i++,n=n.parentElement||n.getRootNode().host){
+        ancestors.push({tag:n.tagName,className:typeof n.className==='string'?n.className:'',id:n.id,html:n.outerHTML.slice(0,18000)});
+       }
+       matches.push(ancestors);
+      }
+      if(el.shadowRoot)inspect(el.shadowRoot);
+     }
+    }
+    inspect(document);
+    return matches;
+   });
+   await writeFile(join(evidence,'policy-dom.json'),JSON.stringify(shape,null,2));
+  }
   return policyConfirmed(rows,meta);
  },30000,'browser policy not active');
  result.policyConfirmed=true;

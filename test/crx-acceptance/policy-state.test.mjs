@@ -40,3 +40,17 @@ test('fails closed on incomplete, incorrect, extra, duplicate, or inactive polic
  }
  const valid=readPolicyRows(fixture({raw:true}));assert.equal(policyConfirmed([...valid,valid[0]],meta),false);
 });
+
+
+test('Edge-style light DOM policy rows expose complete JSON through expanded detail',()=>{
+ const doc=new JSDOM('<body><div class="policy-table"></div></body>').window.document;
+ for(const [name,value] of [['ExtensionInstallSources',sources],['ExtensionInstallAllowlist',[id]]]){
+  const row=doc.createElement('div');row.className='policy-data';doc.querySelector('.policy-table').append(row);
+  row.innerHTML='<div class="policy row"><div class="name"></div><div class="value"></div><div class="source">Platform</div><div class="scope">Current user</div><div class="level">Mandatory</div><div class="status">OK</div><button class="show-more">Show More</button></div>';
+  row.querySelector('.name').textContent=name;
+  row.querySelector('.value').textContent=JSON.stringify(value).slice(0,256)+(JSON.stringify(value).length>256?'…':'');
+  row.querySelector('button').onclick=()=>{const detail=doc.createElement('div');detail.className='value row';const cell=doc.createElement('div');cell.className='value';cell.textContent=JSON.stringify(value);detail.append(cell);row.append(detail);};
+ }
+ readPolicyRows(doc);
+ assert.equal(policyConfirmed(readPolicyRows(doc),meta),true);
+});
