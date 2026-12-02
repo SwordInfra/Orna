@@ -99,8 +99,9 @@ function wrap(ctx, title, width, maxLines) {
   if (line) lines.push(line.trim());
   return lines;
 }
-export async function generateWebCover(book) {
-  const signal = AbortSignal.timeout(12000);
+export async function generateWebCover(book,{signal:external}={}) {
+  const timeout=AbortSignal.timeout(12000);
+  const signal=external?AbortSignal.any([timeout,external]):timeout;
   let candidates;
   try {
     const html = await boundedFetch(book.url, 2 * 1024 * 1024, signal);

@@ -12,6 +12,8 @@ await mkdir(output);
 const manifest=JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));
 delete manifest.minimum_chrome_version;
 delete manifest.key;
+// Safari supports MV3 nonpersistent background documents with DOM access.
+manifest.background={page:"src/browser/safari-background.html",persistent:false};
 const unsupported=new Set(['idle','offscreen','identity','nativeMessaging']);
 manifest.permissions=[...new Set([...manifest.permissions.filter(p=>!unsupported.has(p)),'scripting'])];
 manifest.host_permissions=manifest.host_permissions.filter(p=>!p.startsWith('file:'));
