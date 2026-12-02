@@ -42,8 +42,13 @@ export async function installFixture(dir,files){
   }
   await writeFile(dir,'manifest.json',files['manifest.json']);
 }
-export async function assertOwned(dir,expected){
-  if(await readFile(dir,'installation-token.txt')!==expected)throw Error('Wrong installation directory');
-  const manifest=JSON.parse(await readFile(dir,'manifest.json'));
-  if(manifest.key!==chrome.runtime.getManifest().key)throw Error('Wrong extension identity');
+export async function assertOwned(dir,expected,identity=chrome.runtime.getManifest().key){
+  if(typeof expected!=='string'||!expected)throw Error('Missing installation identity');
+  let token,manifest;
+  try{
+    token=await readFile(dir,'installation-token.txt');
+    manifest=JSON.parse(await readFile(dir,'manifest.json'));
+  }catch{throw Error('Wrong installation directory');}
+  if(token!==expected)throw Error('Wrong installation directory');
+  if(manifest.key!==identity)throw Error('Wrong extension identity');
 }

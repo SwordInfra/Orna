@@ -67,3 +67,51 @@ allowed directories and rejection of sensitive or wrong directories, package
 signature/digest validation, partial-write recovery, cross-browser locking,
 and migration from the old installer-managed directory. Do not ship this
 fixture or enable a production browser-only installer until these gates pass.
+
+## Phase 2 — actual release payload, measured 2026-12-02
+
+Run the full-payload experiment from this draft branch (fetch the baseline
+commit in advance):
+
+```sh
+npm ci
+node --test experiments/pure-browser/package.test.mjs
+ORNA_FS_BROWSER=/usr/bin/google-chrome-stable \
+ORNA_FS_REPORT=/tmp/orna-full-payload.json \
+dbus-run-session -- node experiments/pure-browser/full-run.mjs
+```
+
+The harness builds the existing 0.0.53 release and current 0.0.54 sources
+with the standard distribution builder. Only experiment metadata, the
+isolated identity, removal of Native Messaging, and the loopback fixture
+are changed. A newly generated Ed25519 test key signs the complete file
+inventory and SHA-256 digests. The page verifies every byte before writing;
+the harness independently compares the resulting full tree. No native
+installer is used. The extension updates changed files, deletes known
+obsolete files, verifies the staged tree, and publishes the activation
+marker last.
+
+Linux Chrome for Testing 159: 302 installed files (5,581,328 bytes) and
+294 upgraded files (5,551,495 bytes). The actual Orna backup import path
+created three synthetic records, including imported page-7 PDF progress.
+The actual record and cover stores, local account credential, theme and
+language survived Reload and a browser restart. The credential is synthetic;
+the test does NOT sign into production or claim server-side authentication
+or native PDF progress capture. The saved directory handle returned to
+`prompt` after restart and was reauthorized through the browser's own dialog.
+See `full-chrome-for-testing-linux-evidence.json` for the measured report.
+
+Six local package tests cover nested binary content, signature, size and
+digest verification, unsafe paths, aliases/collisions, wrong installation
+identity, activation ordering, and injected file-write failure. Not
+publishing the marker after a failed write does NOT make a multi-file update
+atomic: crash recovery is still a release gate.
+
+PR #156 alone runs the experimental Chrome/Edge Linux matrix. Its CI
+consent helper exercises the actual browser dialog using accessibility and
+desktop clicks, rather than injecting permission grants. If that UI
+cannot be identified the test fails; do not interpret an unexecuted
+browser test as platform support.
+
+The draft is not intended to merge or publish. Close it only after
+production readiness has been demonstrated in subsequent phases.

@@ -1,0 +1,55 @@
+name: Pure browser installation experiment (DO NOT MERGE)
+on:
+  pull_request:
+    paths:
+      - 'experiments/pure-browser/**'
+      - '.github/workflows/pure-browser-experiment.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pure-browser-experiment-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  linux-full-payload:
+    if: github.event.pull_request.number == 156
+    name: Full signed payload (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: Chrome
+            executable: /usr/bin/google-chrome-stable
+          - browser: Edge
+            executable: /usr/bin/microsoft-edge-stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-chrome
+        if: matrix.browser == 'Chrome'
+      - uses: ./.github/actions/prepare-edge
+        if: matrix.browser == 'Edge'
+        with:
+          role: A
+      - name: Prepare isolated desktop and native dialog accessibility
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 python3-dbus python3-gi xdotool python3-pyatspi at-spi2-core
+      - name: Verify signed tree and failure gates
+        run: node --test experiments/pure-browser/package.test.mjs
+      - name: Install and upgrade full Orna without Native Host
+        env:
+          ORNA_FS_BROWSER: ${{ matrix.executable }}
+          ORNA_FS_AUTO_CONSENT: '1'
+          ORNA_FS_REPORT: ${{ runner.temp }}/full-payload.json
+          ACCESSIBILITY_ENABLED: '1'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node experiments/pure-browser/full-run.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pure-browser-full-${{ matrix.browser }}
+          path: ${{ runner.temp }}/full-payload.json
+          if-no-files-found: error

@@ -1,0 +1,89 @@
+{
+  "browser": "Google Chrome for Testing 159.0.8154.6",
+  "platform": "linux",
+  "cases": [
+    {
+      "from": "0.0.53",
+      "to": "0.0.54",
+      "oldFiles": 302,
+      "newFiles": 294,
+      "oldBytes": 5581328,
+      "newBytes": 5551495,
+      "case": "real-builds"
+    },
+    {
+      "permission": "granted",
+      "version": "0.0.53",
+      "case": "select"
+    },
+    {
+      "files": 302,
+      "bytes": 5581328,
+      "case": "website-wrote-full-payload"
+    },
+    {
+      "records": 3,
+      "localPage": 7,
+      "category": true,
+      "cover": true,
+      "settings": {
+        "theme": "dark",
+        "language": "en"
+      },
+      "syntheticCredentialRetained": true,
+      "case": "product-data-before"
+    },
+    {
+      "stored": false,
+      "case": "inspect"
+    },
+    {
+      "permission": "granted",
+      "version": "0.0.53",
+      "case": "select"
+    },
+    {
+      "writes": 14,
+      "bytes": 101816,
+      "from": "0.0.53",
+      "to": "0.0.54",
+      "case": "update"
+    },
+    {
+      "files": 294,
+      "bytes": 5551495,
+      "case": "extension-wrote-full-upgrade"
+    },
+    {
+      "version": "0.0.54",
+      "idStable": true,
+      "records": 3,
+      "cover": true,
+      "settings": {
+        "theme": "dark",
+        "language": "en"
+      },
+      "syntheticCredentialRetained": true,
+      "case": "reload-retention"
+    },
+    {
+      "stored": true,
+      "permission": "prompt",
+      "case": "inspect"
+    },
+    {
+      "permission": "granted",
+      "case": "authorize"
+    },
+    {
+      "version": "0.0.54",
+      "handleStored": true,
+      "permissionBeforeReauthorization": "prompt",
+      "records": 3,
+      "cover": true,
+      "syntheticCredentialRetained": true,
+      "case": "restart-retention"
+    }
+  ],
+  "result": "passed"
+}
