@@ -4,7 +4,7 @@ function run(argv) {
   const se=Application('System Events'), safari=Application('Safari');
   const proc=se.applicationProcesses.byName('Safari');
   const read=(e,k)=>{try{return String(e[k]()||'');}catch{return '';}};
-  const labels=e=>[read(e,'name'),read(e,'description'),read(e,'title'),read(e,'value')];
+  const labels=e=>[read(e,'name'),read(e,'description'),read(e,'title'),...(/password|secure/i.test(read(e,'role')+' '+read(e,'description')+' '+read(e,'name'))?[]:[read(e,'value')])];
   function elements(root,depth=0){
     if(depth>8)return [];
     let children=[];try{children=root.uiElements();}catch{}
@@ -34,13 +34,16 @@ function run(argv) {
   }
   click(/Add Temporary Extension/i,['AXButton'],15);
   delay(1);
+  const prompt=()=>proc.windows().some(w=>elements(w).some(e=>labels(e).some(v=>/trying to allow unsigned extensions|Enter the password for the user/i.test(v))));
+  if(prompt())throw Error('SAFARI_UNSIGNED_AUTH_REQUIRED: authorize unsigned extensions in the logged-in test account before running CI');
   se.keystroke('g',{using:['command down','shift down']});
-  delay(1);se.keystroke(argv[0]);delay(.6);se.keyCode(36);delay(2);se.keyCode(36);delay(2);
+  delay(1);se.keystroke(argv[0]);delay(.6);se.keyCode(36);delay(2);if(prompt())throw Error('SAFARI_UNSIGNED_AUTH_REQUIRED');se.keyCode(36);delay(2);
   // The selection dialog may show a separate add/confirmation sheet. Report
   // the visible permission text; accept only the test extension's own sheet.
   const visible=()=>proc.windows().flatMap(w=>elements(w)).map(e=>labels(e).filter(Boolean).join(' | ')).filter(Boolean).slice(0,150);
   console.log(JSON.stringify({afterSelection:visible()}));
   try{click(/^Add Temporary Extension$|^Add Extension$/i,['AXButton'],2);}catch{}
   delay(2);
+  if(prompt())throw Error('SAFARI_UNSIGNED_AUTH_REQUIRED');
   console.log(JSON.stringify({afterInstall:visible()}));
 }

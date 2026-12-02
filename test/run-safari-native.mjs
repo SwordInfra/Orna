@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,writeFile,copyFile,realpath} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,copyFile,realpath} from 'node:fs/promises';
 import {execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join,resolve} from 'node:path';
@@ -52,11 +52,12 @@ try{
   await exec('open',['-a','Safari',open.path],{timeout:20000});
   const install=await exec('osascript',['-l','JavaScript','test/safari-install-temporary.jxa',payload],{timeout:90000,maxBuffer:1024*1024});
   console.log(install.stdout,install.stderr);
-  report.stage='wait-for-native-background';await persist();
+  if(!report.completed){report.stage='wait-for-native-background';await persist();}
   let timer;try{await Promise.race([completion,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('No complete native extension evidence')),150000))]);}finally{clearTimeout(timer);}
   report.status=verdict(report);
 }catch(error){
   report.failure=String(error.message||error).slice(0,4000);
+  if(report.failure.includes('SAFARI_UNSIGNED_AUTH_REQUIRED'))report.blocker='unsigned-extension-authorization-required';
   report.status=verdict(report);
   console.error('Safari acceptance:',report.failure);
 }finally{

@@ -228,6 +228,31 @@ restart Safari to check recovery. Repeat with Cloud Sync and an ordinary
 webpage. Local-file bytes remain a separate permission/reader gate and are
 not assumed accessible just because Safari has a DOM background.
 
+## Native CI gate for local PDF access
+
+PR #149 introduces the path-only experiment, not a verified Safari capability.
+The macOS 26 CI job loads the actual generated extension through Safari's
+temporary extension UI. Its test-only background entry is not included in the
+distributed extension. It reads synthetic PDF fixtures via the real browser
+API, compares SHA-256 with the host-created fixtures, closes the original
+native tab, tests a second never-opened file, and exercises cover rendering
+and the shared multipart upload path against deterministic cloud responses.
+No production R2 transfer or production account login is established by
+this fixture-based acceptance.
+
+First hosted run: [46793847082](https://github.com/SwordInfra/Orna/actions/runs/46793847082).
+macOS 26.7.2 / Safari 27.2 displayed the operating system authentication
+sheet for allowing unsigned extensions. No extension-background evidence
+was emitted. This is an installation infrastructure blocker, not proof of
+file URL access or denial. Do not disable local-file or cross-origin
+restrictions, alter the OS authorization database, or substitute WebKit
+for Safari to mark the native test successful. A dedicated, logged-in
+macOS test runner with the normal unsigned-extension authorization (or a
+properly signed extension) is required. Use the JSON report to distinguish
+a blocked run from native file read errors. Production R2 byte integrity
+and independent-device acceptance remain required if the native file path
+passes.
+
 ## Next steps
 
 Verify automatic
