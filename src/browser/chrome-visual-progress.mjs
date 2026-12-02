@@ -92,7 +92,7 @@ export function applyVisualPage(book,page,previous,now=Date.now()){
   return {book:next,observation:{page,revision:next.progress.updatedAt}};
 }
 
-// Session-local opt-in, never a global screenshot grant. Call through the
+// Automatic foreground capture of saved PDFs after the explicit site grant. Call through the
 // background's serialized queue. A synchronous epoch invalidates in-flight
 // captures on tab/window transitions, even if the original tab is refocused.
 export function createChromeVisualProgress(api,{getScope=async()=>null,capture=captureChromePage,onChanged=()=>{}}={}){
@@ -113,15 +113,15 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
   }
   async function sample(signal){
     const entries=await sessions();
-    if(!Object.keys(entries).length)return {sampled:false};
     if(!await hasVisualPermission(api)){await save({});return {sampled:false};}
     const generation=epoch,tab=await active();
-    const entry=tab&&entries[tab.id];
-    if(!entry||entry.url!==tab.url)return {sampled:false};
+    if(!tab)return {sampled:false};
     const {book}=await record(tab);
-    if(!book||book.id!==entry.bookId)return {sampled:false};
+    if(!book)return {sampled:false};
+    const previous=entries[tab.id];
+    const entry=previous?.url===tab.url&&previous.bookId===book.id?previous:{url:tab.url,bookId:book.id};
     signal?.throwIfAborted();
-    if(generation!==epoch)return {sampled:false};
+    if(!await hasVisualPermission(api)||generation!==epoch)return {sampled:false};
     let result;
     try{result=await capture(api,tab);}catch{return {sampled:false};}
     signal?.throwIfAborted();
@@ -132,7 +132,7 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     if(!result?.page)return {sampled:true,recognized:false,metrics:result?.metrics};
     const applied=applyVisualPage(latest,result.page.page,entry.observation);
     signal?.throwIfAborted();
-    if(generation!==epoch||!await hasVisualPermission(api))return {sampled:false};
+    if(!await hasVisualPermission(api)||generation!==epoch)return {sampled:false};
     if(applied.book!==latest){
       const next=books.map(b=>b.id===latest.id?applied.book:b);
       await records.update(applied.book,latest);
@@ -144,23 +144,9 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
   return {
     sample,
     invalidate(){epoch++;},
-    async start(tabId,url,signal){
-      if(!await hasVisualPermission(api))throw Error('请先授权页码采集。');
-      // The browser action popup can temporarily own focus. Resolve the
-      // explicit tab from the gesture, not the last focused popup window.
-      const tab=await api.tabs.get(tabId);
-      const [selected]=tab?await api.tabs.query({active:true,windowId:tab.windowId}):[];
-      if(tab?.id!==tabId||selected?.id!==tabId||selected.url!==url||tab.url!==url||tab.status!=='complete'||tab.pendingUrl)throw Error('当前 PDF 标签页已切换。');
-      const {book}=await record(tab);
-      if(!book)throw Error('请先收藏当前 PDF。');
-      const entries=await sessions();
-      await save({...entries,[tabId]:{url,bookId:book.id}});
-      return {enabled:true,...await sample(signal)};
-    },
-    async stop(tabId){
+    async forget(tabId){
       const entries=await sessions();
       if(Object.hasOwn(entries,tabId)){delete entries[tabId];await save(entries);}
-      return {enabled:false};
     }
   };
 }

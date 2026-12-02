@@ -1,3 +1,4 @@
+import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
@@ -181,10 +182,41 @@ async function openLibrary(id){
   await wait(()=>evaluate(lib.sessionId,'document.querySelector("#category-filter .category-trigger")!==null'),'Orna library initialized');
   return lib;
 }
+async function grantVisualAccess(id,lib){
+  const automatic=await evaluate(lib.sessionId,'chrome.runtime.getManifest().optional_host_permissions.includes("<all_urls>")');
+  const query=automatic?{origins:['<all_urls>']}:{permissions:['activeTab']};
+  const granted=()=>evaluate(lib.sessionId,'chrome.permissions.contains('+JSON.stringify(query)+')');
+  if(await granted())return automatic;
+  const welcome=await newTab('chrome-extension://'+id+'/src/welcome.html');
+  const selector=automatic?'#welcome-access':'#welcome-visual';
+  await wait(()=>evaluate(welcome.sessionId,'(()=>{const b=document.querySelector('+JSON.stringify(selector)+');return b&&!b.disabled&&!b.closest(".welcome-row").hidden})()'),'Chrome tracking authorization');
+  await chrome.send('Page.bringToFront',{},welcome.sessionId);
+  const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+  execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  const request=()=>chrome.send('Runtime.evaluate',{expression:'document.querySelector('+JSON.stringify(selector)+').click()',userGesture:true},welcome.sessionId);
+  if(automatic){
+    await confirmOptionalAccess({
+      granted,request,
+      pending:()=>evaluate(welcome.sessionId,'document.querySelector('+JSON.stringify(selector)+').disabled'),
+      confirm:async attempt=>{
+        // Default focus is Cancel. Move to the enabled Allow button and
+        // activate the focused control instead of the default Return action.
+        execFileSync('xdotool',['key','--clearmodifiers',attempt%2?'shift+Tab':'Tab','space']);
+      }
+    });
+  }else{
+    await request();
+    await wait(granted,'legacy tracking permission granted by welcome action');
+  }
+  await closeTab(welcome.targetId);
+  return automatic;
+}
 async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
+  const automatic=await grantVisualAccess(id,lib);
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  if(!automatic){
   // This real action invocation grants activeTab. No test API grants it.
   execFileSync('xdotool',['key','--clearmodifiers','ctrl+shift+y']);
   const popup=await wait(async()=>(await targets()).find(t=>t.url==='chrome-extension://'+id+'/src/popup.html'),'real Orna action popup');
@@ -210,17 +242,20 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
     throw error;
   }
   execFileSync('xdotool',['key','Escape']);
+  }
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  execFileSync('xdotool',['mousemove','--window',windows.at(-1),'640','440','mousemove','--window',windows.at(-1),'650','450']);
   console.log('VISUAL_FOCUS',JSON.stringify(await evaluate(lib.sessionId,'(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60)}))()')));
-  // Measure the same production capture function, with the real activeTab
-  // permission, separately from the persisted reading record path.
-  const metrics=await evaluate(lib.sessionId,`(async()=>{
+  // Measure the production capture function with actual browser permission.
+  const capture=()=>evaluate(lib.sessionId,`(async()=>{
     const {captureChromePage}=await import(chrome.runtime.getURL('src/browser/chrome-visual-progress.mjs'));
     const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
     return captureChromePage(chrome,tab);
   })()`);
-  if(metrics.page?.page!==expected){
+  let metrics,error;
+  try{metrics=await waitForRecognizedPage(capture,expected);}catch(e){error=e;}
+  if(error){
     // Test fixture only: log thresholded toolbar control glyphs, not the
     // document contents. This identifies layout and rasterization differences.
     await sleep(600);
@@ -247,22 +282,34 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
     })()`);
     console.log('VISUAL_GLYPH_DIAGNOSTIC',JSON.stringify(diagnostic));
   }
+  if(error)throw error;
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
+  if(automatic)passed('Chrome automatic capture without invoking Orna action',{page:expected});
   assert.equal((await findBook(lib,book.id)).progress.page,expected);
-  const turned=await wait(async()=>{
-    const v=await viewer();
-    if(v&&(targetPage===undefined?v.page>expected:v.page===targetPage))return v.page;
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:targetPage===undefined?1000:(v&&v.page<targetPage?550:-550)},tab.sessionId);
-    await sleep(500);return false;
-  },'visual acceptance real scroll');
-  await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
+  const turned=await scrollNativePage({
+    readPage:async()=>(await viewer())?.page,
+    expected,targetPage,
+    scroll:async(direction,notches)=>{
+      execFileSync('xdotool',['mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+    }
+  });
+  assert.equal(await evaluate(lib.sessionId,'chrome.idle.queryState(60)'),'active','native wheel must reset browser idle state');
+  try{
+    await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
+  }catch(error){
+    console.log('VISUAL_SCROLL_DIAGNOSTIC',JSON.stringify({
+      expected:turned,viewer:(await viewer())?.page,stored:(await findBook(lib,book.id))?.progress,
+      state:await evaluate(lib.sessionId,`(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60),alarm:await chrome.alarms.get("reading-tick"),observations:Object.values((await chrome.storage.session.get("chromeVisualProgressSessions")).chromeVisualProgressSessions||{}).map(e=>({bookId:e.bookId,observation:e.observation}))}))()`),
+      recognized:(await capture().catch(()=>null))?.page
+    }));
+    throw error;
+  }
   passed('Chrome actual scroll updates shared Orna record without another gesture',{initial:expected,page:turned});
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'visual viewer closed');
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'tab opt-in removed');
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'closed tab observation removed');
   return turned;
 }
 async function installFromManager(id){
@@ -298,10 +345,10 @@ try{
     assert.ok(manifest.optional_permissions.includes('activeTab'));
     assert.ok(!manifest.permissions.includes('activeTab'));
     assert.ok(!manifest.host_permissions.includes('<all_urls>'));
-    manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    if(!manifest.optional_host_permissions.includes('<all_urls>'))manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
     prepareManifest?.(manifest);
     await writeFile(manifestPath,JSON.stringify(manifest));
-    report.visualAcceptance='real action shortcut only; production permissions';
+    report.visualAcceptance='automatic current release; legacy action only on historical baseline; production permissions';
   }
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
@@ -331,14 +378,7 @@ try{
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
-  if(visualAcceptance){
-    const welcome=await newTab('chrome-extension://'+id+'/src/welcome.html');
-    await wait(()=>evaluate(welcome.sessionId,'(()=>{const b=document.querySelector("#welcome-visual");return b&&!b.disabled&&!b.closest(".welcome-row").hidden})()'),'Chrome optional tracking authorization');
-    assert.equal(await evaluate(welcome.sessionId,'chrome.permissions.contains({permissions:["activeTab"]})'),false);
-    await chrome.send('Runtime.evaluate',{expression:'document.querySelector("#welcome-visual").click()',userGesture:true},welcome.sessionId);
-    await wait(()=>evaluate(welcome.sessionId,'chrome.permissions.contains({permissions:["activeTab"]})'),'optional activeTab granted by welcome action');
-    await closeTab(welcome.targetId);
-  }
+  if(visualAcceptance)await grantVisualAccess(id,lib);
   if(acceptance){
     // Reuse the same installed real browser and visual tracking used by smoke.
     // Generic page operations keep browser orchestration independent of auth.

@@ -119,3 +119,23 @@ separate 12-sample capture set passed exact matching. Unknown scales,
 themes, glyphs and hidden toolbars fail closed. macOS/Windows and HiDPI
 are not yet verified. The actual-browser acceptance measures PNG capture,
 decode, numeric recognition, and total elapsed time and RGBA buffer sizes.
+
+
+## Automatic foreground tracking
+
+Chrome uses the existing content-access authorization flow for an optional
+`<all_urls>` grant, together with the browser's separate local-file toggle.
+There is no per-tab switch or tracking mode setting. The 30-second reading
+alarm selects only the focused, active, saved PDF, including authorized cloud
+PDF aliases. Observations are session-local; after restart the next sample
+re-establishes the baseline and never overwrites a newer imported/cloud page
+without observing an actual page change. Permission revocation, navigation,
+focus changes and unknown toolbar glyphs fail closed. No image is saved or
+uploaded. Earlier activeTab-only releases retain their historical permission
+declaration for upgrade compatibility; it is not requested or used by the
+automatic implementation. Existing Chrome users who lack the new grant can
+authorize through the existing Settings → Access permissions entry.
+
+This phase changes automation, not recognition compatibility: the verified
+1x dark toolbar templates remain unchanged. HiDPI and platform coverage are
+separate follow-ups.

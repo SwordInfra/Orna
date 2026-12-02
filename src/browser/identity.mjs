@@ -12,8 +12,7 @@ export function extensionSettingsUrl(id,userAgent=globalThis.navigator?.userAgen
 export function supportsVisualProgress(userAgent=globalThis.navigator?.userAgent||''){
   return browserKind(userAgent)==='chrome'&&/\bChrome\//.test(userAgent);
 }
-export const hasVisualPermission=api=>api.permissions.contains({permissions:['activeTab']});
-export const requestVisualPermission=api=>api.permissions.request({permissions:['activeTab']});
+export const hasVisualPermission=api=>api.permissions.contains({origins:['<all_urls>']});
 
 // Never assume file access without a confirmed permission.
 export const hasFileSchemeAccess=async api=>Boolean(await api.extension?.isAllowedFileSchemeAccess?.());

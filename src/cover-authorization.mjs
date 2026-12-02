@@ -1,10 +1,12 @@
+import {supportsVisualProgress} from './browser/identity.mjs';
 import { t, localizeStatic } from './i18n.mjs';
 // The optional permission is global, but cover jobs still process only saved
 // records. The shared request helper is used only from explicit user gestures.
 export const COVER_ORIGINS = Object.freeze(['http://*/*', 'https://*/*']);
 // Both the welcome page and manual Settings dialog use the same optional grant.
-export function requestContentAccess(api = chrome) {
-  return api.permissions.request({origins:[...COVER_ORIGINS]});
+export const contentAccessOrigins=ua=>supportsVisualProgress(ua)?['<all_urls>']:[...COVER_ORIGINS];
+export function requestContentAccess(api = chrome,ua) {
+  return api.permissions.request({origins:contentAccessOrigins(ua)});
 }
 
 export function installCoverAuthorization(doc = document, api = chrome) {
@@ -20,6 +22,8 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     <button class="primary wide" type="button" data-cover-enable disabled>允许访问</button>
     <button class="cover-auth-skip" type="button" data-cover-skip>暂不授权</button>
     <p class="cover-auth-note">仅处理主动收藏的内容，阅读记录和封面保存在本地。<br>可在浏览器扩展设置中撤销网站访问权限。</p>`;
+  const ua=doc.defaultView.navigator.userAgent;
+  if(supportsVisualProgress(ua))dialog.querySelector('.cover-auth-description').textContent='授权所有网站访问后，Orna 自动记录已收藏且位于前台的 PDF 页码。截图仅在内存处理，不保存或上传。';
   localizeStatic(dialog);
   doc.body.append(dialog);
   const enable = dialog.querySelector('[data-cover-enable]');
@@ -41,7 +45,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     showStatus('');
     dialog.showModal();
     try {
-      const granted = await api.permissions.contains({origins:[...COVER_ORIGINS]});
+      const granted = await api.permissions.contains({origins:contentAccessOrigins(ua)});
       if (id !== generation || !dialog.open) return;
       enable.hidden = granted;
       skip.textContent = granted ? t('完成') : t('暂不授权');
@@ -61,7 +65,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     try {
       // Request synchronously from the explicit user gesture. The browser
       // may close the toolbar popup; background onAdded resumes pending jobs.
-      const granted = await requestContentAccess(api);
+      const granted = await requestContentAccess(api,ua);
       if (granted) dialog.close();
       else showStatus(t('未授权，仍可正常收藏。'));
     } catch (error) {

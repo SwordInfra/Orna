@@ -6,7 +6,7 @@ import {COVER_ORIGINS, installCoverAuthorization} from '../src/cover-authorizati
 
 test('optional host access remains optional and normal enrollment never requests access',async()=>{
   const manifest=JSON.parse(await readFile('manifest.json','utf8'));
-  assert.deepEqual(manifest.optional_host_permissions,[...COVER_ORIGINS]);
+  assert.deepEqual(manifest.optional_host_permissions,[...COVER_ORIGINS,'<all_urls>']);
   assert.deepEqual(manifest.host_permissions,['file:///*','https://232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com/*']);
   for(const file of ['src/popup.js','src/library.js','src/covers.mjs']){
     const source=await readFile(file,'utf8');
