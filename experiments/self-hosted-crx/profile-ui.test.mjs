@@ -41,3 +41,8 @@ test('an explicit different foreground title always rejects even after reviewing
 test('review state cannot authorize a different dialog',()=>{
  assert.equal(chooseAction(lines('System Settings','Install','Cancel'),title,'profile',{reviewedTitle:title}),null);
 });
+
+test('native hyperlink action is limited to the loopback experiment page',()=>{
+ assert.equal(chooseAction(lines('127.0.0.1:8765/orna-crx-test/','Install test extension'),title,'install-link')?.text,'Install test extension');
+ assert.equal(chooseAction(lines('example.com','Install test extension'),title,'install-link'),null);
+});

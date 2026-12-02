@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import {spawn,execFileSync} from 'node:child_process';
+import {openSync,closeSync} from 'node:fs';
 import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
@@ -29,14 +30,20 @@ async function until(fn,ms,label){
 async function launch(){
  await mkdir(profileDir,{recursive:true});
  await rm(join(profileDir,'DevToolsActivePort'),{force:true});
- child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','about:blank'],{stdio:['ignore','ignore','inherit']});
+ const browserLog=openSync(join(evidence,'browser.log'),'a');
+ try{
+  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'],{stdio:['ignore',browserLog,browserLog]});
+ }finally{closeSync(browserLog);}
  const port=await until(async()=>{
   const content=await readFile(join(profileDir,'DevToolsActivePort'),'utf8');
   const port=Number(content.split('\n')[0]);
   const response=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)});
   return response.ok&&port;
  },30000,'browser CDP not ready');
- browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+ // Playwright ordinarily sets Browser.setDownloadBehavior=allowAndName.
+ // CRX downloads must instead use the real browser's normal install path.
+ browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{noDefaults:true});
+ result.browserVersion=browser.version();
  context=browser.contexts()[0];
 }
 async function stop(){
@@ -96,12 +103,21 @@ try{
  const policy=await page(scheme+'://policy/');
  await until(async()=>{
   const text=await snapshot(policy,'policy');
-  return text.includes('ExtensionInstallSources')&&text.includes('ExtensionInstallAllowlist')&&text.includes(meta.id)&&text.includes('127.0.0.1');
+  const exactPolicy=name=>{
+   const start=text.indexOf(name+' [');
+   if(start<0)return '';
+   return text.slice(start,start+400).split(/Mandatory OK/)[0]+' '+(text.slice(start,start+400).includes('Mandatory OK')?'OK':'');
+  };
+  const source=exactPolicy('ExtensionInstallSources'),allow=exactPolicy('ExtensionInstallAllowlist');
+  return source.includes('127.0.0.1')&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
  },30000,'browser policy not active');
  result.policyConfirmed=true;
  stage='website-install';
  const install=await page(meta.url);
- await install.locator('#install').click({noWaitAfter:true});
+ await install.bringToFront();
+ // Native mouse action on the visible hyperlink, without CDP download handling.
+ await until(()=>screenUI(app,'install-link').startsWith('clicked'),20000,'install hyperlink not visible');
+ await screenshot('after-install-click');
  await until(async()=>{
   try{if(await checkVersion('1.0.0'))return true;}catch{}
   try{console.log('browser UI:',screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
@@ -124,6 +140,13 @@ try{
  result.error=error.message;
  console.error('Stage failed:',stage,error);
  await screenshot('failure');
+ if(context&&stage==='website-install'){
+  // Read browser-owned downloads and extensions UI for a concrete rejection
+  // reason after saving the original native confirmation screenshot.
+  for(const name of ['downloads','extensions']){
+   try{const p=await page(scheme+'://'+name+'/');await sleep(1000);await snapshot(p,name);}catch(e){console.error(name,e.message);}
+  }
+ }
  for(const a of ['System Settings',app]){
   try{await writeFile(join(evidence,a.replaceAll(' ','-')+'-ui.txt'),ui(a,'inspect'));}catch(e){console.error('UI inspection:',e.message);}
  }

@@ -13,6 +13,8 @@ offer.write_text('1.0.0')
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path.endswith('.crx'):
+            print('CRX request referer:', self.headers.get('Referer'), flush=True)
         version = offer.read_text().strip()
         if path == base:
             mime, data = 'text/html', '<!doctype html><a id="install" href="'+base+'orna-test-1.0.0.crx">Install test extension</a>'
