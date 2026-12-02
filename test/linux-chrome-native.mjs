@@ -1,4 +1,4 @@
-import {readAutomationPage,classifyAutomationSamples} from './chrome-automation-probe.mjs';
+import {readAutomationPage,classifyAutomationSamples,hasCompleteAutomationEvidence} from './chrome-automation-probe.mjs';
 import {installViewportProbe,readViewportProbe,classifyViewportSamples} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
@@ -18,6 +18,8 @@ import {setTimeout as sleep} from 'node:timers/promises';
 export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const viewportProbe=process.env.ORNA_CHROME_VIEWPORT_PROBE==='1';
+const viewportWorld=process.env.ORNA_CHROME_VIEWPORT_WORLD||'ISOLATED';
+assert.ok(['ISOLATED','MAIN'].includes(viewportWorld));
 const automationProbe=process.env.ORNA_CHROME_AUTOMATION_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
@@ -178,7 +180,9 @@ async function observeSessionRestore(lib,url,previousPage){
 // External CDP is used only as the ground-truth oracle. Candidate messages
 // come from standard extension scripting of the top-level document.
 async function investigateViewportBridge(lib,origin,url,localUrl){
-  const cases=[['online',url+'#page=2'],['local',localUrl+'#page=2'],['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
+  const embedded=[['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
+  const cases=viewportWorld==='MAIN'?embedded:[['online',url+'#page=2'],['local',localUrl+'#page=2'],...embedded];
+  report.viewportWorld=viewportWorld;
   const evidence=[];
   for(const [label,address] of cases){
     const tab=await openPdf(address);
@@ -189,7 +193,7 @@ async function investigateViewportBridge(lib,origin,url,localUrl){
       const execute=async fn=>evaluate(lib.sessionId,`(async()=>{
         const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
         if(!tab||tab.url!==${JSON.stringify(address)})throw Error('unexpected active test tab');
-        const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:${fn.toString()}});
+        const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:${JSON.stringify(viewportWorld)},func:${fn.toString()}});
         return result.result;
       })()`);
       row.capability=await execute(installViewportProbe);
@@ -249,6 +253,7 @@ async function investigateAutomationTree(lib,url,localUrl){
           for(let i=0;i<4;i++){await sleep(500);sample=await read();if(sample.error||sample.controls.length)break;}
         }
         row.samples.push({expected:actual,...sample});
+        if(!sample.available)break; // The namespace is absent, not an unsuccessful page read.
         previous=actual;
       }
       row.result=classifyAutomationSamples(row.samples);
@@ -258,7 +263,7 @@ async function investigateAutomationTree(lib,url,localUrl){
     console.log('AUTOMATION_PAGE_PROBE',JSON.stringify(row));
   }
   report.automationPageProbe=evidence;
-  assert.ok(evidence.every(r=>r.samples.length===3&&r.result!=='experiment-error'),'all automation scenarios must execute');
+  assert.ok(evidence.every(hasCompleteAutomationEvidence),'all automation scenarios must execute');
   passed('native tab automation research completed',{results:evidence.map(({label,result})=>({label,result}))});
 }
 async function openPdf(url){
