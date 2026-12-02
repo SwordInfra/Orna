@@ -32,6 +32,11 @@ jobs:
           fi
       - name: Generate disposable signed packages and ordinary profile
         run: python3 experiments/self-hosted-crx/prepare.py "$RUNNER_TEMP/crx-test" "${{ matrix.browser }}"
+      - name: Build CI-only screen recognition and normal click driver
+        run: |
+          node --test experiments/self-hosted-crx/profile-ui.test.mjs
+          command -v cliclick || brew install cliclick
+          swiftc experiments/self-hosted-crx/recognize.swift -o "$RUNNER_TEMP/crx-test/recognize"
       - name: Run actual macOS profile and browser acceptance
         shell: bash
         run: |

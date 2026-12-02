@@ -1,8 +1,9 @@
 import {chromium} from 'playwright';
 import {spawn,execFileSync} from 'node:child_process';
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
+import {screenAction} from './profile-ui.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
@@ -17,6 +18,7 @@ const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,in
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('experiments/self-hosted-crx/ui.applescript'),appName,mode,meta.title]);
+const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize')});
 const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
@@ -25,6 +27,7 @@ async function until(fn,ms,label){
 }
 async function launch(){
  await mkdir(profileDir,{recursive:true});
+ await rm(join(profileDir,'DevToolsActivePort'),{force:true});
  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','about:blank'],{stdio:['ignore','ignore','inherit']});
  const port=await until(async()=>{
   const content=await readFile(join(profileDir,'DevToolsActivePort'),'utf8');
@@ -53,8 +56,12 @@ async function snapshot(p,name){
  return content;
 }
 async function checkVersion(version){
- const p=await page('chrome-extension://'+meta.id+'/status.html');
- try{await p.locator('#version').waitFor({timeout:3000});return (await p.locator('#version').textContent())===version;}
+ // Do not steal focus from a native install confirmation by opening
+ // an extension URL before the package is actually present.
+ const entries=await readdir(join(profileDir,'Default','Extensions',meta.id)).catch(()=>[]);
+ if(!entries.some(name=>name===version||name.startsWith(version+'_')))return false;
+ const p=await context.newPage();
+ try{await p.goto('chrome-extension://'+meta.id+'/status.html',{waitUntil:'domcontentloaded',timeout:5000});await p.locator('#version').waitFor({timeout:3000});return (await p.locator('#version').textContent())===version;}
  finally{await p.close();}
 }
 try{
@@ -74,10 +81,14 @@ try{
  await until(async()=>{
   const profiles=command('profiles',['list','-type','configuration']);
   if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
-  try{console.log('profile UI:',ui('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
+  try{console.log('profile UI:',screenUI('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
   return false;
  },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
  result.profileInstalled=true;
+ const afterEnrollment=command('profiles',['status','-type','enrollment']);
+ await writeFile(join(evidence,'enrollment-after.txt'),afterEnrollment);
+ assert.match(afterEnrollment,/MDM enrollment:\s*No/i);
+ assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
  await screenshot('installed-profile');
  stage='policy';
  await launch();
@@ -92,7 +103,7 @@ try{
  await install.locator('#install').click({noWaitAfter:true});
  await until(async()=>{
   try{if(await checkVersion('1.0.0'))return true;}catch{}
-  try{console.log('browser UI:',ui(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
+  try{console.log('browser UI:',screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
  result.installed=true;
