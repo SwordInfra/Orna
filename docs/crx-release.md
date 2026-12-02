@@ -42,16 +42,17 @@ A skipped or failed job is not acceptance evidence.
   version and immutable CRX URL, no-store.
 - `https://assets.swordlab.dev/orna/crx/releases/<sha256>/Orna-<version>.crx`:
   shared, signed, content-addressed artifact.
-- `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig` and
-  `Orna-chrome.mobileconfig`: separate, deterministic, user-removable macOS
+- `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig`: deterministic, user-removable macOS
   configuration profiles. They authorize the official install page and
   stable CRX artifact path, exact account-scoped R2 CRX object prefix, and specify the Orna ID. No force-install, MDM enrollment,
   broad wildcard domain or global blocklist. Profiles do not disable other
   existing browser policies. They are not Apple-signed profiles; the user
   explicitly reviews and approves them in System Settings.
 
-The release script publishes and fetches back the immutable CRX and matching
-profiles before advancing the update XML. It refuses version regression,
+The release script publishes and fetches back the immutable CRX and the Edge
+profile before advancing the update XML. Chrome remains supported by the shared
+runtime and independent acceptance harness, but its profile is not part of the
+current public Edge-only release. Enable its public route and publication together. It refuses version regression,
 identity changes, conflicting same-version bytes, and a pointer changed during
 staging. All main release jobs are serialized by the existing workflow group.
 

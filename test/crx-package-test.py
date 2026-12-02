@@ -1,6 +1,6 @@
 import base64, hashlib, io, json, pathlib, plistlib, subprocess, sys, tempfile, unittest, zipfile
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
-from crx_package import (ASSET_BASE, INSTALL_PAGE, build_crx, verify_crx, public_der, extension_id, profile_bytes, production_manifest, make_zip, unpack_crx)
+from crx_package import (ASSET_BASE, PRODUCTION_BROWSERS, INSTALL_PAGE, build_crx, verify_crx, public_der, extension_id, profile_bytes, production_manifest, make_zip, unpack_crx)
 
 class CRXPackage(unittest.TestCase):
     def setUp(self):
@@ -42,6 +42,8 @@ class CRXPackage(unittest.TestCase):
         for change in [{'key':'wrong'},{'update_url':'https://example.test/update.xml'},{'permissions':['nativeMessaging']},{'manifest_version':2}]:
             modified={**self.files,'manifest.json':json.dumps({**production_manifest(self.manifest,self.pub),**change}).encode()}
             with self.assertRaises(ValueError): verify_crx(build_crx(make_zip(modified),self.key,self.pub),self.pub,'0.0.57')
+    def test_public_profile_scope(self):
+        self.assertEqual(tuple(PRODUCTION_BROWSERS),('edge',))
     def test_profile_is_narrow_stable_and_removable(self):
         for browser,domain in [('edge','com.microsoft.Edge'),('chrome','com.google.Chrome')]:
             data=profile_bytes(browser,self.eid,r2_account='a'*32)
