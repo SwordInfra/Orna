@@ -110,12 +110,12 @@ struct UpdateClient {
             try installVerified(file: file, release: release, installedApp: installedApp, extensionFolder: extensionFolder)
         }
     }
-    func installExtension(_ release: UpdateRelease, extensionFolder: URL, expectedKey: String, companion: URL? = nil, applicationDestination: URL? = nil) async throws -> String {
+    func installExtension(_ release: UpdateRelease, extensionFolder: URL, expectedKey: String, companion: URL? = nil, applicationDestination: URL? = nil, requireExisting: Bool = false) async throws -> String {
         try await withDownload(release) { file in
-            try installExtensionVerified(file: file, release: release, extensionFolder: extensionFolder, expectedKey: expectedKey, companion: companion, applicationDestination: applicationDestination)
+            try installExtensionVerified(file: file, release: release, extensionFolder: extensionFolder, expectedKey: expectedKey, companion: companion, applicationDestination: applicationDestination, requireExisting: requireExisting)
         }
     }
-    func installExtensionVerified(file: URL, release: UpdateRelease, extensionFolder: URL, expectedKey: String, companion: URL? = nil, applicationDestination: URL? = nil) throws -> String {
+    func installExtensionVerified(file: URL, release: UpdateRelease, extensionFolder: URL, expectedKey: String, companion: URL? = nil, applicationDestination: URL? = nil, requireExisting: Bool = false) throws -> String {
         guard release.kind == .extensionPackage else { throw InstallFailure(message: "Wrong update type.") }
         try verifier.verify(file: file, release: release)
         let root = fm.temporaryDirectory.appendingPathComponent("orna-extension-" + UUID().uuidString, isDirectory: true)
@@ -127,7 +127,7 @@ struct UpdateClient {
         guard manifest.key == expectedKey, manifest.version == release.version else {
             throw InstallFailure(message: "The downloaded extension does not match the signed release.")
         }
-        return try installer.install(payload: root, destination: extensionFolder, companion: companion, applicationDestination: applicationDestination)
+        return try installer.install(payload: root, destination: extensionFolder, companion: companion, applicationDestination: applicationDestination, requireExisting: requireExisting)
     }
     func installVerified(file: URL, release: UpdateRelease, installedApp: URL, extensionFolder: URL) throws -> String {
         let installer = ExtensionInstaller()

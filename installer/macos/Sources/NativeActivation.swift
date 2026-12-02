@@ -84,7 +84,7 @@ enum NativeActivation {
             return report
         }
     }
-    private static func readExactly(_ count: Int) -> Data? {
+    static func readExactly(_ count: Int) -> Data? {
         var data = Data()
         while data.count < count {
             let next = FileHandle.standardInput.readData(ofLength: count - data.count)

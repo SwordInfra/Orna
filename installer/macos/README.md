@@ -68,6 +68,16 @@ closed browser activates on its next launch. If a legacy extension cannot
 reload itself, one manual reload via Manage may be necessary to migrate.
 Repair downloads a fresh signed extension if it is missing.
 
+The headless host also exposes protocol version 1: `checkUpdate` only
+verifies the signed extension feed and reports the available version;
+`installUpdate` requires an explicit `targetVersion` and revalidates the
+signed feed before any package download. A changed feed requires another
+confirmation. Concurrent native-host installs share a download lock and
+all replacements retain the existing installation lock and stable identity.
+The host cannot reinstall removed extension files or downgrade them.
+The companion and installer UI remain unchanged. The extension UI and
+real Chrome/Edge end-to-end acceptance are separate follow-up work.
+
 Uninstall removes the app and its native activation host registration by default; optionally remove managed extension
 files too. Browser profiles, local reading storage and cloud records are not
 traversed. Removing the extension through Chrome/Edge can delete browser data.
