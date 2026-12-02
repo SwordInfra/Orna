@@ -6,7 +6,7 @@ export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.
  if(message?.type!=='orna-install-status'||Object.keys(message).length!==1)return null;
  const manifest=api.runtime.getManifest();
  const browser=browserKind(userAgent);
- if(!manifest.key||!manifest.permissions?.includes('nativeMessaging')||browser==='safari')return {ready:false};
+ if(!manifest.key||!manifest.permissions?.includes('nativeMessaging'))return {ready:false};
  try{
   if((await api.runtime.getPlatformInfo()).os!=='mac')return {ready:false};
   const key='ornaNativeActivationProfile';

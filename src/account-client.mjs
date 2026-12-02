@@ -17,22 +17,22 @@ function responseError(response){
   if(response.status>=500)return accountError('service_unavailable');
   return accountError('invalid_response');
 }
-export async function createAuthorization(clientId,redirect,{fragment=false}={}){
+export async function createAuthorization(clientId,redirect){
   const state=random(),verifier=random();
   const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
   const url=new URL(ORIGIN+'/account/');
   for(const [key,value] of Object.entries({client_id:clientId,redirect_uri:redirect,state,code_challenge:challenge,code_challenge_method:'S256'}))url.searchParams.set(key,value);
-  return {url:url.href,state,verifier,redirect,clientId,...(fragment?{fragment:true}:{})};
+  return {url:url.href,state,verifier,redirect,clientId};
 }
 export function parseCallback(value,auth){
   const url=new URL(value),expected=new URL(auth.redirect);
-  const params=auth.fragment?new URLSearchParams(url.hash.slice(1)):url.searchParams;
-  if(url.origin!==expected.origin||url.pathname!==expected.pathname||(auth.fragment?url.search: url.hash)||url.username||url.password||
+  const params=url.searchParams;
+  if(url.origin!==expected.origin||url.pathname!==expected.pathname||url.hash||url.username||url.password||
      params.getAll('state').length!==1||params.get('state')!==auth.state||
      params.getAll('code').length!==1||!pattern.test(params.get('code')||'')||params.has('error'))throw new Error('Invalid authorization callback');
   return params.get('code');
 }
-export function createAccountClient(browser,fetcher=fetch,{tabAuth=null,onLogin=()=>{}}={}){
+export function createAccountClient(browser,fetcher=fetch){
   const storage=browser.storage.local;
   let pending=null, generation=0, storageQueue=Promise.resolve();
   const serial=task=>{
@@ -61,7 +61,7 @@ export function createAccountClient(browser,fetcher=fetch,{tabAuth=null,onLogin=
   }
   async function status(){
     const saved=await serial(credential);
-    if(!saved)return {state:tabAuth&&await serial(()=>tabAuth.get())?'authorizing':'signed-out'};
+    if(!saved)return {state:'signed-out'};
     try{
       const response=await request('me',{token:saved.token});
       if(response.status===401){
@@ -95,39 +95,10 @@ export function createAccountClient(browser,fetcher=fetch,{tabAuth=null,onLogin=
     if(resultStatus.state==='signed-out'&&isCurrent())throw accountError('invalid_grant');
     return resultStatus;
   }
-  let callbackQueue=Promise.resolve();
-  function completeTab(id,callback){
-    const next=callbackQueue.then(async()=>{
-      const flow=await serial(()=>tabAuth.get());
-      if(!flow||flow.tabId!==id||flow.tab.url!==callback)return;
-      try{
-        const result=await exchange(flow.auth,callback,async()=>{
-          const latest=await tabAuth.get();
-          if(!latest||latest.tabId!==id||latest.tab.url!==callback||latest.auth.state!==flow.auth.state)return false;
-          return tabAuth.clear(flow);
-        });
-        if(result.state==='signed-in'){onLogin();await tabAuth.finish(flow).catch(()=>{});}
-      }catch{await serial(()=>tabAuth.clear(flow)).catch(()=>{});}
-    });
-    callbackQueue=next.catch(()=>{});
-    return next;
-  }
-  if(tabAuth)tabAuth.watch(completeTab,id=>serial(async()=>{
-    const flow=await tabAuth.get();
-    if(flow?.tabId===id)await tabAuth.clear(flow);
-  }),()=>serial(()=>tabAuth.get()));
-  function signIn({tabId}={}){
+  function signIn(){
     if(pending)return pending;
     const current=++generation;
     pending=(async()=>{
-      if(tabAuth){
-        const auth=await createAuthorization(tabAuth.clientId,tabAuth.redirect,{fragment:tabAuth.fragment});
-        return serial(async()=>{
-          if(current!==generation)return {state:'signed-out'};
-          await tabAuth.start(auth,tabId);
-          return {state:'authorizing'};
-        });
-      }
       if (!browser.identity?.getRedirectURL || !browser.identity?.launchWebAuthFlow) throw accountError('authorization_failed');
       const auth=await createAuthorization(browser.runtime.id,browser.identity.getRedirectURL('swordlab'));
       let callback;
@@ -141,7 +112,6 @@ export function createAccountClient(browser,fetcher=fetch,{tabAuth=null,onLogin=
   async function signOut(){
     generation++;
     const saved=await serial(async()=>{
-      if(tabAuth)await tabAuth.cancel();
       const value=await credential();
       await storage.remove(ACCOUNT_KEY);
       return value;

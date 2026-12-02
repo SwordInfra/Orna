@@ -34,8 +34,6 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
   const visualStatus=doc.querySelector('#welcome-visual-status');
   const supported=supportsVisualProgress(win.navigator.userAgent);
   const settingsUrl=extensionSettingsUrl(api.runtime.id,win.navigator.userAgent);
-  const fileToggle=Boolean(settingsUrl);
-  files.closest('.welcome-row').hidden=!fileToggle;
   doc.querySelector('#welcome-visual-row').hidden=!supported;
   if(supported)doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
   let busy = false, visualBusy=false, generation = 0;
@@ -64,7 +62,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     visual.textContent=t(visualAllowed?'已授权':'授权');
     visual.disabled=!supported||visualBusy||visualAllowed;
     if(visualAllowed)status(visualStatus,'');
-    const complete=Boolean(granted&&(!fileToggle||allowed)&&(!supported||visualAllowed));
+    const complete=Boolean(granted&&allowed&&(!supported||visualAllowed));
     start.disabled=!complete||busy||visualBusy||starting;
     required.hidden=complete;
     return complete;
@@ -93,7 +91,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     finally{visualBusy=false;await refresh();}
   });
   files.addEventListener('click', async () => {
-    if (files.disabled||!settingsUrl) return;
+    if (files.disabled) return;
     try {
       await api.tabs.create({url:settingsUrl});
       status(filesStatus,t('开启后返回此页，完成所有授权。'));

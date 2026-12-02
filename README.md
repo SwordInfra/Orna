@@ -43,10 +43,6 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 
 - [Independent extension release and migration (Linux)](docs/extension-release.md)
 
-## Experimental Safari development
-
-- [macOS Safari compatibility and development build](docs/safari.md) (not a production-supported browser yet).
-
 ## Install as an unpacked extension
 
 1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.

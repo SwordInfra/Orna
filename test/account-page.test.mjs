@@ -60,27 +60,3 @@ test('opening Account while signed in does not navigate; explicit login reuses a
     assert.deepEqual(events,[['update',2,{active:true,url:'chrome-extension://orna/src/library.html#signed-in'}],['window',3,{focused:true}],['remove',1]]);
   }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
-
-test('Safari pending sign-in shows localized continue and cancel actions',async()=>{
-  const dom=new JSDOM(await readFile('src/account.html','utf8'));
-  globalThis.document=dom.window.document;globalThis.window=dom.window;
-  let state='signed-out';const calls=[];
-  globalThis.chrome={i18n:{getUILanguage:()=> 'en'},storage:{local:{get:async()=>({})},onChanged:{addListener(){}}},permissions:{request:async()=>true},runtime:{
-    getURL:path=>'safari-web-extension://orna/'+path,
-    sendMessage:async({type})=>{calls.push(type);if(type==='login')state='authorizing';if(type==='logout')state='signed-out';return {ok:true,state};}
-  }};
-  try{
-    await import('../src/account-page.mjs?safari-pending');
-    const $=id=>document.getElementById(id);
-    await $('account-login').onclick();
-    assert.equal($('account-status').textContent,'Finish signing in in the SwordLab tab.');
-    assert.equal($('account-login').hidden,true);
-    assert.equal($('account-retry').textContent,'Continue sign-in');
-    assert.equal($('account-logout').textContent,'Cancel sign-in');
-    await $('account-retry').onclick();
-    assert.equal(calls.at(-1),'login');
-    await $('account-logout').onclick();
-    assert.equal($('account-login').hidden,false);
-    assert.equal($('account-status').textContent,'Not signed in');
-  }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
-});
