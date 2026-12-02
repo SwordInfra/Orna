@@ -1,4 +1,4 @@
-import {hasFileSchemeAccess} from './browser/identity.mjs';
+import {mayAttemptLocalPdfRead,readLocalPdf} from './local-pdf-source.mjs';
 /*
  * Local first-page thumbnails for explicitly enrolled PDFs only.
  * No document bytes are persisted: only a small JPEG thumbnail in IndexedDB.
@@ -14,7 +14,7 @@ const SCALE_MAX = { width: 126, height: 170 };
 
 export async function canRenderCover(url) {
   if (url.startsWith('file:')) {
-    return hasFileSchemeAccess(chrome);
+    return mayAttemptLocalPdfRead(chrome);
   }
   const parsed = new URL(url);
   const origin = parsed.protocol + '//' + parsed.hostname + '/*';
@@ -40,7 +40,7 @@ export async function ensureCover(book, { permissionChecked = false, onPageCount
     if (!permissionChecked && !await canRenderCover(book.url)) {
       throw new Error('未授权读取 PDF；请在「设置 → 访问权限」中授权，或开启本地文件访问权限。');
     }
-    const data = await readPdfData(sourceUrl,{onProgress,credentials:cloudSource?'omit':'include',signal});
+    const data = await readPdfData(sourceUrl,{onProgress,credentials:cloudSource?'omit':'include',signal,...(sourceUrl.startsWith('file:')?{fetcher:readLocalPdf}:{})});
     // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
     signal?.throwIfAborted();
     const task = getDocument({

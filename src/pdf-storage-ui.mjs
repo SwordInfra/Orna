@@ -26,7 +26,7 @@ function displayStatus(book,entry){
 }
 // Only values actually represented by the UI may invalidate a cloud icon.
 // The last check time, retry time and internal counters are scheduling data.
-const presentation=entry=>entry?JSON.stringify([entry.status,entry.title,entry.status==='missing'?entry.reason:undefined]):null;
+const presentation=entry=>entry?JSON.stringify([entry.status,entry.title,['missing','error'].includes(entry.status)?entry.reason:undefined]):null;
 export function recordListDataChanged(change){
   return Boolean(change&&JSON.stringify(change.oldValue)!==JSON.stringify(change.newValue));
 }
@@ -52,7 +52,7 @@ export function createPdfCloudIcon(doc,book,entry,t=s=>s,onRetry=()=>{}){
   // first storage status check, exactly like online PDFs.
   if(!cloudPdfUrl(book)&&!(book?.tracked&&book.type==='local'&&recordKind(book)==='pdf'))return null;
   const status=displayStatus(book,entry);
-  const label=t(status==='missing'&&entry?.reason==='local_file_permission_required'?'本地 PDF 需要在扩展详情中开启「允许访问文件网址」。':status==='missing'&&entry?.reason==='local_file_unlinked'?'本地源路径不可用':{stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
+  const label=t(status==='error'&&entry?.reason==='local_file_read_failed'?'无法读取本地 PDF，请检查文件和浏览器权限，点击重试':status==='missing'&&entry?.reason==='local_file_permission_required'?'本地 PDF 需要在扩展详情中开启「允许访问文件网址」。':status==='missing'&&entry?.reason==='local_file_unlinked'?'本地源路径不可用':{stored:'PDF 已存储到云端',error:'PDF 云存储失败，点击重试',uploading:'PDF 正在上传',missing:'PDF 尚未存储到云端'}[status]);
   const icon=doc.createElement(status==='error'?'button':'span');
   icon.className='pdf-cloud-icon';icon.dataset.status=status;
   icon.append(cloudStatusSvg(doc));

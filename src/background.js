@@ -1,4 +1,4 @@
-import {hasFileSchemeAccess} from './browser/identity.mjs';
+import {mayAttemptLocalPdfRead} from './local-pdf-source.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
 import {createNativeUpdateController} from './native-update.mjs';
@@ -71,7 +71,7 @@ chrome.runtime.onMessage.addListener((message,sender)=>{
 // Only render covers for the user's explicitly saved records. The offscreen
 // renderer runs independently of the extension popup's short lifetime.
 async function mayReadCoverSource(url) {
-  if (url.startsWith('file:')) return hasFileSchemeAccess(chrome);
+  if (url.startsWith('file:')) return mayAttemptLocalPdfRead(chrome);
   const parsed = new URL(url);
   return chrome.permissions.contains({ origins: [parsed.protocol + '//' + parsed.hostname + '/*'] });
 }
@@ -530,7 +530,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
     case 'enroll-link': {
       const input = describeRecordUrl(message.url);
       if (!input) throw new Error('请输入有效的网页或 PDF 链接。');
-      if (input.url.startsWith('file:') && !await hasFileSchemeAccess(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      if (input.url.startsWith('file:') && !await mayAttemptLocalPdfRead(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
       return addBook({ ...input, title: message.title }, message.shelfId);
     }
     case 'enroll-online': {
@@ -611,7 +611,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       if (message.url !== undefined) {
         const descriptor = describeRecordUrl(message.url);
         if (!descriptor) throw new Error('链接无效，类别和记录均未创建。');
-        if (descriptor.url.startsWith('file:') && !await hasFileSchemeAccess(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+        if (descriptor.url.startsWith('file:') && !await mayAttemptLocalPdfRead(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
         input = { ...descriptor, title: message.title };
       } else {
         const tab = await chrome.tabs.get(message.tabId);

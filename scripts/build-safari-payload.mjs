@@ -16,7 +16,8 @@ delete manifest.key;
 manifest.background={page:"src/browser/safari-background.html",persistent:false};
 const unsupported=new Set(['idle','offscreen','identity','nativeMessaging']);
 manifest.permissions=[...new Set([...manifest.permissions.filter(p=>!unsupported.has(p)),'scripting'])];
-manifest.host_permissions=manifest.host_permissions.filter(p=>!p.startsWith('file:'));
+// Retain the common installation-time file permission for real Safari testing.
+// A declaration alone does not establish that Safari grants access.
 manifest.optional_permissions=(manifest.optional_permissions||[]).filter(p=>!unsupported.has(p)&&p!=='activeTab');
 manifest.permissions.push('activeTab');
 await writeFile(join(output,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');

@@ -1,4 +1,4 @@
-import {hasFileSchemeAccess} from './browser/identity.mjs';
+import {mayAttemptLocalPdfRead,readLocalPdf} from './local-pdf-source.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
@@ -46,7 +46,7 @@ async function* readPdfParts(response,controller){
     if(used)yield buffer.subarray(0,used);
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{},onLocalEnabled=()=>{}}={}){
+export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{},onLocalEnabled=()=>{},userAgent}={}){
   const storage=browser.storage.local;
   const recordStore=createRecordStore(storage);
   let config=null,running=null,queue=Promise.resolve(),activeBook=null;
@@ -137,7 +137,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if(!force&&previous?.status==='error'&&previous.retryAt>Date.now()){await setRecord(c,cfg,book,'error',previous.reason,true);return;}
       if(localPdf(book)&&!book.url){await setRecord(c,cfg,book,'missing','local_file_unlinked');return;}
       const source=new URL(book.url),origins=[source.protocol+'//'+source.hostname+'/*'];
-      const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&hasFileSchemeAccess(browser):browser.permissions.contains({origins});
+      const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&mayAttemptLocalPdfRead(browser,userAgent):browser.permissions.contains({origins});
       if(!await permitted()){await setRecord(c,cfg,book,'missing',localPdf(book)?'local_file_permission_required':undefined);return;}
       await setRecord(c,cfg,book,'uploading');
       const start=await request(key,c,'POST',{},'/upload-start');
@@ -146,7 +146,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       session=start.session;
       controller=new AbortController();
       const timeout=setTimeout(()=>controller.abort(),60000);
-      let response;try{response=await fetcher(book.url,{method:'GET',credentials:'omit',cache:'no-store',redirect:localPdf(book)?'error':'follow',referrerPolicy:'no-referrer',signal:controller.signal});}finally{clearTimeout(timeout);}
+      let response;try{response=localPdf(book)?await readLocalPdf(book.url,{signal:controller.signal},{fetcher}):await fetcher(book.url,{method:'GET',credentials:'omit',cache:'no-store',redirect:'follow',referrerPolicy:'no-referrer',signal:controller.signal});}finally{clearTimeout(timeout);}
       if(response.url&&!localPdf(book)){
         const final=new URL(response.url);
         if(!['https:','http:'].includes(final.protocol)||!await browser.permissions.contains({origins:[final.protocol+'//'+final.hostname+'/*']}))throw fail('unapproved_source');

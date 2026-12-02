@@ -1,4 +1,4 @@
-import {hasFileSchemeAccess} from './browser/identity.mjs';
+import {mayAttemptLocalPdfRead} from './local-pdf-source.mjs';
 import { describeRecordUrl } from './core.mjs';
 
 export function localPdfDirectory(records) {
@@ -40,7 +40,7 @@ export function createLocalPdfBrowser({api=chrome,onSelect,onError=console.error
     if(browsing) { await api.tabs.update(browsing.id,{active:true}); return; }
     opening=true;
     try {
-      if(!await hasFileSchemeAccess(api)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
+      if(!await mayAttemptLocalPdfRead(api)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
       const owner=await api.tabs.getCurrent();
       if(!owner?.id) throw new Error('无法打开文件浏览器。');
       const tab=await api.tabs.create({url:directory,windowId:owner.windowId,active:true});

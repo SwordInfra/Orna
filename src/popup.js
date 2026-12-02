@@ -1,4 +1,4 @@
-import {hasFileSchemeAccess} from './browser/identity.mjs';
+import {mayAttemptLocalPdfRead} from './local-pdf-source.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
 import {hasVisualPermission,requestVisualPermission} from './browser/identity.mjs';
 import {VISUAL_SESSIONS} from './browser/chrome-visual-progress.mjs';
@@ -160,7 +160,7 @@ async function load() {
   const [tabs,data,allowed,pdfStatuses,visualData,visualGranted] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
     createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),
-    hasFileSchemeAccess(chrome),readPdfStorageStatuses(),
+    mayAttemptLocalPdfRead(chrome),readPdfStorageStatuses(),
     visualSupported?chrome.storage.session.get(VISUAL_SESSIONS):{},
     visualSupported?hasVisualPermission(chrome):false
   ]);

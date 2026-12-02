@@ -20,7 +20,8 @@ test('Safari development payload derives from the common runtime without Chromiu
     assert.equal(manifest.key,undefined);
     for(const permission of ['idle','offscreen','identity','nativeMessaging'])assert.ok(!manifest.permissions.includes(permission));
     for(const permission of ['tabs','storage','alarms','scripting','activeTab'])assert.ok(manifest.permissions.includes(permission));
-    assert.ok(!manifest.host_permissions.includes('file:///*'));
+    assert.ok(manifest.host_permissions.includes('file:///*'));
+    assert.deepEqual(manifest.host_permissions,original.host_permissions);
     assert.deepEqual(manifest.optional_host_permissions,original.optional_host_permissions);
     assert.deepEqual((await readdir(dest)).sort(),['_locales','manifest.json','src','vendor']);
     for(const path of ['src/background.js','src/popup.html','src/browser/safari-content.bundle.js','vendor/pdf.mjs','vendor/pdf.worker.mjs'])assert.ok((await readFile(join(dest,path))).length);

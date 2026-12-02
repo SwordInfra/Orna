@@ -23,10 +23,10 @@ matrix or a guarantee that this build works on any particular Safari release.
 | Capability | Experimental build |
 | --- | --- |
 | Browser identity | macOS Safari distinct from Chrome and Edge; no Chromium extension settings URL |
-| Manifest | MV3 nonpersistent background document (Safari only); removes Chromium-only file scheme, idle, offscreen, identity and native messaging permissions; adds scripting and required activeTab for explicit diagnostics |
+| Manifest | MV3 nonpersistent background document (Safari only); removes Chromium-only idle, offscreen, identity and native messaging permissions; retains the common file URL host declaration for native acceptance; adds scripting and required activeTab for explicit diagnostics |
 | Host permissions | Retains existing HTTP(S) authorization flow; real Safari grants and persistence still need device testing |
 | Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; verified-layout automatic capture or individually confirmed pages use existing progress and cloud sync |
-| File access | Chromium-specific toggle is not required at onboarding; absence of that API does not imply local file byte access |
+| File access | Installation-time file URL declaration; direct background file reads for explicitly enrolled local PDFs; actual authorization and read success require native Safari verification |
 | Covers | Shared PDF.js and webpage renderer runs in the Safari background document; no offscreen API or extra tab; native Safari acceptance pending |
 | Reading duration | Skips sampling if idle or session storage API is absent; does not invent foreground reading time |
 | Account | Ordinary consent tab, S256 PKCE, session-persisted transaction, fixed callback; server deployment and real Safari validation required |
@@ -151,6 +151,38 @@ integration test covers open, confirmed capture, cloud push and reopening
 with a new signature using mocked production API responses. Native Safari
 PDF injection, signed-download behavior (including expiry), and actual
 cross-device production synchronization still require real-device acceptance.
+
+## Local PDF upload experiment
+
+The Safari development manifest retains the common required host permission
+`file:///*`. This is an installation-time declaration, not proof of a user
+grant: Apple may ignore file-scheme declarations and the compatibility
+permission query may return false. The shared local source distinguishes
+reported grants from the ability to attempt a read. Safari may attempt a
+browser-enforced direct file fetch when this permission is declared; Chrome
+and Edge retain their explicit file-access gate. No native helper, persistent
+PDF copy, or new cloud upload protocol is introduced.
+
+To exercise the actual product, install/reload the Safari development build
+and observe the permissions shown by Safari. Open a local PDF, add the
+current record, and enable Orna Cloud with local PDF synchronization and the
+existing catalog consent. Close the original PDF tab and popup. The existing
+background upload queue reads the saved original file URL directly, validates
+the PDF header, and uses the existing R2 multipart upload. A file read failure
+is reported on the record's cloud indicator with a retry action; it does not
+mark the PDF as stored or invent a permission grant. A separate thumbnail
+generation failure is reported through the usual cover status. The absolute
+file path stays local.
+
+Acceptance requires a real Safari: confirm that the cloud indicator reaches
+stored after closing the source tab, open the archived PDF on another device,
+and check the total pages/cover. Also test an unavailable file, retry after
+restoring access, and disabling local PDF sync. A successful upload with all
+source tabs closed demonstrates actual background byte access. Unit tests
+simulate permission queries, file reads, cloud consent, rejection, abort,
+retry after a background restart and completed R2 upload; they cannot establish
+the real browser permission grant. If Safari rejects direct reads, the
+path-only architecture remains unavailable and an alternative must be chosen.
 
 ## SwordLab sign-in
 

@@ -40,6 +40,8 @@ export const EN = Object.freeze({
   "请先收藏当前 PDF。":"Save this PDF first.",
   "当前浏览器不支持此采集方式。":"This capture method is unavailable in your browser.",
   "PDF 已存储到云端":"PDF stored in cloud",
+  "无法读取本地 PDF，请检查文件和浏览器权限，点击重试":"Unable to read the local PDF. Check the file and browser permissions, then click to retry.",
+  "无法读取本地 PDF，请检查文件是否存在以及浏览器的文件访问权限。":"Unable to read the local PDF. Check that the file exists and that the browser has file access.",
   "PDF 云存储失败":"PDF cloud storage failed",
   "PDF 云存储失败，点击重试":"PDF cloud storage failed. Click to retry.",
   "PDF 正在上传":"Uploading PDF",

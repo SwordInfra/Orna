@@ -13,18 +13,20 @@ const book={id:'book',title:'My PDF',url:'https://example.test/a.pdf',kind:'pdf'
 const payload={kind:'record',source:'online_pdf',url:book.url,title:book.title};
 const token='a'.repeat(43),userId='user';
 const settings={user_id:userId,sync_mode:'orna_cloud',store_online_pdfs:true,online_pdf_preference:'source'};
-async function setup(bookInput=book){
+async function setup(bookInput=book,{safari=false}={}){
   const book=bookInput,payload=book.type==='local'?{kind:'record',source:'local_pdf',url:null,local_id:book.cloudLocalId,title:book.title}:{kind:'record',source:'online_pdf',url:book.url,title:book.title};
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
-  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
+  let allowed=true,stored=false,sourceError=false,readDenied=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
+  if(safari){browser.runtime={getManifest:()=>({host_permissions:['file:///*']})};browser.extension.isAllowedFileSchemeAccess=async()=>false;browser.permissions.contains=async()=>false;}
   const fetcher=async(url,options)=>{
     requests.push([url,options.method,options.headers?.Authorization]);
     if(url===book.url){
       assert.equal(options.credentials,'omit');assert.equal(options.headers?.Authorization,undefined);
+      if(readDenied)throw new TypeError('Load failed');
       if(hold)await hold;
       if(oversize)return new Response('%PDF-',{headers:{'Content-Length':String(1024**3+1)}});
       return sourceError?new Response('html'):sourceSize?new Response(Object.assign(new Uint8Array(sourceSize),new TextEncoder().encode('%PDF-'))):new Response('%PDF-1.7 test');
@@ -39,8 +41,8 @@ async function setup(bookInput=book){
     if(url===path+'/open-direct')return Response.json({url:direct});
     assert.fail('unexpected URL '+url);
   };
-  const api=createPdfStorage(browser,fetcher);
-  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p};
+  const api=createPdfStorage(browser,fetcher,{...(safari?{userAgent:'Macintosh Version/26.3 Safari/605.1.15'}:{})});
+  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,denyRead:()=>readDenied=true,allowRead:()=>readDenied=false};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -266,4 +268,24 @@ test('checking unchanged storage after worker restart does not rewrite configura
   await restarted.configure(settings);
   assert.deepEqual(f.data[PDF_STORAGE_KEY],before);
   assert.equal(f.writes.filter(keys=>keys.includes(PDF_STORAGE_KEY)).length,0);
+});
+
+
+test('Safari declared file access attempts direct background upload without a PDF tab and retries after read failure',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  const f=await setup(local,{safari:true});
+  await f.api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:false});await f.api.sync();
+  assert.equal(f.requests.length,0);
+  await f.api.configure({...settings,store_online_pdfs:false,sync_local_pdfs:true});
+  f.data[LIBRARY_KEY].consentRequired=true;await f.api.sync();assert.equal(f.requests.length,0);
+  f.data[LIBRARY_KEY].consentRequired=false;f.denyRead();await f.api.sync();
+  assert.equal((await f.api.snapshot()).records[local.id].reason,'local_file_read_failed');
+  assert.equal(f.requests.filter(r=>r[1]==='PUT').length,0);
+  assert.ok(f.requests.some(r=>r[0].endsWith('/upload-abort')));
+  f.allowRead();
+  const resumed=createPdfStorage(f.browser,f.fetcher,{userAgent:'Macintosh Version/26.3 Safari/605.1.15'});
+  assert.equal((await resumed.retry(local.id)).accepted,true);await resumed.sync();
+  assert.equal((await resumed.snapshot()).records[local.id].status,'stored');
+  assert.equal(f.requests.filter(r=>r[1]==='PUT').length,1);
+  assert.ok(f.requests.filter(r=>r[0]!==local.url).every(r=>!r[0].includes('private')));
 });
