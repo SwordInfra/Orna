@@ -65,6 +65,9 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Test registry cleanup marker on Windows PowerShell 5.1
+        shell: powershell
+        run: ./test/crx-windows/cleanup-state.test.ps1
       - name: Install pinned fixture CLI outside the repository
         shell: pwsh
         run: |

@@ -1,5 +1,6 @@
 param([ValidateSet('apply','remove')][string]$Mode,[string]$PolicyFile,[string]$Evidence)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/cleanup-state.ps1"
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable Windows CI runner only' }
 $policy = Get-Content -Raw -LiteralPath $PolicyFile | ConvertFrom-Json
 if ($policy.browser -notin @('edge','chrome')) { throw 'Invalid test browser' }
@@ -20,13 +21,13 @@ if ($Mode -eq 'apply') {
    if ($null -ne $existing -and $existing.PSObject.Properties.Name -contains $key) { throw "Existing policy value: $hive/$key" }
   }
  }
- ConvertTo-Json -InputObject @() | Set-Content $marker
+ Write-CleanupState $marker @()
  $created = @()
  foreach ($key in $keys) {
   $path = "HKCU:\$base\$key"
   New-Item -Path $path -Force | Out-Null
   $created += $key
-  ConvertTo-Json -InputObject $created | Set-Content $marker
+  Write-CleanupState $marker $created
   $i=1
   foreach ($value in $policy.$key) {
    New-ItemProperty -LiteralPath $path -Name "$i" -Value $value -PropertyType String -ErrorAction Stop | Out-Null
@@ -35,7 +36,7 @@ if ($Mode -eq 'apply') {
  }
 } else {
  if (-not (Test-Path $marker)) { exit 0 }
- $created = @(Get-Content -Raw $marker | ConvertFrom-Json)
+ $created = @(Read-CleanupState $marker $keys)
  foreach ($key in $created) {
   if ($key -notin $keys) { throw 'Unexpected cleanup key' }
   $path = "HKCU:\$base\$key"
@@ -47,6 +48,7 @@ if ($Mode -eq 'apply') {
    if (-not [int]::TryParse($name,[ref]$index) -or $index -lt 1 -or $index -gt @($policy.$key).Count -or $item.GetValue($name) -cne @($policy.$key)[$index-1]) { throw 'Unexpected registry value; refuse cleanup' }
   }
   Remove-Item -LiteralPath $path
+  if (Test-Path $path) { throw 'Test policy cleanup not complete' }
  }
  Remove-Item -LiteralPath $marker
 }

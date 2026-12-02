@@ -294,10 +294,14 @@ try{
  }
  process.exitCode=1;
 }finally{
- await report();
+ if(!win)await report();
  await stop().catch(e=>console.error('cleanup browser:',e.message));
  try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
- if(win){try{windows.removePolicy(evidence);}catch(e){console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}}
+ if(win){
+  try{windows.removePolicy(evidence);result.windowsPolicyCleaned=true;}
+  catch(e){result.windowsPolicyCleaned=false;result.cleanupError=e.message;if(stage==='passed')stage='cleanup';console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}
+  await report();
+ }
  if(!win&&result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
 }

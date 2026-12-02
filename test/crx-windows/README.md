@@ -25,3 +25,14 @@ or use a native helper. A blocked result is evidence, not a passing test.
 
 The experiment branch's push workflow is independent of ordinary PRs; restore
 a scoped Windows workflow via PR only after genuine evidence.
+
+
+## First run
+
+[Run 46901497198](https://github.com/SwordInfra/Orna/actions/runs/46901497198)
+verified Edge 158 on non-domain-joined Windows Server 2025, without MDM or
+Entra enrollment: exact HKCU policies active, HTTPS/R2 CRX consent and install,
+restart, on-demand native 0.0.58 -> 0.0.59 update and sentinel retention.
+The job failed only in registry cleanup due to Windows PowerShell 5.1
+top-level JSON array handling. The next run must verify cleanup as well.
+This does not establish unmanaged consumer Windows 11 or periodic updates.
