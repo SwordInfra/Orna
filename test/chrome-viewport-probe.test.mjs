@@ -34,3 +34,11 @@ test('geometry research invalidates on dropped events, layout changes, or absent
   assert.equal(estimateUniformScroll({page:2,previous:v},[],0).page,null);
   assert.equal(estimateUniformScroll({page:null,previous:v},[v],0).page,null);
 });
+
+test('identical screen rectangles at distinct pages prove absolute-position ambiguity',async()=>{
+  const {hasGeometryCollision}=await import('./chrome-viewport-probe.mjs');
+  const rect={type:'viewport',pageX:34.5,pageY:1,pageWidth:816,viewportWidth:899,viewportHeight:707};
+  assert.equal(hasGeometryCollision([{expected:2,messages:[rect]},{expected:7,messages:[rect]}]),true);
+  assert.equal(hasGeometryCollision([{expected:2,messages:[rect]},{expected:7,messages:[{...rect,pageY:100}]}]),false);
+  assert.equal(hasGeometryCollision([{expected:2,messages:[rect]},{expected:7,messages:[]}]),false);
+});

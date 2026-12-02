@@ -1,5 +1,5 @@
 import {readAutomationPage,classifyAutomationSamples,hasCompleteAutomationEvidence} from './chrome-automation-probe.mjs';
-import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll} from './chrome-viewport-probe.mjs';
+import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll,hasGeometryCollision} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
@@ -179,18 +179,51 @@ async function observeSessionRestore(lib,url,previousPage){
 }
 // External CDP is used only as the ground-truth oracle. Candidate messages
 // come from standard extension scripting of the top-level document.
-async function investigateViewportBridge(lib,origin,url,localUrl){
+async function probeViewportJumps(execute,model){
+  const samples=[];
+  for(const targetPage of [7,2,9]){
+    const current=await viewer();
+    assert.ok(current,'native viewer available for jump');
+    const sid=await attach(current.targetId);
+    try{
+      // External test driver only: exercise an immediate native jump, not a
+      // candidate data source. The candidate only sees public embed messages.
+      await evaluate(sid,'document.querySelector("pdf-viewer").viewport.goToPage('+String(targetPage-1)+')');
+    }finally{await chrome.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
+    await visiblePage('jump to '+targetPage,targetPage);
+    await sleep(500);
+    const batch=await execute(readViewportProbe);
+    model=estimateUniformScroll(model,batch.messages,batch.dropped);
+    const last=batch.messages.filter(m=>m.type==='viewport').at(-1);
+    samples.push({expected:targetPage,estimatedPage:model.page,estimateReason:model.reason,dropped:batch.dropped,eventCount:batch.messages.length,messages:last?[last]:[]});
+  }
+  return {samples,matched:samples.every(s=>s.estimatedPage===s.expected),geometryCollision:hasGeometryCollision(samples)};
+}
+async function investigateViewportBridge(lib,origin,url,localUrl,id){
   const embedded=[['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
   const cases=[['online',url+'#page=2'],['local',localUrl+'#page=2'],...embedded];
+  if(viewportWorld==='MAIN'){
+    const wrapper='chrome-extension://'+id+'/research-pdf-embed.html';
+    cases.push(['extension-packaged-embed',wrapper+'?kind=packaged'],['extension-http-blob-embed',wrapper+'?kind=blob&source='+encodeURIComponent(url)]);
+  }
   report.viewportWorld=viewportWorld;
   const evidence=[];
   for(const [label,address] of cases){
     const tab=await openPdf(address);
     const row={label,samples:[]};
+    const wrapper=label.startsWith('extension-');
     try{
-      await visiblePage(label+' initial native page',2);
+      if(wrapper){
+        await wait(()=>evaluate(tab.sessionId,'globalThis.researchReady'),'extension fixture prepared',10000);
+        row.wrapperSetup=await evaluate(tab.sessionId,'globalThis.researchReady');
+        if(row.wrapperSetup.error)throw Error(row.wrapperSetup.error);
+      }
+      if(wrapper){
+        try{await wait(async()=>{const v=await viewer();return v?.page===2&&v;},'wrapper native PDF page 2',12000);}
+        catch(error){row.result='native-load-unverified';throw error;}
+      }else await visiblePage(label+' initial native page',2);
       await chrome.send('Page.bringToFront',{},tab.sessionId);
-      const execute=async fn=>evaluate(lib.sessionId,`(async()=>{
+      const execute=async fn=>wrapper?evaluate(tab.sessionId,'globalThis.researchProbe.'+fn.name+'()'):evaluate(lib.sessionId,`(async()=>{
         const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
         if(!tab||tab.url!==${JSON.stringify(address)})throw Error('unexpected active test tab');
         const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:${JSON.stringify(viewportWorld)},func:${fn.toString()}});
@@ -238,7 +271,10 @@ async function investigateViewportBridge(lib,origin,url,localUrl){
         matched:row.samples.every(s=>s.estimatedPage===s.expected),
         samples:row.samples.map(({expected,estimatedPage,dropped,estimateReason})=>({expected,estimatedPage,dropped,estimateReason}))
       };
-    }catch(error){row.result='experiment-error';row.error=error.message;}
+      if(viewportWorld==='MAIN'&&row.result==='geometry-only'){
+        row.directJumps=await probeViewportJumps(execute,model);
+      }
+    }catch(error){row.result=row.result==='native-load-unverified'?row.result:'experiment-error';row.error=error.message;}
     finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'probe viewer closed');}
     evidence.push(row);
     console.log('VIEWPORT_BRIDGE_PROBE',JSON.stringify(row));
@@ -483,6 +519,31 @@ try{
     manifest.host_permissions=[...new Set([...manifest.host_permissions,'http://127.0.0.1/*'])];
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.researchPermission='ordinary scripting, loopback and local fixture only; no debugger permission';
+    if(viewportWorld==='MAIN'){
+      await writeFile(join(payload,'research.pdf'),bytes);
+      await cp('test/chrome-viewport-probe.mjs',join(payload,'research-viewport-probe.mjs'));
+      await writeFile(join(payload,'research-pdf-embed.html'),'<!doctype html><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}</style><script type="module" src="research-pdf-embed.mjs"></script>');
+      await writeFile(join(payload,'research-pdf-embed.mjs'),`
+import {installViewportProbe,readViewportProbe} from './research-viewport-probe.mjs';
+globalThis.researchProbe={installViewportProbe,readViewportProbe};
+try{
+  const params=new URLSearchParams(location.search);
+  let src=chrome.runtime.getURL('research.pdf');
+  if(params.get('kind')==='blob'){
+    const source=new URL(params.get('source'));
+    if(source.hostname!=='127.0.0.1'||source.protocol!=='http:')throw Error('non-fixture source');
+    const response=await fetch(source);
+    if(!response.ok)throw Error('fixture fetch failed');
+    src=URL.createObjectURL(new Blob([await response.arrayBuffer()],{type:'application/pdf'}));
+  }
+  const embed=document.createElement('embed');
+  embed.type='application/pdf';embed.width='100%';embed.height='100%';embed.src=src+'#page=2';
+  document.body.append(embed);
+  globalThis.researchReady={kind:params.get('kind')};
+}catch(error){globalThis.researchReady={error:error.message};}
+`);
+    }
+
   }
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
@@ -517,7 +578,7 @@ try{
     await investigateAutomationTree(lib,url,localUrl);
     report.result='passed';
   }else if(viewportProbe){
-    await investigateViewportBridge(lib,origin,url,localUrl);
+    await investigateViewportBridge(lib,origin,url,localUrl,id);
     report.result='passed';
   }else if(acceptance){
     // Reuse the same installed real browser and visual tracking used by smoke.

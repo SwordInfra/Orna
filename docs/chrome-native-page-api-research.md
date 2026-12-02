@@ -68,3 +68,22 @@ sequence would not establish a reliable arbitrary-navigation API: identical
 page dimensions and screen positions can belong to different pages. Direct
 jumps, zoom, rotation, mixed sizes, multi-column layout and background tabs
 remain outside the model's assumptions. Never use it for product progress.
+
+### Results and next falsification experiments
+
+Run [46850189980](https://github.com/SwordInfra/Orna/actions/runs/46850189980)
+completed successfully for commit eac6e9c. Both top-level local and online
+PDFs exposed no geometry in either world. Same-origin iframe and isolated
+embed also exposed none. MAIN-world same-origin HTML embed matched all four
+continuous-scroll samples (3, 5, 4, 2) with 66, 174, 12 and 170 events,
+respectively, and zero probe-buffer drops. This is four samples on one
+uniform fixture, not a general accuracy claim.
+
+The next experiment adds immediate native jumps to 7, 2, 9, driven only by
+external CI instrumentation. Compare independently observed settled rectangles
+for distinct native pages, and record candidate estimates without re-anchoring.
+Test two extension-owned embedder controls: a packaged synthetic PDF, and
+a Blob made from the authorized loopback fixture. Neither is a product
+viewer; the existing native viewer remains the renderer. These pages exist
+only in the disposable test payload; the shipped manifest/CSP is unchanged.
+If native load cannot be verified, report it separately from absent geometry.

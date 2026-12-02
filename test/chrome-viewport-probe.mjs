@@ -80,3 +80,17 @@ export function estimateUniformScroll(state,events,dropped){
   }
   return {page,previous,reason:'continuous-scroll-hypothesis'};
 }
+
+// A single settled rectangle is not a document-wide position.
+export function hasGeometryCollision(samples){
+  const seen=new Map();
+  for(const sample of samples){
+    const m=sample.messages?.at(-1);
+    const fields=['pageX','pageY','pageWidth','viewportWidth','viewportHeight'];
+    if(m?.type!=='viewport'||!Number.isInteger(sample.expected)||!fields.every(k=>Number.isFinite(m[k])))continue;
+    const key=JSON.stringify(fields.map(k=>m[k]));
+    if(seen.has(key)&&seen.get(key)!==sample.expected)return true;
+    seen.set(key,sample.expected);
+  }
+  return false;
+}
