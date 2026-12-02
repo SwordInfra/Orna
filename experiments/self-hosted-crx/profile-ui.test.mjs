@@ -27,3 +27,17 @@ test('unrelated foreground confirmation does not match dimmed background title',
  const screen=lines(title,'Profile not installed. Double-click to review.','Are you sure you want to install','profile “Unrelated Profile”?','Install','Cancel');
  assert.equal(chooseAction(screen,title,'profile'),null);
 });
+
+test('recognizes final consent when full-screen Vision omits the bold profile title',()=>{
+ const screen=lines('System Settings','Device Management','Downloaded','The author of this profile is unknown.','Make sure you trust the sender before','installing.','Install','Show Details','Cancel');
+ assert.equal(chooseAction(screen,title,'profile',{reviewedTitle:title})?.text,'Install');
+ assert.equal(chooseAction(screen,title,'profile'),null);
+ assert.equal(chooseAction(screen,title,'profile',{reviewedTitle:'Other'}),null);
+});
+test('an explicit different foreground title always rejects even after reviewing test profile',()=>{
+ const screen=lines('Are you sure you want to install profile “Other profile”?','The author of this profile is unknown.','Install','Show Details','Cancel');
+ assert.equal(chooseAction(screen,title,'profile',{reviewedTitle:title}),null);
+});
+test('review state cannot authorize a different dialog',()=>{
+ assert.equal(chooseAction(lines('System Settings','Install','Cancel'),title,'profile',{reviewedTitle:title}),null);
+});

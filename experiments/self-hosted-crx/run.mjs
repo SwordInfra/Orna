@@ -18,7 +18,8 @@ const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,in
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('experiments/self-hosted-crx/ui.applescript'),appName,mode,meta.title]);
-const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize')});
+const profileReviewState={};
+const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{}});
 const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
