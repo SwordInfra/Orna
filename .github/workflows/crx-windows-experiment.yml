@@ -1,0 +1,112 @@
+name: CRX Windows native feasibility
+on:
+  push:
+    branches: [experiment/crx-windows-native-acceptance]
+    paths:
+      - '.github/workflows/crx-windows-experiment.yml'
+      - 'test/crx-windows/**'
+      - 'test/crx-acceptance/**'
+      - 'scripts/crx_package.py'
+      - 'scripts/build-installer-payload.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: crx-windows-native-experiment
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: github.ref == 'refs/heads/experiment/crx-windows-native-acceptance'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test shared CRX and Windows policy
+        run: |
+          node --test test/crx-windows/*.test.mjs test/crx-acceptance/*.test.mjs
+          python3 test/crx-package-test.py
+          python3 test/crx-acceptance/prepare_test.py
+      - name: Build full payload with disposable identity
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
+          nonce=$(openssl rand -hex 16)
+          python3 test/crx-acceptance/prepare.py "$RUNNER_TEMP/crx-test" edge "https://assets.swordlab.dev/orna/crx-ci/$nonce/" "$RUNNER_TEMP/orna-payload" "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Stage real signed R2 fixture
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node test/crx-acceptance/r2-fixture.mjs stage "$RUNNER_TEMP/crx-test"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-crx-fixture
+          path: ${{ runner.temp }}/crx-test/
+          if-no-files-found: warn
+          retention-days: 1
+  edge:
+    needs: fixture
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install pinned fixture CLI outside the repository
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/wrangler" --no-save --no-package-lock wrangler@4.169.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cli=Join-Path $env:RUNNER_TEMP 'wrangler/node_modules/wrangler/bin/wrangler.js'
+          if (-not (Test-Path $cli)) { throw 'Pinned Wrangler entry point missing' }
+          "ORNA_CRX_CI_WRANGLER_JS=$cli" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-crx-fixture
+          path: ${{ runner.temp }}/crx-test
+      - name: Verify normal Edge installation and native update on unmanaged Windows
+        shell: pwsh
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node test/crx-acceptance/run.mjs edge "$env:RUNNER_TEMP/crx-test"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crx-windows-edge-evidence
+          path: ${{ runner.temp }}/crx-test/evidence/
+          if-no-files-found: warn
+  cleanup:
+    needs: [fixture, edge]
+    if: always() && github.ref == 'refs/heads/experiment/crx-windows-native-acceptance'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        continue-on-error: false
+        with:
+          name: windows-crx-fixture
+          path: ${{ runner.temp }}/crx-test
+      - name: Delete only this experiment's fixture objects
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node test/crx-acceptance/r2-fixture.mjs cleanup "$RUNNER_TEMP/crx-test"
