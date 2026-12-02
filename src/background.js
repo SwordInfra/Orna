@@ -306,7 +306,12 @@ function scheduleInstalledUpdate(force=false){
   serialWrite(async signal=>{await ready;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
 }
 ready.then(()=>scheduleInstalledUpdate()).catch(console.error);
-ready.then(()=>nativeUpdate.check()).catch(()=>{});
+function scheduleRemoteUpdate(){
+  // Host maintenance must not block version checks or update notices.
+  nativeUpdate.check().catch(()=>{});
+  nativeUpdate.maintainHost().catch(()=>{});
+}
+ready.then(scheduleRemoteUpdate).catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-native-update')return false;
   if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
@@ -766,7 +771,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if(alarm.name===UPDATE_ALARM)scheduleInstalledUpdate();
-  if(alarm.name===REMOTE_UPDATE_ALARM)nativeUpdate.check().catch(()=>{});
+  if(alarm.name===REMOTE_UPDATE_ALARM)scheduleRemoteUpdate();
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(console.error);
   }

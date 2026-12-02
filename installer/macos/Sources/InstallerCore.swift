@@ -206,6 +206,47 @@ struct ExtensionInstaller {
         catch { try fm.moveItem(at: destination, to: stage); try fm.moveItem(at: backup, to: destination); throw error }
         #endif
     }
+    // Deploy only the headless binary, version metadata and verification keys.
+    // The manager bundle is never needed at runtime. Use the same installation
+    // lock as extension replacement and manager updates.
+    func installNativeHost(source: URL, destination: URL, requireExisting: Bool = false) throws -> String {
+        let parent = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let lock = open(parent.appendingPathComponent(".install.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw InstallFailure(message: "Cannot open installation lock.") }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw InstallFailure(message: "Another Orna operation is running.") }
+        try rejectLink(destination)
+        let version = try applicationVersion(at: source)
+        let key = try applicationKey(at: source)
+        let exists = fm.fileExists(atPath: destination.path)
+        if requireExisting && !exists { throw InstallFailure(message: "Native Host is no longer installed.") }
+        if exists {
+            guard try applicationKey(at: destination) == key else { throw InstallFailure(message: "Native Host identity mismatch.") }
+            let current = try applicationVersion(at: destination)
+            if compare(current, version) > 0 { return current }
+            if compare(current, version) == 0 && fm.isExecutableFile(atPath: destination.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path) { return current }
+        }
+        let stage = parent.appendingPathComponent(".orna-host-stage-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: stage) }
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for relative in ["Contents/Info.plist", "Contents/Helpers/OrnaNativeHost", "Contents/Resources/ExtensionPublicKey.txt", "Contents/Resources/UpdatePublicKey.txt"] {
+            let input = source.appendingPathComponent(relative)
+            try rejectLink(input)
+            guard try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw InstallFailure(message: "Invalid Native Host resource.") }
+            let output = stage.appendingPathComponent(relative)
+            try fm.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: input, to: output)
+        }
+        guard fm.isExecutableFile(atPath: stage.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path),
+              try applicationVersion(at: stage) == version, try applicationKey(at: stage) == key else {
+            throw InstallFailure(message: "Invalid staged Native Host.")
+        }
+        if exists { try exchange(stage, destination) }
+        else { try fm.moveItem(at: stage, to: destination) }
+        return version
+    }
+
     // Native-only replacement shares the installation lock with extension updates.
     func installApplication(companion: URL, destination: URL, extensionFolder: URL) throws {
         let parent = extensionFolder.deletingLastPathComponent()

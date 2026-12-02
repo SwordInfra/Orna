@@ -154,6 +154,30 @@ if CommandLine.arguments.count == 4 {
     let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     let nativeVersion = try String(contentsOfFile: "installer/macos/version.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     let realRelease = try verifier.release(from: envelope(nativeVersion, hash, Int64(bytes.count), signingKey))
+    let standaloneHost = root.appendingPathComponent("Actual/NativeHost")
+    let oldHostBinary = oldApp.appendingPathComponent("Contents/Helpers/OrnaNativeHost")
+    try fm.createDirectory(at: oldHostBinary.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: oldHostBinary)
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: oldHostBinary.path)
+    try Data(signingKey.publicKey.rawRepresentation.base64EncodedString().utf8).write(to: oldApp.appendingPathComponent("Contents/Resources/UpdatePublicKey.txt"))
+    _ = try installer.installNativeHost(source: oldApp, destination: standaloneHost)
+    let oldManagerVersion = try installer.applicationVersion(at: realApp)
+    let hostInstalledVersion = try updater.installHostVerified(file: dmg, release: realRelease, host: standaloneHost)
+    precondition(hostInstalledVersion == nativeVersion)
+    precondition((try! installer.applicationVersion(at: realApp)) == oldManagerVersion)
+    precondition((try! installer.manifest(at: realExtension)).version == realManifest.version)
+    precondition(!fm.fileExists(atPath: standaloneHost.appendingPathComponent("Contents/MacOS/Orna").path))
+    let retained = try installer.installNativeHost(source: oldApp, destination: standaloneHost)
+    precondition(retained == nativeVersion)
+    let independent = standaloneHost.appendingPathComponent("Contents/Helpers/OrnaNativeHost")
+    let process = Process()
+    process.executableURL = independent
+    process.arguments = [NativeActivation.origin]
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = FileHandle.nullDevice
+    try process.run(); process.waitUntilExit()
+    precondition(process.terminationStatus == 1)
+    print("PASS: signed standalone host update, no manager or extension replacement, no downgrade")
     _ = try updater.installVerified(file: dmg, release: realRelease, installedApp: realApp, extensionFolder: realExtension)
     precondition((try! installer.applicationVersion(at: realApp)) == nativeVersion)
     precondition((try! installer.manifest(at: realExtension)).version == realManifest.version)
@@ -264,7 +288,8 @@ print("PASS: native activation host, version ACK, independent browser reports, r
 // Host registration uses the headless helper, including on migration from
 // earlier manifests, and unregisters only our own host paths.
 let hostHome = root.appendingPathComponent("NativeHostHome")
-let hostApp = root.appendingPathComponent("NativeHostFixture.app")
+let hostApp = try companion("NativeHostFixture", "1.2.4", second)
+try Data("test-key".utf8).write(to: hostApp.appendingPathComponent("Contents/Resources/UpdatePublicKey.txt"))
 let helper = hostApp.appendingPathComponent("Contents/Helpers/OrnaNativeHost")
 try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
 try Data("#!/bin/sh\nexit 0\n".utf8).write(to: helper)
@@ -273,9 +298,17 @@ try NativeActivation.register(application: hostApp, browsers: [.chrome, .edge], 
 for browser in InstallerBrowser.allCases {
     let hostURL = NativeActivation.hostManifest(browser, home: hostHome)
     let host = try JSONSerialization.jsonObject(with: Data(contentsOf: hostURL)) as! [String: Any]
-    precondition(host["path"] as? String == helper.path)
+    precondition(host["path"] as? String == NativeActivation.hostExecutable(home: hostHome).path)
     precondition(host["allowed_origins"] as? [String] == [NativeActivation.origin])
 }
+// Deleting the optional manager does not remove the registered host or its keys.
+let independentHost = NativeActivation.hostRoot(home: hostHome)
+let independentVersion = try installer.applicationVersion(at: independentHost)
+precondition(independentVersion == "1.2.4")
+try fm.removeItem(at: hostApp)
+precondition(fm.isExecutableFile(atPath: NativeActivation.hostExecutable(home: hostHome).path))
+let independentKey = try installer.applicationKey(at: independentHost)
+precondition(independentKey == "YWJj")
 // An older manifest is also removed if it belongs to this installation.
 let oldHostURL = NativeActivation.hostManifest(.edge, home: hostHome)
 try JSONSerialization.data(withJSONObject: ["path":hostApp.appendingPathComponent("Contents/MacOS/Orna").path,"name":NativeActivation.name]).write(to: oldHostURL)

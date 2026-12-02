@@ -135,6 +135,28 @@ struct UpdateClient {
         guard release.kind == .installer, installer.compare(release.version, current) > 0 else {
             throw InstallFailure(message: "Orna is already up to date.")
         }
+        return try withVerifiedNativeCandidate(file: file, release: release, expectedKey: installer.applicationKey(at: installedApp)) { candidate in
+            try installer.installApplication(companion: candidate, destination: installedApp, extensionFolder: extensionFolder)
+            return release.version
+        }
+    }
+    func installHost(_ release: UpdateRelease, host: URL) async throws -> String {
+        try await withDownload(release) { file in
+            try installHostVerified(file: file, release: release, host: host)
+        }
+    }
+    func installHostVerified(file: URL, release: UpdateRelease, host: URL) throws -> String {
+        let installer = ExtensionInstaller()
+        let current = try installer.applicationVersion(at: host)
+        guard release.kind == .installer, installer.compare(release.version, current) > 0 else {
+            throw InstallFailure(message: "Native Host is already up to date.")
+        }
+        return try withVerifiedNativeCandidate(file: file, release: release, expectedKey: installer.applicationKey(at: host)) { candidate in
+            try installer.installNativeHost(source: candidate, destination: host, requireExisting: true)
+        }
+    }
+    private func withVerifiedNativeCandidate<T>(file: URL, release: UpdateRelease, expectedKey: String, operation: (URL) throws -> T) throws -> T {
+        let installer = ExtensionInstaller()
         try verifier.verify(file: file, release: release)
         let mount = fm.temporaryDirectory.appendingPathComponent("orna-update-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: mount, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -150,12 +172,11 @@ struct UpdateClient {
         let candidate = mount.appendingPathComponent("Orna Installer.app/Contents/Helpers/Orna.app")
         guard (try? fm.destinationOfSymbolicLink(atPath: candidate.path)) == nil,
               try installer.applicationVersion(at: candidate) == release.version,
-              try installer.applicationKey(at: candidate) == installer.applicationKey(at: installedApp) else {
+              try installer.applicationKey(at: candidate) == expectedKey else {
             throw InstallFailure(message: "The downloaded version does not match.")
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", candidate.path])
-        try installer.installApplication(companion: candidate, destination: installedApp, extensionFolder: extensionFolder)
-        return release.version
+        return try operation(candidate)
     }
     private func run(_ path: String, _ args: [String]) throws {
         let process = Process()

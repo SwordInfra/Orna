@@ -26,7 +26,7 @@ export function installNativeUpdateUI(doc=document,api=chrome){
   const available=Boolean(state.availableVersion);
   const updating=busy||state.updating;
   const dismissed=state.dismissedVersion===state.availableVersion;
-  const message=state.updating?t('正在更新 Orna…'):state.error==='install'?t('更新失败，请重试。'):state.error==='check'?t('无法检查更新，请确认 Orna App 已更新。'):available?t('Orna {0} 可用',state.availableVersion):t('已是最新版本');
+  const message=state.updating?t('正在更新 Orna…'):state.error==='install'?t('更新失败，请重试。'):state.error==='check'?t('无法检查更新，请使用最新安装器修复。'):available?t('Orna {0} 可用',state.availableVersion):t('已是最新版本');
   banner.hidden=!state.supported||!available||dismissed;
   about.hidden=!state.supported;
   for(const box of [banner,about]){
