@@ -21,6 +21,11 @@ jobs:
           npm run check
       - name: Run tests
         run: npm test
+      - name: Validate CRX package and native harness on Linux
+        run: |
+          python3 test/crx-package-test.py
+          python3 test/crx-acceptance/prepare_test.py
+          node --test test/crx-acceptance/*.test.mjs
       - name: Install Chromium with extension support
         run: npx playwright install --with-deps --no-shell chromium
       - name: Run real extension PDF cover regression
