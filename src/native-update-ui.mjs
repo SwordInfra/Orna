@@ -1,9 +1,11 @@
 import {t} from './i18n.mjs';
 import {UPDATE_STATE_KEY} from './native-update.mjs';
+import {UPDATE_RESUME_KEY} from './update-resume.mjs';
+import {createToast} from './toast.mjs';
 
 // One shared UI for the popup and full library. Only the Update buttons send
 // the install command; checking, rendering and dismissing are read-only.
-export function installNativeUpdateUI(doc=document,api=chrome){
+export function installNativeUpdateUI(doc=document,api=chrome,{toast}={}){
  const manifest=api.runtime.getManifest();
  if(!manifest.key||!manifest.permissions?.includes('nativeMessaging'))return null;
  const header=doc.querySelector('header'),dialog=doc.querySelector('#about-dialog');
@@ -26,14 +28,15 @@ export function installNativeUpdateUI(doc=document,api=chrome){
   const available=Boolean(state.availableVersion);
   const updating=busy||state.updating;
   const dismissed=state.dismissedVersion===state.availableVersion;
-  const message=state.updating?t('正在更新 Orna…'):state.error==='install'?t('更新失败，请重试。'):state.error==='check'?t('无法检查更新，请使用最新安装器修复。'):available?t('Orna {0} 可用',state.availableVersion):t('已是最新版本');
-  banner.hidden=!state.supported||!available||dismissed;
+  const message=state.restarting?t('正在重新启动 Orna…'):state.updating?t('正在更新 Orna…'):state.error==='install'?t('更新失败，请重试。'):state.error==='check'?t('无法检查更新，请使用最新安装器修复。'):available?t('Orna {0} 可用',state.availableVersion):t('已是最新版本');
+  banner.hidden=!state.supported||(!state.restarting&&(!available||dismissed));
   about.hidden=!state.supported;
   for(const box of [banner,about]){
    box.querySelector('[data-status]').textContent=message;
    const install=box.querySelector('[data-install]');
    install.textContent=t('立即更新');install.hidden=!available;install.disabled=Boolean(updating);
   }
+  banner.querySelector('[data-dismiss]').hidden=Boolean(state.restarting);
   banner.querySelector('[data-dismiss]').disabled=Boolean(updating);
   about.querySelector('[data-check]').disabled=Boolean(updating);
  }
@@ -53,9 +56,23 @@ export function installNativeUpdateUI(doc=document,api=chrome){
   if(busy||state.updating)return;
   busy=true;render();try{await send('check');}finally{busy=false;render();}
  });
+ let claiming=false;
+ async function showCompletion(){
+  if(claiming)return;
+  claiming=true;
+  try{
+   const reply=await api.runtime.sendMessage({namespace:'orna-native-update',type:'completion'});
+   if(reply?.ok&&reply.version===manifest.version){
+    toast??=createToast(doc);
+    toast.success(t('已成功更新至 Orna {0}',reply.version),5000);
+   }
+  }catch{}finally{claiming=false;}
+ }
  api.storage.onChanged.addListener((changes,area)=>{
   if(area==='local'&&changes[UPDATE_STATE_KEY]?.newValue)render(changes[UPDATE_STATE_KEY].newValue);
+  if(area==='local'&&changes[UPDATE_RESUME_KEY]?.newValue?.restored)void showCompletion();
  });
  void send('status');
+ void showCompletion();
  return {banner,about};
 }

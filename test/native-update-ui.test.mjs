@@ -42,3 +42,30 @@ test('native host maintenance is invisible in both interfaces',async()=>{
  assert.doesNotMatch(about.textContent,/Native Host/);
  assert.ok(messages.every(m=>m.type!=='installHost'));
 });
+
+test('new runtime displays a temporary success toast with its actual version, not the downloaded version',async()=>{
+ const doc=new JSDOM('<header></header><dialog id="about-dialog"></dialog>').window.document;
+ const shown=[],messages=[];
+ const api={runtime:{getManifest:()=>({version:'1.2.1',key:'fixed',permissions:['nativeMessaging']}),sendMessage:async message=>{
+  messages.push(message);
+  if(message.type==='completion')return {ok:true,version:'1.2.1'};
+  return {ok:true,state:{supported:true}};
+ }},storage:{onChanged:{addListener:()=>{}}}};
+ installNativeUpdateUI(doc,api,{toast:{success:(...args)=>shown.push(args)}});
+ await tick();
+ assert.deepEqual(shown,[['已成功更新至 Orna 1.2.1',5000]]);
+ assert.ok(messages.every(m=>m.type!=='install'));
+});
+test('download completion shows restarting, not premature success',async()=>{
+ const doc=new JSDOM('<header></header><dialog id="about-dialog"></dialog>').window.document;
+ const shown=[];
+ const api={runtime:{getManifest:()=>({version:'1.1.0',key:'fixed',permissions:['nativeMessaging']}),sendMessage:async message=>
+  message.type==='completion'?{ok:true,version:null}:{ok:true,state:{supported:true,restarting:true}}
+ },storage:{onChanged:{addListener:()=>{}}}};
+ const {banner}=installNativeUpdateUI(doc,api,{toast:{success:(...args)=>shown.push(args)}});
+ await tick();
+ assert.equal(banner.hidden,false);
+ assert.equal(banner.querySelector('[data-status]').textContent,'正在重新启动 Orna…');
+ assert.equal(banner.querySelector('[data-install]').hidden,true);
+ assert.deepEqual(shown,[]);
+});

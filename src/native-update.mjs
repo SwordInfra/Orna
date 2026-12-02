@@ -20,7 +20,7 @@ export function nativeUpdateRequest(runtime,message){
   try{port.postMessage(message);}catch(error){finish(error);}
  });
 }
-export function createNativeUpdateController(browser,{now=Date.now,request=m=>nativeUpdateRequest(browser.runtime,m),activate=()=>{}}={}){
+export function createNativeUpdateController(browser,{now=Date.now,request=m=>nativeUpdateRequest(browser.runtime,m),activate=()=>{},resume}={}){
  const manifest=browser.runtime.getManifest?.()||{};
  let checking,installing,maintaining;
  const eligible=async()=>Boolean(manifest.key&&manifest.permissions?.includes('nativeMessaging')&&(await browser.runtime.getPlatformInfo()).os==='mac');
@@ -51,21 +51,24 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   })();
   try{return await checking;}finally{checking=null;}
  }
- async function install(targetVersion){
+ async function install(targetVersion,sender){
   if(installing)throw Error('An update is already running');
   installing=(async()=>{
    if(checking)await checking;
    if(maintaining)await maintaining.catch(()=>{});
    const previous=await status();
    if(!previous.supported||!newer(targetVersion,manifest.version)||targetVersion!==previous.availableVersion)throw Error('Check for updates again');
+   let pending;
    await save({...previous,updating:true,error:null});
    try{
+    pending=await resume?.prepare(targetVersion,sender);
     const reply=await request({command:'installUpdate',targetVersion});
     if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===targetVersion||newer(reply.installedVersion,targetVersion)))throw Error('Update failed');
-    const state=await save({...previous,availableVersion:undefined,updating:false,error:null,checkedAt:now()});
+    const state=await save({...previous,availableVersion:undefined,updating:false,restarting:true,error:null,checkedAt:now()});
     activate();
     return state;
    }catch(error){
+    await resume?.cancel(pending);
     await save({...previous,updating:false,error:'install'});
     throw error;
    }

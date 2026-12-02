@@ -4,6 +4,8 @@ export const EN = Object.freeze({
   '检查更新':'Check for updates',
   '关闭更新提示':'Dismiss update notice',
   '正在更新 Orna…':'Updating Orna…',
+  '正在重新启动 Orna…':'Restarting Orna…',
+  '已成功更新至 Orna {0}':'Successfully updated to Orna {0}',
   '更新失败，请重试。':'Update failed. Please try again.',
   '无法检查更新，请使用最新安装器修复。':'Unable to check. Repair using the latest installer.',
   'Orna {0} 可用':'Orna {0} is available',
