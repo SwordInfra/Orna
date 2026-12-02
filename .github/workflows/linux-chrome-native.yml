@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
       - 'test/chrome-acceptance-wait*.mjs'
+      - 'test/chrome-viewport-probe*.mjs'
       - 'test/native-pdf-fixture.mjs'
       - '.github/actions/prepare-chrome/**'
       - 'test/chrome-file-chooser-portal.py'
@@ -37,6 +38,14 @@ jobs:
           ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-page-api-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
         continue-on-error: true
+      - name: Investigate native PDF viewport bridge (research only)
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+        env:
+          ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
+          ORNA_CHROME_VIEWPORT_PROBE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-viewport-report.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
+        continue-on-error: true
       - name: Verify automatic Chrome visual progress and benchmark
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
@@ -51,4 +60,5 @@ jobs:
             ${{ runner.temp }}/orna-chrome-native-report.json
             ${{ runner.temp }}/orna-chrome-page-api-report.json
             ${{ runner.temp }}/orna-chrome-visual-report.json
+            ${{ runner.temp }}/orna-chrome-viewport-report.json
           if-no-files-found: error

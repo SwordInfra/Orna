@@ -1,3 +1,4 @@
+import {installViewportProbe,readViewportProbe,classifyViewportSamples} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
@@ -15,6 +16,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 
 export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
+const viewportProbe=process.env.ORNA_CHROME_VIEWPORT_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
 const executable=process.env.ORNA_CHROME_EXECUTABLE||'/usr/bin/google-chrome-stable';
@@ -27,6 +29,10 @@ const passed=(name,details={})=>{report.cases.push({name,...details});console.lo
 const bytes=fixturePdf(),file=join(temp,'local.pdf');
 const server=createServer((req,res)=>{
   if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':bytes.length,'cache-control':'no-store'});return res.end(bytes);}
+  if(viewportProbe&&['/embed','/iframe'].includes(req.url)){
+    const tag=req.url==='/embed'?'<embed type="application/pdf" src="/book.pdf#page=2" width="100%" height="100%">':'<iframe src="/book.pdf#page=2" width="100%" height="100%" style="border:0"></iframe>';
+    res.writeHead(200,{'content-type':'text/html'});return res.end('<!doctype html><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}</style>'+tag);
+  }
   res.writeHead(200,{'content-type':'text/html'});res.end('<title>Orna web fixture</title>');
 });
 let chrome,portal;
@@ -166,6 +172,56 @@ async function observeSessionRestore(lib,url,previousPage){
   }
   (report.sessionProbe??=[]).push(sample);
   console.log('SESSION_PROBE',JSON.stringify(sample));
+}
+// External CDP is used only as the ground-truth oracle. Candidate messages
+// come from standard extension scripting of the top-level document.
+async function investigateViewportBridge(lib,origin,url,localUrl){
+  const cases=[['online',url+'#page=2'],['local',localUrl+'#page=2'],['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
+  const evidence=[];
+  for(const [label,address] of cases){
+    const tab=await openPdf(address);
+    const row={label,samples:[]};
+    try{
+      await visiblePage(label+' initial native page',2);
+      await chrome.send('Page.bringToFront',{},tab.sessionId);
+      const execute=async fn=>evaluate(lib.sessionId,`(async()=>{
+        const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        if(!tab||tab.url!==${JSON.stringify(address)})throw Error('unexpected active test tab');
+        const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:${fn.toString()}});
+        return result.result;
+      })()`);
+      row.capability=await execute(installViewportProbe);
+      await sleep(500);
+      // Flush startup messages; never treat the initial URL as a page result.
+      row.initialMessages=await execute(readViewportProbe);
+      let previous=2;
+      for(const targetPage of [5,3]){
+        const actual=await scrollNativePage({
+          readPage:async()=>(await viewer())?.page,
+          expected:previous,targetPage,
+          scroll:async(direction,notches)=>{
+            const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
+            execFileSync('xdotool',['windowfocus','--sync',windows.at(-1),'mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+          }
+        });
+        await sleep(400);
+        const messages=await execute(readViewportProbe);
+        // Preserve intervening observations as research evidence, separately
+        // from the final settled message for this actual page.
+        const last=messages.filter(m=>m.type==='viewport').at(-1);
+        row.samples.push({expected:actual,messages:last?[last]:[],events:messages});
+        previous=actual;
+      }
+      row.result=classifyViewportSamples(row.samples);
+    }catch(error){row.result='experiment-error';row.error=error.message;}
+    finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'probe viewer closed');}
+    evidence.push(row);
+    console.log('VIEWPORT_BRIDGE_PROBE',JSON.stringify(row));
+  }
+  report.viewportBridgeProbe=evidence;
+  assert.equal(evidence.length,cases.length);
+  assert.ok(evidence.every(r=>r.result!=='experiment-error'),'all research scenarios must actually execute');
+  passed('native viewport bridge research completed',{results:evidence.map(({label,result})=>({label,result}))});
 }
 async function openPdf(url){
   const tab=await newTab(url);await chrome.send('Target.activateTarget',{targetId:tab.targetId});
@@ -350,6 +406,14 @@ try{
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.visualAcceptance='automatic current release; legacy action only on historical baseline; production permissions';
   }
+  if(viewportProbe){
+    const manifestPath=join(payload,'manifest.json');
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    manifest.permissions=[...new Set([...manifest.permissions,'scripting'])];
+    manifest.host_permissions=[...new Set([...manifest.host_permissions,'http://127.0.0.1/*'])];
+    await writeFile(manifestPath,JSON.stringify(manifest));
+    report.researchPermission='ordinary scripting, loopback and local fixture only; no debugger permission';
+  }
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
@@ -379,7 +443,10 @@ try{
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
   if(visualAcceptance)await grantVisualAccess(id,lib);
-  if(acceptance){
+  if(viewportProbe){
+    await investigateViewportBridge(lib,origin,url,localUrl);
+    report.result='passed';
+  }else if(acceptance){
     // Reuse the same installed real browser and visual tracking used by smoke.
     // Generic page operations keep browser orchestration independent of auth.
     const driver={
