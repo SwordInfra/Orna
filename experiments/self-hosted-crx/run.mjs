@@ -32,7 +32,7 @@ async function launch(){
  await rm(join(profileDir,'DevToolsActivePort'),{force:true});
  const browserLog=openSync(join(evidence,'browser.log'),'a');
  try{
-  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'],{stdio:['ignore',browserLog,browserLog]});
+  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--vmodule=extension_updater=2,extension_downloader=2,crx_installer=2,extension_service=2,update_install_gate=2','about:blank'],{stdio:['ignore',browserLog,browserLog]});
  }finally{closeSync(browserLog);}
  const port=await until(async()=>{
   const content=await readFile(join(profileDir,'DevToolsActivePort'),'utf8');
@@ -62,6 +62,18 @@ async function snapshot(p,name){
  await writeFile(join(evidence,name+'.txt'),content);
  await p.screenshot({path:join(evidence,name+'.png')}).catch(()=>{});
  return content;
+}
+async function updateEvidence(){
+ const entries=await readdir(join(profileDir,'Default','Extensions',meta.id)).catch(()=>[]);
+ const state={directories:entries};
+ for(const name of ['Preferences','Secure Preferences']){
+  try{
+   const prefs=JSON.parse(await readFile(join(profileDir,'Default',name),'utf8'));
+   const extension=prefs.extensions?.settings?.[meta.id];
+   if(extension)state[name]={manifestVersion:extension.manifest?.version,path:extension.path,state:extension.state,disableReasons:extension.disable_reasons,delayedInstallInfo:extension.delayed_install_info};
+  }catch{}
+ }
+ return state;
 }
 async function checkVersion(version){
  // Do not steal focus from a native install confirmation by opening
@@ -132,14 +144,44 @@ try{
  stage='native-update';
  await writeFile(join(root,'offer'),'1.0.1');
  const status=await page('chrome-extension://'+meta.id+'/status.html');
- await status.locator('#check').click();
- await until(()=>checkVersion('1.0.1'),90000,'native update did not activate signed version 1.0.1');
+ try{
+  await status.locator('#check').click();
+  // Observe the real native update result, then release the extension page.
+  // Open extension pages prevent Chromium from applying pending updates.
+  const response=await until(async()=>await status.locator('#result').textContent({timeout:2000}),30000,'native update check callback missing');
+  await writeFile(join(evidence,'update-check.json'),response);
+  console.log('Native update check:',response);
+  result.updateCheck=JSON.parse(response);
+ }finally{
+  await status.close().catch(()=>{});
+ }
+ await writeFile(join(evidence,'update-before-idle.json'),JSON.stringify(await updateEvidence(),null,2));
+ // Leave all extension views closed. Poll disk metadata (no new extension
+ // page) for the browser to commit the new installed version.
+ await sleep(12000);
+ const active=await until(async()=>{
+  const state=await updateEvidence();
+  await writeFile(join(evidence,'update-state.json'),JSON.stringify(state,null,2));
+  const records=[state.Preferences,state['Secure Preferences']].filter(Boolean);
+  if(!records.some(entry=>entry.manifestVersion==='1.0.1'||/^1\.0\.1(?:_|$)/.test(entry.path||'')))return false;
+  return await checkVersion('1.0.1');
+ },90000,'native update did not activate signed version 1.0.1 after extension pages closed');
+ assert.equal(active,true);
  result.updated=true;
+ // Check a fresh browser session also loads the updated package.
+ stage='updated-restart';
+ await stop();await launch();
+ await until(()=>checkVersion('1.0.1'),25000,'updated extension did not survive browser restart');
+ result.updatedRestartConfirmed=true;
  stage='passed';
 }catch(error){
  result.error=error.message;
  console.error('Stage failed:',stage,error);
  await screenshot('failure');
+ if(context&&['native-update','updated-restart'].includes(stage)){
+  try{await writeFile(join(evidence,'update-failure-state.json'),JSON.stringify(await updateEvidence(),null,2));}catch{}
+  try{const p=await page(scheme+'://extensions/');await sleep(1000);await snapshot(p,'extensions');}catch(e){console.error('extensions',e.message);}
+ }
  if(context&&stage==='website-install'){
   // Read browser-owned downloads and extensions UI for a concrete rejection
   // reason after saving the original native confirmation screenshot.

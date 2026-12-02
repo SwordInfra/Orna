@@ -48,7 +48,7 @@ for version in ['1.0.0', '1.0.1']:
         z.writestr('status.html', '<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><script src="status.js"></script>')
         z.writestr('status.js', """document.querySelector('#version').textContent=chrome.runtime.getManifest().version;
 document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((status,details)=>{
- document.querySelector('#result').textContent=JSON.stringify({status,details});
+ document.querySelector('#result').textContent=JSON.stringify({status,details,error:chrome.runtime.lastError?.message});
 });""")
     body = archive.getvalue()
     signed = field(1, raw_id)
