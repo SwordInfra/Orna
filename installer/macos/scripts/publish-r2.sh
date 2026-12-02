@@ -3,7 +3,7 @@ set -euo pipefail
 DMG=${1:?Release DMG required}
 MODE=${RELEASE_SIGNING:-notarized}
 NAME=$(basename "$DMG")
-[[ $NAME =~ ^Orna-Installer-[0-9]+(\.[0-9]+){0,3}\.dmg$ && -f "$DMG" ]]
+[[ $NAME =~ ^Orna-Installer-macOS-[0-9]+(\.[0-9]+){0,3}\.dmg$ && -f "$DMG" ]]
 case "$MODE" in adhoc|notarized) ;; *) echo "Invalid release signing mode" >&2; exit 1;; esac
 if [[ "${2:-}" == --verify-only ]]; then
   if [[ "$MODE" == notarized ]]; then
@@ -17,12 +17,14 @@ fi
 [[ "${2:-}" == --publish-verified && $# == 2 && $(uname -s) == Linux ]]
 (cd "$(dirname "$DMG")" && shasum -a 256 -c "$NAME.sha256")
 VERSION=$(cat "$(dirname "$0")/../version.txt")
-[[ $NAME == "Orna-Installer-$VERSION.dmg" ]]
+[[ $NAME == "Orna-Installer-macOS-$VERSION.dmg" ]]
 : "${CLOUDFLARE_API_TOKEN:?R2 API token required}"
 : "${CLOUDFLARE_ACCOUNT_ID:?Cloudflare account ID required}"
 BUCKET=swordlab-downloads
 HASH=$(shasum -a 256 "$DMG" | cut -d ' ' -f1)
-KEY="orna/macos/releases/$HASH/$NAME"
+# The updater URL is a stable protocol used by installed clients.
+# Keep the immutable object key unchanged; only the downloadable filename changes.
+KEY="orna/macos/releases/$HASH/Orna-Installer-$VERSION.dmg"
 put() {
   npx --yes wrangler@4.169.1 r2 object put "$BUCKET/$1" --remote --file "$2" --content-type "$3" --cache-control "$4" --content-disposition "$5"
 }

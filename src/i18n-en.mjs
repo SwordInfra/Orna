@@ -13,7 +13,7 @@ export const EN = Object.freeze({
   '继续登录':'Continue sign-in',
   '请在 SwordLab 标签页完成登录。':'Finish signing in in the SwordLab tab.',
   'Safari 页码实验':'Safari page experiment',
-  '实验性页码估算，仅保存用户确认的页码。':'Experimental page estimate; only user-confirmed pages are saved.',
+  '实验性页码采集，校验布局后可自动保存。':'Experimental page capture; automatic saving requires layout verification.',
   '正在读取 PDF 页面尺寸…':'Reading PDF page dimensions…',
   '正在读取 PDF：{0} / {1} bytes':'Reading PDF: {0} / {1} bytes',
   '正在读取页面尺寸：{0} / {1}':'Reading page dimensions: {0} / {1}',

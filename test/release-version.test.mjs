@@ -5,6 +5,10 @@ import { releaseDecision, publishedVersion } from '../scripts/release-version.mj
 const latest = (version) => ({success:true,result:[{key:'orna/macos/latest.dmg',size:123,http_metadata:{contentDisposition:'attachment; filename=Orna-Installer-'+version+'.dmg'}}]});
 test('read the actual published version rather than Git history',()=>{
   assert.equal(publishedVersion(latest('0.0.1')),'0.0.1');
+  const named=latest('1.2.3');named.result[0].http_metadata.contentDisposition='attachment; filename=Orna-Installer-macOS-1.2.3.dmg';
+  assert.equal(publishedVersion(named),'1.2.3');
+  named.result[0].http_metadata.contentDisposition='attachment; filename=Orna-Installer-Windows-1.2.3.dmg';
+  assert.throws(()=>publishedVersion(named));
   assert.equal(publishedVersion({success:true,result:[]}),null);
   assert.equal(publishedVersion({success:true,result:[{key:'orna/macos/latest.dmg.sha256'}]}),null);
   assert.throws(()=>publishedVersion({success:false,result:null}));

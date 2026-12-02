@@ -14,7 +14,7 @@ export function publishedVersion(response) {
   if (response?.success !== true || !Array.isArray(response.result)) throw new Error('Could not list R2 release metadata');
   const object = response.result.find(item => item.key === key);
   if (!object) return null;
-  const match = /^attachment; filename=Orna-Installer-([0-9]+(?:\.[0-9]+){0,3})\.dmg$/.exec(object.http_metadata?.contentDisposition ?? '');
+  const match = /^attachment; filename=Orna-Installer-(?:macOS-)?([0-9]+(?:\.[0-9]+){0,3})\.dmg$/.exec(object.http_metadata?.contentDisposition ?? '');
   if (!match || !Number.isSafeInteger(object.size) || object.size <= 0) throw new Error('Invalid existing R2 release metadata');
   parts(match[1]);
   return match[1];

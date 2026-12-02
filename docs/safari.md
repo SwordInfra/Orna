@@ -25,7 +25,7 @@ matrix or a guarantee that this build works on any particular Safari release.
 | Browser identity | macOS Safari distinct from Chrome and Edge; no Chromium extension settings URL |
 | Manifest | MV3 module service worker; removes Chromium-only file scheme, idle, offscreen, identity and native messaging permissions; adds scripting and required activeTab for explicit diagnostics |
 | Host permissions | Retains existing HTTP(S) authorization flow; real Safari grants and persistence still need device testing |
-| Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; only explicit user-confirmed pages are stored and eligible for existing cloud sync |
+| Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; verified-layout automatic capture or individually confirmed pages use existing progress and cloud sync |
 | File access | Chromium-specific toggle is not required at onboarding; absence of that API does not imply local file byte access |
 | Covers | Existing offscreen renderer fails safely if unavailable; a Safari-compatible rendering context is a follow-up |
 | Reading duration | Skips sampling if idle or session storage API is absent; does not invent foreground reading time |
@@ -66,7 +66,7 @@ A viewport resize or fragment change invalidates sampling; close/restart the
 experiment to re-estimate. Closing, leaving the page or removing the saved
 record restores the styles. A document-scoped ticket prevents a same-URL
 reload from applying stale geometry. The report contains no PDF text or URL.
-No estimated progress is written to normal records, backup or cloud sync.
+Unverified estimates are not written to normal records, backup or cloud sync; the explicitly enabled experimental automatic mode is described below.
 
 ## Confirmed progress and resume (phase 3 foundation)
 
@@ -91,9 +91,45 @@ candidate layout is aligned after initialization. An existing open PDF tab
 is focused as usual. Real-device validation of the message sender fields,
 restart persistence, fragment navigation, local file access, sign-in and
 end-to-end Cloud Sync is still required. Signed cloud reader URL aliases
-are not accepted by the experimental writer yet. No automatic progress
-write is enabled until the geometry and internal-scroll accuracy gates
-are resolved.
+are not accepted by the experimental writer yet. Automatic progress remains experimental and opt-in, as described below.
+
+## Experimental automatic saving
+
+After starting the PDF experiment, enter the actual page shown by the native
+reader and click **Verify & enable auto-save**. Move to another location
+(at least one quarter of the page count away, minimum two pages for documents
+of three or more pages; one page for a two-page PDF), check the actual page,
+and repeat. Both observations must match the estimate and their scroll
+coordinates must be in the expected order. This is user-verified evidence,
+not an authoritative native page API. Single-page PDFs remain manual.
+
+After successful verification, scroll using the **outer** scrollbar. A
+changed page after 800 ms of settled outer scrolling is saved using the
+existing portable v2 record and Cloud Sync lifecycle when enabled. Initial
+layout, activation itself, background-tab scrolling and programmatic diagnostic
+jumps do not save an automatic page. Duplicate pages do not advance the
+revision. A short scroll-and-close may precede the debounce and lose its
+last sample.
+
+The background verifies the active tab, exact URL, document ID where
+available, per-tab session token, page count, account scope and expected
+record revision before committing. The authorization is stored in extension
+session storage (up to 12 hours), so it survives worker suspension, but is
+not a permanent permission. Closing/navigating/reloading revokes it; layout
+or viewport changes, fragment changes, manual saving, diagnostic jumping,
+account changes, stale progress or a user stop disable automatic capture.
+Reopen and verify again for a new document session. Only the existing
+development payload exposes this functionality.
+
+For acceptance, compare actual pages near the beginning and end, enable
+auto-save, scroll both ways, inspect My Records and reopen with Continue
+Reading. Test resize, tab switching, reload and concurrent cloud revision
+changes. Safari's internal scrollbar and native zoom can change position
+without a detectable outer scroll or DOM geometry change; two checkpoints
+cannot prove every page accurate. Do not use this experimental mode on a
+document with mismatching estimates. Real Safari validation is required
+before enabling it by default. Signed cloud reader aliases, local PDF bytes
+and native internal-scroll accuracy remain separate gates.
 
 ## SwordLab sign-in
 

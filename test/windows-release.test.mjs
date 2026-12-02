@@ -5,6 +5,8 @@ import {windowsVersion,signedWindows} from '../scripts/windows-release.mjs';
 test('Windows release uses only the Windows pointer, fails closed on bad metadata',()=>{
   assert.equal(windowsVersion({success:true,result:[{key:'orna/macos/latest.dmg'}]}),null);
   assert.equal(windowsVersion({success:true,result:[{key:'orna/windows/latest.exe',size:42,http_metadata:{contentDisposition:'attachment; filename=Orna-Installer-1.0.0.exe'}}]}),'1.0.0');
+  assert.equal(windowsVersion({success:true,result:[{key:'orna/windows/latest.exe',size:42,http_metadata:{contentDisposition:'attachment; filename=Orna-Installer-Windows-1.0.0.exe'}}]}),'1.0.0');
+  assert.throws(()=>windowsVersion({success:true,result:[{key:'orna/windows/latest.exe',size:42,http_metadata:{contentDisposition:'attachment; filename=Orna-Installer-macOS-1.0.0.exe'}}]}));
   assert.throws(()=>windowsVersion({success:true,result:[{key:'orna/windows/latest.exe',size:42,http_metadata:{contentDisposition:'attachment; filename=bad.exe'}}]}));
 });
 test('Windows feed has a platform-specific signed kind',()=>{

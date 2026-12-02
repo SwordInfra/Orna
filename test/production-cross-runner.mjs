@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {recordKey} from '../src/cloud-progress.mjs';
+import {edgePdfRecordId,parseEdgeProgress} from '../src/native-progress.mjs';
 import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
@@ -114,6 +115,18 @@ async function capture(d,p,source=url){
   assert.equal(discovered,pathToFileURL(join(d.profile,'Default','Pdf','pdfSQLite')).href,'must discover own native database');
   assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
   return Date.now()-start;
+}
+async function edgeArchiveEvidence(d,source,signed){
+  const b=await book(d,source),u=new URL(signed);
+  const key=edgePdfRecordId(signed),pathKey=edgePdfRecordId(u.origin+u.pathname);
+  const result={page:b?.progress?.page??null,guard:b?.nativeProgressRestore??null,guardSource:b?.nativeProgressRestoreSource??null,samplePage:b?.nativeProgressSample?.page??null,sampleKnown:b?.nativeProgressSample!==undefined,aliasKeyMatches:b?.cloudReader?.nativeKey===key,readerKeyMatches:b?.nativeReaderKey===key};
+  try{
+    const bytes=await readFile(join(d.profile,'Default','Pdf','pdfSQLite'));
+    const rows=parseEdgeProgress(bytes,new Set([key,pathKey]));
+    result.signedRowPage=rows.get(key)?.page??null;
+    result.pathOnlyRowPage=rows.get(pathKey)?.page??null;
+  }catch{result.nativeSnapshotUnavailable=true;}
+  return result;
 }
 async function resume(d,p){
   const b=await book(d),start=Date.now();
@@ -303,7 +316,16 @@ async function acceptLocalPdfStorage(d){
     report.file=await pdfEvidence(signed);
     passed(brand+' opened native R2 PDF page 7');
     if(d.chrome)assert.equal(await d.chrome.track(tab,await getBook(),7,3),3);
-    else{await capture(d,7,localUrl);await selectPage(d,tab,3);await capture(d,3,localUrl);await close(tab);}
+    else{
+      await capture(d,7,localUrl);
+      report.edgeArchive={before:await edgeArchiveEvidence(d,localUrl,signed)};
+      try{await selectPage(d,tab,3);await capture(d,3,localUrl);}
+      finally{
+        report.edgeArchive.after=await edgeArchiveEvidence(d,localUrl,signed);
+        console.log('EDGE ARCHIVE EVIDENCE',JSON.stringify(report.edgeArchive));
+      }
+      await close(tab);
+    }
     const reverse=await poll(async()=>{const r=await remote(restored);return r?.page===3&&r.revision>first.revision&&r;},'receiver native page 3 persisted');
     assert.notEqual(first.device_id,reverse.device_id);report.reverse=proof(reverse);
     passed(brand+' published native page 3');

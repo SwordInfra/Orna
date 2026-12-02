@@ -13,7 +13,7 @@ import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
-import {markImportedProgress,armRestore,readingUrl} from './native-progress.mjs';
+import {markImportedProgress,armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -44,7 +44,7 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
-const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
+const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
 // Use the same serialized queue as imported/cloud progress and restore.
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-safari-progress'||!confirmedProgress)return false;
@@ -469,6 +469,13 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         if(safeBook.progress)safeBook.nativeProgressRestore='pending';
       }
       const aliased=alias?{...safeBook,cloudReader:alias}:safeBook;
+      if(native&&alias&&safeBook.progress){
+        const baselineStart=performance.now();
+        refreshed=await sampleReaderDestination(native,safeBook,target.url,refreshed,{signal});
+        timings.handoffBaselineMs=Math.round(performance.now()-baselineStart);
+        signal?.throwIfAborted();
+        if(await pdfStorage.sessionScope()!==loginScope)throw Error('云端账号已切换，请重新打开。');
+      }
       const armed=native?native.prepareHandoff(safeBook,target.url,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys):armRestore(aliased,false);
       // Save the destination alias/guard before opening, so a fast native
       // viewer cannot publish an initialization row under the old identity.
@@ -664,6 +671,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
+  if(confirmedProgress&&(changes.url||changes.status==='loading'))serialWrite(()=>confirmedProgress.revoke(_tabId),{background:true}).catch(()=>{});
   if(changes.url){
     invalidateNativeCache();visualProgress?.invalidate();
     if(visualProgress)serialWrite(()=>visualProgress.stop(_tabId),{background:true}).catch(()=>{});
@@ -678,6 +686,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 // and on the existing reading alarm; only changed online pages are queued.
 chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
 chrome.tabs.onRemoved?.addListener(tabId=>{
+  if(confirmedProgress)serialWrite(()=>confirmedProgress.revoke(tabId),{background:true}).catch(()=>{});
   visualProgress?.invalidate();
   if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});
   invalidateNativeCache();

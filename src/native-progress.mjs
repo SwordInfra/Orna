@@ -257,6 +257,26 @@ export function armRestore(book,baselineKnown=true){
 }
 // A different signed URL is a different Edge database key, even when the
 // file contents and logical Orna record are identical.
+// A signed destination is often absent from the previous reader snapshot.
+// Only a successful read of its exact key proves a missing native row.
+export async function sampleReaderDestination(native,book,targetUrl,refreshed,{signal}={}){
+  if(!book.progress)return refreshed;
+  const key=native.recordKey(targetUrl);
+  if(refreshed.sampledKeys?.has(key))return refreshed;
+  const deadline=AbortSignal.timeout(250);
+  const bounded=signal?AbortSignal.any([signal,deadline]):deadline;
+  try{
+    bounded.throwIfAborted();
+    const db=await native.discover([book],{signal:bounded});
+    if(!db)return refreshed;
+    const rows=await native.read(db,new Set([key]),undefined,bounded);
+    bounded.throwIfAborted();
+    const samples=new Map(refreshed.samples||[]);
+    if(rows.has(key))samples.set(key,rows.get(key));else samples.delete(key);
+    return {...refreshed,sampled:true,samples,sampledKeys:new Set([...(refreshed.sampledKeys||[]),key])};
+  }catch{return refreshed;}
+}
+
 export function prepareReaderHandoff(book,targetUrl,alias,samples,baselineKnown=true,sampledKeys){
   if(recordKind(book)!=='pdf')return book;
   const destination=edgePdfRecordId(targetUrl);
