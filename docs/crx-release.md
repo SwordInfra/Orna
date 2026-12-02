@@ -129,4 +129,8 @@ After installation, call the pinned CRX ID with the external message
 `{type:'orna-crx-install-status'}` from the exact official download page.
 Require `ready:true`, `channel:'crx'`, the expected ID, browser, and version.
 Do not mark installation successful from a mere completed download.
+After verification, the explicit Get started action sends
+`{type:'orna-crx-open-library'}` to the same pinned extension ID.
+The extension validates the official sender and opens its own options/library page;
+older versions without this action require opening Orna from the toolbar.
 The website cutover remains gated on production transport acceptance. Old installer and ZIP channels are not a fallback.
