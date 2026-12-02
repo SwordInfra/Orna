@@ -4,6 +4,7 @@ export function installViewportProbe(){
   const key='__ornaViewportProbe';
   if(globalThis[key])return globalThis[key].capability;
   const messages=[];
+  const state={messages,dropped:0,capability:null};
   const allowed=['viewport','documentLoaded','passwordPrompted'];
   window.addEventListener('message',e=>{
     const m=e.data;
@@ -15,11 +16,13 @@ export function installViewportProbe(){
     }
     if(!Object.hasOwn(entry,'page')&&Number.isSafeInteger(entry.pageNumber))entry.page=entry.pageNumber;
     if(!Object.hasOwn(entry,'page')&&Number.isSafeInteger(entry.pageIndex))entry.page=entry.pageIndex+1;
-    if(messages.length<128)messages.push(entry);
+    if(messages.length<4096)messages.push(entry);
+    else state.dropped++;
   });
   const embed=document.querySelector('embed,object'),frame=document.querySelector('iframe');
   const capability={embed:!!embed,iframe:!!frame,embedPostMessage:typeof embed?.postMessage,framePostMessage:!!frame?.contentWindow,handshake:'unavailable'};
-  globalThis[key]={messages,capability};
+  state.capability=capability;
+  globalThis[key]=state;
   try{
     // Chromium's own embedder tests use this ordinary message. Only the
     // synthetic fixture is involved; replies containing text are discarded.
@@ -35,7 +38,10 @@ export function installViewportProbe(){
 }
 export function readViewportProbe(){
   const state=globalThis.__ornaViewportProbe;
-  return state?state.messages.splice(0):[];
+  if(!state)return {messages:[],dropped:0};
+  const batch={messages:state.messages.splice(0),dropped:state.dropped};
+  state.dropped=0;
+  return batch;
 }
 export function classifyViewportSamples(samples){
   if(samples.length>=2&&new Set(samples.map(s=>s.expected)).size>=2&&samples.every(s=>{
@@ -44,4 +50,33 @@ export function classifyViewportSamples(samples){
   }))return 'explicit-page-matched';
   if(samples.some(s=>s.messages.some(m=>m.type==='viewport'&&Number.isFinite(m.pageY))))return 'geometry-only';
   return 'no-verified-page';
+}
+
+// Research-only model: uniform US-letter pages, continuous single-column
+// wheel scrolling, known URL anchor, no layout changes. Screen-relative
+// geometry cannot identify arbitrary jumps, and matching samples do not prove
+// a reliable page API. Never use this estimator for stored reading progress.
+export function estimateUniformScroll(state,events,dropped){
+  let {page,previous}=state;
+  const reject=reason=>({page:null,previous:null,reason});
+  if(!Number.isSafeInteger(page))return reject('anchor-lost');
+  if(dropped)return reject('events-dropped');
+  const viewport=events.filter(e=>e.type==='viewport');
+  if(!viewport.length)return reject('no-geometry');
+  for(const event of viewport){
+    if(!['pageY','pageWidth','viewportWidth','viewportHeight'].every(k=>Number.isFinite(event[k]))||
+       event.pageWidth<=0||event.viewportWidth<=0||event.viewportHeight<=0)return reject('invalid-geometry');
+    if(previous){
+      if(['pageWidth','viewportWidth','viewportHeight'].some(k=>Math.abs(event[k]-previous[k])>0.5))return reject('layout-changed');
+      const pitch=event.pageWidth*792/612;
+      const dy=event.pageY-previous.pageY;
+      // A large discontinuity during smooth scrolling may mark a transition
+      // between adjacent pages. The threshold is not a native page identifier.
+      if(Math.abs(dy)>pitch*1.5)return reject('ambiguous-discontinuity');
+      if(Math.abs(dy)>pitch*0.5)page+=Math.sign(dy);
+      if(page<1||page>12)return reject('outside-fixture');
+    }
+    previous=event;
+  }
+  return {page,previous,reason:'continuous-scroll-hypothesis'};
 }

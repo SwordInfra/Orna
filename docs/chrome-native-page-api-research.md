@@ -47,3 +47,24 @@ HTTP documents, tab isolation, navigation races and permission revocation.
 
 This is an internal proposal for review, not an existing Chrome API or a
 submitted upstream request. See [Chrome feature request guidance](https://developer.chrome.com/docs/extensions/support/request-feature).
+
+## Follow-up: MAIN world and continuous scroll (research only)
+
+[Run 46845833258](https://github.com/SwordInfra/Orna/actions/runs/46845833258)
+confirmed that the authorized same-origin HTML embedder in MAIN world received
+native viewport events, but no explicit page identifier. Its iframe control
+received none. Direct local/HTTP PDFs were previously tested only in the
+isolated world; the new probe includes them in MAIN world as well.
+
+The viewport is screen-relative to the most visible page, not a document-wide
+offset. The Chrome source computes the page index internally and emits only
+its geometry. The previous trace for page 2→5 was capped at 128 observations,
+so two detected discontinuities were insufficient evidence of three transitions.
+The probe now drains after each wheel input batch, counts any dropped events,
+and compares a research-only uniform-page continuous-scroll model anchored at
+the fixture's requested page 2 against independent native ground truth for
+3→5→4→2. No oracle page is fed back into the candidate model. A matching
+sequence would not establish a reliable arbitrary-navigation API: identical
+page dimensions and screen positions can belong to different pages. Direct
+jumps, zoom, rotation, mixed sizes, multi-column layout and background tabs
+remain outside the model's assumptions. Never use it for product progress.

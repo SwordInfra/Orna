@@ -1,5 +1,5 @@
 import {readAutomationPage,classifyAutomationSamples,hasCompleteAutomationEvidence} from './chrome-automation-probe.mjs';
-import {installViewportProbe,readViewportProbe,classifyViewportSamples} from './chrome-viewport-probe.mjs';
+import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
@@ -181,7 +181,7 @@ async function observeSessionRestore(lib,url,previousPage){
 // come from standard extension scripting of the top-level document.
 async function investigateViewportBridge(lib,origin,url,localUrl){
   const embedded=[['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
-  const cases=viewportWorld==='MAIN'?embedded:[['online',url+'#page=2'],['local',localUrl+'#page=2'],...embedded];
+  const cases=[['online',url+'#page=2'],['local',localUrl+'#page=2'],...embedded];
   report.viewportWorld=viewportWorld;
   const evidence=[];
   for(const [label,address] of cases){
@@ -199,26 +199,45 @@ async function investigateViewportBridge(lib,origin,url,localUrl){
       row.capability=await execute(installViewportProbe);
       await sleep(500);
       // Flush startup messages; never treat the initial URL as a page result.
-      row.initialMessages=await execute(readViewportProbe);
+      const initial=await execute(readViewportProbe);
+      row.initialMessages=initial.messages;
+      row.initialDropped=initial.dropped;
+      // Use only the requested URL/fixture anchor, never oracle feedback.
+      let model={page:2,previous:null};
+      if(initial.dropped)model={page:null,previous:null,reason:'events-dropped'};
+      else if(initial.messages.some(m=>m.type==='viewport'))model=estimateUniformScroll(model,initial.messages,0);
       let previous=2;
-      for(const targetPage of [5,3]){
+      for(const targetPage of [3,5,4,2]){
+        const messages=[];
+        let dropped=0;
+        const drain=async()=>{
+          const batch=await execute(readViewportProbe);
+          messages.push(...batch.messages);
+          dropped+=batch.dropped;
+        };
         const actual=await scrollNativePage({
           readPage:async()=>(await viewer())?.page,
           expected:previous,targetPage,
           scroll:async(direction,notches)=>{
             const windows=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/);
             execFileSync('xdotool',['windowfocus','--sync',windows.at(-1),'mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+            await drain();
           }
         });
         await sleep(400);
-        const messages=await execute(readViewportProbe);
+        await drain();
+        model=estimateUniformScroll(model,messages,dropped);
         // Preserve intervening observations as research evidence, separately
         // from the final settled message for this actual page.
         const last=messages.filter(m=>m.type==='viewport').at(-1);
-        row.samples.push({expected:actual,messages:last?[last]:[],events:messages});
+        row.samples.push({expected:actual,messages:last?[last]:[],events:messages,dropped,estimatedPage:model.page,estimateReason:model.reason});
         previous=actual;
       }
       row.result=classifyViewportSamples(row.samples);
+      row.continuousScrollModel={
+        matched:row.samples.every(s=>s.estimatedPage===s.expected),
+        samples:row.samples.map(({expected,estimatedPage,dropped,estimateReason})=>({expected,estimatedPage,dropped,estimateReason}))
+      };
     }catch(error){row.result='experiment-error';row.error=error.message;}
     finally{await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'probe viewer closed');}
     evidence.push(row);

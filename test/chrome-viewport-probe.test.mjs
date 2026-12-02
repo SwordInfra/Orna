@@ -13,3 +13,24 @@ test('geometry or URL fragments are not page evidence',()=>{
   assert.equal(classifyViewportSamples([{expected:2,messages:[{type:'viewport',pageY:10,pageWidth:200}]},{expected:5,messages:[{type:'viewport',pageY:40,pageWidth:200}]}]),'geometry-only');
   assert.equal(classifyViewportSamples([{expected:2,messages:[{type:'documentLoaded'}]},{expected:5,messages:[]}]),'no-verified-page');
 });
+
+test('uniform fixture geometry counts continuous boundaries, not absolute pages',async()=>{
+  const {estimateUniformScroll}=await import('./chrome-viewport-probe.mjs');
+  const v=pageY=>({type:'viewport',pageY,pageWidth:816,viewportWidth:899,viewportHeight:707});
+  const state={page:2,previous:null};
+  const forward=estimateUniformScroll(state,[v(0),v(-350),v(-710),v(354),v(0),v(-350),v(-710),v(354),v(0),v(-350),v(-710),v(354)],0);
+  assert.equal(forward.page,5);
+  const backward=estimateUniformScroll({page:5,previous:v(-700)},[v(-350),v(0),v(350),v(-707),v(-350),v(0),v(350),v(-707)],0);
+  assert.equal(backward.page,3);
+  // Identical screen-relative rectangles can belong to different actual pages.
+  // A direct jump from page 2 to page 8 with unchanged geometry is invisible.
+  assert.equal(estimateUniformScroll({page:2,previous:v(0)},[v(0)],0).page,2);
+});
+test('geometry research invalidates on dropped events, layout changes, or absent data',async()=>{
+  const {estimateUniformScroll}=await import('./chrome-viewport-probe.mjs');
+  const v={type:'viewport',pageY:1,pageWidth:816,viewportWidth:899,viewportHeight:707};
+  assert.equal(estimateUniformScroll({page:2,previous:v},[v],1).page,null);
+  assert.equal(estimateUniformScroll({page:2,previous:v},[{...v,pageWidth:900}],0).page,null);
+  assert.equal(estimateUniformScroll({page:2,previous:v},[],0).page,null);
+  assert.equal(estimateUniformScroll({page:null,previous:v},[v],0).page,null);
+});
