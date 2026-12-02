@@ -399,7 +399,7 @@ final class CompanionWindow: NSObject, NSWindowDelegate {
             guard let self = self, response == .alertSecondButtonReturn else { return }
             do {
                 try installer.uninstall(application: self.application, extensionFolder: destination, removeExtension: checkbox.state == .on)
-                NativeActivation.unregister(application: self.application)
+                if checkbox.state == .on { NativeActivation.unregister(application: self.application) }
                 NSApplication.shared.terminate(nil)
             } catch {
                 self.setStatus("Could not uninstall", detail: error.localizedDescription, error: true)

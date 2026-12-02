@@ -29,7 +29,7 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   return stored?.runningVersion===manifest.version?stored:{supported:true,runningVersion:manifest.version};
  }
  async function save(state){
-  const value={...state,runningVersion:manifest.version};
+  const value=Object.fromEntries(Object.entries({...state,runningVersion:manifest.version}).filter(([,v])=>v!==undefined));
   await browser.storage.local.set({[UPDATE_STATE_KEY]:value});
   return value;
  }
@@ -43,7 +43,9 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
     const reply=await request({command:'checkUpdate'});
     if(reply?.protocolVersion!=='1'||reply.error)throw Error('Update host unavailable');
     const availableVersion=newer(reply.availableVersion,manifest.version)?reply.availableVersion:undefined;
-    return await save({supported:true,checkedAt:now(),...(availableVersion?{availableVersion}:{}),...(previous.dismissedVersion?{dismissedVersion:previous.dismissedVersion}:{})});
+    const hostVersion=newer(reply.hostVersion,'0.0.0')?reply.hostVersion:undefined;
+    const availableHostVersion=hostVersion&&newer(reply.availableHostVersion,hostVersion)?reply.availableHostVersion:undefined;
+    return await save({supported:true,checkedAt:now(),...(availableVersion?{availableVersion}:{}),...(hostVersion?{hostVersion}:{}),...(availableHostVersion?{availableHostVersion}:{}),...(reply.hostCheckError?{hostCheckError:true}:{}),...(previous.dismissedVersion?{dismissedVersion:previous.dismissedVersion}:{})});
    }catch{
     return await save({...previous,checkedAt:now(),error:'check',updating:false});
    }
@@ -60,11 +62,33 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
    try{
     const reply=await request({command:'installUpdate',targetVersion});
     if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===targetVersion||newer(reply.installedVersion,targetVersion)))throw Error('Update failed');
-    const state=await save({supported:true,checkedAt:now()});
+    const state=await save({...previous,availableVersion:undefined,updating:false,error:null,checkedAt:now()});
     activate();
     return state;
    }catch(error){
     await save({...previous,updating:false,error:'install'});
+    throw error;
+   }
+  })();
+  try{return await installing;}finally{installing=null;}
+ }
+ async function installHost(targetVersion){
+  if(installing)throw Error('An update is already running');
+  installing=(async()=>{
+   if(checking)await checking;
+   const previous=await status();
+   if(!previous.supported||!newer(targetVersion,previous.hostVersion)||targetVersion!==previous.availableHostVersion)throw Error('Check for updates again');
+   await save({...previous,updating:true,error:null});
+   try{
+    const reply=await request({command:'installHostUpdate',targetVersion});
+    if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===targetVersion||newer(reply.installedVersion,targetVersion)))throw Error('Native Host update failed');
+    // Reconnect to the fixed path and ask the newly launched binary to report
+    // its version; an install response alone is not activation evidence.
+    const confirmed=await request({command:'checkUpdate'});
+    if(confirmed?.protocolVersion!=='1'||confirmed.error||!(confirmed.hostVersion===targetVersion||newer(confirmed.hostVersion,targetVersion)))throw Error('Native Host activation failed');
+    return await save({...previous,hostVersion:confirmed.hostVersion,availableHostVersion:newer(confirmed.availableHostVersion,confirmed.hostVersion)?confirmed.availableHostVersion:undefined,updating:false,error:null,checkedAt:now()});
+   }catch(error){
+    await save({...previous,updating:false,error:'hostInstall'});
     throw error;
    }
   })();
@@ -76,5 +100,5 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   const state=await status();
   return version&&version===state.availableVersion?save({...state,dismissedVersion:version}):state;
  }
- return {status,check,install,dismiss,isInstalling:()=>Boolean(installing)};
+ return {status,check,install,installHost,dismiss,isInstalling:()=>Boolean(installing)};
 }

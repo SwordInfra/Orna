@@ -300,8 +300,8 @@ ready.then(()=>nativeUpdate.check()).catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-native-update')return false;
   if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
-  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
-  if(!Object.hasOwn({status:1,check:1,install:1,dismiss:1},message.type))return false;
+  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),installHost:()=>nativeUpdate.installHost(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
+  if(!Object.hasOwn({status:1,check:1,install:1,installHost:1,dismiss:1},message.type))return false;
   action().then(state=>reply({ok:true,state}),async()=>reply({ok:false,state:await nativeUpdate.status()}));
   return true;
 });

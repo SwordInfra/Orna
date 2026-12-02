@@ -55,9 +55,13 @@ and fixed extension ID/path to retain local reading data.
 
 Direct-distribution extensions independently check for activation every 30
 seconds and on startup. On macOS, a separately signed, headless OrnaNativeHost
-inside the app bundle is the short-lived Native Messaging host (no daemon),
-registered for the pinned
-extension ID only. It reports the managed version and records actual running
+is copied into `~/Library/Application Support/SwordLab/Orna/NativeHost`
+with its version metadata and verification keys. Chrome and Edge register
+that fixed executable for the pinned extension ID only. The optional
+Orna.app remains installed for setup and repair; deleting the app alone
+does not remove the independent host. Existing 1.2.3 installations need
+one run of the new installer to migrate registration; no manager launch
+is needed for subsequent extension or host upgrades. It reports the managed version and records actual running
 version acknowledgements per browser/profile. Only version, browser and a random
 local profile identifier are exchanged; no PDF, record or account data. Store
 builds do not request the nativeMessaging permission. The local version marker
@@ -81,8 +85,17 @@ in About. Installation is never triggered by a remote version check. Existing
 activation polling handles reload after verified replacement. Real Chrome/Edge
 end-to-end acceptance is required before removing the companion.
 
-Uninstall removes the app and its native activation host registration by default; optionally remove managed extension
-files too. Browser profiles, local reading storage and cloud records are not
+Host upgrades reuse the existing signed macOS release feed and immutable DMG.
+The host verifies the approved release and archive hash, mounts read-only,
+checks the companion code signature, and atomically replaces only its own
+directory. The optional app and the extension are not replaced. About offers
+a separate user-approved Native Host update action, and a new connection
+confirms activation. Automatic checks never download an archive. The
+native release version identifies the host artifact; app and installed host
+versions can diverge. Older app launches cannot downgrade the host.
+
+Uninstall removes the app by default while preserving the independent host; explicitly removing managed extension
+files also removes the host and its registration. Browser profiles, local reading storage and cloud records are not
 traversed. Removing the extension through Chrome/Edge can delete browser data.
 No upgrade compatibility or bridge is provided for the old bundled DMG
 architecture. Remove old native apps before installing the new architecture

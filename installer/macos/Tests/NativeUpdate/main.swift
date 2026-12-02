@@ -23,3 +23,18 @@ precondition(upgraded["installedVersion"] == "1.2.0" && downloads == 1)
 _ = try await command(["command":"installUpdate","targetVersion":"1.2.0"])
 precondition(downloads == 1)
 print("PASS: read-only check, explicit target, stale feed rejection, idempotent installation")
+
+let hostRelease = UpdateRelease(kind: .installer, version: "1.2.5", sha256: String(repeating: "b", count: 64), size: 1)
+var hostInstalled = "1.2.4"
+var hostDownloads = 0
+let hostService = NativeUpdateService(current: { hostInstalled }, check: { hostRelease }, install: { candidate in
+    hostDownloads += 1
+    hostInstalled = candidate.version
+    return candidate.version
+}, kind: .installer)
+let hostCheck = try await hostService.handle(JSONSerialization.data(withJSONObject: ["command":"checkUpdate"]))
+let hostOffer = try JSONSerialization.jsonObject(with: hostCheck) as! [String:String]
+precondition(hostOffer["availableVersion"] == "1.2.5" && hostDownloads == 0)
+_ = try await hostService.handle(JSONSerialization.data(withJSONObject: ["command":"installUpdate","targetVersion":"1.2.5"]))
+precondition(hostInstalled == "1.2.5" && hostDownloads == 1)
+print("PASS: separately approved host update")

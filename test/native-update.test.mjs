@@ -37,3 +37,21 @@ test('failure is retryable without activation; unsupported builds never contact 
   const y=fixture(opts);assert.equal((await y.controller.check()).supported,false);assert.equal(y.calls.length,0);
  }
 });
+
+test('host update is separately offered and explicitly approved without reloading extension',async()=>{
+ const data={},calls=[];let activated=0,hostVersion='1.2.4';
+ const browser={runtime:{getManifest:()=>({version:'1.1.0',key:'fixed',permissions:['nativeMessaging']}),getPlatformInfo:async()=>({os:'mac'})},storage:{local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}}};
+ const controller=createNativeUpdateController(browser,{request:async message=>{
+  calls.push(message);
+  if(message.command==='checkUpdate')return {protocolVersion:'1',installedVersion:'1.1.0',hostVersion,availableHostVersion:'1.2.5'};
+  hostVersion=message.targetVersion;return {protocolVersion:'1',installedVersion:hostVersion};
+ },activate:()=>activated++});
+ const state=await controller.check();
+ assert.equal(state.hostVersion,'1.2.4');assert.equal(state.availableHostVersion,'1.2.5');
+ await assert.rejects(controller.installHost('1.2.6'));
+ assert.equal(calls.length,1);
+ const result=await controller.installHost('1.2.5');
+ assert.deepEqual(calls[1],{command:'installHostUpdate',targetVersion:'1.2.5'});
+ assert.equal(result.hostVersion,'1.2.5');assert.equal(result.availableHostVersion,undefined);
+ assert.equal(activated,0);
+});

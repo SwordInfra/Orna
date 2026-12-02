@@ -7,6 +7,7 @@ struct NativeUpdateService {
     let current: () throws -> String
     let check: () async throws -> UpdateRelease
     let install: (UpdateRelease) async throws -> String
+    var kind: ReleaseKind = .extensionPackage
 
     func handle(_ data: Data) async throws -> Data {
         guard let request = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -19,7 +20,7 @@ struct NativeUpdateService {
         switch command {
         case "checkUpdate":
             let release = try await check()
-            guard release.kind == .extensionPackage else { throw InstallFailure(message: "Wrong update type.") }
+            guard release.kind == kind else { throw InstallFailure(message: "Wrong update type.") }
             if installer.compare(release.version, installed) > 0 { result["availableVersion"] = release.version }
         case "installUpdate":
             guard let target = request["targetVersion"] as? String, NativeActivation.validVersion(target) else {
@@ -27,7 +28,7 @@ struct NativeUpdateService {
             }
             if installer.compare(target, installed) > 0 {
                 let release = try await check()
-                guard release.kind == .extensionPackage, release.version == target else {
+                guard release.kind == kind, release.version == target else {
                     throw InstallFailure(message: "The available version changed. Check for updates again.")
                 }
                 result["installedVersion"] = try await install(release)
@@ -61,14 +62,41 @@ enum NativeUpdateHost {
         // replacements still use the original shared .install.lock with the
         // companion application and uninstall.
         let request = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        if request?["command"] as? String == "installUpdate" {
+        let command = request?["command"] as? String
+        let standalone = application.resolvingSymlinksInPath().standardizedFileURL.path == NativeActivation.hostRoot().resolvingSymlinksInPath().standardizedFileURL.path
+        let hostService = NativeUpdateService(current: {
+            try installer.applicationVersion(at: application)
+        }, check: {
+            try await client.check(kind: .installer)
+        }, install: { release in
+            guard standalone else { throw InstallFailure(message: "Run the latest Installer once to deploy the independent Native Host.") }
+            return try await client.installHost(release, host: application)
+        }, kind: .installer)
+        if command == "installUpdate" || command == "installHostUpdate" {
             let lock = open(folder.deletingLastPathComponent().appendingPathComponent(".native-update.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
             guard lock >= 0 else { throw InstallFailure(message: "Cannot open update lock.") }
             defer { close(lock) }
             guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw InstallFailure(message: "Another Orna update is running.") }
+            if command == "installHostUpdate" {
+                guard standalone, var body = request else { throw InstallFailure(message: "Native Host is not independently installed.") }
+                body["command"] = "installUpdate"
+                return try await hostService.handle(JSONSerialization.data(withJSONObject: body))
+            }
             return try await service.handle(data)
         }
-        return try await service.handle(data)
+        let response = try await service.handle(data)
+        if command == "checkUpdate", standalone,
+           var result = try JSONSerialization.jsonObject(with: response) as? [String:String] {
+            result["hostVersion"] = try installer.applicationVersion(at: application)
+            do {
+                let hostResponse = try await hostService.handle(data)
+                if let offer = try JSONSerialization.jsonObject(with: hostResponse) as? [String:String] {
+                    result["availableHostVersion"] = offer["availableVersion"]
+                }
+            } catch { result["hostCheckError"] = "1" }
+            return try JSONSerialization.data(withJSONObject: result)
+        }
+        return response
     }
 
     static func run(application: URL) async -> Int32 {
