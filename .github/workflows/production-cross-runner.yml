@@ -91,7 +91,9 @@ jobs:
           merge-multiple: true
       - run: node test/verify-cross-runner.mjs evidence smoke mixed
   production:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # The protected Environment is the authority for explicitly approved refs.
+    # Never expose the acceptance account on pull_request events.
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
     environment: orna-production-acceptance
     strategy:
       fail-fast: false
