@@ -76,8 +76,7 @@ installation, restart, and native update through the R2 signed redirect path,
 including final MIME, filename and normal user consent. The earlier
 same-origin HTTPS experiment does not establish this transport; keep the
 production release and website install switches disabled until it passes.
-Use only disposable signing identities and an isolated test bucket for
-experiments; never upload a test CRX into the production release prefix.
+Use only disposable signing identities and a random isolated `orna/crx-ci/` prefix in the existing private downloads bucket; never upload a test CRX into the production release prefix. See the [real R2 acceptance harness](../test/crx-acceptance/README.md).
  Set up the dedicated
 production signing identity through the repository's Actions settings. Keep
 the RSA private key securely backed up outside the repository and never reuse

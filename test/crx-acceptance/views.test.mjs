@@ -9,7 +9,7 @@ test('closes every view of the installed extension, not other pages',async()=>{
 });
 test('click uses normal browser link, bound to exact expected URL',async()=>{
  const actions=[];
- const page={url:()=> 'https://test.trycloudflare.com/orna-crx-test/',locator:selector=>({click:async opts=>actions.push([selector,opts])})};
+ const page={url:()=> 'https://swordlab.dev/products/orna/download/ci/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/',locator:selector=>({click:async opts=>actions.push([selector,opts])})};
  await clickInstallLink(page,page.url());
  assert.equal(actions[0][0],'#install');
  await assert.rejects(()=>clickInstallLink(page,'https://other.test/'));

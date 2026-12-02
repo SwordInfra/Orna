@@ -38,13 +38,15 @@ class FullPayload(unittest.TestCase):
             }))
             (payload / 'installed-version.json').write_text('{"version":"0.0.55"}')
             out = root / 'out'
-            url = 'https://sample-test.trycloudflare.com/orna-crx-test/'
-            subprocess.run([sys.executable, str(HERE/'prepare.py'), str(out), 'chrome', url, str(payload)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            url = 'https://assets.swordlab.dev/orna/crx-ci/'+'a'*32+'/'
+            account = 'b'*32
+            r2_source = 'https://'+account+'.r2.cloudflarestorage.com/swordlab-downloads/orna/crx-ci/'+'a'*32+'/*'
+            subprocess.run([sys.executable, str(HERE/'prepare.py'), str(out), 'chrome', url, str(payload), account], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             meta = json.loads((out/'metadata.json').read_text())
             self.assertEqual(meta['versions'], ['0.0.55', '0.0.56'])
             self.assertEqual(meta['url'], url)
             for v in meta['versions']:
-                with unpack(out/f'orna-test-{v}.crx') as z:
+                with unpack(out/f'Orna-{v}.crx') as z:
                     manifest = json.loads(z.read('manifest.json'))
                     self.assertEqual(manifest['version'], v)
                     self.assertEqual(manifest['background']['service_worker'], 'src/background.js')
@@ -56,9 +58,9 @@ class FullPayload(unittest.TestCase):
                     self.assertIn('status.js', z.namelist())
                     raw = hashlib.sha256(base64.b64decode(manifest['key'])).hexdigest()[:32]
                     self.assertEqual(''.join(chr(97+int(c,16)) for c in raw), meta['id'])
-            profile = plistlib.loads((out/'test.mobileconfig').read_bytes())
+            profile = plistlib.loads((out/'Orna-chrome.mobileconfig').read_bytes())
             prefs = profile['PayloadContent'][0]['PayloadContent']['com.google.Chrome']['Forced'][0]['mcx_preference_settings']
-            self.assertEqual(prefs, {'ExtensionInstallSources': [url+'*'], 'ExtensionInstallAllowlist': [meta['id']]})
+            self.assertEqual(prefs, {'ExtensionInstallSources': ['https://swordlab.dev/products/orna/download/ci/'+'a'*32+'/*',url+'*', r2_source], 'ExtensionInstallAllowlist': [meta['id']]})
             self.assertEqual(profile['PayloadScope'], 'User')
             self.assertFalse(profile['PayloadRemovalDisallowed'])
             self.assertFalse((out/'disposable-key.pem').exists())
