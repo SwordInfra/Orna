@@ -2,12 +2,37 @@
 
 Follow-up to [#68](https://github.com/SwordInfra/Orna/issues/68). The old bundled DMG production workflow is retired; there is no legacy client migration or compatibility bridge.
 
-The browser extension version comes from manifest.json. The Linux workflow
-runs the existing extension validation before production publication, builds
-the stable-ID direct-distribution payload, then packages it as a root-relative
-ZIP. It never invokes a macOS runner. The archive has deterministic entry order,
+The browser extension version comes from manifest.json. The Linux extension gate
+builds the stable-ID direct-distribution payload once, packages it as a root-relative
+ZIP, and validates the same archive on both real browsers before production publication.
+It never invokes a macOS runner. The archive has deterministic entry order,
 timestamps and permissions, and is checked for unsafe names, duplicate paths,
 symlinks, size limits, manifest version and pinned extension key before signing.
+
+## Required merge and publication gate
+
+Every pull request runs `extension-gate.yml` (without path filters). Its stable
+check name is **Required extension gate**. It requires successful packaging,
+the complete extension validation, real Edge Cloud acceptance, real Chrome
+native/opt-in visual progress acceptance, actual release upgrade retention on
+both browsers, and independent Linux host native reading smoke plus its final
+verifier. Missing, failed, skipped or cancelled dependencies do not pass.
+
+The four browser acceptance workflows download the same verified ZIP from the
+package job; test-specific permissions, endpoints and browser instrumentation
+are applied only to disposable copies, never the ZIP. The main-branch release
+invokes the same gate for a new version and publishes that run's tested archive
+without rebuilding it. No new version means no publication. The stable gate
+check should be required by the main branch ruleset with up-to-date PRs and no
+direct pushes. Enable it only after the first candidate gate has passed.
+
+Protected production-account acceptance remains explicit dispatch on the
+candidate PR branch, for changes that affect production sync or account behavior.
+Those scenarios reuse the existing account with independently declared settings.
+They do not expose production credentials to normal PR checks. See the
+[upgrade acceptance evidence](upgrade-acceptance.md). Native installer-specific
+checks are still separately scoped; actual Native Host upgrade/rollback
+acceptance is deferred until the installer design is settled.
 
 ## Reproduce a ZIP
 

@@ -1,0 +1,64 @@
+name: Independent browser smoke
+on:
+  workflow_call:
+    inputs:
+      candidate-artifact:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-edge
+        if: matrix.role == 'A'
+        with:
+          role: ${{ matrix.role }}
+      - uses: ./.github/actions/prepare-chrome
+        if: matrix.role == 'B'
+      - uses: ./.github/actions/acceptance-payload
+        if: inputs.candidate-artifact != ''
+        with:
+          artifact: ${{ inputs.candidate-artifact }}
+      - name: Verify independent Edge native capture (no production credentials)
+        if: matrix.role == 'A'
+        env:
+          ORNA_ROLE: ${{ matrix.role }}
+          ORNA_ACCEPTANCE_MODE: smoke
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+        run: node test/production-cross-runner.mjs
+      - name: Verify independent Chrome native capture (no production credentials)
+        if: matrix.role == 'B'
+        env:
+          ORNA_ROLE: B
+          ORNA_ACCEPTANCE_MODE: smoke
+          ORNA_ACCEPTANCE_PAIR: mixed
+          ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-B.json
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/production-cross-runner.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-smoke-${{ matrix.role }}
+          path: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
+          if-no-files-found: error
+  verify-smoke:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: independent-smoke-*
+          path: evidence
+          merge-multiple: true
+      - run: node test/verify-cross-runner.mjs evidence smoke mixed

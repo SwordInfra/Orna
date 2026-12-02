@@ -2,7 +2,6 @@ name: Validate extension
 on:
   push:
     branches-ignore: [main]
-  pull_request:
   workflow_call:
 jobs:
   validate:

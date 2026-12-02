@@ -606,7 +606,8 @@ async function accept(d){
 async function setupEdge(){
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
   if(withUpgrade)await cp(oldPayload,payload,{recursive:true});
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',withUpgrade?join(temp,'candidate'):payload],{stdio:'inherit'});
+  if(process.env.ORNA_CANDIDATE_PAYLOAD)await cp(process.env.ORNA_CANDIDATE_PAYLOAD,withUpgrade?join(temp,'candidate'):payload,{recursive:true});
+  else execFileSync(process.execPath,['scripts/build-installer-payload.mjs',withUpgrade?join(temp,'candidate'):payload],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   if(production){

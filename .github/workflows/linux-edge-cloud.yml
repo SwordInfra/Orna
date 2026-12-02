@@ -1,15 +1,10 @@
 name: Linux Edge Cloud acceptance
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'test/linux-edge-cloud.mjs'
-      - 'test/benchmark-resume.mjs'
-      - '.github/workflows/linux-edge-cloud.yml'
-      - 'manifest.json'
-      - 'package*.json'
-      - 'scripts/build-installer-payload.mjs'
-      - 'installer/macos/extension-*.txt'
+  workflow_call:
+    inputs:
+      candidate-artifact:
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,6 +32,10 @@ jobs:
       - name: Prepare two isolated Linux home directories
         run: |
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /home/orna-ci-a /home/orna-ci-b
+      - uses: ./.github/actions/acceptance-payload
+        if: inputs.candidate-artifact != ''
+        with:
+          artifact: ${{ inputs.candidate-artifact }}
       - name: Run real Edge native PDF cloud acceptance
         env:
           ORNA_EDGE_EXECUTABLE: /usr/bin/microsoft-edge-stable

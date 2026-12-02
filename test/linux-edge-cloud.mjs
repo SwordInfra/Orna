@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm,stat,cp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -171,7 +171,8 @@ async function resume(d,p){
 }
 try{
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  if(process.env.ORNA_CANDIDATE_PAYLOAD)await cp(process.env.ORNA_CANDIDATE_PAYLOAD,payload,{recursive:true});
+  else execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   manifest.host_permissions.push('http://127.0.0.1/*');

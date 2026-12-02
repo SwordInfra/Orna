@@ -1,21 +1,10 @@
 name: Real browser upgrade retention
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'test/upgrade-retention*'
-      - 'test/production-cross-runner.mjs'
-      - 'test/linux-chrome-native.mjs'
-      - 'test/native-pdf-fixture.mjs'
-      - 'test/chrome-file-chooser-portal.py'
-      - 'manifest.json'
-      - 'package*.json'
-      - 'vendor/**'
-      - '_locales/**'
-      - 'installer/macos/extension-*.txt'
-      - 'scripts/build-installer-payload.mjs'
-      - '.github/actions/prepare-*/**'
-      - '.github/workflows/upgrade-retention.yml'
+  workflow_call:
+    inputs:
+      candidate-artifact:
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +29,10 @@ jobs:
           role: A
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B'
+      - uses: ./.github/actions/acceptance-payload
+        if: inputs.candidate-artifact != ''
+        with:
+          artifact: ${{ inputs.candidate-artifact }}
       - uses: actions/checkout@v4
         with:
           ref: 879c6b9b905f929a711369ef480176ed81614b88

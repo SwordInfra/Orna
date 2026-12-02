@@ -291,7 +291,8 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   if(oldPayload)await cp(oldPayload,payload,{recursive:true});
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',oldPayload?candidate:payload],{stdio:'inherit'});
+  if(process.env.ORNA_CANDIDATE_PAYLOAD)await cp(process.env.ORNA_CANDIDATE_PAYLOAD,oldPayload?candidate:payload,{recursive:true});
+  else execFileSync(process.execPath,['scripts/build-installer-payload.mjs',oldPayload?candidate:payload],{stdio:'inherit'});
   if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
     const manifestPath=join(dir,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));

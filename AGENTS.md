@@ -1,6 +1,7 @@
 # Repository workflow
 
 - Never push directly to main. Use a dedicated branch and pull request; merge only after required CI checks pass.
+- Require the `Required extension gate` on every PR: validated package, real Edge/Chrome, real upgrade retention and independent browser smoke must all succeed. Do not bypass failed, cancelled or skipped required checks. Changes affecting production cloud behavior require the applicable protected production acceptance on the candidate branch before merge.
 
 ## CI runner selection
 

@@ -168,6 +168,7 @@ For Windows 10/11 x64, see the [Windows installer and updater](installer/windows
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
 - [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
+- [Required extension merge and release gate](docs/extension-release.md#required-merge-and-publication-gate) — one candidate ZIP, real Edge and Chrome, fail-closed publication.
 
 ### macOS web installation
 

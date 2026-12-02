@@ -1,0 +1,24 @@
+name: Prepare verified candidate ZIP
+description: Extract the same candidate archive built by the extension gate
+inputs:
+  artifact:
+    required: true
+    description: Candidate release artifact name
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/orna-candidate-archive
+    - name: Verify and extract candidate ZIP
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=$(node -p "require('./manifest.json').version")
+        archive="$RUNNER_TEMP/orna-candidate-archive/Orna-Extension-$version.zip"
+        python3 scripts/build-extension-zip.py --verify "$archive" "$version"
+        sha256sum "$archive"
+        mkdir "$RUNNER_TEMP/orna-candidate-payload"
+        python3 -m zipfile -e "$archive" "$RUNNER_TEMP/orna-candidate-payload"
+        echo "ORNA_CANDIDATE_PAYLOAD=$RUNNER_TEMP/orna-candidate-payload" >> "$GITHUB_ENV"

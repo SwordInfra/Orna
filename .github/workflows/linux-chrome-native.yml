@@ -1,17 +1,10 @@
 name: Linux Chrome native PDF acceptance
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'test/linux-chrome-native.mjs'
-      - 'test/native-pdf-fixture.mjs'
-      - '.github/actions/prepare-chrome/**'
-      - 'test/chrome-file-chooser-portal.py'
-      - '.github/workflows/linux-chrome-native.yml'
-      - 'manifest.json'
-      - 'package*.json'
-      - 'scripts/build-installer-payload.mjs'
-      - 'installer/macos/extension-*.txt'
+  workflow_call:
+    inputs:
+      candidate-artifact:
+        type: string
+        required: true
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-chrome
         id: desktop
+      - uses: ./.github/actions/acceptance-payload
+        if: inputs.candidate-artifact != ''
+        with:
+          artifact: ${{ inputs.candidate-artifact }}
       - name: Verify real Chrome native PDF capabilities
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable

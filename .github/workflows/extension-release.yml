@@ -1,21 +1,5 @@
 name: Extension release
 on:
-  pull_request:
-    paths:
-      - 'manifest.json'
-      - 'package*.json'
-      - 'src/**'
-      - 'vendor/**'
-      - '_locales/**'
-      - 'scripts/build-installer-payload.mjs'
-      - 'scripts/build-extension-zip.py'
-      - 'scripts/extension-release.mjs'
-      - 'scripts/release-version.mjs'
-      - 'installer/macos/*key.txt'
-      - 'installer/macos/extension-id.txt'
-      - 'test/**'
-      - '.github/workflows/extension-release.yml'
-      - '.github/workflows/validate.yml'
   push:
     branches: [main]
   workflow_dispatch:
@@ -41,39 +25,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/extension-release.mjs --check
-  validate-release:
+  extension-gate:
     needs: preflight
     if: needs.preflight.outputs.publish == 'true'
-    uses: ./.github/workflows/validate.yml
-  package:
-    needs: preflight
-    if: github.event_name == 'pull_request' || needs.preflight.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Test extension distribution
-        run: node --test test/installer-payload.test.mjs test/extension-release.test.mjs
-      - name: Build extension ZIP
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./manifest.json').version")
-          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
-          mkdir "$RUNNER_TEMP/extension-release"
-          archive="$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip"
-          python3 scripts/build-extension-zip.py "$RUNNER_TEMP/extension" "$archive"
-          python3 scripts/build-extension-zip.py --verify "$archive" "$version"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: orna-extension
-          path: ${{ runner.temp }}/extension-release/*.zip
-          if-no-files-found: error
+    uses: ./.github/workflows/extension-gate.yml
   publish:
-    needs: [preflight, validate-release, package]
+    needs: [preflight, extension-gate]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.preflight.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -93,4 +50,5 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./manifest.json').version")
+          python3 scripts/build-extension-zip.py --verify "$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip" "$version"
           node scripts/extension-release.mjs --publish "$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip" "$RUNNER_TEMP/update.json"

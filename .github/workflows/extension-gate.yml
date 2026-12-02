@@ -1,0 +1,68 @@
+name: Extension acceptance gate
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test extension distribution
+        run: node --test test/installer-payload.test.mjs test/extension-release.test.mjs
+      - name: Build extension ZIP
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./manifest.json').version")
+          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
+          mkdir "$RUNNER_TEMP/extension-release"
+          archive="$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip"
+          python3 scripts/build-extension-zip.py "$RUNNER_TEMP/extension" "$archive"
+          python3 scripts/build-extension-zip.py --verify "$archive" "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orna-extension
+          path: ${{ runner.temp }}/extension-release/*.zip
+          if-no-files-found: error
+  validate:
+    uses: ./.github/workflows/validate.yml
+  real-edge:
+    needs: package
+    uses: ./.github/workflows/linux-edge-cloud.yml
+    with:
+      candidate-artifact: orna-extension
+  real-chrome:
+    needs: package
+    uses: ./.github/workflows/linux-chrome-native.yml
+    with:
+      candidate-artifact: orna-extension
+  upgrade-retention:
+    needs: package
+    uses: ./.github/workflows/upgrade-retention.yml
+    with:
+      candidate-artifact: orna-extension
+  independent-smoke:
+    needs: package
+    uses: ./.github/workflows/independent-browser-smoke.yml
+    with:
+      candidate-artifact: orna-extension
+  required:
+    name: Required extension gate
+    if: ${{ always() }}
+    needs: [package, validate, real-edge, real-chrome, upgrade-retention, independent-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require every acceptance dependency to succeed
+        env:
+          ORNA_GATE_RESULTS: ${{ toJSON(needs) }}
+        run: node scripts/check-extension-gate.mjs
