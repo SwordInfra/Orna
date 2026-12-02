@@ -48,7 +48,16 @@ export function verifyUpgradeRetention(before,after,version,{signedInOff=false}=
   assert.equal(local.readingStatus,'reading');
   assert.ok(before.books.every(b=>b.shelfId===local.shelfId));
   assert.ok(before.shelves.some(s=>s.id===local.shelfId));
-  for(const key of ['permissions','shelves','books'])assert.deepEqual(after[key],before[key],key+' must survive upgrade');
+  // Version 0.0.56 adds exactly one required direct-distribution origin for
+  // the signed release feed and archive. Preserve every existing grant, and
+  // reject any other addition (including API permissions) or removal.
+  const permissions=structuredClone(before.permissions);
+  const signedReleaseOrigin='https://assets.swordlab.dev/*';
+  if(newer('0.0.56',before.version)&&!newer('0.0.56',version)){
+    permissions.origins=[...new Set([...permissions.origins,signedReleaseOrigin])].sort();
+  }
+  assert.deepEqual(after.permissions,permissions,'permissions must survive upgrade with only declared release-origin addition');
+  for(const key of ['shelves','books'])assert.deepEqual(after[key],before[key],key+' must survive upgrade');
 }
 
 export function verifyNativeResume(source,page,proof){

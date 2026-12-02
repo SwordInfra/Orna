@@ -18,6 +18,8 @@ test('installer payload has pinned ID, only runtime files and no source maps', a
     assert.deepEqual(JSON.parse(await readFile(join(output, 'installed-version.json'))),{version:manifest.version});
     assert.equal(original.key, undefined, 'store builds must not use direct distribution ID');
     assert.ok(manifest.permissions.includes('nativeMessaging'));
+    assert.deepEqual(manifest.host_permissions,[...original.host_permissions,'https://assets.swordlab.dev/*']);
+    assert.ok(!original.host_permissions.includes('https://assets.swordlab.dev/*'));
     assert.deepEqual(manifest.externally_connectable,{matches:['https://swordlab.dev/products/orna/download/*']});
     assert.equal(original.externally_connectable,undefined);
     assert.ok(!original.permissions.includes('nativeMessaging'), 'native host is direct-distribution only');

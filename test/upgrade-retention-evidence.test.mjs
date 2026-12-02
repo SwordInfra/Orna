@@ -54,3 +54,22 @@ test('signed-in Off retention requires original login and unchanged disabled set
   for(const mutate of [x=>x.signedOut=true,x=>x.off.credentialRetained=false,x=>x.off.account='changed',x=>x.off.disabled=false,x=>x.off.storageDisabled=false,x=>x.off.settings.sync_mode='orna_cloud',x=>x.off.settings.updated_at++]){const bad=structuredClone(b);mutate(bad);assert.throws(()=>verifyUpgradeRetention(a,bad,'0.0.49',{signedInOff:true}));}
   assert.throws(()=>verifyUpgradeRetention(a,b,'0.0.49'));
 });
+
+test('0.0.56 adds only the declared signed-release host without losing any existing grants',()=>{
+ const old=structuredClone(before);
+ const candidate={...structuredClone(after),version:'0.0.56',reloadAttempt:'0.0.48->0.0.56'};
+ candidate.permissions.origins.push('https://assets.swordlab.dev/*');
+ verifyUpgradeRetention(old,candidate,'0.0.56');
+ for(const mutate of [
+  x=>x.permissions.origins.pop(),
+  x=>x.permissions.origins.shift(),
+  x=>x.permissions.origins.push('https://example.com/*'),
+  x=>x.permissions.permissions.push('downloads'),
+  x=>x.permissions.permissions.pop()
+ ]){
+  const broken=structuredClone(candidate);mutate(broken);
+  assert.throws(()=>verifyUpgradeRetention(old,broken,'0.0.56'));
+ }
+ const premature=structuredClone(after);premature.permissions.origins.push('https://assets.swordlab.dev/*');
+ assert.throws(()=>verifyUpgradeRetention(old,premature,'0.0.49'));
+});
