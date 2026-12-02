@@ -5,6 +5,7 @@ import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
+import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -20,7 +21,7 @@ const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false};
+const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
@@ -39,6 +40,9 @@ async function launch(){
  try{
   child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--vmodule=extension_updater=2,extension_downloader=2,crx_installer=2,extension_service=2,update_install_gate=2','about:blank'],{stdio:['ignore',browserLog,browserLog]});
  }finally{closeSync(browserLog);}
+ await connect();
+}
+async function connect(){
  const port=await until(async()=>{
   const content=await readFile(join(profileDir,'DevToolsActivePort'),'utf8');
   const port=Number(content.split('\n')[0]);
@@ -51,12 +55,24 @@ async function launch(){
  result.browserVersion=browser.version();
  context=browser.contexts()[0];
 }
+async function disconnect(){
+ if(!browser)return;
+ await browser.close();
+ browser=null;context=null;
+ assert.equal(child.exitCode,null,'CDP disconnect unexpectedly closed browser');
+ assert.equal(child.signalCode,null,'CDP disconnect unexpectedly signalled browser');
+}
 async function stop(){
  if(!child)return;
+ if(child.exitCode===null&&child.signalCode===null){
+  if(!browser)await connect();
+  // Normal browser shutdown, not an extension reload or a file replacement.
+  const session=await browser.newBrowserCDPSession();
+  await session.send('Browser.close').catch(()=>{});
+  await until(()=>child.exitCode!==null||child.signalCode!==null,15000,'browser did not exit normally');
+ }
  if(browser)await browser.close().catch(()=>{});
- child.kill('SIGTERM');
- await until(()=>child.exitCode!==null||child.signalCode!==null,15000,'browser did not exit');
- child=null;browser=null;
+ child=null;browser=null;context=null;
 }
 async function page(url){const p=await context.newPage();await p.goto(url,{waitUntil:'domcontentloaded'});return p;}
 async function snapshot(p,name){
@@ -191,22 +207,41 @@ try{
  }
  await closeExtensionViews(context,meta.id);
  await writeFile(join(evidence,'update-before-idle.json'),JSON.stringify(await updateEvidence(),null,2));
- // Leave all extension views closed. Poll disk metadata (no new extension
- // page) for the browser to commit the new installed version.
- await sleep(12000);
- const active=await until(async()=>{
+ // Verify the browser actually staged the signed package before testing activation.
+ const staged=await until(async()=>{
+  const state=await updateEvidence();
+  return updatePackagePresent(state,nextVersion)&&state;
+ },45000,'native update package was not staged');
+ result.updateDownloaded=true;
+ await writeFile(join(evidence,'update-staged.json'),JSON.stringify(staged,null,2));
+ // Playwright attaches extension service-worker targets. Remove that possible
+ // source of keepalive while allowing the normal browser process to run.
+ await disconnect();
+ const deadline=Date.now()+90000;
+ let activated=false;
+ do{
   const state=await updateEvidence();
   await writeFile(join(evidence,'update-state.json'),JSON.stringify(state,null,2));
-  const records=[state.Preferences,state['Secure Preferences']].filter(Boolean);
-  if(!records.some(entry=>entry.manifestVersion===nextVersion||entry.path?.split('/').at(-1)===nextVersion||entry.path?.split('/').at(-1)?.startsWith(nextVersion+'_')))return false;
-  return await checkVersion(nextVersion);
- },90000,'native update did not activate signed target version after extension pages closed');
- assert.equal(active,true);
+  if(activeVersionRecorded(state,nextVersion)){activated=true;break;}
+  await sleep(1500);
+ }while(Date.now()<deadline);
+ if(activated){
+  await connect();
+  await until(()=>checkVersion(nextVersion),25000,'active update failed runtime verification');
+  result.idleActivationVerified=true;
+  result.activationMode='idle';
+  result.updated=true;
+  stage='updated-restart';
+  await stop();await launch();
+ }else{
+  // Chromium may defer a staged update while a background worker is active.
+  // Record the distinction, then verify its documented normal-restart path.
+  result.activationMode='browser-restart';
+  stage='updated-restart';
+  await stop();await launch();
+ }
+ await until(()=>checkVersion(nextVersion),45000,'staged native update did not activate after normal browser restart');
  result.updated=true;
- // Check a fresh browser session also loads the updated package.
- stage='updated-restart';
- await stop();await launch();
- await until(()=>checkVersion(nextVersion),25000,'updated extension did not survive browser restart');
  result.updatedRestartConfirmed=true;
  result.dataRetained=true;
  stage='passed';

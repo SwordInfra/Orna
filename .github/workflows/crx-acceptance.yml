@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         browser: [edge, chrome]
     steps:
@@ -63,17 +64,29 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/crx-test"
-          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2 > "$root/evidence/tunnel.log" 2>&1 &
-          tunnel=$!
+          tunnel=''
           server=''
-          trap 'kill "$tunnel" 2>/dev/null || true; if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
+          trap 'if [[ -n "$tunnel" ]]; then kill "$tunnel" 2>/dev/null || true; fi; if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
           origin=''
-          for i in {1..45}; do
-            origin=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$root/evidence/tunnel.log" | head -1 || true)
+          # Quick Tunnels are rate-limited. Wait and retry only on a transient
+          # provisioning failure; do not run competing provisioning jobs.
+          for attempt in 1 2 3; do
+            log="$root/evidence/tunnel-$attempt.log"
+            cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2 > "$log" 2>&1 &
+            tunnel=$!
+            for i in {1..30}; do
+              origin=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" | head -1 || true)
+              [[ -n "$origin" ]] && break
+              kill -0 "$tunnel" 2>/dev/null || break
+              sleep 2
+            done
             [[ -n "$origin" ]] && break
-            sleep 2
+            kill "$tunnel" 2>/dev/null || true
+            wait "$tunnel" 2>/dev/null || true
+            tunnel=''
+            [[ "$attempt" == 3 ]] || sleep "$((attempt * 30))"
           done
-          [[ -n "$origin" ]]
+          [[ -n "$origin" ]] || { echo "::error::Temporary HTTPS tunnel provisioning failed"; exit 1; }
           python3 test/crx-acceptance/prepare.py "$root" "${{ matrix.browser }}" "$origin/orna-crx-test/" "$RUNNER_TEMP/orna-payload"
           cp "$root/metadata.json" "$root/evidence/"
           shasum -a 256 "$root"/*.crx > "$root/evidence/crx-sha256.txt"
