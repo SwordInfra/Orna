@@ -38,6 +38,9 @@ test('macOS Safari is isolated from Chromium private capabilities', async () => 
   assert.equal(adapter.extensionSettingsUrl('id'),null);
   assert.equal(adapter.nativeProgress,null);
   assert.equal(adapter.visualProgress,null);
+  assert.equal(typeof adapter.geometryProgress,'function');
+  assert.equal(getBrowserAdapter('Chrome/158.0').geometryProgress,null);
+  assert.equal(getBrowserAdapter('Edg/158.0').geometryProgress,null);
   assert.equal(await hasFileSchemeAccess({}),false);
   assert.equal(await hasFileSchemeAccess({extension:{isAllowedFileSchemeAccess:async()=>true}}),true);
   assert.equal(await hasFileSchemeAccess({extension:{isAllowedFileSchemeAccess:async()=>false}}),false);

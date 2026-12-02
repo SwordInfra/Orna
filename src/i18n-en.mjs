@@ -1,5 +1,12 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  'Safari 页码实验':'Safari page experiment',
+  '实验性页码估算，不会保存或同步进度。':'Experimental page estimate; progress is not saved or synced.',
+  '正在读取 PDF 页面尺寸…':'Reading PDF page dimensions…',
+  '正在读取 PDF：{0} / {1} bytes':'Reading PDF: {0} / {1} bytes',
+  '正在读取页面尺寸：{0} / {1}':'Reading page dimensions: {0} / {1}',
+  '实验已启动，关闭弹窗后查看 PDF 页码面板。':'Experiment started. Close the popup to see the PDF page panel.',
+
   "请先授权页码采集。":"Authorize page tracking first.",
   "请完成当前浏览器所需的全部授权后继续。":"Grant all permissions required by your browser to continue.",
   "未授权，请完成授权后继续。":"Access not granted. Grant permission to continue.",
