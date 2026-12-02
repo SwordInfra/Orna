@@ -14,3 +14,16 @@ test('browser native confirmation must identify test extension',()=>{
  assert.equal(chooseAction(lines(title,'Add extension'),title,'browser').type,'c');
  assert.equal(chooseAction(lines('Add extension'),title,'browser'),null);
 });
+
+test('foreground Install confirmation takes precedence over background review hint',()=>{
+ const screen=lines(title,'Profile not installed. Double-click to review.','Are you sure you want to install','profile “Orna CRX Test edge”?','The author of this profile is unknown.','Install','Show Details','Cancel');
+ assert.deepEqual(chooseAction(screen,title,'profile'),{type:'c',text:'Install',x:100,y:250});
+});
+test('split title across confirmation lines is recognized',()=>{
+ const screen=lines('Are you sure you want to install profile “Orna','CRX Test edge”?','Install','Cancel');
+ assert.equal(chooseAction(screen,title,'profile')?.text,'Install');
+});
+test('unrelated foreground confirmation does not match dimmed background title',()=>{
+ const screen=lines(title,'Profile not installed. Double-click to review.','Are you sure you want to install','profile “Unrelated Profile”?','Install','Cancel');
+ assert.equal(chooseAction(screen,title,'profile'),null);
+});
