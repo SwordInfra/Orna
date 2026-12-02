@@ -140,8 +140,11 @@ jobs:
     needs: [preflight, validate-release, crx-package]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.preflight.outputs.crx_publish == 'true'
     runs-on: ubuntu-latest
+    environment: orna-production
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -151,7 +154,7 @@ jobs:
           path: ${{ runner.temp }}/crx-payload
       - name: Sign and verify release on Linux
         env:
-          ORNA_CRX_SIGNING_KEY: ${{ secrets.ORNA_CRX_SIGNING_KEY }}
+          ORNA_CRX_SIGNING_KEY: ${{ secrets.ORNA_CRX_PRODUCTION_SIGNING_KEY }}
           ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
           ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
         run: python3 scripts/crx_package.py build "$RUNNER_TEMP/crx-payload" "$RUNNER_TEMP/crx-release"

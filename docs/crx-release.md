@@ -68,7 +68,7 @@ production signing identity through the repository's Actions settings. Keep
 the RSA private key securely backed up outside the repository and never reuse
 the legacy installer key or a disposable test key.
 
-- Actions secret: `ORNA_CRX_SIGNING_KEY` (RSA private key in PEM).
+- Environment secret: `ORNA_CRX_PRODUCTION_SIGNING_KEY` (RSA private key in PEM), in the `orna-production` environment restricted to the exact `main` branch. Do not create a repository secret with this name.
 - Actions variable: `ORNA_CRX_PUBLIC_KEY` (base64 SPKI DER public key, not secret).
 - Actions variable: `ORNA_CRX_EXTENSION_ID` (32 lowercase a–p characters derived
   from the first 16 bytes of SHA-256 of the SPKI DER, converting each hex nibble
@@ -77,8 +77,23 @@ the legacy installer key or a disposable test key.
 - Set `ORNA_CRX_RELEASE_ENABLED` to `true` only when the signing identity,
   public asset routing and acceptance gates are ready.
 
-The secret is supplied only to the trusted main Linux signing step. The builder
-fails if it does not match the independently pinned public key/ID or if the
+The secret is supplied only to the trusted main Linux signing step and the explicit manual identity verification job. Both jobs bind to `orna-production`; the new secret name deliberately prevents fallback to the old repository-level secret.
+
+### Signing secret migration
+
+1. Confirm the environment deployment branch policy is selected branches and tags, with only the branch `main` allowed and no tag patterns.
+2. From the owner’s secure private-key backup, set the environment secret (do not regenerate the key):
+
+   ```sh
+   gh secret set ORNA_CRX_PRODUCTION_SIGNING_KEY --env orna-production --repo SwordInfra/Orna < ~/.config/swordlab/orna-crx/signing-key.pem
+   ```
+
+3. After the workflow changes are merged, manually dispatch **Verify CRX production signing identity** on main, while CRX release remains disabled. It verifies the private key and the independently pinned public key/ID without publishing or exposing the key.
+4. Only after successful verification, remove the old repository-level `ORNA_CRX_SIGNING_KEY` secret. Confirm the production key exists only in the protected environment and secure offline backups. Never attempt to extract a stored GitHub secret through a workflow.
+
+The production release job fails closed if the environment secret is missing. Do not enable publication until the migration, branch protections and native acceptance gate are complete.
+
+The builder fails if the signing key does not match the independently pinned public key/ID or if the
 identity is the legacy one. Once the public pointer exists, it binds the
 identity across releases. Do not rotate the identity; protect and back up the
 production key. Never put private material in source control, artifacts or
