@@ -1,3 +1,4 @@
+import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
@@ -47,6 +48,7 @@ $('#exit-settings').addEventListener('click',event=>{
   $('#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
+installCrxUpdateUI();
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
