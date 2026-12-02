@@ -20,7 +20,7 @@ import { updateReadingStatus } from './reading-status.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
-  normalizePdfUrl, cloudReaderPath, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
+  normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, needsSafariCoverRetry } from './cover-state.mjs';
@@ -384,6 +384,16 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       if(!result.recognized)setTimeout(()=>serialWrite(s=>visualProgress.sample(s),{background:true}).catch(()=>{}),1000);
       return result;
     }
+    case 'resolve-pdf-reader': {
+      const tab=await chrome.tabs.get(message.tabId);
+      if(!tab?.active||tab.url!==message.expectedUrl)return {reader:null};
+      const scope=cloudReaderPath(tab.url)?await pdfStorage.sessionScope():null;
+      const candidate=matchTrackedPdfTab(await records.identities(),tab,scope);
+      const book=candidate&&await records.get(candidate.id);
+      const latest=await chrome.tabs.get(tab.id);
+      if(latest.url!==tab.url||!latest.active||scope&&await pdfStorage.sessionScope()!==scope)return {reader:null};
+      return {reader:matchTrackedPdfTab(book?[book]:[],latest,scope)?{bookId:book.id,scope}:null};
+    }
     case 'chrome-visual-stop': {
       return visualProgress?.stop(message.tabId)||{enabled:false};
     }
@@ -656,7 +666,7 @@ async function scheduleLibrarySync(){
 }
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
-  if(['chrome-visual-start','chrome-visual-stop'].includes(message.type)&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
+  if(['chrome-visual-start','chrome-visual-stop','resolve-pdf-reader'].includes(message.type)&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   serialWrite(signal=>handleAction(message,signal,receivedAt),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
     .then(result => {

@@ -1,4 +1,4 @@
-import {normalizePdfUrl,recordKind} from '../core.mjs';
+import {cloudReaderPath,matchTrackedPdfTab} from '../core.mjs';
 import {createRecordStore} from '../record-store.mjs';
 import {pageProgress,validPage} from '../pdf-progress.mjs';
 import {validSafariCheckpoints} from './safari-auto.mjs';
@@ -30,15 +30,15 @@ export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{},ge
       if(session?.sessionId===sessionId)await revoke(tab.id);
       return {enabled:false};
     }
-    const scope=auto?await getScope():null;
+    const alias=cloudReaderPath(tab.url);
+    const scope=auto||alias?await getScope():null;
     const book=await records.get(bookId);
-    // Signed URL aliases need account-bound validation in a subsequent PR.
-    const url=normalizePdfUrl(tab.url,{allowSuffixlessOnline:true});
-    if(!url||!book?.tracked||recordKind(book)!=='pdf'||book.url!==url)
+    if(!matchTrackedPdfTab(book?[book]:[],tab,scope)||(alias&&message.readerScope!==scope))
       throw Error('PDF record is no longer available');
     if((book.progress?.updatedAt??null)!==expectedRevision||(book.progress?.page??null)!==expectedPage)
       throw Error('Reading progress changed; restart the experiment');
     if(type==='enable-auto'){
+      if(alias&&await getScope()!==scope)throw Error('Account changed');
       if(!validSafariCheckpoints(message.checkpoints,pageCount)||message.checkpoints[1].page!==page)throw Error('Verify two separated PDF pages first');
       await sessions.set({[key]:{sessionId,bookId,url:tab.url,documentId:sender.documentId??null,pageCount,scope,expiresAt:now()+SESSION_AGE}});
       return {enabled:true};
@@ -47,8 +47,8 @@ export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{},ge
       if(!session||session.sessionId!==sessionId||session.bookId!==bookId||session.url!==tab.url||
         session.documentId!==(sender.documentId??null)||session.pageCount!==pageCount||
         session.scope!==scope||session.expiresAt<=now())throw Error('Automatic capture session expired or changed');
-      if(await getScope()!==scope)throw Error('Account changed');
     }
+    if((auto||alias)&&await getScope()!==scope)throw Error('Account changed');
     const progress=pageProgress(book.progress,page,now());
     const next={...book,progress};
     delete next.nativeProgressRestore;delete next.nativeProgressRestoreSource;delete next.nativeProgressSample;

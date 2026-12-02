@@ -51,6 +51,19 @@ export function findTrackedRecord(books, raw) {
   return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)
     || books.find(b => b.tracked === true && recordKind(b) === 'pdf' && pdf && b.url === pdf);
 }
+// The signed destination is a reader URL, never a new record identity.
+// Strip only the fragment; the query is required to download signed bytes.
+export function readerDocumentUrl(raw){
+  if(!cloudReaderPath(raw))return normalizePdfUrl(raw,{allowSuffixlessOnline:true});
+  const url=new URL(raw);url.hash='';return url.href;
+}
+export function matchTrackedPdfTab(books,tab,scope){
+  if(!tab||tab.pendingUrl||tab.status!=='complete')return null;
+  const book=findTrackedRecord(books,tab.url);
+  if(!book||recordKind(book)!=='pdf')return null;
+  if(cloudReaderPath(tab.url)&&(!scope||book.cloudReader?.scope!==scope))return null;
+  return book;
+}
 // Storage availability is independent of the original record source.
 // A local PDF remains local even when a private cloud copy exists.
 export function cloudStoredLocal(book,status){
