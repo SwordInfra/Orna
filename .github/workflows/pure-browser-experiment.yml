@@ -51,5 +51,7 @@ jobs:
         if: always()
         with:
           name: pure-browser-full-${{ matrix.browser }}
-          path: ${{ runner.temp }}/full-payload.json
+          path: |
+            ${{ runner.temp }}/full-payload.json
+            ${{ runner.temp }}/full-payload.json.png
           if-no-files-found: error

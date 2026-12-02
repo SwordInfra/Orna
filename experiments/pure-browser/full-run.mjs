@@ -41,14 +41,29 @@ async function action(page,name,{prompt=false,timeout=240000}={}){
  await page.bringToFront();
  await page.locator('#'+name).click();
  let helper;
- if(prompt){
-  console.log('USER CONSENT',name,'— approve the isolated browser permission prompt');
-  if(process.env.ORNA_FS_AUTO_CONSENT==='1'){
-   helper=spawn('/usr/bin/python3',[join(here,'consent.py'),'allow'],{stdio:'inherit'});
+ const completion=page.waitForFunction(()=>['ok','error'].includes(document.querySelector('#status').textContent),{},{timeout,polling:250});
+ try{
+  if(prompt){
+   console.log('USER CONSENT',name,'— approve the isolated browser permission prompt');
+   if(process.env.ORNA_FS_AUTO_CONSENT==='1'){
+    helper=spawn('/usr/bin/python3',[join(here,'consent.py'),'allow'],{stdio:'inherit'});
+    const invoked=new Promise((resolve,reject)=>{
+     helper.once('error',reject);
+     helper.once('exit',code=>code===0?resolve():reject(Error('Native permission helper failed: '+code)));
+    });
+    // Successful invocation is NOT a grant. The page must acknowledge it.
+    // If the page finishes without a prompt, stop the unused helper.
+    await Promise.race([completion,invoked]);
+   }
   }
- }
- try{await page.waitForFunction(()=>['ok','error'].includes(document.querySelector('#status').textContent),{},{timeout});}
- finally{helper?.kill();}
+  await completion;
+ }catch(error){
+  console.error('Action failed:',name,await page.locator('#status').textContent({timeout:1000}).catch(()=>null));
+  if(process.env.ORNA_FS_REPORT){
+   await page.screenshot({path:process.env.ORNA_FS_REPORT+'.png',timeout:2000}).catch(()=>{});
+  }
+  throw error;
+ }finally{helper?.kill();completion.catch(()=>{});}
  const status=await page.locator('#status').textContent(),result=JSON.parse(await page.locator('#result').textContent());
  assert.equal(status,'ok',JSON.stringify(result));record(name,result);return result;
 }

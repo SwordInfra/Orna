@@ -43,8 +43,7 @@ def text(node):
     except Exception:
         return ""
 
-deadline = time.monotonic() + 60
-while time.monotonic() < deadline:
+def find_button():
     desktop = pyatspi.Registry.getDesktop(0)
     for app in desktop:
         if not re.search(r"chrome|chromium|edge", app.name or "", re.I):
@@ -63,10 +62,37 @@ while time.monotonic() < deadline:
                         if button.getRole() == pyatspi.ROLE_PUSH_BUTTON and text(button).lower() in wanted:
                             bounds = button.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                             if bounds.width > 0 and bounds.height > 0:
-                                subprocess.run(["xdotool", "mousemove", str(bounds.x + bounds.width // 2),
-                                                str(bounds.y + bounds.height // 2), "click", "1"], check=True)
-                                print("Approved real browser dialog:", decision, flush=True)
-                                sys.exit(0)
+                                return (bounds.x, bounds.y, bounds.width, bounds.height)
                 parent = parent.parent
+    return None
+
+deadline = time.monotonic() + 45
+while time.monotonic() < deadline:
+    if find_button():
+        break
     time.sleep(.25)
-raise SystemExit("No matching visible Orna file permission dialog; refusing to override browser permissions")
+else:
+    raise SystemExit("No matching visible Orna file permission dialog")
+
+# Chromium protects new permission dialogs against accidental early clicks.
+# Wait for the prompt to settle, then re-resolve its current geometry.
+time.sleep(1.5)
+for attempt in range(1, 5):
+    bounds = find_button()
+    if bounds is None:
+        raise SystemExit("Permission dialog disappeared before an explicit click")
+    x, y, width, height = bounds
+    subprocess.run(["xdotool", "mousemove", str(x + width // 2),
+                    str(y + height // 2), "sleep", "0.15",
+                    "mousedown", "1", "sleep", "0.1", "mouseup", "1"], check=True)
+    print("Clicked native permission button:", decision, "attempt", attempt, "bounds", bounds, flush=True)
+    # Do not equate a successful X11 event with browser consent.
+    # Confirm the same native prompt disappears; the test page independently
+    # requires granted permission and verifies the resulting files.
+    time.sleep(1)
+    if find_button() is None:
+        time.sleep(.3)
+        if find_button() is None:
+            print("Native permission dialog dismissed", flush=True)
+            sys.exit(0)
+raise SystemExit("Native permission dialog did not close after four clicks")
