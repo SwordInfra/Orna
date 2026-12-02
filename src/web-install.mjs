@@ -3,12 +3,19 @@ export const WEB_INSTALL_URL='https://swordlab.dev/products/orna/download/';
 export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.navigator?.userAgent||''}={}){
  if(sender?.url!==WEB_INSTALL_URL&&sender?.url!==WEB_INSTALL_URL+'#macos-install')return null;
  if(sender.origin&&sender.origin!=='https://swordlab.dev')return null;
- if(message?.type!=='orna-install-status'||Object.keys(message).length!==1)return null;
+ if(!['orna-install-status','orna-browser-install-status'].includes(message?.type)||Object.keys(message).length!==1)return null;
  const manifest=api.runtime.getManifest();
  const browser=browserKind(userAgent);
- if(!manifest.key||!manifest.permissions?.includes('nativeMessaging'))return {ready:false};
+ if(!manifest.key)return {ready:false};
  try{
   if((await api.runtime.getPlatformInfo()).os!=='mac')return {ready:false};
+  // Browser-native installation has no companion app. Keep this probe
+  // separate from the existing installer verification protocol until cutover.
+  if(message.type==='orna-browser-install-status'){
+   if(!/\b(?:Chrome|Edg)\//.test(userAgent))return {ready:false};
+   return {ready:true,version:manifest.version,browser};
+  }
+  if(!manifest.permissions?.includes('nativeMessaging'))return {ready:false};
   const key='ornaNativeActivationProfile';
   let profile=(await api.storage.local.get(key))[key];
   if(typeof profile!=='string'||!/^[-a-f0-9]{36}$/.test(profile)){
