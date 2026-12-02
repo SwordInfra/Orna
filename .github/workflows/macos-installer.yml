@@ -83,6 +83,8 @@ jobs:
         run: |
           swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/UpdateClient.swift installer/macos/Sources/ExtensionArchive.swift installer/macos/Sources/NativeActivation.swift installer/macos/Sources/BrowserSetupState.swift installer/macos/Tests/main.swift -o "$RUNNER_TEMP/installer-tests"
           "$RUNNER_TEMP/installer-tests"
+          swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/NativeActivation.swift installer/macos/Sources/NativeUpdate.swift installer/macos/Sources/UpdateClient.swift installer/macos/Sources/ExtensionArchive.swift installer/macos/Tests/NativeUpdate/main.swift -o "$RUNNER_TEMP/native-update-tests"
+          "$RUNNER_TEMP/native-update-tests"
           swiftc installer/macos/Sources/InstallerCore.swift installer/macos/Sources/NativeActivation.swift installer/macos/Sources/BrowserSetupState.swift installer/macos/Tests/BrowserSetup/main.swift -o "$RUNNER_TEMP/browser-setup-tests"
           "$RUNNER_TEMP/browser-setup-tests"
       - name: Configure Developer ID and notarization

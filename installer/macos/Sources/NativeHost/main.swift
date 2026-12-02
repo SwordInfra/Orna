@@ -4,4 +4,5 @@ import Foundation
 // through to the application's interactive entry point, even with bad args.
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.first == NativeActivation.origin else { exit(1) }
-exit(NativeActivation.run())
+let application = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+exit(await NativeUpdateHost.run(application: application))

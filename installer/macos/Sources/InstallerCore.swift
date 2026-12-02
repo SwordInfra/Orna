@@ -237,7 +237,7 @@ struct ExtensionInstaller {
         if exists { try exchange(stage, destination) }
         else { try fm.moveItem(at: stage, to: destination) }
     }
-    func install(payload: URL, destination: URL, companion: URL? = nil, applicationDestination: URL? = nil, beforeApplicationCommit: () throws -> Void = {}) throws -> String {
+    func install(payload: URL, destination: URL, companion: URL? = nil, applicationDestination: URL? = nil, requireExisting: Bool = false, beforeApplicationCommit: () throws -> Void = {}) throws -> String {
         let incoming = try manifest(at: payload)
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -247,6 +247,7 @@ struct ExtensionInstaller {
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw InstallFailure(message: "Another Orna installation is running.") }
         try rejectLink(destination)
         let existed = fm.fileExists(atPath: destination.path)
+        if requireExisting && !existed { throw InstallFailure(message: "Orna is no longer installed.") }
         if existed {
             let old = try manifest(at: destination)
             guard old.key == incoming.key else { throw InstallFailure(message: "The extension ID would change. Existing installation was not modified.") }
