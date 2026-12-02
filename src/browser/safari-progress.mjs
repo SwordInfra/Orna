@@ -1,9 +1,12 @@
-import {normalizePdfUrl,recordKind} from '../core.mjs';
+import {readerDocumentUrl,recordKind,cloudReaderPath} from '../core.mjs';
 const LIMIT=96*1024*1024,CHUNK=192*1024;
 
 // Explicit user-initiated diagnostic only. Keep the same page-fetch + isolated
 // script transfer used in the real Safari V2.1 trial. No screenshot or rendering.
-export function createSafariGeometryProgress(api,{parse=readGeometry}={}){
+export function createSafariGeometryProgress(api,{parse=readGeometry,resolve=async(tab)=>{
+  const result=await api.runtime.sendMessage({namespace:'weblibrary',type:'resolve-pdf-reader',tabId:tab.id,expectedUrl:tab.url});
+  return result?.ok?result.reader:null;
+}}={}){
   const run=async(tabId,func,args=[])=>{
     const rows=await api.scripting.executeScript({target:{tabId},func,args});
     if(rows?.length!==1||rows[0].error)throw Error('Safari PDF script failed');
@@ -11,8 +14,11 @@ export function createSafariGeometryProgress(api,{parse=readGeometry}={}){
   };
   return {
     async start(tab,book,language,onProgress=()=>{}){
-      const url=normalizePdfUrl(tab?.url,{allowSuffixlessOnline:true});
-      if(!Number.isInteger(tab?.id)||!url||!book?.tracked||recordKind(book)!=='pdf'||book.url!==url)throw Error('Select a saved native PDF first');
+      const url=readerDocumentUrl(tab?.url);
+      if(!Number.isInteger(tab?.id)||!url||!book?.tracked||recordKind(book)!=='pdf')throw Error('Select a saved native PDF first');
+      const alias=Boolean(cloudReaderPath(url));
+      const reader=await resolve(tab);
+      if(reader?.bookId!==book.id||(alias&&!reader.scope))throw Error('Select a saved native PDF first');
       const token=crypto.randomUUID();
       await api.scripting.executeScript({target:{tabId:tab.id},files:['src/browser/safari-content.bundle.js']});
       try{
@@ -32,8 +38,10 @@ export function createSafariGeometryProgress(api,{parse=readGeometry}={}){
         // the isolated global is document-scoped, and the document ticket must
         // still be present when we finish. The start function verifies identity.
         const current=await api.tabs.get(tab.id);
-        if(current?.url!==tab.url)throw Error('PDF tab changed');
-        return await run(tab.id,(u,t,id,p,l)=>globalThis.__ornaSafariGeometry.start(u,t,id,p,l),[url,token,book.id,pages,language]);
+        if(current?.url!==tab.url||current.pendingUrl)throw Error('PDF tab changed');
+        const latest=await resolve(current);
+        if(latest?.bookId!==book.id||latest.scope!==reader.scope)throw Error('PDF record or account changed');
+        return await run(tab.id,(u,t,id,p,l,s)=>globalThis.__ornaSafariGeometry.start(u,t,id,p,l,s),[url,token,book.id,pages,language,reader.scope??null]);
       }finally{await run(tab.id,t=>globalThis.__ornaSafariGeometry?.finish(t),[token]).catch(()=>{});}
     }
   };

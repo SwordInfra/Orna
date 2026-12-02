@@ -19,7 +19,7 @@ import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
-import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -44,7 +44,7 @@ const categoryTrigger = $('#add-category-picker .category-trigger');
 categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
-let activeTab;
+let activeTab,cloudReader=null;
 const adapter=getBrowserAdapter();
 const visualSupported=Boolean(adapter.visualProgress);
 const safariGeometry=adapter.geometryProgress?.(globalThis.browser||chrome);
@@ -62,7 +62,9 @@ function targetDescriptor() {
 function renderAdd() {
   const current = mode === 'current';
   const target = targetDescriptor();
-  const existing = target && findTrackedRecord(records,target.url);
+  const alias=current&&cloudReaderPath(activeTab?.url);
+  const aliasBook=alias&&cloudReader?.url===activeTab?.url?records.find(b=>b.id===cloudReader.bookId):null;
+  const existing = aliasBook||(target && findTrackedRecord(records,target.url));
   const display = existing || target;
   const creating = picker.value === NEW_CATEGORY;
   const fileBlocked = Boolean(target?.url.startsWith('file:') && !fileAllowed);
@@ -80,18 +82,18 @@ function renderAdd() {
   $('#add-category-picker .category-trigger').disabled = busy;
   const button = $('#add-current');
   button.classList.toggle('is-saved',Boolean(existing && !creating));
-  button.disabled = busy || fileBlocked || (!target && !(current && creating)) ||
+  button.disabled = busy || Boolean(alias) || fileBlocked || (!target && !(current && creating)) ||
     (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
   button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
     creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
-  const visualBook=current&&findTrackedRecord(records,activeTab?.url);
+  const visualBook=current&&(alias?aliasBook:findTrackedRecord(records,activeTab?.url));
   const showVisual=visualSupported&&Boolean(visualBook&&recordKind(visualBook)==='pdf'&&!fileBlocked);
   const visualEnabled=visualSessions[activeTab?.id]?.url===activeTab?.url&&Boolean(activeTab?.url);
   $('#chrome-visual-progress').hidden=!showVisual;
   $('#chrome-visual-progress').disabled=busy;
   $('#chrome-visual-progress').textContent=t(visualEnabled?'停止页码采集':visualPermission?'启用页码采集':'授权页码采集');
   $('#chrome-visual-note').hidden=!showVisual;
-  const showGeometry=Boolean(safariGeometry&&visualBook&&recordKind(visualBook)==='pdf'&&visualBook.url===target?.url);
+  const showGeometry=Boolean(safariGeometry&&visualBook&&recordKind(visualBook)==='pdf'&&(aliasBook||visualBook.url===target?.url));
   $('#safari-geometry-progress').hidden=!showGeometry;
   $('#safari-geometry-progress').disabled=busy;
   $('#safari-geometry-note').hidden=!showGeometry;
@@ -100,11 +102,11 @@ function renderAdd() {
   $('#current-title').textContent = title;
   $('#current-title').title = title;
   $('#current-source').textContent = display
-    ? (display.url.startsWith('file:') ? t('本地文件') : new URL(display.url).hostname)
+    ? (display.url?.startsWith('file:') || display.type==='local' ? t('本地文件') : new URL(display.url||activeTab.url).hostname)
     : t('可添加其他链接');
   const kind = $('#current-kind');
   kind.hidden = !display;
-  kind.textContent = display ? t(recordLabel({...display,type:display.url.startsWith('file:')?'local':'online'})) : '';
+  kind.textContent = display ? t(recordLabel({...display,type:display.type==='local'||display.url?.startsWith('file:')?'local':'online'})) : '';
   // Do not fetch a page merely to preview it: use the local design and any cached cover.
   const cover = $('.current-file-icon');
   const version = ++previewVersion;
@@ -164,6 +166,12 @@ async function load() {
   ]);
   if (version !== loadVersion) return;
   const [tab] = tabs;
+  let reader=null;
+  if(cloudReaderPath(tab?.url)){
+    try{reader=(await command('resolve-pdf-reader',{tabId:tab.id,expectedUrl:tab.url})).reader;}catch{}
+  }
+  if(version!==loadVersion)return;
+  cloudReader=reader?{...reader,url:tab.url}:null;
   const nextRecords=(data.books||[]).filter(b=>b.tracked===true),nextPdf=pdfStatuses||{},previousPdf=pdfStorageStatuses;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
@@ -177,7 +185,7 @@ async function load() {
   pdfStorageStatuses=pdfStatuses||{};
   records = (data.books || []).filter(book=>book.tracked === true);
   picker.refresh(categoryOptions(data.shelves || []));
-  const existing = findTrackedRecord(records,tab?.url);
+  const existing = cloudReaderPath(tab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,tab?.url);
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
   existingIdentity = existing?.id;
   renderAdd();
@@ -332,7 +340,7 @@ $('#chrome-visual-progress').addEventListener('click',async()=>{
 });
 $('#safari-geometry-progress').addEventListener('click',async()=>{
   if(busy||!activeTab||!safariGeometry)return;
-  const book=findTrackedRecord(records,activeTab.url);
+  const book=cloudReaderPath(activeTab.url)?records.find(b=>b.id===cloudReader?.bookId&&cloudReader.url===activeTab.url):findTrackedRecord(records,activeTab.url);
   if(!book||recordKind(book)!=='pdf')return;
   busy=true;renderAdd();
   try{
@@ -348,7 +356,7 @@ $('#add-mode-toggle').addEventListener('click',()=>{
   mode = mode === 'current' ? 'link' : 'current';
   message('');
   if (mode === 'current') {
-    const existing = findTrackedRecord(records,activeTab?.url);
+    const existing = cloudReaderPath(activeTab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,activeTab?.url);
     if (existing && picker.value !== NEW_CATEGORY) picker.select(existing.shelfId);
   }
   renderAdd();

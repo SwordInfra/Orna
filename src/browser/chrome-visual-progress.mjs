@@ -3,7 +3,7 @@ import {hasVisualPermission} from './identity.mjs';
 // image storage. Only known glyphs and the page/total control are accepted.
 import {createRecordStore} from '../record-store.mjs';
 import {DIGITS} from './chrome-digit-templates.mjs';
-import {findTrackedRecord,recordKind,cloudReaderPath} from '../core.mjs';
+import {matchTrackedPdfTab,cloudReaderPath} from '../core.mjs';
 import {pageProgress,validPage} from '../pdf-progress.mjs';
 
 function runs(start,end,predicate){
@@ -79,13 +79,7 @@ export async function captureChromePage(api,tab){
   }finally{bitmap.close();}
 }
 export const VISUAL_SESSIONS='chromeVisualProgressSessions';
-export function matchVisualBook(books,tab,scope){
-  if(!tab||tab.pendingUrl||tab.status!=='complete')return null;
-  const book=findTrackedRecord(books,tab.url);
-  if(!book||recordKind(book)!=='pdf')return null;
-  if(cloudReaderPath(tab.url)&&(!scope||book.cloudReader?.scope!==scope))return null;
-  return book;
-}
+export const matchVisualBook=matchTrackedPdfTab;
 // A fresh remote/imported revision must not be overwritten by an old open tab.
 // Require a genuine observed page change after baselining that revision.
 export function applyVisualPage(book,page,previous,now=Date.now()){
