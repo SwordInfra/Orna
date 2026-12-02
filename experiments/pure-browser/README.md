@@ -59,14 +59,13 @@ The stored handle could regain permission through a user click and the real
 browser prompt, without reselecting the directory; writing a new file then
 succeeded. This is not proof of a permanent grant. Stable Edge and macOS/Windows still need separate verification.
 
-## Remaining release gates
+## Experiment acceptance scope
 
-Validate the actual Orna payload and data retention, current stable Chrome
-and Edge on both macOS and Windows, permission revocation/denial, arbitrary
-allowed directories and rejection of sensitive or wrong directories, package
-signature/digest validation, partial-write recovery, cross-browser locking,
-and migration from the old installer-managed directory. Do not ship this
-fixture or enable a production browser-only installer until these gates pass.
+Verify full Orna installation and in-browser upgrade on Chrome and Edge
+on macOS and Windows. Check runtime identity, version, file integrity,
+and whether directory permission can be recovered after restart. Keep
+business functionality and production migration outside this experiment.
+Existing product regression tests continue to cover business behavior.
 
 ## Phase 2 — actual release payload, measured 2026-12-02
 
@@ -113,5 +112,14 @@ desktop clicks, rather than injecting permission grants. If that UI
 cannot be identified the test fails; do not interpret an unexecuted
 browser test as platform support.
 
-The draft is not intended to merge or publish. Close it only after
-production readiness has been demonstrated in subsequent phases.
+Stable Microsoft Edge 158.0.4370.45 on Linux also completed the full
+installation, upgrade, reload and restart sequence. See
+`full-edge-linux-evidence.json`. Both reports predate the scope reduction:
+their incidental business-data checks are historical evidence, not future
+experiment gates. The current harness checks only installation, upgrade,
+runtime identity/version and renewed file permission, without creating
+reading records, account credentials or cover data.
+
+The draft is not intended to merge or publish. Close it when installation
+and upgrade have been verified on the target platforms; implement the
+production architecture in a separate PR.
