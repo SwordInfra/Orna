@@ -1,0 +1,74 @@
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+
+const command=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:15000}).trim();
+
+// CI-only normal GUI interaction. Only click text on the real screen when
+// the disposable test profile/extension title is also visible.
+export function chooseAction(lines,title,mode,state={}){
+ const normal=s=>s.trim().replace(/…/g,'...').toLowerCase();
+ const allText=normal(lines.map(l=>l.text).join(' '));
+ const has=s=>allText.includes(normal(s));
+ const titleLine=lines.find(l=>normal(l.text)===normal(title))||
+  lines.find(l=>normal(l.text).includes(normal(title)));
+ const button=names=>lines.find(l=>names.includes(normal(l.text)));
+ if(mode==='profile'){
+  const install=button(['install','install...']);
+  // A modal leaves the downloaded profile row visible underneath.
+  // Match the confirmation itself and prioritize the foreground action.
+  const confirmation=allText.match(/are you sure you want to install\s+profile\s+[“"']?([^”"'?]+)[”"']?\?/);
+  if(confirmation){
+   if(!normal(confirmation[1]).includes(normal(title)))return null;
+   return install?{type:'c',...install}:null;
+  }
+  // Vision can omit the entire bold heading of the small unsigned-profile
+  // warning. Accept this exact transition only after reviewing this test
+  // profile in the same disposable runner session.
+  if(!has(title)){
+   if(state.reviewedTitle===title&&has('System Settings')&&has('Device Management')&&
+      has('The author of this profile is unknown.')&&has('Make sure you trust the sender before installing.')&&
+      button(['show details'])&&button(['cancel'])&&install&&normal(install.text)==='install')
+    return {type:'c',...install};
+   return null;
+  }
+  if(install)return {type:'c',...install};
+  if(titleLine&&has('Profile not installed')&&has('Double-click to review'))
+   return {type:'dc',...titleLine};
+ }
+ const expectedHost=state.expectedHost||'127.0.0.1:8765';
+ if(mode==='install-link'&&lines.some(l=>{
+  const text=normal(l.text).replace(/^https?:\/\//,'');
+  return text===expectedHost||text.startsWith(expectedHost+'/orna-crx-test');
+ })){
+  const link=button(['install test extension']);
+  if(link)return {type:'c',...link};
+ }
+ if(mode==='browser'&&has(title)){
+  const add=button(['add extension','add']);
+  if(add)return {type:'c',...add};
+ }
+ return null;
+}
+export function screenAction({app,mode,title,evidence,recognizer,state={}}){
+ command('osascript',['-e',`tell application "${app}" to activate`]);
+ const screen=join(evidence,mode+'-latest.png');
+ command('screencapture',['-x',screen]);
+ const lines=JSON.parse(command(recognizer,[screen]));
+ let action=chooseAction(lines,title,mode,state);
+ if(mode==='profile'&&lines.some(l=>l.text.includes('The author of this profile is unknown'))){
+  // The modal is small relative to the desktop; separately recognize its
+  // central region at greater scale. An explicit different title vetoes.
+  const modal=JSON.parse(command(recognizer,[screen,'modal']));
+  console.log('profile modal:',JSON.stringify(modal.map(l=>l.text)));
+  const modalText=modal.map(l=>l.text).join(' ');
+  const named=/are you sure you want to install\s+profile\s+/i.test(modalText);
+  if(named)action=chooseAction(modal,title,mode,state);
+ }
+ console.log(mode+' screen:',JSON.stringify(lines.map(l=>l.text)));
+ if(!action)return 'no matching screen action';
+ command('cliclick',[`${action.type}:${action.x},${action.y}`]);
+ if(mode==='profile'&&action.text.replace(/…/g,'...').toLowerCase()==='install...')
+  state.reviewedTitle=title;
+ if(mode==='profile'&&action.text.toLowerCase()==='install')delete state.reviewedTitle;
+ return 'clicked '+action.type+' '+action.text;
+}
