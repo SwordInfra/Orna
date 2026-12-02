@@ -1,14 +1,20 @@
 import {normalizePdfUrl,recordKind} from '../core.mjs';
 import {createRecordStore} from '../record-store.mjs';
 import {pageProgress,validPage} from '../pdf-progress.mjs';
+import {validSafariCheckpoints} from './safari-auto.mjs';
+const sessionKey=id=>'safariAutoProgress:'+id;
+const SESSION_AGE=12*60*60*1000;
 
-// Called from the background's serialized queue. Estimated pages never use
-// this route: only explicit user confirmation can publish a page.
-export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{}}={}){
+// Called from the background's serialized queue. Automatic estimates are
+// accepted only in a reader-verified, explicitly enabled experiment.
+export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{},getScope=async()=>null}={}){
   const records=createRecordStore(api.storage.local);
+  const sessions=api.storage.session;
+  const revoke=async tabId=>{if(sessions)await sessions.remove(sessionKey(tabId));};
   async function confirm(message,sender){
-    const {type,bookId,page,pageCount,expectedRevision,expectedPage}=message;
-    if(type!=='confirm-page'||typeof bookId!=='string'||!bookId||
+    const {type,bookId,page,pageCount,expectedRevision,expectedPage,sessionId}=message;
+    const auto=type==='auto-page'||type==='enable-auto'||type==='disable-auto';
+    if(!['confirm-page','auto-page','enable-auto','disable-auto'].includes(type)||typeof bookId!=='string'||!bookId||
       !validPage(pageCount)||!validPage(page)||page>pageCount||
       !(expectedRevision===null||Number.isSafeInteger(expectedRevision)&&expectedRevision>=0)||
       !(expectedPage===null||validPage(expectedPage)))throw Error('Invalid confirmed PDF page');
@@ -17,6 +23,14 @@ export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{}}={
     const tab=await api.tabs.get(sender.tab.id);
     if(tab?.id!==sender.tab.id||tab.url!==sender.url||tab.pendingUrl||tab.status!=='complete'||!tab.active)
       throw Error('PDF tab changed');
+    if(auto&&(!sessions||typeof sessionId!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(sessionId)))throw Error('Invalid automatic capture session');
+    const key=sessionKey(tab.id);
+    const session=auto?(await sessions.get(key))[key]:null;
+    if(type==='disable-auto'){
+      if(session?.sessionId===sessionId)await revoke(tab.id);
+      return {enabled:false};
+    }
+    const scope=auto?await getScope():null;
     const book=await records.get(bookId);
     // Signed URL aliases need account-bound validation in a subsequent PR.
     const url=normalizePdfUrl(tab.url,{allowSuffixlessOnline:true});
@@ -24,6 +38,17 @@ export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{}}={
       throw Error('PDF record is no longer available');
     if((book.progress?.updatedAt??null)!==expectedRevision||(book.progress?.page??null)!==expectedPage)
       throw Error('Reading progress changed; restart the experiment');
+    if(type==='enable-auto'){
+      if(!validSafariCheckpoints(message.checkpoints,pageCount)||message.checkpoints[1].page!==page)throw Error('Verify two separated PDF pages first');
+      await sessions.set({[key]:{sessionId,bookId,url:tab.url,documentId:sender.documentId??null,pageCount,scope,expiresAt:now()+SESSION_AGE}});
+      return {enabled:true};
+    }
+    if(type==='auto-page'){
+      if(!session||session.sessionId!==sessionId||session.bookId!==bookId||session.url!==tab.url||
+        session.documentId!==(sender.documentId??null)||session.pageCount!==pageCount||
+        session.scope!==scope||session.expiresAt<=now())throw Error('Automatic capture session expired or changed');
+      if(await getScope()!==scope)throw Error('Account changed');
+    }
     const progress=pageProgress(book.progress,page,now());
     const next={...book,progress};
     delete next.nativeProgressRestore;delete next.nativeProgressRestoreSource;delete next.nativeProgressSample;
@@ -31,5 +56,5 @@ export function createSafariProgressWriter(api,{now=Date.now,onChanged=()=>{}}={
     if(progress!==book.progress)onChanged([book],[next]);
     return {progress};
   }
-  return {confirm};
+  return {confirm,revoke};
 }

@@ -41,7 +41,7 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
-const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
+const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
 // Use the same serialized queue as imported/cloud progress and restore.
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-safari-progress'||!confirmedProgress)return false;
@@ -646,6 +646,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
+  if(confirmedProgress&&(changes.url||changes.status==='loading'))serialWrite(()=>confirmedProgress.revoke(_tabId),{background:true}).catch(()=>{});
   if(changes.url){
     invalidateNativeCache();visualProgress?.invalidate();
     if(visualProgress)serialWrite(()=>visualProgress.stop(_tabId),{background:true}).catch(()=>{});
@@ -660,6 +661,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 // and on the existing reading alarm; only changed online pages are queued.
 chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
 chrome.tabs.onRemoved?.addListener(tabId=>{
+  if(confirmedProgress)serialWrite(()=>confirmedProgress.revoke(tabId),{background:true}).catch(()=>{});
   visualProgress?.invalidate();
   if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});
   invalidateNativeCache();

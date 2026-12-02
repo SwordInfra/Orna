@@ -65,10 +65,10 @@ test('background accepts confirmed Safari pages only and Continue Reading reuses
   const event=()=>({listeners:[],addListener(fn){this.listeners.push(fn);}});
   const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
   const oldChrome=globalThis.chrome;
-  const opened=[];
+  const opened=[],session={};
   let present=true;
   const api={
-    storage:{local:fixtureStorage(data)},
+    storage:{local:fixtureStorage(data),session:{get:async k=>({[k]:session[k]}),set:async v=>Object.assign(session,v),remove:async k=>delete session[k]}},
     runtime:{id:'extension',getURL:p=>'safari-web-extension://extension/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},
     permissions:{onAdded:event(),contains:async()=>false},
     alarms:{onAlarm:event(),create:async()=>{}},
@@ -87,10 +87,19 @@ test('background accepts confirmed Safari pages only and Continue Reading reuses
     assert.equal(saved.ok,true);assert.equal(saved.progress.page,3);
     assert.equal(data.books[0].progress.page,3);
     assert.equal((await send({namespace:'orna-safari-progress',...msg},sender)).ok,false);
+    const sessionId='session-1234567890123456';
+    const auto={namespace:'orna-safari-progress',bookId:'a',pageCount:17,expectedRevision:saved.progress.updatedAt,expectedPage:3,sessionId};
+    assert.equal((await send({...auto,type:'auto-page',page:5},sender)).ok,false);
+    assert.equal((await send({...auto,type:'enable-auto',page:15,checkpoints:[{page:3,y:1965},{page:15,y:13600}]},sender)).ok,true);
+    const captured=await send({...auto,type:'auto-page',page:5},sender);
+    assert.equal(captured.ok,true);
+    assert.equal(data.books[0].progress.page,5);
+    // A subsequent worker callback with the old revision cannot overwrite.
+    assert.equal((await send({...auto,type:'auto-page',page:6},sender)).ok,false);
     present=false;
     const result=await send({namespace:'weblibrary',type:'open-record',bookId:'a'});
     assert.equal(result.ok,true);
-    assert.deepEqual(opened,[{url:url+'#page=3'}]);
+    assert.deepEqual(opened,[{url:url+'#page=5'}]);
   }finally{
     if(oldNavigator)Object.defineProperty(globalThis,'navigator',oldNavigator);else delete globalThis.navigator;
     globalThis.chrome=oldChrome;

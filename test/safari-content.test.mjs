@@ -50,3 +50,59 @@ test('Safari content experiment requires same-document ticket and tracked record
     await assert.rejects(controller.start(url,'ticket','a',pages),/no longer available/);
   }finally{controller.stop();w.close();}
 });
+
+test('verified experimental auto-save debounces outer scroll and stops on layout change',async()=>{
+  const {outputFiles}=await build({entryPoints:['src/browser/safari-content.mjs'],bundle:true,format:'iife',write:false});
+  const url='https://example.test/book.pdf';
+  const dom=new JSDOM('<html><body><embed type="application/pdf" style="height:100%;width:100%"></body></html>',{url,runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document;
+  Object.defineProperty(d,'contentType',{value:'application/pdf'});
+  let book={tracked:true,kind:'pdf',url,progress:{version:2,page:8,updatedAt:100}},shadow,scroll,y=0;
+  const originalAttach=w.Element.prototype.attachShadow;
+  w.Element.prototype.attachShadow=function(init){shadow=originalAttach.call(this,init);return shadow;};
+  const add=w.addEventListener.bind(w);
+  w.addEventListener=(kind,fn,options)=>{if(kind==='scroll')scroll=fn;return add(kind,fn,options);};
+  Object.defineProperty(w,'scrollY',{get:()=>y});
+  Object.defineProperty(w,'innerHeight',{value:799});
+  Object.defineProperty(w,'innerWidth',{value:1324});
+  const messages=[];
+  w.browser={runtime:{sendMessage:async m=>{
+    messages.push(m);
+    if(m.type==='enable-auto')return {ok:true,enabled:true};
+    if(m.type==='disable-auto')return {ok:true,enabled:false};
+    assert.equal(m.type,'auto-page');
+    assert.equal(m.expectedRevision,book.progress.updatedAt);
+    assert.equal(m.expectedPage,book.progress.page);
+    book={...book,progress:{version:2,page:m.page,updatedAt:book.progress.updatedAt+1}};
+    return {ok:true,progress:book.progress};
+  }},storage:{local:{get:async()=>({'book:a':book})},onChanged:{addListener(){},removeListener(){}}}};
+  w.fetch=async()=>new Response('%PDF-1.5 mock');
+  w.TextDecoder=TextDecoder;
+  w.scrollTo=(_,target)=>{y=target;};
+  const embed=d.querySelector('embed');
+  embed.getBoundingClientRect=()=>({width:1310,height:parseFloat(embed.style.height),top:-y});
+  w.eval(outputFiles[0].text);
+  const controller=w.__ornaSafariGeometry;
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+  try{
+    await controller.begin(url,'ticket-1234567890123456');controller.release('ticket-1234567890123456');
+    await controller.start(url,'ticket-1234567890123456','a',Array.from({length:17},()=>({w:612,h:792})));
+    await pause(80);
+    const $=id=>shadow.getElementById(id);
+    const checkpoint=async(page,position)=>{y=position;$('confirmed').value=String(page);await $('checkpoint').onclick({isTrusted:true});};
+    await checkpoint(3,2000);
+    assert.deepEqual(messages,[]);
+    await checkpoint(15,13650);
+    assert.equal(messages[0].type,'enable-auto');
+    assert.equal(book.progress.page,8,'enabling does not publish initial page');
+    y=12680;scroll({isTrusted:true});await pause(100);
+    y=11680;scroll({isTrusted:true});await pause(950);
+    assert.deepEqual(messages.map(m=>m.type),['enable-auto','auto-page']);
+    assert.equal(book.progress.page,13);
+    y=10700;scroll({isTrusted:true});w.dispatchEvent(new w.Event('resize'));
+    await pause(950);
+    assert.deepEqual(messages.map(m=>m.type),['enable-auto','auto-page','disable-auto']);
+    assert.equal(book.progress.page,13);
+    assert.equal($('checkpoint').disabled,true);
+  }finally{controller.stop();w.close();}
+});
