@@ -8,6 +8,7 @@ on:
       - 'test/chrome-file-chooser-portal.py'
       - '.github/actions/prepare-chrome/**'
       - 'test/production-cloud-auth*.mjs'
+      - 'test/prepare-production-scenario.mjs'
       - 'test/verify-cross-runner*.mjs'
       - 'test/library-storage-evidence*.mjs'
       - 'test/cloud-upgrade-evidence*.mjs'
@@ -41,6 +42,9 @@ on:
           - chrome_to_edge
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'orna-production-acceptance' || format('orna-acceptance-pr-{0}', github.ref) }}
+  cancel-in-progress: false
 jobs:
   smoke:
     if: github.event_name == 'pull_request'
@@ -93,7 +97,24 @@ jobs:
           path: evidence
           merge-multiple: true
       - run: node test/verify-cross-runner.mjs evidence smoke mixed
+  prepare-production:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+    environment: orna-production-acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set and verify the complete scenario settings
+        env:
+          ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
+          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
+          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+        run: node test/prepare-production-scenario.mjs
   production:
+    needs: prepare-production
     # The protected Environment is the authority for explicitly approved refs.
     # Never expose the acceptance account on pull_request events.
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
@@ -132,8 +153,8 @@ jobs:
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
           ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}
-          ORNA_TEST_EMAIL: ${{ secrets[inputs.scenario == 'off_upgrade' && 'ORNA_OFF_TEST_EMAIL' || 'ORNA_TEST_EMAIL'] }}
-          ORNA_TEST_PASSWORD: ${{ secrets[inputs.scenario == 'off_upgrade' && 'ORNA_OFF_TEST_PASSWORD' || 'ORNA_TEST_PASSWORD'] }}
+          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
+          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
         run: |
           test -n "$ORNA_TEST_EMAIL" && test -n "$ORNA_TEST_PASSWORD" || { echo 'Configure dedicated acceptance account environment secrets'; exit 1; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {openProductionSession} from './production-cloud-auth.mjs';
+import {openProductionSession,scenarioSettings,assertScenarioSettings} from './production-cloud-auth.mjs';
 const id='a'.repeat(32),token='b'.repeat(43),code='c'.repeat(43);
 const email='acceptance@example.invalid',password='test-fixture-password';
 function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
@@ -40,11 +40,11 @@ function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
     if(path.endsWith('/settings')){
       if(!body)return Response.json(settings);
       writes.push(body);
-      assert.equal(body.sync_mode,'orna_cloud');
+      assert.ok(['orna_cloud','off'].includes(body.sync_mode));
+      if(body.sync_mode==='off'){assert.equal(settings.sync_mode,'orna_cloud');assert.equal(body.confirm_disable,true);}
       assert.equal(body.expected_updated_at,settings.updated_at);
-      if(body.store_online_pdfs!==settings.store_online_pdfs||body.online_pdf_preference!==settings.online_pdf_preference)assert.equal(body.sync_local_pdfs,settings.sync_local_pdfs);
       if(conflicts-->0){settings={...settings,sync_local_pdfs:true,updated_at:settings.updated_at+1};return new Response(null,{status:409});}
-      const {expected_updated_at,...patch}=body;
+      const {expected_updated_at,confirm_disable,...patch}=body;
       settings={...settings,...patch,updated_at:expected_updated_at+1};
       return Response.json(settings);
     }
@@ -70,34 +70,57 @@ test('disabled account or auth error fails closed and revokes issued credentials
   assert.equal(f.calls.at(-1),'/api/auth/sign-out');
 });
 
-test('online PDF test settings use CAS, preserve unrelated switches and skip redundant writes',async()=>{
-  const f=fake({conflicts:1}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
-  assert.deepEqual(await s.ensureOnlinePdfStorage(),{online:true,preference:'cloud'});
+test('each scenario has a complete explicit policy',()=>{
+  const expected={
+    progress:['orna_cloud',false,false,'source'],
+    library_storage:['orna_cloud',false,true,'cloud'],
+    local_pdf_storage:['orna_cloud',true,false,'source'],
+    cloud_upgrade:['orna_cloud',true,true,'cloud'],
+    off_upgrade:['off',false,false,'source']
+  };
+  for(const [scenario,values] of Object.entries(expected)){
+    assert.deepEqual(Object.values(scenarioSettings(scenario)),values);
+    assertScenarioSettings(scenario,scenarioSettings(scenario));
+    assert.throws(()=>assertScenarioSettings(scenario,{...scenarioSettings(scenario),sync_local_pdfs:!values[1]}));
+  }
+  assert.throws(()=>scenarioSettings('unknown'));
+});
+test('coordinator sets full policy with CAS; browser sessions cannot mutate it',async()=>{
+  const f=fake({conflicts:1,policy:{sync_local_pdfs:true,store_online_pdfs:true,online_pdf_preference:'cloud'}});
+  const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'any'});
+  const saved=await s.configureScenario('progress');
+  assertScenarioSettings('progress',saved);
   assert.equal(f.writes.length,2);
-  assert.equal(f.writes[1].sync_local_pdfs,true);
-  assert.equal(f.writes[1].expected_updated_at,11);
-  await s.ensureOnlinePdfStorage();assert.equal(f.writes.length,2);
+  assert.deepEqual(f.writes[1],{...scenarioSettings('progress'),expected_updated_at:11});
+  await s.configureScenario('progress');assert.equal(f.writes.length,2);
+  await s.close();
+  const runner=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
+  await assert.rejects(runner.configureScenario('off_upgrade'),/coordinator/);
+  assert.equal(f.writes.length,2);await runner.close();
+});
+test('same account switches Cloud to Off then explicitly sets next Cloud scenario',async()=>{
+  const f=fake({policy:{sync_local_pdfs:true,store_online_pdfs:true,online_pdf_preference:'cloud'}});
+  const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'any'});
+  assertScenarioSettings('off_upgrade',await s.configureScenario('off_upgrade'));
+  assert.deepEqual(f.writes[0],{...scenarioSettings('off_upgrade'),expected_updated_at:10,confirm_disable:true});
+  await s.configureScenario('off_upgrade');assert.equal(f.writes.length,1);
+  assertScenarioSettings('local_pdf_storage',await s.configureScenario('local_pdf_storage'));
+  assert.deepEqual(f.writes[1],{...scenarioSettings('local_pdf_storage'),expected_updated_at:11});
   await s.close();
 });
-test('already configured account needs no settings mutation',async()=>{
-  const f=fake({policy:{store_online_pdfs:true,online_pdf_preference:'cloud'}}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
-  assert.deepEqual(await s.ensureOnlinePdfStorage(),{online:true,preference:'cloud'});
-  assert.equal(f.writes.length,0);await s.close();
+test('Off with stale preferences is normalized through an explicit Cloud then Off transition',async()=>{
+  const f=fake({mode:'off',policy:{store_online_pdfs:true,online_pdf_preference:'cloud'}});
+  const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'any'});
+  assertScenarioSettings('off_upgrade',await s.configureScenario('off_upgrade'));
+  assert.deepEqual(f.writes.map(x=>x.sync_mode),['orna_cloud','off']);
+  assert.equal(f.writes[1].confirm_disable,true);
+  await s.close();
 });
-
-test('local PDF scenario enables only local storage and preserves online preferences',async()=>{
-  const f=fake({policy:{store_online_pdfs:true,online_pdf_preference:'source'}}),s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher});
-  assert.deepEqual(await s.ensureLocalPdfStorage(),{local:true});
-  assert.deepEqual(f.writes,[{sync_mode:'orna_cloud',sync_local_pdfs:true,store_online_pdfs:true,online_pdf_preference:'source',expected_updated_at:10}]);
-  await s.ensureLocalPdfStorage();assert.equal(f.writes.length,1);await s.close();
-});
-
-test('Off acceptance authenticates only an already-Off account and never changes settings',async()=>{
+test('Off browser acceptance only reads an already-Off account',async()=>{
   const f=fake({mode:'off'});
   const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'off'});
-  assert.equal((await s.settings()).sync_mode,'off');
-  await assert.rejects(s.ensureLocalPdfStorage(),/Off/);
-  await assert.rejects(s.ensureOnlinePdfStorage(),/Off/);
+  assertScenarioSettings('off_upgrade',await s.settings());
+  await assert.rejects(s.configureScenario('progress'),/coordinator/);
   assert.equal(f.writes.length,0);await s.close();
   const cloud=fake();
   await assert.rejects(openProductionSession({email,password,clientId:id,fetcher:cloud.fetcher,expectedMode:'off'}),/must be verified/);

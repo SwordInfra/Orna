@@ -13,7 +13,7 @@ import {verifyCloudUpgrade} from './cloud-upgrade-evidence.mjs';
 import {recordKey} from '../src/cloud-progress.mjs';
 import {edgePdfRecordId,parseEdgeProgress} from '../src/native-progress.mjs';
 import {cloudReaderPath} from '../src/core.mjs';
-import {openProductionSession} from './production-cloud-auth.mjs';
+import {openProductionSession,assertScenarioSettings} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume} from './upgrade-retention-evidence.mjs';
@@ -414,6 +414,7 @@ async function activateUpgrade(d){
 async function acceptUpgrade(d){
   if(offUpgrade){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId,expectedMode:'off'});
+    report.settings=assertScenarioSettings(scenario,await session.settings());
     report.account=digest(session.userId);
     await d.lib.evaluate(credential=>chrome.storage.local.set({swordlabAccountCredential:credential}),{token:session.token,expiresAt:session.expiresAt});
     const auth=await call(d,'swordlab-account','status');
@@ -528,8 +529,8 @@ async function accept(d){
   }
   if(production){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId});
-    if(scenario==='library_storage'){session.pdfPolicy=await session.ensureOnlinePdfStorage();passed('production PDF storage settings verified');}
-    if(scenario==='local_pdf_storage'||cloudUpgrade){await session.ensureLocalPdfStorage();passed('production local PDF storage settings verified');}
+    report.settings=assertScenarioSettings(scenario,await session.settings());
+    passed('production scenario settings verified');
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
     await d.lib.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token:session.token,expiresAt:session.expiresAt});
     report.account=digest(session.userId);
@@ -638,6 +639,7 @@ try{
       }
     });
   }else await accept(await setupEdge());
+  if(production)assert.deepEqual(await session.settings(),report.settings,'scenario settings changed during acceptance');
   report.result='passed';
 }catch(e){
   // Never emit raw request headers, cookies, credentials or response bodies.

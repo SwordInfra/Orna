@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {verifyLibraryStorage,verifyLocalPdfStorage} from './library-storage-evidence.mjs';
+import {assertScenarioSettings} from './production-cloud-auth.mjs';
 import {verifyUpgradeRetention} from './upgrade-retention-evidence.mjs';
 import {verifyCloudUpgradePair} from './cloud-upgrade-evidence.mjs';
 const [dir,mode,pair='edge',scenario='progress',direction='edge_to_chrome']=process.argv.slice(2);
@@ -29,6 +30,8 @@ console.log('Host labels:',a.host===b.host?'same default hostname':'different ho
 if(mode==='production'){
   assert.match(a.account,/^[0-9a-f]{64}$/);
   assert.equal(a.account,b.account);
+  for(const r of [a,b])assertScenarioSettings(scenario,r.settings);
+  assert.deepEqual(a.settings,b.settings,'both runners must use the same settings revision');
   if(scenario==='off_upgrade'){
     assert.equal(pair,'mixed');
     for(const r of [a,b]){
