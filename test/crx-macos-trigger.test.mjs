@@ -5,8 +5,8 @@ import {needsMacOS,comparisonForEvent,shouldRunMacOS} from '../scripts/crx-macos
 const event={action:'synchronize',before:'a'.repeat(40),after:'b'.repeat(40),pull_request:{base:{sha:'c'.repeat(40)},head:{sha:'b'.repeat(40)}}};
 
 test('only package format, policy generator and real acceptance harness require macOS',()=>{
- for(const path of ['scripts/crx_package.py','scripts/build-installer-payload.mjs','test/crx-acceptance/prepare.py','test/crx-acceptance/run.mjs','test/crx-acceptance/r2-fixture.mjs','test/crx-acceptance/ui.applescript','test/crx-acceptance/recognize.swift','test/crx-acceptance/profile-ui.mjs'])assert.equal(needsMacOS([path]),true,path);
- for(const path of ['test/linux-edge-cloud.mjs','test/edge-startup.mjs','src/web-install.mjs','src/installed-update.mjs','src/background.js','manifest.json','package.json','scripts/crx-release.mjs','test/crx-package-test.py','test/crx-acceptance/README.md','test/crx-acceptance/profile-ui.test.mjs','.github/workflows/crx-acceptance.yml'])assert.equal(needsMacOS([path]),false,path);
+ for(const path of ['scripts/crx_package.py','scripts/build-installer-payload.mjs','test/crx-acceptance/prepare.py','test/crx-acceptance/run.mjs','test/crx-acceptance/r2-fixture.mjs','test/crx-acceptance/ui.applescript','test/crx-acceptance/recognize.swift','test/crx-acceptance/profile-ui.mjs','test/crx-acceptance/policy-state.mjs','scripts/crx-release.mjs','.github/workflows/crx-acceptance.yml','scripts/crx-macos-trigger.mjs'])assert.equal(needsMacOS([path]),true,path);
+ for(const path of ['test/linux-edge-cloud.mjs','test/edge-startup.mjs','src/web-install.mjs','src/installed-update.mjs','src/background.js','manifest.json','package.json','test/crx-package-test.py','test/crx-acceptance/README.md','test/crx-acceptance/profile-ui.test.mjs'])assert.equal(needsMacOS([path]),false,path);
 });
 test('new PR compares full change set; synchronize compares only previous and current head',()=>{
  assert.deepEqual(comparisonForEvent('pull_request',event),[event.before,event.after]);
