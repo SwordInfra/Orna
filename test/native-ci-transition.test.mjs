@@ -122,8 +122,13 @@ test('manual drag step prominently identifies a real folder and the browser dest
   const setup=read('installer/macos/Sources/SetupWindow.swift');
   assert.match(setup,/Drag & drop to install/);
   assert.match(setup,/final class ExtensionDropIllustration/);
-  assert.match(setup,/Drop here/);
-  assert.match(setup,/setLineDash/);
+  for(const browser of ['chrome','edge']){
+    const svg=read('installer/macos/assets/setup/drag-'+browser+'.svg');
+    assert.match(svg,/Drop here/);
+    assert.match(svg,/stroke-dasharray/);
+  }
+  assert.match(setup,/setupImage\("drag-folder"\)/);
+  assert.match(setup,/setupImage\("drag-" \+ setupBrowserID/);
   assert.match(setup,/NSDraggingItem\(pasteboardWriter: folder as NSURL\)/);
   assert.match(setup,/Waiting for you to drop the folder/);
   assert.match(setup,/Can.t drag\? Install using Load unpacked/);
@@ -152,4 +157,39 @@ test('background native messaging and setup dismissal cannot implicitly open Orn
   const dismissal=setup.slice(setup.indexOf('func windowWillClose('),setup.indexOf('#if ORNA_PREVIEW',setup.indexOf('func windowWillClose(')));
   assert.match(dismissal,/onDismiss\(\)/);
   assert.doesNotMatch(dismissal,/onLater\(\)|onDone\(\)/);
+});
+
+test('both installers embed the same illustrated developer mode and drag guides',()=>{
+  const mac=read('installer/macos/Sources/SetupWindow.swift');
+  const windows=read('installer/windows/SetupWizard.cs');
+  const project=read('installer/windows/Orna.csproj');
+  const build=read('installer/macos/scripts/build-macos.sh');
+  for(const [browser,position] of [['chrome','top-right corner'],['edge','left sidebar']]){
+    const svg=read('installer/macos/assets/setup/developer-'+browser+'.svg');
+    assert.match(svg,/Developer mode/);
+    assert.match(svg,/Turn this on/);
+    assert.ok(svg.includes(browser+'://extensions'));
+    assert.ok(mac.includes(position));
+    assert.ok(windows.includes(position));
+    for(const image of ['developer-'+browser,'drag-'+browser,'drag-folder']){
+      assert.ok(project.includes('/setup/'+image+'.png'));
+    }
+  }
+  assert.match(build,/assets\/setup\/\*\.png/);
+  assert.match(mac,/Waiting for Developer mode to be enabled/);
+  assert.match(windows,/Waiting for Developer mode to be enabled/);
+  assert.match(windows,/DoDragDrop\(FolderDragData\(extensionFolder\),DragDropEffects.Copy\)/);
+  assert.match(windows,/if\(!ready\)AddButton\(root,"Set up later"/);
+  assert.match(mac,/if !allSelectedReady \{/);
+  assert.match(mac,/StudioWordmark/);
+  assert.match(windows,/Ui.Footer\(root\)/);
+});
+test('reopening or updating an installer with incomplete browser setup cannot directly open the companion',()=>{
+  const mac=read('installer/macos/Sources/Installer/main.swift');
+  const windows=read('installer/windows/Window.cs');
+  assert.match(mac,/if needsBrowserSetup\(\) \{\s*presentSetup\(version:/);
+  assert.match(mac,/if self.needsBrowserSetup\(\) \{ self.presentSetup/);
+  assert.match(windows,/if\(needsSetup\)PresentSetup\(\);else OpenCompanion/);
+  assert.match(windows,/needsSetup=NeedsBrowserSetup\(\);RefreshInstaller\(\);\s*if\(needsSetup\)PresentSetup\(\);/);
+  assert.match(windows,/setup.ShowDialog\(this\)/);
 });

@@ -14,35 +14,6 @@ private final class ManagerContent: NSView {
     override var isFlipped: Bool { true }
 }
 private let brandPurple = NSColor(srgbRed: 117/255.0, green: 65/255.0, blue: 187/255.0, alpha: 1)
-private final class StudioWordmark: NSControl {
-    override var isFlipped: Bool { false }
-    private let mark = Bundle.main.url(forResource: "swordlab", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let font = NSFont.systemFont(ofSize: 18, weight: .heavy)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .kern: -0.8]
-        let sword = "Sword" as NSString, lab = "Lab" as NSString
-        let sw = sword.size(withAttributes: attrs).width
-        let lw = lab.size(withAttributes: attrs).width
-        let x = (bounds.width - sw - lw - 29) / 2
-        mark?.draw(in: NSRect(x: x, y: 2, width: 24, height: 24))
-        // Use the same diagonal wordmark gradient as the website; only Sword is colored.
-        let start = dark ? NSColor(srgbRed: 217/255.0, green: 187/255.0, blue: 246/255.0, alpha: 1) : brandPurple
-        let end = dark ? NSColor(srgbRed: 168/255.0, green: 118/255.0, blue: 220/255.0, alpha: 1) : NSColor(srgbRed: 71/255.0, green: 33/255.0, blue: 146/255.0, alpha: 1)
-        let pattern = NSImage(size: NSSize(width: max(1, sw), height: 24), flipped: false) { rect in
-            NSGradient(starting: start, ending: end)?.draw(in: rect, angle: -45)
-            return true
-        }
-        var swordAttrs = attrs
-        swordAttrs[.foregroundColor] = NSColor(patternImage: pattern)
-        sword.draw(at: NSPoint(x: x+29, y: 4), withAttributes: swordAttrs)
-        var labAttrs = attrs
-        labAttrs[.foregroundColor] = dark ? NSColor(srgbRed: 248/255.0, green: 243/255.0, blue: 253/255.0, alpha: 1) : NSColor(srgbRed: 48/255.0, green: 36/255.0, blue: 63/255.0, alpha: 1)
-        lab.draw(at: NSPoint(x: x+29+sw, y: 4), withAttributes: labAttrs)
-    }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { NSWorkspace.shared.open(URL(string: "https://swordlab.dev/")!) }
-}
 final class CompanionWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     let application: URL

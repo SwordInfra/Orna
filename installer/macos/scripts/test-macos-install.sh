@@ -20,6 +20,12 @@ test ! -e "$COMPANION/Contents/Resources/Extension"
 test -f "$COMPANION/Contents/Resources/UpdatePublicKey.txt"
 test -f "$COMPANION/Contents/Resources/ExtensionPublicKey.txt"
 test -f "$COMPANION/Contents/Resources/swordlab.png"
+for resources in "$COMPANION/Contents/Resources" "$MOUNT/Orna Installer.app/Contents/Resources"; do
+  test -f "$resources/swordlab.png"
+  for image in developer-chrome developer-edge drag-chrome drag-edge drag-folder; do
+    test -s "$resources/setup/$image.png"
+  done
+done
 HOST="$COMPANION/Contents/Helpers/OrnaNativeHost"
 test -x "$HOST"
 codesign --verify --strict "$HOST"

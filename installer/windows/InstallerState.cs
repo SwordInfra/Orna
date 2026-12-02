@@ -17,6 +17,11 @@ internal static class InstallerState
         if(!extension)return InstallIntent.Repair;
         return order>0?InstallIntent.Update:InstallIntent.Open;
     }
+    internal static bool NeedsSetup(IEnumerable<bool> readiness)
+    {
+        var list=readiness.ToArray();return list.Length==0||list.Any(verified=>!verified);
+    }
+    internal static string NextAction(InstallIntent intent,bool needsSetup,bool complete)=>needsSetup&&(complete||intent is InstallIntent.Open or InstallIntent.Newer)?"Set up browsers":complete?"Open Orna":Labels(intent).action;
     internal static (string heading,string action,string secondary) Labels(InstallIntent intent)=>intent switch
     {
         InstallIntent.Install=>("Install Orna","Install","Cancel"),
