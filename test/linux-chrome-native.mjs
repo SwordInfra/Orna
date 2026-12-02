@@ -1,4 +1,4 @@
-import {waitForRecognizedPage,confirmOptionalAccess} from './chrome-acceptance-wait.mjs';
+import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
@@ -245,6 +245,7 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   }
   await chrome.send('Page.bringToFront',{},tab.sessionId);
   execFileSync('xdotool',['windowfocus','--sync',windows.at(-1)]);
+  execFileSync('xdotool',['mousemove','--window',windows.at(-1),'640','440','mousemove','--window',windows.at(-1),'650','450']);
   console.log('VISUAL_FOCUS',JSON.stringify(await evaluate(lib.sessionId,'(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60)}))()')));
   // Measure the production capture function with actual browser permission.
   const capture=()=>evaluate(lib.sessionId,`(async()=>{
@@ -287,18 +288,28 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
   if(automatic)passed('Chrome automatic capture without invoking Orna action',{page:expected});
   assert.equal((await findBook(lib,book.id)).progress.page,expected);
-  const turned=await wait(async()=>{
-    const v=await viewer();
-    if(v&&(targetPage===undefined?v.page>expected:v.page===targetPage))return v.page;
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:450},tab.sessionId);
-    await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:targetPage===undefined?1000:(v&&v.page<targetPage?550:-550)},tab.sessionId);
-    await sleep(500);return false;
-  },'visual acceptance real scroll');
-  await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
+  const turned=await scrollNativePage({
+    readPage:async()=>(await viewer())?.page,
+    expected,targetPage,
+    scroll:async(direction,notches)=>{
+      execFileSync('xdotool',['mousemove','--window',windows.at(-1),'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+    }
+  });
+  assert.equal(await evaluate(lib.sessionId,'chrome.idle.queryState(60)'),'active','native wheel must reset browser idle state');
+  try{
+    await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'reading alarm saves changed native page',45000);
+  }catch(error){
+    console.log('VISUAL_SCROLL_DIAGNOSTIC',JSON.stringify({
+      expected:turned,viewer:(await viewer())?.page,stored:(await findBook(lib,book.id))?.progress,
+      state:await evaluate(lib.sessionId,`(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60),alarm:await chrome.alarms.get("reading-tick"),observations:Object.values((await chrome.storage.session.get("chromeVisualProgressSessions")).chromeVisualProgressSessions||{}).map(e=>({bookId:e.bookId,observation:e.observation}))}))()`),
+      recognized:(await capture().catch(()=>null))?.page
+    }));
+    throw error;
+  }
   passed('Chrome actual scroll updates shared Orna record without another gesture',{initial:expected,page:turned});
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'visual viewer closed');
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'tab opt-in removed');
+  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'closed tab observation removed');
   return turned;
 }
 async function installFromManager(id){

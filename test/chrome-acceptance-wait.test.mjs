@@ -21,3 +21,13 @@ test('wait for native confirmation and retry only after the previous permission 
     granted:async()=>false,request:async()=>{},pending:async()=>true,confirm:async()=>{},pause:async()=>{}
   }),/did not settle/);
 });
+
+test('native scroll uses desktop wheel input toward the actual viewer page',async()=>{
+  const {scrollNativePage}=await import('./chrome-acceptance-wait.mjs');
+  let page=7;const inputs=[];
+  const result=await scrollNativePage({readPage:async()=>page,scroll:async(direction,notches)=>{inputs.push([direction,notches]);page+=direction;},expected:7,targetPage:3,pause:async()=>{}});
+  assert.equal(result,3);
+  assert.deepEqual(inputs.map(x=>x[0]),[-1,-1,-1,-1]);
+  assert.equal(inputs.at(-1)[1],1);
+  await assert.rejects(scrollNativePage({readPage:async()=>7,scroll:async()=>{},expected:7,targetPage:3,attempts:2,pause:async()=>{}}),/native page did not change/);
+});
