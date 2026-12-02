@@ -15,7 +15,6 @@ import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
 import { installAbout, installSettings } from './about.mjs';
-import {installNativeUpdateUI} from './native-update-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
@@ -48,7 +47,6 @@ $('#exit-settings').addEventListener('click',event=>{
   $('#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
-installNativeUpdateUI(document,chrome,{toast:addToast});
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');

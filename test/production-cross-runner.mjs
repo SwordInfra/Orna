@@ -77,7 +77,7 @@ async function launch(home,initialize=true){
   let id=0;const pending=new Map();
   d.ws.onmessage=e=>{const x=JSON.parse(e.data);if(pending.has(x.id)){const [r,j,t]=pending.get(x.id);clearTimeout(t);pending.delete(x.id);x.error?j(Error(x.error.message)):r(x.result);}};
   d.send=(method,params={},sessionId)=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout '+method));},5000);pending.set(n,[r,j,t]);d.ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));});
-  const ext=initialize?await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker'):{url:'chrome-extension://'+(await readFile('installer/macos/extension-id.txt','utf8')).trim()+'/src/background.js'};
+  const ext=initialize?await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker'):{url:'chrome-extension://'+(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim()+'/src/background.js'};
   d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
   if(initialize){
   if(withUpgrade){
@@ -606,7 +606,7 @@ async function accept(d){
 async function setupEdge(){
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
   if(withUpgrade)await cp(oldPayload,payload,{recursive:true});
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',withUpgrade?join(temp,'candidate'):payload],{stdio:'inherit'});
+  execFileSync(process.execPath,['scripts/build-extension-payload.mjs',withUpgrade?join(temp,'candidate'):payload,'--upgrade-fixture'],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   if(production){

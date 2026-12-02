@@ -43,31 +43,21 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 
 - [CRX3 production distribution (Linux)](docs/crx-release.md)
 
-## Install as an unpacked extension
+## Install and update
 
-1. Open `edge://extensions` or `chrome://extensions`, switch on Developer mode, and choose **Load unpacked**.
-2. Point to the checkout folder that contains `manifest.json`.
-3. To add a local PDF, enable **Allow access to file URLs** for Orna under extension details.
-4. Open a webpage or a local/online PDF using the built-in browser reader, click Orna, select or create a category, then **添加当前记录**. Alternatively, paste an online URL under Add Record.
-5. Open **我的记录** to search, filter, reorganize, reopen, or remove records.
+Install Orna from the [official Install page](https://swordlab.dev/products/orna/download/)
+in Microsoft Edge on macOS or Windows. Follow the system-specific authorization
+and browser installation steps. Edge manages signed CRX updates automatically;
+do not remove the extension to update it.
 
-In Edge, enable **Open PDFs to last viewed location when you reopen files**. Orna opens the original PDF in the native reader, using the captured page when available and otherwise letting Edge restore its position. No debugger or replacement viewer is involved.
+To add a local PDF, enable **Allow access to file URLs** in the extension
+details. In Edge, enable **Open PDFs to last viewed location when you reopen
+files**. Orna uses the browser's built-in PDF reader.
 
 ## 安全升级与备份（重要）
 
-Orna 更改产品名称和账户 API 路径，保留原扩展 ID、存储键、封面数据库和 `weblibrary-records` 备份格式。新旧备份仍可相互导入；账户 API 仅使用 `/api/orna/v1/account/`，需要与官网服务同步升级。
-
-**保留 Edge 原生 PDF 阅读器，不更改已有扩展 ID。** Orna（原 WebLibrary）当前属于通过“加载解压缩的扩展”安装的开发版，其本地数据属于该扩展 ID。
-
-### 原位升级，保留全部现有记录
-
-1. 在 Edge 的 `edge://extensions` 中找到 Orna（旧版显示 WebLibrary），**不要点击“移除”**。
-2. 找到当前加载 Orna 的源目录（目录内有 `manifest.json`），保存这个目录位置。
-3. 把新版 ZIP 解压到临时目录，将其中的新版文件复制到**原来加载扩展的目录**，覆盖旧文件（不要移动原目录）。也可以在原目录使用 `git pull`。
-4. 回到 `edge://extensions`，在 Orna 扩展卡片上点击 **“重新加载”（Reload）**。
-5. 打开「我的记录」，确认现有 PDF、类别和阅读时长都还在，然后进入「设置」→「备份与恢复」→ **“导出备份”**，将 JSON 备份存到安全位置。
-
-只要原扩展 ID 不变、没有卸载，并且未清除该扩展的站点/浏览器数据，`chrome.storage.local` 和缩略图 IndexedDB 都会保留。**换解压目录、移除旧插件再加载新插件可能改变 ID 或删除数据。** 本版本特意没有加入新的 `manifest.key`，因为临时改变 ID 反而会让原有数据不可见。
+从官网安装的 Orna 由浏览器自动检查并安装签名更新，无需卸载。
+如需备份，请进入「设置」→「备份与恢复」→「导出备份」。
 
 ### 换安装位置 / 重新安装 / 换设备
 
@@ -127,7 +117,7 @@ See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI ver
 
 ### Language
 
-Orna supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **Settings → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows safety and unpacked-upgrade guidance on demand.
+Orna supports English and Simplified Chinese. By default it follows the browser UI language (other languages fall back to English). Change the preference in **Settings → Language**. The setting is shared locally by the popup and library; switching reloads their views without changing saved titles, user categories, or reading data. The reserved Uncategorized category is translated for display only. The bilingual privacy policy remains available in both languages. The backup information icon beside Export backup shows backup safety guidance on demand.
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
 
@@ -164,17 +154,17 @@ test IDs require explicit allowlisting too. See [architecture](docs/architecture
 
 Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design](docs/cloud-progress.md), and [online PDF storage](docs/online-pdf-storage.md).
 
-## Direct distribution on macOS
+## Web distribution on macOS and Windows
 
-Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates without an installer or companion app. See [release operations](docs/crx-release.md) for availability and rollout gates.
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
 - [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
 
-### macOS web installation
+### Web installation
 
-The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge through explicit approval of a removable configuration profile and native CRX installation. The page verifies the running extension identity and version. Windows browser-native installation is not yet available.
+The [Install page](https://swordlab.dev/products/orna/download/) guides Edge through a removable configuration profile on macOS or current-user authorization on Windows, followed by browser-managed CRX installation. The page verifies the running extension identity and version.
 
 ### CRX distribution acceptance
 

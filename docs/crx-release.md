@@ -1,16 +1,13 @@
 # Self-hosted CRX3 distribution
 
 This is the second stage of [#157](https://github.com/SwordInfra/Orna/issues/157),
-tracked by [#164](https://github.com/SwordInfra/Orna/issues/164). It is a new
-installation channel with a new stable RSA signing identity. No migration of
-legacy unpacked IDs, data, or native installer settings is performed.
+tracked by [#164](https://github.com/SwordInfra/Orna/issues/164). The signed CRX channel uses a stable RSA signing identity and is the sole production distribution.
 
 ## Release architecture
 
-The Linux extension release workflow builds the same minified Orna runtime as
-the ZIP channel. The CRX builder replaces the manifest's key and update_url,
-removes nativeMessaging and the legacy installed-version marker, and adds only
-the official installation-page handshake. It preserves the common runtime.
+The Linux extension release workflow builds the minified Orna runtime.
+The CRX builder adds the pinned signing identity, update_url and official
+installation-page handshake. It preserves the common runtime.
 Chrome and Edge use the same CRX3 bytes and extension ID. The browser verifies
 and installs updates itself; neither a Native Host nor filesystem updater is
 required.
@@ -113,15 +110,13 @@ identity across releases. Do not rotate the identity; protect and back up the
 production key. Never put private material in source control, artifacts or
 logs.
 
-Dispatch the existing Extension release workflow on main once enabled. CRX has
-its own version preflight, so enabling it does not require bumping the already
-released ZIP version merely to publish its first matching CRX.
+Dispatch the existing Extension release workflow on main once enabled. The CRX version preflight publishes only a new version and permits retries of failed releases.
 
-## Stage 3 handoff
+## Web installation
 
-The website should fetch the official update XML to determine the current
+The website fetches the official update XML to determine the current
 version and immutable CRX link, and use the corresponding profile for the
-detected browser. The install link is a direct browser navigation; retain the
+detected browser on macOS, or the Windows current-user authorization file. The install link is a direct browser navigation; retain the
 official install page's full referrer (the path has no sensitive query data) so
 the browser can match both approved URL patterns.
 
@@ -133,4 +128,4 @@ After verification, the explicit Get started action sends
 `{type:'orna-crx-open-library'}` to the same pinned extension ID.
 The extension validates the official sender and opens its own options/library page;
 older versions without this action require opening Orna from the toolbar.
-The website cutover remains gated on production transport acceptance. Old installer and ZIP channels are not a fallback.
+The official Install page supports Edge on macOS and Windows. The browser manages subsequent signed updates.

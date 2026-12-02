@@ -338,7 +338,7 @@ try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   if(oldPayload)await cp(oldPayload,payload,{recursive:true});
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',oldPayload?candidate:payload],{stdio:'inherit'});
+  execFileSync(process.execPath,['scripts/build-extension-payload.mjs',oldPayload?candidate:payload,'--upgrade-fixture'],{stdio:'inherit'});
   if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
     const manifestPath=join(dir,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
@@ -359,7 +359,7 @@ try{
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.researchPermission='test-only debugger, scripting, webNavigation, sessions; loopback and local fixture';
   }
-  const id=(await readFile('installer/macos/extension-id.txt','utf8')).trim();
+  const id=(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
   await wait(async()=>{
     if(portal.exitCode!==null)throw Error('test portal exited: '+portal.exitCode);

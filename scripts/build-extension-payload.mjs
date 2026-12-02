@@ -4,19 +4,25 @@ import { fileURLToPath } from 'node:url';
 import { createPublicKey, createHash } from 'node:crypto';
 import { transform } from 'esbuild';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-if (!process.argv[2]) throw new Error('Usage: node scripts/build-installer-payload.mjs OUTPUT_DIRECTORY');
+if (!process.argv[2]) throw new Error('Usage: node scripts/build-extension-payload.mjs OUTPUT_DIRECTORY');
 const output = resolve(process.argv[2]);
+const fixture=process.argv[3]==='--upgrade-fixture';
+if(process.argv.length>4 || (process.argv[3]&&!fixture))throw Error('Unexpected arguments');
 // Never overwrite an existing directory, including the source checkout.
 await mkdir(output);
-const key = (await readFile(join(root,'installer/macos/extension-public-key.txt'),'utf8')).trim();
-const der = Buffer.from(key,'base64');
-if (createPublicKey({key:der,format:'der',type:'spki'}).asymmetricKeyType !== 'rsa') throw new Error('Invalid public key');
-const id = createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
-if (id !== (await readFile(join(root,'installer/macos/extension-id.txt'),'utf8')).trim()) throw new Error('Direct distribution ID mismatch');
 const manifest = JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));
-if (manifest.key && manifest.key !== key) throw new Error('Unexpected manifest key');
-await writeFile(join(output,'manifest.json'), JSON.stringify({...manifest,key,externally_connectable:{matches:['https://swordlab.dev/products/orna/download/*']},permissions:[...new Set([...manifest.permissions,'nativeMessaging'])]},null,2)+'\n');
-await writeFile(join(output,'installed-version.json'), JSON.stringify({version:manifest.version})+'\n');
+if(fixture){
+  // Disposable unpacked browser acceptance uses the historical test identity,
+  // never the production CRX signing key or a native messaging permission.
+  const key=(await readFile(join(root,'test/fixtures/upgrade/extension-public-key.txt'),'utf8')).trim();
+  const der=Buffer.from(key,'base64');
+  if(createPublicKey({key:der,format:'der',type:'spki'}).asymmetricKeyType!=='rsa')throw Error('Invalid fixture public key');
+  const id=createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
+  if(id!==(await readFile(join(root,'test/fixtures/upgrade/extension-id.txt'),'utf8')).trim())throw Error('Fixture ID mismatch');
+  manifest.key=key;
+  await writeFile(join(output,'installed-version.json'),JSON.stringify({version:manifest.version})+'\n');
+}
+await writeFile(join(output,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
 async function copyRuntime(dir) {
   for (const entry of await readdir(join(root,dir),{withFileTypes:true})) {
     const path = join(dir,entry.name);
@@ -33,4 +39,4 @@ async function copyRuntime(dir) {
   }
 }
 for (const dir of ['src','vendor','_locales']) { await mkdir(join(output,dir)); await copyRuntime(dir); }
-console.log('Built Orna installer payload',manifest.version,id,relative(process.cwd(),output));
+console.log('Built Orna extension payload',manifest.version,relative(process.cwd(),output));

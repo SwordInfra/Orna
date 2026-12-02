@@ -5,7 +5,7 @@ on:
       - 'test/crx-acceptance/**'
       - 'scripts/crx_package.py'
       - 'scripts/crx-release.mjs'
-      - 'scripts/build-installer-payload.mjs'
+      - 'scripts/build-extension-payload.mjs'
       - 'scripts/crx-macos-trigger.mjs'
       - 'test/crx-macos-trigger.test.mjs'
       - 'test/crx-package-test.py'
@@ -48,7 +48,7 @@ jobs:
           python3 test/crx-package-test.py
           python3 test/crx-acceptance/prepare_test.py
           node --test test/crx-acceptance/*.test.mjs
-          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
+          node scripts/build-extension-payload.mjs "$RUNNER_TEMP/orna-payload"
       - name: Check deployed fixture routes before allocating macOS
         shell: bash
         run: |

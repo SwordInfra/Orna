@@ -3,7 +3,7 @@ import {openProductionSession,assertScenarioSettings,scenarioSettings} from './p
 
 const scenario=process.env.ORNA_ACCEPTANCE_SCENARIO;
 scenarioSettings(scenario);
-const clientId=(await readFile(new URL('../installer/macos/extension-id.txt',import.meta.url),'utf8')).trim();
+const clientId=(await readFile(new URL('../test/fixtures/upgrade/extension-id.txt',import.meta.url),'utf8')).trim();
 const session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId,expectedMode:'any'});
 try{
   const settings=assertScenarioSettings(scenario,await session.configureScenario(scenario));

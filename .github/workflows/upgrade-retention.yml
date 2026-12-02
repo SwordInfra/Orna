@@ -13,8 +13,8 @@ on:
       - 'package*.json'
       - 'vendor/**'
       - '_locales/**'
-      - 'installer/macos/extension-*.txt'
-      - 'scripts/build-installer-payload.mjs'
+      - 'test/fixtures/upgrade/extension-*.txt'
+      - 'scripts/build-extension-payload.mjs'
       - '.github/actions/prepare-*/**'
       - '.github/workflows/upgrade-retention.yml'
   workflow_dispatch:
@@ -52,6 +52,8 @@ jobs:
           npm ci --prefix upgrade-baseline
           node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
           node -e 'if(require(process.argv[1]).version!=="0.0.48")process.exit(1)' "$RUNNER_TEMP/old-extension/manifest.json"
+          # Use the real baseline runtime but exclude the retired host permission in the test fixture.
+          node -e 'const fs=require("fs"),p=process.argv[1],m=JSON.parse(fs.readFileSync(p));m.permissions=m.permissions.filter(x=>x!=="nativeMessaging");fs.writeFileSync(p,JSON.stringify(m))' "$RUNNER_TEMP/old-extension/manifest.json"
       - name: Verify upgrade without reinstalling or clearing profile
         env:
           ORNA_ROLE: ${{ matrix.role }}
