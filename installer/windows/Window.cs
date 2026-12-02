@@ -12,7 +12,9 @@ internal static class Ui
     {
         using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(key)!;
         using var original=Image.FromStream(stream);
-        return new(){Image=new Bitmap(original),Size=new Size(size,size),SizeMode=PictureBoxSizeMode.Zoom,Margin=new Padding(0,0,0,8)};
+        var pic=new PictureBox{Image=new Bitmap(original),Size=new Size(size,size),SizeMode=PictureBoxSizeMode.Zoom,Margin=new Padding(0,0,0,8)};
+        pic.Disposed+=(_,_)=>pic.Image?.Dispose();
+        return pic;
     }
     internal static FlowLayoutPanel Row()=>new(){AutoSize=true,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,4)};
     internal static FlowLayoutPanel Card(int width=400)=>new(){FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Width=width,Padding=new Padding(10),Margin=new Padding(0,0,0,10),BorderStyle=BorderStyle.FixedSingle};
@@ -21,18 +23,15 @@ internal static class Ui
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true};
         var root=Stack();root.Location=new Point(18,14);scroll.Controls.Add(root);f.Controls.Add(scroll);
         f.AutoScaleMode=AutoScaleMode.Dpi;f.StartPosition=FormStartPosition.CenterScreen;
-        f.Font=new Font("Segoe UI",10);f.ClientSize=new Size(455,520);f.MinimumSize=new Size(450,360);
+        f.Font=new Font("Segoe UI",10);
+        try{f.Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);}catch{}
+        f.ClientSize=new Size(455,520);f.MinimumSize=new Size(450,360);
         return root;
     }
     internal static void Footer(FlowLayoutPanel root)
     {
-        var mark=Row();mark.Margin=new Padding(135,3,0,8);mark.Cursor=Cursors.Hand;
-        var logo=Icon("SwordLabIcon",24);mark.Controls.Add(logo);
-        var sword=Label("Sword",12,true,70);sword.ForeColor=Purple;sword.Margin=new Padding(0,2,0,0);mark.Controls.Add(sword);
-        var lab=Label("Lab",12,true,60);lab.Margin=new Padding(0,2,0,0);mark.Controls.Add(lab);
-        mark.AccessibleName="SwordLab website";
-        void Open(object? sender,EventArgs e){try{Process.Start(new ProcessStartInfo("https://swordlab.dev"){UseShellExecute=true});}catch{}}
-        mark.Click+=Open;logo.Click+=Open;sword.Click+=Open;lab.Click+=Open;root.Controls.Add(mark);
+        var mark=new StudioWordmark{Width=400,Height=34,Margin=new Padding(0,3,0,8)};
+        root.Controls.Add(mark);
     }
     internal static PictureBox BrowserIcon(Browser browser)
     {
@@ -44,6 +43,9 @@ internal static class Ui
 internal sealed class Window : Form
 {
     readonly bool companion;readonly Action installApp;
+    readonly InstallIntent? fixtureIntent;
+    readonly Func<bool>? fixtureNeedsSetup;
+    readonly Func<DialogResult>? fixtureSetup;
     readonly FlowLayoutPanel root;
     readonly Label status=Ui.Label("",12,true), detail=Ui.Label(""), versions=Ui.Label("");
     readonly Button action=Ui.Button("Check for updates",380,true), advanced=Ui.Button("▸ Advanced");
@@ -53,6 +55,7 @@ internal sealed class Window : Form
     readonly System.Windows.Forms.Timer timer=new(){Interval=1500};
     List<Release> releases=[];
     bool busy, retry, handoff, complete;
+    bool needsSetup;
     InstallIntent intent;
     Button? cancel;
     Label? installerHeading,installerSubtitle,installerExtension;
@@ -60,9 +63,10 @@ internal sealed class Window : Form
     string? activation;
     DateTime activationStarted;
     internal bool LaunchCompanion {get;private set;}
-    internal Window(bool installed,Action install,bool updated=false,bool smoke=false)
+    internal Window(bool installed,Action install,bool updated=false,bool smoke=false,InstallIntent? fixtureIntent=null,Func<bool>? fixtureNeedsSetup=null,Func<DialogResult>? fixtureSetup=null)
     {
         companion=installed;installApp=install;
+        this.fixtureIntent=fixtureIntent;this.fixtureNeedsSetup=fixtureNeedsSetup;this.fixtureSetup=fixtureSetup;
         Text=installed?"Orna":"Orna Installer";root=Ui.Scroller(this);
         if(installed)BuildCompanion();else BuildInstaller(smoke);
         timer.Tick+=(_,_)=>RefreshBrowsers();
@@ -74,7 +78,8 @@ internal sealed class Window : Form
     {
         ClientSize=new Size(455,410);
         var icon=Ui.Icon("OrnaIcon",72);icon.Margin=new Padding(164,0,0,8);root.Controls.Add(icon);
-        intent=InstallerState.Intent(Core.Version,InstallerState.InstalledAppVersion(),Core.Installed()!=null);
+        intent=fixtureIntent??InstallerState.Intent(Core.Version,InstallerState.InstalledAppVersion(),Core.Installed()!=null);
+        needsSetup=NeedsBrowserSetup();
         installerHeading=Ui.Label("",23,true,400,true);root.Controls.Add(installerHeading);
         installerSubtitle=Ui.Label("",10,false,400,true);root.Controls.Add(installerSubtitle);
         var card=Ui.Card();
@@ -91,30 +96,49 @@ internal sealed class Window : Form
     }
     void RefreshInstaller()
     {
-        if(complete){installerHeading!.Text="Orna is installed";installerSubtitle!.Text="Orna files are installed on your PC.";action.Text="Open Orna";cancel!.Text="Done";installerExtension!.Text="Extension  ·  "+(Core.Installed()??"Installed");return;}
+        if(complete){installerHeading!.Text=needsSetup?"Set up your browsers":"Orna is installed";installerSubtitle!.Text=needsSetup?"Orna files are installed. Complete browser setup.":"Orna files are installed on your PC.";action.Text=InstallerState.NextAction(intent,needsSetup,true);cancel!.Text=needsSetup?"Cancel":"Done";installerExtension!.Text="Extension  ·  "+(Core.Installed()??"Installed");return;}
         var labels=InstallerState.Labels(intent);
-        installerHeading!.Text=labels.heading;action.Text=labels.action;cancel!.Text=labels.secondary;
+        installerHeading!.Text=labels.heading;action.Text=InstallerState.NextAction(intent,needsSetup,false);cancel!.Text=needsSetup&&(intent is InstallIntent.Open or InstallIntent.Newer)?"Cancel":labels.secondary;
         installerSubtitle!.Text=intent==InstallIntent.Update?InstallerState.InstalledAppVersion()+" → "+Core.Version+" (installer)":intent==InstallIntent.Newer?"Installed "+InstallerState.InstalledAppVersion():"A simple yet powerful browser-native reader.";
         action.Enabled=intent!=InstallIntent.Blocked;
+        if(needsSetup&&(intent is InstallIntent.Open or InstallIntent.Newer))status.Text="Browser setup is not complete.";
         if(intent==InstallIntent.Blocked)status.Text="Download the latest installer to continue.";
     }
     void OpenCompanion(bool updated=false){LaunchCompanion=true;LaunchUpdated=updated;Close();}
     async Task InitialInstall()
     {
         if(busy)return;
-        if(complete||(intent is InstallIntent.Open or InstallIntent.Newer)){OpenCompanion(LaunchUpdated);return;}
+        if(complete||(intent is InstallIntent.Open or InstallIntent.Newer)){
+            try{
+                // A previously installed app can have lost its native-host registration.
+                if(fixtureSetup==null)Native.Register();
+                needsSetup=NeedsBrowserSetup();
+                if(needsSetup)PresentSetup();else OpenCompanion(LaunchUpdated);
+            }catch(Exception e){status.Text="Could not start browser setup: "+e.Message;}
+            return;
+        }
         if(intent==InstallIntent.Blocked)return;
         SetBusy(true);status.Text="Installing Orna…";
         try{
             var configure=intent is InstallIntent.Install or InstallIntent.Repair;
             if(configure){var ext=await Core.Feed("extension");var disk=Core.Installed();if(disk==null||Core.Parse(ext.version)>Core.Parse(disk))await Core.InstallExtension(ext);}
-            installApp();complete=true;LaunchUpdated=!configure;SetBusy(false);status.Text="";RefreshInstaller();
-            if(!configure)return;
-            var available=Browser.All.Where(b=>b.Executable()!=null).ToArray();
-            if(available.Length>0&&available.All(b=>BrowserSetup.Inspect(b,Core.Extension,BrowserSetup.Running(b)).Verified))return;
-            using var setup=new SetupWizard();Hide();
-            var result=setup.ShowDialog();if(result==DialogResult.OK||result==DialogResult.Retry)OpenCompanion();else Close();
+            installApp();complete=true;LaunchUpdated=!configure;SetBusy(false);status.Text="";
+            needsSetup=NeedsBrowserSetup();RefreshInstaller();
+            if(needsSetup)PresentSetup();
         }catch(Exception e){status.Text="Installation failed";MessageBox.Show(this,e.Message,"Orna",MessageBoxButtons.OK,MessageBoxIcon.Error);SetBusy(false);}
+    }
+    bool NeedsBrowserSetup()=>fixtureNeedsSetup?.Invoke()??InstallerState.NeedsSetup(Browser.All.Where(b=>b.Executable()!=null).Select(b=>BrowserSetup.Inspect(b,Core.Extension,BrowserSetup.Running(b)).Verified));
+    void PresentSetup()
+    {
+        // Keep the main message loop and owner alive throughout modal setup.
+        DialogResult result;
+        if(fixtureSetup!=null)result=fixtureSetup();
+        else{
+            using var setup=new SetupWizard();setup.StartPosition=FormStartPosition.CenterScreen;
+            result=setup.ShowDialog(this);
+        }
+        if(result==DialogResult.OK||result==DialogResult.Retry)OpenCompanion(LaunchUpdated);
+        else Close();
     }
     void BuildCompanion()
     {

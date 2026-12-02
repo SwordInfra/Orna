@@ -14,7 +14,10 @@ On first installation, Orna opens one multi-browser setup wizard. Choose one
 or more installed browsers; each card independently detects Developer mode,
 the pinned extension ID registered at the managed folder, and a matching
 Native Messaging runtime-version acknowledgement. When a step is satisfied,
-the next step becomes active automatically. After Developer mode is enabled,
+the next step becomes active automatically. The Developer mode step shows the
+actual switch location in Chrome (top-right) or Edge (left sidebar), with a
+matching illustrated guide and Open Extensions button. The user enables the
+switch; the installer never writes browser preferences. After Developer mode is enabled,
 the installer opens the corresponding browser Extensions page once for that
 step and floats beside it. Drag the purple Orna folder into the real browser
 window (the arrow and browser illustration in the installer are guidance).
@@ -150,3 +153,12 @@ runtime files. Preview-only fixture/smoke switches are not compiled into
 production installers.
 
 Release artifacts use `Orna-Installer-macOS-<native-version>.dmg`. The existing signed immutable updater URL and independent native version remain unchanged, so installed clients continue to work.
+
+An existing or updated native application is not proof of browser setup: if
+a detected browser is not verified, reopening the installer offers the setup
+wizard instead of opening the companion directly. Finish rechecks selected
+browsers. The shared approved setup illustrations are maintained under
+`installer/macos/assets/setup/` and packaged into both platforms.
+See [desktop acceptance](../../docs/installer-desktop-acceptance.md) for the
+real-browser verification checklist; fixture-based native UI tests alone do
+not establish drag-and-drop compatibility.

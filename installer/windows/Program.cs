@@ -7,6 +7,7 @@ namespace Orna;
 internal record Browser(string Id,string Name,string Vendor,string Product,string ExtensionsUrl)
 {
     internal static Browser[] All => [new("chrome","Google Chrome","Google","Chrome","chrome://extensions/"),new("edge","Microsoft Edge","Microsoft","Edge","edge://extensions/")];
+    internal string ShortName => Id=="chrome"?"Chrome":"Edge";
     internal string? Executable()
     {
         foreach(var root in new[]{Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)})
@@ -14,6 +15,16 @@ internal record Browser(string Id,string Name,string Vendor,string Product,strin
             var path=Path.Combine(root,Vendor,Product,"Application",Id=="chrome"?"chrome.exe":"msedge.exe");
             if(File.Exists(path))return path;
         }
+        // Support normal per-user or enterprise installation locations registered
+        // by the browser itself (read-only; never write browser settings).
+        foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+            foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32})
+                try{
+                    using var root=RegistryKey.OpenBaseKey(hive,view);
+                    using var key=root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\"+(Id=="chrome"?"chrome.exe":"msedge.exe"));
+                    var path=(key?.GetValue("") as string)?.Trim('"');
+                    if(path!=null&&File.Exists(path))return path;
+                }catch{}
         return null;
     }
     internal string RegistryPath => $@"Software\{Vendor}\{Product}\NativeMessagingHosts\dev.swordlab.orna";
