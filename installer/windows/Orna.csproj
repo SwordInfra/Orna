@@ -11,10 +11,12 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
+    <EmbeddedResource Include="../macos/assets/icon-128.png" LogicalName="OrnaIcon" />
+    <EmbeddedResource Include="../macos/assets/swordlab.png" LogicalName="SwordLabIcon" />
     <EmbeddedResource Include="../macos/update-public-key.txt" LogicalName="UpdateKey" />
     <EmbeddedResource Include="../macos/extension-public-key.txt" LogicalName="ExtensionKey" />
   </ItemGroup>
