@@ -8,14 +8,10 @@ on:
       - 'vendor/**'
       - '_locales/**'
       - 'scripts/build-installer-payload.mjs'
-      - 'scripts/build-extension-zip.py'
       - 'scripts/crx_package.py'
       - 'scripts/crx-release.mjs'
       - 'scripts/test-crx-build.py'
-      - 'scripts/extension-release.mjs'
       - 'scripts/release-version.mjs'
-      - 'installer/macos/*key.txt'
-      - 'installer/macos/extension-id.txt'
       - 'test/**'
       - '.github/workflows/extension-release.yml'
       - '.github/workflows/validate.yml'
@@ -31,21 +27,13 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     outputs:
-      publish: ${{ steps.version.outputs.publish }}
       crx_publish: ${{ steps.crx_version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check published extension version
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        id: version
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/extension-release.mjs --check
-      - name: Check independent CRX release version
+      - name: Check CRX release version
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ORNA_CRX_RELEASE_ENABLED == 'true'
         id: crx_version
         env:
@@ -59,58 +47,8 @@ jobs:
         run: echo 'CRX production publication disabled until signing identity and public endpoints are configured.'
   validate-release:
     needs: preflight
-    if: needs.preflight.outputs.publish == 'true' || needs.preflight.outputs.crx_publish == 'true'
+    if: needs.preflight.outputs.crx_publish == 'true'
     uses: ./.github/workflows/validate.yml
-  package:
-    needs: preflight
-    if: github.event_name == 'pull_request' || needs.preflight.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Test extension distribution
-        run: node --test test/installer-payload.test.mjs test/extension-release.test.mjs
-      - name: Build extension ZIP
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./manifest.json').version")
-          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/extension"
-          mkdir "$RUNNER_TEMP/extension-release"
-          archive="$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip"
-          python3 scripts/build-extension-zip.py "$RUNNER_TEMP/extension" "$archive"
-          python3 scripts/build-extension-zip.py --verify "$archive" "$version"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: orna-extension
-          path: ${{ runner.temp }}/extension-release/*.zip
-          if-no-files-found: error
-  publish:
-    needs: [preflight, validate-release, package]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.preflight.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          name: orna-extension
-          path: ${{ runner.temp }}/extension-release
-      - name: Publish signed extension release
-        env:
-          ORNA_UPDATE_SIGNING_KEY: ${{ secrets.ORNA_UPDATE_SIGNING_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./manifest.json').version")
-          node scripts/extension-release.mjs --publish "$RUNNER_TEMP/extension-release/Orna-Extension-$version.zip" "$RUNNER_TEMP/update.json"
-
   crx-package:
     needs: preflight
     if: github.event_name == 'pull_request' || needs.preflight.outputs.crx_publish == 'true'

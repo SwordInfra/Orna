@@ -41,7 +41,7 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 
 ## Direct distribution
 
-- [Independent extension release and migration (Linux)](docs/extension-release.md)
+- [CRX3 production distribution (Linux)](docs/crx-release.md)
 
 ## Install as an unpacked extension
 
@@ -166,8 +166,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Direct distribution on macOS
 
-Install using the macOS Installer once. Orna checks for extension updates inside the browser; after you approve an update, the new runtime reopens the initiating popup or library and briefly confirms the version that is actually running. If the browser cannot reopen the popup, the library opens instead. Background-only activation does not reopen a page. About shows the running version and a single context-sensitive update action; unsupported installation channels still display the current version without an unavailable update button. Native Host maintenance is silent; Orna.app remains an optional management and repair tool. See the [macOS installer and updater](installer/macos/README.md) for setup and the signed R2 release workflow.
-For Windows 10/11 x64, see the [Windows installer and updater](installer/windows/README.md).
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates without an installer or companion app. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
@@ -175,9 +174,7 @@ For Windows 10/11 x64, see the [Windows installer and updater](installer/windows
 
 ### macOS web installation
 
-The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge setup. The one-time Orna Setup DMG prepares the signed extension and independent Native Host, without launching the companion; browser registration remains a user action. The official page verifies the running extension and native files through an origin-restricted status-only message. The legacy installer remains available for recovery.
-
-The browser-native installation migration is tracked in [#157](https://github.com/SwordInfra/Orna/issues/157). Version 0.0.55 introduces a separate origin-restricted `orna-browser-install-status` probe for the running macOS extension, without calling Native Messaging. The current installer-backed verification remains available during the transition; this protocol alone does not enable the new website installation or browser-only updates.
+The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge through explicit approval of a removable configuration profile and native CRX installation. The page verifies the running extension identity and version. Windows browser-native installation is not yet available.
 
 ### CRX distribution acceptance
 
@@ -187,6 +184,5 @@ See [the macOS HTTPS acceptance harness](test/crx-acceptance/README.md) for the 
 ### CRX3 production distribution (#164)
 
 See [CRX distribution and release operations](docs/crx-release.md) for the
-independent signed CRX3 channel, public artifact layout, signing identity
-configuration and staged activation. The legacy installer/ZIP channel and its
-extension ID remain unchanged while #157 is in progress.
+sole signed CRX3 production channel, public artifact layout, signing identity
+configuration and staged activation. No previous distribution channel is published.

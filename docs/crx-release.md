@@ -62,7 +62,7 @@ staging. All main release jobs are serialized by the existing workflow group.
 
 ## Activation (repository owner)
 
-CRX publication is disabled by default; the legacy ZIP channel stays active.
+CRX publication is disabled by default until the new transport passes acceptance. It is the only production distribution channel; old ZIP and installer publishing jobs are removed.
 Deploy the CRX asset routes in the unified swordlab-website Worker first.
 CRX and profile requests must use short-lived R2 presigned downloads (HTTP 307),
 not Worker body proxying. The release verifier follows exactly one redirect
@@ -130,4 +130,4 @@ After installation, call the pinned CRX ID with the external message
 `{type:'orna-crx-install-status'}` from the exact official download page.
 Require `ready:true`, `channel:'crx'`, the expected ID, browser, and version.
 Do not mark installation successful from a mere completed download.
-The website UI and legacy cutover are later stages, not part of this release.
+The website cutover remains gated on production transport acceptance. Old installer and ZIP channels are not a fallback.
