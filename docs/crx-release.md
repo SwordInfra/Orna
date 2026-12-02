@@ -50,7 +50,7 @@ macOS jobs unless the native integration changes.
 - `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig` and
   `Orna-chrome.mobileconfig`: separate, deterministic, user-removable macOS
   configuration profiles. They authorize the official install page and
-  CRX artifact path and specify the Orna ID. No force-install, MDM enrollment,
+  stable CRX artifact path, exact account-scoped R2 CRX object prefix, and specify the Orna ID. No force-install, MDM enrollment,
   broad wildcard domain or global blocklist. Profiles do not disable other
   existing browser policies. They are not Apple-signed profiles; the user
   explicitly reviews and approves them in System Settings.
@@ -63,7 +63,22 @@ staging. All main release jobs are serialized by the existing workflow group.
 ## Activation (repository owner)
 
 CRX publication is disabled by default; the legacy ZIP channel stays active.
-Deploy the CRX asset routes in swordlab-website first. Set up the dedicated
+Deploy the CRX asset routes in the unified swordlab-website Worker first.
+CRX and profile requests must use short-lived R2 presigned downloads (HTTP 307),
+not Worker body proxying. The release verifier follows exactly one redirect
+to the pinned account and exact immutable object path. Update XML remains a
+stable control-plane endpoint. R2 objects use no-store; content-addressed
+keys retain immutability. Keep the download bucket private and use a separate
+read-only signing credential in the website.
+
+Before production activation, independently verify real macOS Edge and Chrome
+installation, restart, and native update through the R2 signed redirect path,
+including final MIME, filename and normal user consent. The earlier
+same-origin HTTPS experiment does not establish this transport; keep the
+production release and website install switches disabled until it passes.
+Use only disposable signing identities and an isolated test bucket for
+experiments; never upload a test CRX into the production release prefix.
+ Set up the dedicated
 production signing identity through the repository's Actions settings. Keep
 the RSA private key securely backed up outside the repository and never reuse
 the legacy installer key or a disposable test key.

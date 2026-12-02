@@ -18,5 +18,5 @@ with tempfile.TemporaryDirectory() as tmp:
         assert set(archive.namelist())==set(original)
         assert json.loads(archive.read('manifest.json'))==manifest
         for name,data in original.items(): assert archive.read(name)==data, name
-    for browser in ['edge','chrome']: assert profile_bytes(browser,eid)
+    for browser in ['edge','chrome']: assert profile_bytes(browser,eid,r2_account="a"*32)
     print('Complete release-format CRX verified:',len(original),'files')

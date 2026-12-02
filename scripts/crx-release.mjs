@@ -8,7 +8,7 @@ import {releaseDecision} from './release-version.mjs';
 export const CRX_BASE='https://assets.swordlab.dev/orna/crx/';
 const BUCKET='swordlab-downloads',POINTER='orna/crx/update.xml';
 const MAX=64*1024*1024;
-const immutable='public, max-age=31536000, immutable';
+const downloadCache='no-store';
 const validVersion=v=>typeof v==='string'&&/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
 const validID=id=>typeof id==='string'&&/^[a-p]{32}$/.test(id);
 const validHash=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
@@ -41,7 +41,7 @@ export async function publishCRX({release,archive,profiles,feed,current,put,veri
  const r=releaseMetadata(release),previous=await current();
  const decision=checkCurrent(r,previous);
  if(decision==='skip')return decision;
- const artifact={key:r.key,file:archive,contentType:'application/x-chrome-extension',cacheControl:immutable,contentDisposition:'attachment; filename=Orna-'+r.version+'.crx'};
+ const artifact={key:r.key,file:archive,contentType:'application/x-chrome-extension',cacheControl:downloadCache,contentDisposition:'attachment; filename=Orna-'+r.version+'.crx'};
  await put(artifact);await verifyPublic(artifact);
  for(const p of PROFILE_NAMES){
   const item={key:p.key,file:profiles[p.browser],contentType:'application/x-apple-aspen-config',cacheControl:'no-store',contentDisposition:'attachment; filename=Orna-'+p.browser+'.mobileconfig'};
@@ -55,8 +55,23 @@ export async function publishCRX({release,archive,profiles,feed,current,put,veri
 }
 const publicURL=key=>'https://assets.swordlab.dev/'+key;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function requestPublic(key){
- return fetch(publicURL(key),{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+// Follow only the expected one-hop R2 redirect, never a caller-supplied
+// destination. Keep presigned bearer URLs out of public CI logs.
+export async function requestPublic(key,{account=process.env.CLOUDFLARE_ACCOUNT_ID,fetcher=fetch}={}){
+ const opts={redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(30000)};
+ let response;
+ try{response=await fetcher(publicURL(key),opts);}catch{throw Error('Public CRX request failed');}
+ if(key===POINTER){
+  if(response.status>=300&&response.status<400)throw Error('Unexpected update XML redirect');
+  return response;
+ }
+ if(response.status===404||response.status>=400)return response;
+ if(response.status!==307)throw Error('Expected signed R2 redirect');
+ let dest;
+ try{dest=new URL(response.headers.get('location'));}catch{throw Error('Invalid R2 redirect');}
+ const params=dest.searchParams;
+ if(!/^[a-f0-9]{32}$/.test(account||'')||dest.origin!=='https://'+account+'.r2.cloudflarestorage.com'||dest.username||dest.password||dest.hash||dest.pathname!=='/'+BUCKET+'/'+key||params.get('X-Amz-Expires')!=='600'||params.get('X-Amz-Algorithm')!=='AWS4-HMAC-SHA256'||!params.get('X-Amz-Credential')||!params.get('X-Amz-Date')||params.get('X-Amz-SignedHeaders')!=='host'||!validHash(params.get('X-Amz-Signature')))throw Error('Invalid R2 redirect');
+ try{return await fetcher(dest.href,{...opts,redirect:'error'});}catch{throw Error('Signed R2 download failed');}
 }
 async function bounded(response,max){
  if(!response.ok)throw Error('Public CRX endpoint HTTP '+response.status);
