@@ -9,7 +9,7 @@ for command in hdiutil xcrun spctl npx; do
   chmod +x "$TMP/bin/$command"
 done
 export PATH="$TMP/bin:$PATH" CALLS="$TMP/calls"
-DMG="$TMP/Orna-Installer-0.0.2.dmg"
+DMG="$TMP/Orna-Installer-macOS-0.0.2.dmg"
 printf payload > "$DMG"
 (cd "$TMP" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 RELEASE_SIGNING=adhoc bash "$ROOT/publish-r2.sh" "$DMG" --verify-only
@@ -20,8 +20,8 @@ RELEASE_SIGNING=notarized bash "$ROOT/publish-r2.sh" "$DMG" --verify-only
 for command in hdiutil xcrun spctl; do grep -qx "$command" "$CALLS"; done
 if grep -qx npx "$CALLS"; then exit 1; fi
 if RELEASE_SIGNING=invalid bash "$ROOT/publish-r2.sh" "$DMG" --verify-only; then exit 1; fi
-cp "$DMG" "$TMP/Orna-Installer-0.0.2-test.dmg"
-if RELEASE_SIGNING=adhoc bash "$ROOT/publish-r2.sh" "$TMP/Orna-Installer-0.0.2-test.dmg" --verify-only; then exit 1; fi
+cp "$DMG" "$TMP/Orna-Installer-macOS-0.0.2-test.dmg"
+if RELEASE_SIGNING=adhoc bash "$ROOT/publish-r2.sh" "$TMP/Orna-Installer-macOS-0.0.2-test.dmg" --verify-only; then exit 1; fi
 printf corrupt >> "$DMG"
 if RELEASE_SIGNING=adhoc bash "$ROOT/publish-r2.sh" "$DMG" --verify-only; then exit 1; fi
 echo "PASS: release signing modes, test-package rejection and checksum gate"

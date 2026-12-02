@@ -11,7 +11,7 @@ export function signedUpdate(version,sha256,size,pem,pinned){
   return {payload:payload.toString('base64'),signature:sign(null,payload,key).toString('base64')};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const [file,out]=process.argv.slice(2), version=/^Orna-Installer-(\d+\.\d+\.\d+)\.dmg$/.exec(basename(file||''))?.[1];
+  const [file,out]=process.argv.slice(2), version=/^Orna-Installer-macOS-(\d+\.\d+\.\d+)\.dmg$/.exec(basename(file||''))?.[1];
   if(!version||!out||!process.env.ORNA_UPDATE_SIGNING_KEY)throw Error('Missing update signing inputs');
   const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);
   const pinned=await readFile(new URL('../installer/macos/update-public-key.txt',import.meta.url),'utf8');

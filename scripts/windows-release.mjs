@@ -10,7 +10,7 @@ export function windowsVersion(response){
   if(response?.success!==true||!Array.isArray(response.result))throw Error('Invalid R2 listing');
   const item=response.result.find(x=>x.key===pointer);
   if(!item)return null;
-  const version=/^attachment; filename=Orna-Installer-(\d+\.\d+\.\d+)\.exe$/.exec(item.http_metadata?.contentDisposition??'')?.[1];
+  const version=/^attachment; filename=Orna-Installer-(?:Windows-)?(\d+\.\d+\.\d+)\.exe$/.exec(item.http_metadata?.contentDisposition??'')?.[1];
   if(!version||!Number.isSafeInteger(item.size)||item.size<=0)throw Error('Invalid Windows release metadata');
   releaseDecision(version,null);return version;
 }
@@ -34,7 +34,7 @@ async function main(){
   if(output)await appendFile(output,'publish='+String(decision==='publish')+'\n');
   if(process.argv[2]==='--check'||decision==='skip')return;
   const [mode,file,feed]=process.argv.slice(2);
-  if(mode!=='--publish'||!pem||!feed||basename(file)!=='Orna-Installer-'+version+'.exe')throw Error('Missing release inputs');
+  if(mode!=='--publish'||!pem||!feed||basename(file)!=='Orna-Installer-Windows-'+version+'.exe')throw Error('Missing release inputs');
   const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);
   const digest=hash.digest('hex');
   if((await readFile(file+'.sha256','utf8')).trim()!==digest+'  '+basename(file))throw Error('CI artifact checksum mismatch');
@@ -44,7 +44,9 @@ async function main(){
     const result=spawnSync('npx',['--yes','wrangler@4.169.1','r2','object','put',bucket+'/'+key,'--remote','--file',path,'--content-type',type,'--cache-control',cache,'--content-disposition',disposition],{stdio:'inherit'});
     if(result.status!==0)throw Error('Upload failed: '+key);
   };
-  const immutable='orna/windows/releases/'+digest+'/'+basename(file);
+  // Installed clients derive the immutable URL from signed metadata.
+  // Keep that protocol stable while changing the downloadable filename.
+  const immutable='orna/windows/releases/'+digest+'/Orna-Installer-'+version+'.exe';
   put(immutable,file,'application/octet-stream','public, max-age=31536000, immutable','attachment; filename='+basename(file));
   put(immutable+'.sha256',file+'.sha256','text/plain','public, max-age=31536000, immutable','attachment; filename='+basename(file)+'.sha256');
   put('orna/windows/update.json',feed,'application/json','no-store','inline');

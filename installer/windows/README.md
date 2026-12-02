@@ -47,3 +47,5 @@ activation protocol. GitHub Actions runs the Windows native build and
 publishes immutable R2 artifacts only after verification. Windows ARM64,
 custom browser profiles, real-browser interactive installation validation
 and Authenticode signing are not covered by this initial implementation.
+
+Release artifacts use `Orna-Installer-Windows-<native-version>.exe`. The existing signed immutable updater URL and independent native version remain unchanged, so installed clients continue to work.

@@ -120,3 +120,5 @@ mounts the DMG, checks native signing, launch, setup and repair behavior,
 and verifies that neither the companion nor the installer carries extension
 runtime files. Preview-only fixture/smoke switches are not compiled into
 production installers.
+
+Release artifacts use `Orna-Installer-macOS-<native-version>.dmg`. The existing signed immutable updater URL and independent native version remain unchanged, so installed clients continue to work.

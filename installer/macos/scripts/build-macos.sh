@@ -64,9 +64,9 @@ fi
 codesign --verify --deep --strict --verbose=2 "$INSTALLER"
 
 if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then
-  DMG="$OUT/Orna-Installer-$VERSION.dmg"
+  DMG="$OUT/Orna-Installer-macOS-$VERSION.dmg"
 else
-  DMG="$OUT/Orna-Installer-$VERSION-test.dmg"
+  DMG="$OUT/Orna-Installer-macOS-$VERSION-test.dmg"
 fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 rm -rf "$APP"
