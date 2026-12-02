@@ -42,3 +42,10 @@ export function verifyUpgradeRetention(before,after,version){
   assert.ok(before.shelves.some(s=>s.id===local.shelfId));
   for(const key of ['permissions','shelves','books'])assert.deepEqual(after[key],before[key],key+' must survive upgrade');
 }
+
+export function verifyNativeResume(source,page,proof){
+  const expected=new URL(source);expected.hash='page='+page;
+  assert.equal(proof.url,expected.href,'resume must open exact fixture and page fragment');
+  assert.equal(proof.nativePage,page,'native reader must restore actual page');
+  assert.equal(proof.storedPage,page,'resume must preserve persisted progress');
+}

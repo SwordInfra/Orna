@@ -14,7 +14,7 @@ import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
-import {replaceUpgradePayload,verifyUpgradeRetention} from './upgrade-retention-evidence.mjs';
+import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume} from './upgrade-retention-evidence.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
@@ -61,6 +61,7 @@ async function launch(home,initialize=true){
   const d={proc,profile,async stop(){
     if(d.send)await d.send('Browser.close').catch(()=>{});
     d.ws?.close();await d.browser?.close().catch(()=>{});
+    if(proc.exitCode===null)await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(5000)]);
     if(proc.exitCode===null){proc.kill();await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(3000)]);}
   }};
   devices.push(d);
@@ -404,9 +405,27 @@ async function acceptUpgrade(d){
   if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
   const restarted=await snapshot();
   verifyUpgradeRetention(before,restarted,expected);
-  await command(d,'open-record',{bookId:local.id});
+  const opened=await command(d,'open-record',{bookId:local.id});
   if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
-  else{await wait(()=>viewerPage(d)===7,'restarted Edge restored native page 7');}
+  else{
+    const proof={url:null,nativePage:null,storedPage:null};
+    try{
+      const tab=await wait(()=>d.ctx.pages().find(t=>{try{const u=new URL(t.url());u.hash='';return u.href===localUrl;}catch{return false;}}),'restarted Edge opened local fixture');
+      proof.url=tab.url();
+      await tab.bringToFront();
+      await wait(async()=>{proof.nativePage=await viewerPage(d);return proof.nativePage===7;},'restarted Edge restored native page 7');
+      proof.url=tab.url();
+      proof.storedPage=(await book(d,localUrl))?.progress?.page;
+      verifyNativeResume(localUrl,7,proof);
+      await tab.close();
+    }finally{
+      const b=await book(d,localUrl).catch(()=>null);
+      const targets=await d.send('Target.getTargets').catch(()=>({targetInfos:[]}));
+      let sqlitePage=null;
+      try{sqlitePage=parseEdgeProgress(await readFile(join(d.profile,'Default','Pdf','pdfSQLite')),new Set([edgePdfRecordId(localUrl)])).get(edgePdfRecordId(localUrl))?.page??null;}catch{}
+      console.log('EDGE RESTART EVIDENCE',JSON.stringify({fragment:proof.url?new URL(proof.url).hash:null,nativePage:proof.nativePage,storedPage:b?.progress?.page??null,sqlitePage,reusedTab:opened.timings?.reusedTab??false,nativeMs:opened.timings?.nativeMs??null,viewerCount:targets.targetInfos.filter(t=>t.type==='webview'&&t.url.includes('/edge_pdf/')).length,localTabCount:d.ctx.pages().filter(t=>t.url().startsWith('file:')).length}));
+    }
+  }
   report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7};
   report.version=expected;
   passed(brand+' restart retained native page 7');

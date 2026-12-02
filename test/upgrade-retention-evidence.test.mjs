@@ -39,3 +39,11 @@ test('replace authentic payload only after version and identity validation',asyn
     assert.equal(JSON.parse(await readFile(join(backup,'manifest.json'))).version,'0.0.48');
   }finally{await rm(root,{recursive:true,force:true});}
 });
+test('native resume evidence requires the exact local document and actual page',async()=>{
+  const {verifyNativeResume}=await import('./upgrade-retention-evidence.mjs');
+  const proof={url:'file:///fixture.pdf#page=7',nativePage:7,storedPage:7};
+  verifyNativeResume('file:///fixture.pdf',7,proof);
+  for(const bad of [{...proof,url:'file:///other.pdf#page=7'},{...proof,url:'file:///fixture.pdf#page=1'},{...proof,nativePage:1},{...proof,storedPage:1}]){
+    assert.throws(()=>verifyNativeResume('file:///fixture.pdf',7,bad));
+  }
+});
