@@ -84,3 +84,32 @@ if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
 fi
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 hdiutil verify "$DMG"
+
+# A separate small setup experience reuses the already compiled universal
+# executable and signed companion. The legacy installer remains downloadable.
+SETUP="$WORK/web-image/Orna Setup.app"
+mkdir -p "$WORK/web-image"
+/usr/bin/ditto "$INSTALLER" "$SETUP"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.swordlab.orna.websetup' "$SETUP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleName Orna Setup' "$SETUP/Contents/Info.plist"
+# The web wizard owns the illustrations, not the bootstrap window.
+rm -rf "$SETUP/Contents/Resources/setup"
+if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$SETUP"
+else
+  codesign --force --sign - "$SETUP"
+fi
+codesign --verify --deep --strict "$SETUP"
+SUFFIX=-test
+if [[ "${RELEASE_BUILD:-0}" == 1 ]]; then SUFFIX=; fi
+WEB="$OUT/Orna-Setup-macOS-$VERSION$SUFFIX.dmg"
+hdiutil create -volname 'Orna Setup' -srcfolder "$WORK/web-image" -format UDZO "$WEB"
+if [[ "${RELEASE_BUILD:-0}" == 1 && "$SIGNING" == notarized ]]; then
+  codesign --timestamp --sign "$MACOS_SIGN_IDENTITY" "$WEB"
+  xcrun notarytool submit "$WEB" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --keychain "${NOTARY_KEYCHAIN:?}" --wait
+  xcrun stapler staple "$WEB"
+  xcrun stapler validate "$WEB"
+  spctl --assess --type open --context context:primary-signature "$WEB"
+fi
+(cd "$OUT" && shasum -a 256 "$(basename "$WEB")" > "$(basename "$WEB").sha256")
+hdiutil verify "$WEB"

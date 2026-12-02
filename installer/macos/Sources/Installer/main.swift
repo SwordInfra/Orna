@@ -46,6 +46,130 @@ if args.count == 3 && args[0] == "--online-smoke" {
 }
 #endif
 
+// Web setup prepares the same fixed directory and independent host. It
+// deliberately never launches Orna.app or changes browser preferences.
+func prepareWebSetup(application: URL, folder: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                     install: (URL, URL, InstallIntent) async throws -> String = deploy) async throws -> String {
+    let nativeVersion = try installer.applicationVersion(at: source)
+    let key = try installer.applicationKey(at: source)
+    let intent = try installer.intent(incoming: nativeVersion, key: key, application: application, extensionFolder: folder)
+    if [.install, .update, .repair].contains(intent) {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: ExtensionInstaller.applicationID).isEmpty else {
+            throw InstallFailure(message: "Quit Orna, then try again.")
+        }
+        _ = try await install(application, folder, intent)
+    } else if intent != .open && intent != .newer {
+        throw InstallFailure(message: "Download the latest setup tool to continue.")
+    }
+    let installed = try installer.manifest(at: folder)
+    guard installed.key == key else { throw InstallFailure(message: "Invalid installed extension.") }
+    try NativeActivation.register(application: application, home: home)
+    return installed.version
+}
+
+#if ORNA_PREVIEW
+if args.count == 3 && args[0] == "--web-setup-smoke" {
+    let home = URL(fileURLWithPath: args[1])
+    let folder = ExtensionInstaller.destination(in: home)
+    let application = home.appendingPathComponent("Applications/Orna.app")
+    let payload = URL(fileURLWithPath: args[2])
+    Task.detached {
+        do {
+            let version = try await prepareWebSetup(application: application, folder: folder, home: home, install: { app, ext, _ in
+                try installer.install(payload: payload, destination: ext, companion: source, applicationDestination: app)
+            })
+            let again = try await prepareWebSetup(application: application, folder: folder, home: home, install: { _, _, _ in
+                throw InstallFailure(message: "Setup must not reinstall an existing release.")
+            })
+            guard version == again else { throw InstallFailure(message: "Unexpected setup version.") }
+            print("PASS: web setup, independent host registration and idempotent preparation " + version)
+            exit(0)
+        } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
+    }
+    dispatchMain()
+}
+#endif
+
+final class WebSetupWindow: NSObject, NSWindowDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 235),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    private let heading = NSTextField(labelWithString: "Prepare Orna")
+    private let status = NSTextField(wrappingLabelWithString: "Install the browser files and update helper, then return to your browser.")
+    private let primary = OrnaActionButton(title: "Prepare", style: .primary)
+    private let progress = NSProgressIndicator()
+    private var busy = false
+    private var finished = false
+    private let folder = ExtensionInstaller.destination()
+    override init() {
+        super.init()
+        window.title = "Orna Setup"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 235))
+        window.contentView = content
+        heading.frame = NSRect(x: 24, y: 168, width: 352, height: 30)
+        heading.font = .systemFont(ofSize: 23, weight: .semibold)
+        heading.alignment = .center
+        content.addSubview(heading)
+        status.frame = NSRect(x: 28, y: 105, width: 344, height: 52)
+        status.alignment = .center
+        status.font = .systemFont(ofSize: 13)
+        content.addSubview(status)
+        progress.frame = NSRect(x: 32, y: 89, width: 336, height: 10)
+        progress.style = .bar
+        progress.isIndeterminate = true
+        progress.isHidden = true
+        content.addSubview(progress)
+        primary.frame = NSRect(x: 32, y: 39, width: 336, height: OrnaActionButton.primaryHeight)
+        primary.target = self
+        primary.action = #selector(performAction)
+        primary.keyEquivalent = "\r"
+        content.addSubview(primary)
+        content.addSubview(StudioWordmark(frame: NSRect(x: 32, y: 5, width: 336, height: 28)))
+        window.center()
+    }
+    func present() { window.makeKeyAndOrderFront(nil) }
+    @objc private func performAction() {
+        guard !busy else { return }
+        if finished {
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+            NSApplication.shared.terminate(nil)
+            return
+        }
+        busy = true
+        primary.isEnabled = false
+        primary.title = "Preparing…"
+        status.stringValue = "Downloading and verifying Orna…"
+        status.textColor = .secondaryLabelColor
+        progress.isHidden = false
+        progress.startAnimation(nil)
+        Task { @MainActor in
+            do {
+                let target = try ExtensionInstaller.applicationDestination()
+                let folder = self.folder
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try await prepareWebSetup(application: target, folder: folder)
+                }.value
+                finished = true
+                heading.stringValue = "Orna is prepared"
+                status.stringValue = "Return to the Install page to finish browser setup."
+                primary.title = "Show extension folder"
+            } catch {
+                heading.stringValue = "Preparation failed"
+                status.stringValue = error.localizedDescription
+                status.textColor = .systemRed
+                primary.title = "Retry"
+            }
+            busy = false
+            progress.stopAnimation(nil)
+            progress.isHidden = true
+            primary.isEnabled = true
+        }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
+    func windowWillClose(_ notification: Notification) { NSApplication.shared.terminate(nil) }
+}
+
 final class InstallerWindow: NSObject, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 408),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -356,6 +480,12 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 app.activate(ignoringOtherApps: true)
+if Bundle.main.bundleIdentifier == "dev.swordlab.orna.websetup" {
+    let controller = WebSetupWindow()
+    controller.present()
+    withExtendedLifetime(controller) { app.run() }
+    exit(0)
+}
 do {
     let nativeVersion = try installer.applicationVersion(at: source)
     let distributionKey = try installer.applicationKey(at: source)

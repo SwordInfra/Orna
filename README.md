@@ -172,3 +172,7 @@ For Windows 10/11 x64, see the [Windows installer and updater](installer/windows
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
 - [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
+
+### macOS web installation
+
+The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge setup. The one-time Orna Setup DMG prepares the signed extension and independent Native Host, without launching the companion; browser registration remains a user action. The official page verifies the running extension and native files through an origin-restricted status-only message. The legacy installer remains available for recovery.

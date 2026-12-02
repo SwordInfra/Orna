@@ -1,3 +1,4 @@
+import {registerWebInstall} from './web-install.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
@@ -25,6 +26,8 @@ import {
 import { createBackup, mergeBackup } from './backup.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, needsSafariCoverRetry } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
+
+registerWebInstall(chrome);
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
