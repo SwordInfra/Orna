@@ -27,7 +27,7 @@ test('unsupported builds never display an update banner',()=>{
  assert.equal(doc.querySelector('.native-update-banner'),null);
 });
 
-test('native host update is a separate explicit About action',async()=>{
+test('native host maintenance is invisible in both interfaces',async()=>{
  const doc=new JSDOM('<header></header><dialog id="about-dialog"></dialog>').window.document;
  const messages=[];
  const api={runtime:{getManifest:()=>({key:'fixed',permissions:['nativeMessaging']}),sendMessage:async message=>{
@@ -37,9 +37,8 @@ test('native host update is a separate explicit About action',async()=>{
  const {banner,about}=installNativeUpdateUI(doc,api);
  await tick();
  assert.equal(banner.hidden,true);
- assert.equal(about.querySelector('.native-host-update').hidden,false);
- assert.equal(about.querySelector('[data-host-install]').hidden,false);
+ assert.equal(about.querySelector('.native-host-update'),null);
+ assert.equal(about.querySelector('[data-host-install]'),null);
+ assert.doesNotMatch(about.textContent,/Native Host/);
  assert.ok(messages.every(m=>m.type!=='installHost'));
- about.querySelector('[data-host-install]').click();await tick();
- assert.deepEqual(messages.filter(m=>m.type==='installHost'),[{namespace:'orna-native-update',type:'installHost',version:'1.2.5'}]);
 });

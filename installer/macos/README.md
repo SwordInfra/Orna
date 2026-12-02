@@ -88,9 +88,11 @@ end-to-end acceptance is required before removing the companion.
 Host upgrades reuse the existing signed macOS release feed and immutable DMG.
 The host verifies the approved release and archive hash, mounts read-only,
 checks the companion code signature, and atomically replaces only its own
-directory. The optional app and the extension are not replaced. About offers
-a separate user-approved Native Host update action, and a new connection
-confirms activation. Automatic checks never download an archive. The
+directory. The optional app and the extension are not replaced. The extension schedules silent host maintenance every 30 minutes,
+independent of extension update checks; a new connection confirms activation.
+The host never prompts the user, does not reload the extension, and retries
+failures on the next maintenance interval. Extension package downloads still
+require an explicit user action. The
 native release version identifies the host artifact; app and installed host
 versions can diverge. Older app launches cannot downgrade the host.
 

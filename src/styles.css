@@ -877,6 +877,3 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .native-update-about { border:1px solid var(--line); border-radius:9px; padding:12px; margin:12px 0; }
 .native-update-about p { font-size:12px; margin:6px 0 10px; }
 .native-update-about > div { display:flex; gap:8px; flex-wrap:wrap; }
-
-.native-update-about .native-host-update { align-items:center; justify-content:space-between; border-top:1px solid var(--line); padding-top:10px; margin-top:10px; font-size:12px; }
-.native-update-about .native-host-update[hidden] { display:none; }

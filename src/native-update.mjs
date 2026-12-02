@@ -3,6 +3,7 @@
 import {newer} from './installed-update.mjs';
 export const UPDATE_STATE_KEY='ornaNativeUpdateState';
 const INTERVAL=30*60*1000;
+const HOST_MAINTENANCE_KEY='ornaNativeHostMaintenance';
 export function nativeUpdateRequest(runtime,message){
  return new Promise((resolve,reject)=>{
   const port=runtime.connectNative('dev.swordlab.orna');
@@ -21,7 +22,7 @@ export function nativeUpdateRequest(runtime,message){
 }
 export function createNativeUpdateController(browser,{now=Date.now,request=m=>nativeUpdateRequest(browser.runtime,m),activate=()=>{}}={}){
  const manifest=browser.runtime.getManifest?.()||{};
- let checking,installing;
+ let checking,installing,maintaining;
  const eligible=async()=>Boolean(manifest.key&&manifest.permissions?.includes('nativeMessaging')&&(await browser.runtime.getPlatformInfo()).os==='mac');
  async function status(){
   if(!await eligible())return {supported:false};
@@ -43,9 +44,7 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
     const reply=await request({command:'checkUpdate'});
     if(reply?.protocolVersion!=='1'||reply.error)throw Error('Update host unavailable');
     const availableVersion=newer(reply.availableVersion,manifest.version)?reply.availableVersion:undefined;
-    const hostVersion=newer(reply.hostVersion,'0.0.0')?reply.hostVersion:undefined;
-    const availableHostVersion=hostVersion&&newer(reply.availableHostVersion,hostVersion)?reply.availableHostVersion:undefined;
-    return await save({supported:true,checkedAt:now(),...(availableVersion?{availableVersion}:{}),...(hostVersion?{hostVersion}:{}),...(availableHostVersion?{availableHostVersion}:{}),...(reply.hostCheckError?{hostCheckError:true}:{}),...(previous.dismissedVersion?{dismissedVersion:previous.dismissedVersion}:{})});
+    return await save({supported:true,checkedAt:now(),...(availableVersion?{availableVersion}:{}),...(previous.dismissedVersion?{dismissedVersion:previous.dismissedVersion}:{})});
    }catch{
     return await save({...previous,checkedAt:now(),error:'check',updating:false});
    }
@@ -56,6 +55,7 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   if(installing)throw Error('An update is already running');
   installing=(async()=>{
    if(checking)await checking;
+   if(maintaining)await maintaining.catch(()=>{});
    const previous=await status();
    if(!previous.supported||!newer(targetVersion,manifest.version)||targetVersion!==previous.availableVersion)throw Error('Check for updates again');
    await save({...previous,updating:true,error:null});
@@ -72,27 +72,33 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   })();
   try{return await installing;}finally{installing=null;}
  }
- async function installHost(targetVersion){
-  if(installing)throw Error('An update is already running');
-  installing=(async()=>{
-   if(checking)await checking;
-   const previous=await status();
-   if(!previous.supported||!newer(targetVersion,previous.hostVersion)||targetVersion!==previous.availableHostVersion)throw Error('Check for updates again');
-   await save({...previous,updating:true,error:null});
+ // A separate maintenance state, never surfaced in the extension UI.
+ // Persist the attempt before contacting the host so MV3 worker restarts
+ // and repeated popup opens cannot cause tight retries.
+ async function maintainHost(){
+  if(maintaining)return maintaining;
+  if(installing)return;
+  maintaining=(async()=>{
+   if(!await eligible())return;
+   const previous=(await browser.storage.local.get(HOST_MAINTENANCE_KEY))[HOST_MAINTENANCE_KEY]||{};
+   const checkedAt=now();
+   if(previous.checkedAt!=null&&checkedAt-previous.checkedAt<INTERVAL)return;
+   const saveHost=state=>browser.storage.local.set({[HOST_MAINTENANCE_KEY]:{...state,checkedAt}});
+   await saveHost({state:'checking'});
    try{
-    const reply=await request({command:'installHostUpdate',targetVersion});
-    if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===targetVersion||newer(reply.installedVersion,targetVersion)))throw Error('Native Host update failed');
-    // Reconnect to the fixed path and ask the newly launched binary to report
-    // its version; an install response alone is not activation evidence.
-    const confirmed=await request({command:'checkUpdate'});
-    if(confirmed?.protocolVersion!=='1'||confirmed.error||!(confirmed.hostVersion===targetVersion||newer(confirmed.hostVersion,targetVersion)))throw Error('Native Host activation failed');
-    return await save({...previous,hostVersion:confirmed.hostVersion,availableHostVersion:newer(confirmed.availableHostVersion,confirmed.hostVersion)?confirmed.availableHostVersion:undefined,updating:false,error:null,checkedAt:now()});
-   }catch(error){
-    await save({...previous,updating:false,error:'hostInstall'});
-    throw error;
-   }
+    const offer=await request({command:'checkHostUpdate'});
+    if(offer?.protocolVersion!=='1'||offer.error||!newer(offer.installedVersion,'0.0.0'))throw Error('Host maintenance unavailable');
+    const current=offer.installedVersion,target=offer.availableVersion;
+    if(!newer(target,current)){await saveHost({state:'current',version:current});return;}
+    const reply=await request({command:'installHostUpdate',targetVersion:target});
+    if(reply?.protocolVersion!=='1'||reply.error||!(reply.installedVersion===target||newer(reply.installedVersion,target)))throw Error('Host update failed');
+    // The native messaging request opens a new process at the registered path.
+    const confirmed=await request({command:'checkHostUpdate'});
+    if(confirmed?.protocolVersion!=='1'||confirmed.error||!(confirmed.installedVersion===target||newer(confirmed.installedVersion,target)))throw Error('Host activation failed');
+    await saveHost({state:'current',version:confirmed.installedVersion});
+   }catch{await saveHost({state:'retry'});}
   })();
-  try{return await installing;}finally{installing=null;}
+  try{return await maintaining;}finally{maintaining=null;}
  }
  async function dismiss(version){
   if(checking)await checking;
@@ -100,5 +106,5 @@ export function createNativeUpdateController(browser,{now=Date.now,request=m=>na
   const state=await status();
   return version&&version===state.availableVersion?save({...state,dismissedVersion:version}):state;
  }
- return {status,check,install,installHost,dismiss,isInstalling:()=>Boolean(installing)};
+ return {status,check,install,maintainHost,dismiss,isInstalling:()=>Boolean(installing)};
 }

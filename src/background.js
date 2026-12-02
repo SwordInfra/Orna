@@ -296,12 +296,17 @@ function scheduleInstalledUpdate(force=false){
   serialWrite(async signal=>{await ready;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
 }
 ready.then(()=>scheduleInstalledUpdate()).catch(console.error);
-ready.then(()=>nativeUpdate.check()).catch(()=>{});
+function scheduleRemoteUpdate(){
+  // Host maintenance must not block version checks or update notices.
+  nativeUpdate.check().catch(()=>{});
+  nativeUpdate.maintainHost().catch(()=>{});
+}
+ready.then(scheduleRemoteUpdate).catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-native-update')return false;
   if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
-  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),installHost:()=>nativeUpdate.installHost(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
-  if(!Object.hasOwn({status:1,check:1,install:1,installHost:1,dismiss:1},message.type))return false;
+  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
+  if(!Object.hasOwn({status:1,check:1,install:1,dismiss:1},message.type))return false;
   action().then(state=>reply({ok:true,state}),async()=>reply({ok:false,state:await nativeUpdate.status()}));
   return true;
 });
@@ -747,7 +752,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if(alarm.name===UPDATE_ALARM)scheduleInstalledUpdate();
-  if(alarm.name===REMOTE_UPDATE_ALARM)nativeUpdate.check().catch(()=>{});
+  if(alarm.name===REMOTE_UPDATE_ALARM)scheduleRemoteUpdate();
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(console.error);
   }

@@ -38,20 +38,40 @@ test('failure is retryable without activation; unsupported builds never contact 
  }
 });
 
-test('host update is separately offered and explicitly approved without reloading extension',async()=>{
- const data={},calls=[];let activated=0,hostVersion='1.2.4';
+
+test('background host maintenance is silent, version-bound and confirms a fresh connection',async()=>{
+ const data={},calls=[];let activated=0,hostVersion='1.2.4',now=1000000;
  const browser={runtime:{getManifest:()=>({version:'1.1.0',key:'fixed',permissions:['nativeMessaging']}),getPlatformInfo:async()=>({os:'mac'})},storage:{local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}}};
- const controller=createNativeUpdateController(browser,{request:async message=>{
+ const controller=createNativeUpdateController(browser,{now:()=>now,request:async message=>{
   calls.push(message);
-  if(message.command==='checkUpdate')return {protocolVersion:'1',installedVersion:'1.1.0',hostVersion,availableHostVersion:'1.2.5'};
+  if(message.command==='checkUpdate')return {protocolVersion:'1',installedVersion:'1.1.0',availableVersion:'1.2.0'};
+  if(message.command==='checkHostUpdate')return {protocolVersion:'1',installedVersion:hostVersion,availableVersion:'1.2.5'};
+  assert.equal(message.command,'installHostUpdate');
   hostVersion=message.targetVersion;return {protocolVersion:'1',installedVersion:hostVersion};
  },activate:()=>activated++});
- const state=await controller.check();
- assert.equal(state.hostVersion,'1.2.4');assert.equal(state.availableHostVersion,'1.2.5');
- await assert.rejects(controller.installHost('1.2.6'));
- assert.equal(calls.length,1);
- const result=await controller.installHost('1.2.5');
- assert.deepEqual(calls[1],{command:'installHostUpdate',targetVersion:'1.2.5'});
- assert.equal(result.hostVersion,'1.2.5');assert.equal(result.availableHostVersion,undefined);
+ await controller.check();
+ assert.deepEqual(calls,[{command:'checkUpdate'}]);
+ const before=await controller.status();
+ await Promise.all([controller.maintainHost(),controller.maintainHost()]);
+ assert.deepEqual(calls.slice(1),[{command:'checkHostUpdate'},{command:'installHostUpdate',targetVersion:'1.2.5'},{command:'checkHostUpdate'}]);
+ assert.deepEqual(await controller.status(),before);
  assert.equal(activated,0);
+ await controller.maintainHost();assert.equal(calls.length,4);
+ now+=1800001;await controller.maintainHost();assert.equal(calls.length,5);
+});
+
+test('silent host failure never suppresses extension availability; retries on next interval',async()=>{
+ const data={},calls=[];let now=1000000;
+ const browser={runtime:{getManifest:()=>({version:'1.1.0',key:'fixed',permissions:['nativeMessaging']}),getPlatformInfo:async()=>({os:'mac'})},storage:{local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}}};
+ const controller=createNativeUpdateController(browser,{now:()=>now,request:async message=>{
+  calls.push(message.command);
+  if(message.command==='checkHostUpdate')return {protocolVersion:'1',installedVersion:'1.2.4',availableVersion:'1.2.5'};
+  if(message.command==='installHostUpdate')throw Error('offline');
+  return {protocolVersion:'1',installedVersion:'1.1.0',availableVersion:'1.2.0'};
+ }});
+ await controller.maintainHost();
+ assert.equal((await controller.check()).availableVersion,'1.2.0');
+ assert.equal((await controller.status()).error,undefined);
+ await controller.maintainHost();assert.equal(calls.filter(c=>c==='installHostUpdate').length,1);
+ now+=1800001;await controller.maintainHost();assert.equal(calls.filter(c=>c==='installHostUpdate').length,2);
 });

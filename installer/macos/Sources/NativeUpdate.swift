@@ -2,7 +2,8 @@ import Foundation
 import Darwin
 
 // Separate from the activation protocol: status/check never downloads or
-// installs. Only an explicit, version-bound install command can do so.
+// installs. Only a version-bound install command can do so. Extension installs require
+// user consent; independent host maintenance is automatic.
 struct NativeUpdateService {
     let current: () throws -> String
     let check: () async throws -> UpdateRelease
@@ -84,19 +85,12 @@ enum NativeUpdateHost {
             }
             return try await service.handle(data)
         }
-        let response = try await service.handle(data)
-        if command == "checkUpdate", standalone,
-           var result = try JSONSerialization.jsonObject(with: response) as? [String:String] {
-            result["hostVersion"] = try installer.applicationVersion(at: application)
-            do {
-                let hostResponse = try await hostService.handle(data)
-                if let offer = try JSONSerialization.jsonObject(with: hostResponse) as? [String:String] {
-                    result["availableHostVersion"] = offer["availableVersion"]
-                }
-            } catch { result["hostCheckError"] = "1" }
-            return try JSONSerialization.data(withJSONObject: result)
+        if command == "checkHostUpdate" {
+            guard standalone, var body = request else { throw InstallFailure(message: "Native Host is not independently installed.") }
+            body["command"] = "checkUpdate"
+            return try await hostService.handle(JSONSerialization.data(withJSONObject: body))
         }
-        return response
+        return try await service.handle(data)
     }
 
     static func run(application: URL) async -> Int32 {

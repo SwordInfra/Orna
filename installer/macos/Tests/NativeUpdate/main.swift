@@ -37,4 +37,4 @@ let hostOffer = try JSONSerialization.jsonObject(with: hostCheck) as! [String:St
 precondition(hostOffer["availableVersion"] == "1.2.5" && hostDownloads == 0)
 _ = try await hostService.handle(JSONSerialization.data(withJSONObject: ["command":"installUpdate","targetVersion":"1.2.5"]))
 precondition(hostInstalled == "1.2.5" && hostDownloads == 1)
-print("PASS: separately approved host update")
+print("PASS: version-bound host maintenance")
