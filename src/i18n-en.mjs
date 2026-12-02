@@ -25,6 +25,7 @@ export const EN = Object.freeze({
   "未授权，请完成授权后继续。":"Access not granted. Grant permission to continue.",
   "开启后返回此页，完成所有授权。":"Return here after enabling access to complete setup.",
   "授权页码采集":"Authorize page tracking",
+  "授权所有网站访问后，Orna 自动记录已收藏且位于前台的 PDF 页码。截图仅在内存处理，不保存或上传。":"Grant access to all sites so Orna can automatically record pages of saved PDFs in the foreground. Images are processed in memory, never saved or uploaded.",
   "PDF 页码采集":"PDF page tracking",
   "授权后，在已收藏的 PDF 标签页点击 Orna 并启用页码采集。仅识别当前标签页工具栏，不保存或上传图像。":"After granting permission, open Orna on a saved PDF tab and enable page tracking. Only the current tab toolbar is recognized; images are never saved or uploaded.",
   "允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。":"Allow Orna to read the contents of saved local PDFs. Enable file URL access in your browser extension settings.",

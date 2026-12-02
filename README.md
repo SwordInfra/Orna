@@ -131,6 +131,10 @@ Orna supports English and Simplified Chinese. By default it follows the browser 
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
 
+## Chrome automatic PDF reading progress
+
+After granting site access and local file access, Chrome automatically recognizes the native PDF toolbar of saved foreground PDFs using the existing reading alarm. No per-tab action or tracking setting is required. Images remain in memory and are never saved or uploaded; unsupported toolbar layouts preserve the last verified page. See [Chrome native PDF capabilities](docs/chrome-native-pdf.md).
+
 ## Edge native PDF reading progress and portable backups
 
 Reading progress is captured locally and included in portable backups. No server, Microsoft account, custom reader, or new permissions are needed.

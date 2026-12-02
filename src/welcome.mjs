@@ -1,7 +1,7 @@
 import {createRecordStore} from './record-store.mjs';
-import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
+import { contentAccessOrigins, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
-import { extensionSettingsUrl, hasFileSchemeAccess, supportsVisualProgress, hasVisualPermission, requestVisualPermission } from './browser/identity.mjs';
+import { extensionSettingsUrl, hasFileSchemeAccess, supportsVisualProgress } from './browser/identity.mjs';
 export { extensionSettingsUrl };
 
 // onInstalled is distinct from startup and upgrade; existing installations
@@ -30,23 +30,23 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
   const accessStatus = doc.querySelector('#welcome-access-status');
   const filesStatus = doc.querySelector('#welcome-files-status');
   const win = doc.defaultView;
-  const visual=doc.querySelector('#welcome-visual');
-  const visualStatus=doc.querySelector('#welcome-visual-status');
-  const supported=supportsVisualProgress(win.navigator.userAgent);
-  const settingsUrl=extensionSettingsUrl(api.runtime.id,win.navigator.userAgent);
-  doc.querySelector('#welcome-visual-row').hidden=!supported;
-  if(supported)doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
-  let busy = false, visualBusy=false, generation = 0;
+  const ua=win.navigator.userAgent;
+  const supported=supportsVisualProgress(ua);
+  const settingsUrl=extensionSettingsUrl(api.runtime.id,ua);
+  if(supported){
+    doc.querySelector('#welcome-access-description').textContent=t('授权所有网站访问后，Orna 自动记录已收藏且位于前台的 PDF 页码。截图仅在内存处理，不保存或上传。');
+    doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
+  }
+  let busy = false, generation = 0;
   function status(element, message) {
     element.textContent = message;
     element.hidden = !message;
   }
   async function refresh() {
     const revision = ++generation;
-    const [web, local, visualGrant] = await Promise.allSettled([
-      api.permissions.contains({origins:[...COVER_ORIGINS]}),
-      hasFileSchemeAccess(api),
-      supported?hasVisualPermission(api):false
+    const [web, local] = await Promise.allSettled([
+      api.permissions.contains({origins:contentAccessOrigins(ua)}),
+      hasFileSchemeAccess(api)
     ]);
     if (revision !== generation) return false;
     const granted = web.status === 'fulfilled' && web.value;
@@ -58,12 +58,8 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     files.dataset.granted = String(allowed);
     if (granted) status(accessStatus,'');
     if (allowed) status(filesStatus,'');
-    const visualAllowed=visualGrant.status==='fulfilled'&&visualGrant.value;
-    visual.textContent=t(visualAllowed?'已授权':'授权');
-    visual.disabled=!supported||visualBusy||visualAllowed;
-    if(visualAllowed)status(visualStatus,'');
-    const complete=Boolean(granted&&allowed&&(!supported||visualAllowed));
-    start.disabled=!complete||busy||visualBusy||starting;
+    const complete=Boolean(granted&&allowed);
+    start.disabled=!complete||busy||starting;
     required.hidden=complete;
     return complete;
   }
@@ -74,21 +70,13 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     status(accessStatus,'');
     try {
       // Start the browser permission request directly in the click gesture.
-      if (!await requestContentAccess(api)) status(accessStatus,t('未授权，请完成授权后继续。'));
+      if (!await requestContentAccess(api,ua)) status(accessStatus,t('未授权，请完成授权后继续。'));
     } catch {
       status(accessStatus,t('授权失败，请重试。'));
     } finally {
       busy = false;
       await refresh();
     }
-  });
-  visual.addEventListener('click',async()=>{
-    if(!supported||visualBusy||visual.disabled)return;
-    visualBusy=true;visual.disabled=true;
-    try{
-      if(!await requestVisualPermission(api))status(visualStatus,t('未授权，请完成授权后继续。'));
-    }catch{status(visualStatus,t('授权失败，请重试。'));}
-    finally{visualBusy=false;await refresh();}
   });
   files.addEventListener('click', async () => {
     if (files.disabled) return;

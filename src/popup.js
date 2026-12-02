@@ -1,7 +1,4 @@
 import {hasFileSchemeAccess} from './browser/identity.mjs';
-import {getBrowserAdapter} from './browser/index.mjs';
-import {hasVisualPermission,requestVisualPermission} from './browser/identity.mjs';
-import {VISUAL_SESSIONS} from './browser/chrome-visual-progress.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
@@ -45,9 +42,6 @@ categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
 let activeTab,cloudReader=null;
-const adapter=getBrowserAdapter();
-const visualSupported=Boolean(adapter.visualProgress);
-let visualSessions={},visualPermission=false;
 let mode = 'current';
 let fileAllowed = false;
 let busy = false;
@@ -85,14 +79,6 @@ function renderAdd() {
     (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
   button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
     creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
-  const visualBook=current&&(alias?aliasBook:findTrackedRecord(records,activeTab?.url));
-  const showVisual=visualSupported&&Boolean(visualBook&&recordKind(visualBook)==='pdf'&&!fileBlocked);
-  const visualEnabled=visualSessions[activeTab?.id]?.url===activeTab?.url&&Boolean(activeTab?.url);
-  $('#chrome-visual-progress').hidden=!showVisual;
-  $('#chrome-visual-progress').disabled=busy;
-  $('#chrome-visual-progress').textContent=t(visualEnabled?'停止页码采集':visualPermission?'启用页码采集':'授权页码采集');
-  $('#chrome-visual-note').hidden=!showVisual;
-  if (!current) return;
   const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面不支持收藏'));
   $('#current-title').textContent = title;
   $('#current-title').title = title;
@@ -152,12 +138,10 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 
 async function load() {
   const version = ++loadVersion;
-  const [tabs,data,allowed,pdfStatuses,visualData,visualGranted] = await Promise.all([
+  const [tabs,data,allowed,pdfStatuses] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
     createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),
-    hasFileSchemeAccess(chrome),readPdfStorageStatuses(),
-    visualSupported?chrome.storage.session.get(VISUAL_SESSIONS):{},
-    visualSupported?hasVisualPermission(chrome):false
+    hasFileSchemeAccess(chrome),readPdfStorageStatuses()
   ]);
   if (version !== loadVersion) return;
   const [tab] = tabs;
@@ -173,8 +157,6 @@ async function load() {
   const iconsOnly=loaded&&same(records,nextRecords)&&same(coverStatuses,data.coverStatuses||{})&&!pathlessChanged;
   loaded=true;
   activeTab = tab;
-  visualSessions=visualData[VISUAL_SESSIONS]||{};
-  visualPermission=visualGranted;
   fileAllowed = allowed;
   coverStatuses = data.coverStatuses || {};
   pdfStorageStatuses=pdfStatuses||{};
@@ -317,22 +299,6 @@ async function add() {
   } catch (error) { message(translateError(error)); }
   finally { busy = false; renderAdd(); }
 }
-$('#chrome-visual-progress').addEventListener('click',async()=>{
-  if(busy||!activeTab)return;
-  busy=true;renderAdd();
-  try{
-    const enabled=visualSessions[activeTab.id]?.url===activeTab.url;
-    if(!enabled&&!visualPermission){
-      visualPermission=await requestVisualPermission(chrome);
-      message(t(visualPermission?'已授权页码采集，请重新打开 Orna 后启用采集。':'未授权，仍可正常收藏。'));
-      return;
-    }
-    const result=await command(enabled?'chrome-visual-stop':'chrome-visual-start',{tabId:activeTab.id,url:activeTab.url});
-    message(t(result.enabled?(result.recognized?'已启用当前标签页页码采集':'已启用采集，暂未识别到页码。'):'已停止页码采集'));
-    await load();
-  }catch(error){message(translateError(error));}
-  finally{busy=false;renderAdd();}
-});
 $('#add-mode-toggle').addEventListener('click',()=>{
   mode = mode === 'current' ? 'link' : 'current';
   message('');
@@ -350,7 +316,6 @@ $('#add-form').addEventListener('submit',event=>{
   add().catch(error=>message(translateError(error)));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if(area==='session'&&changes[VISUAL_SESSIONS]){visualSessions=changes[VISUAL_SESSIONS].newValue||{};renderAdd();}
   if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });

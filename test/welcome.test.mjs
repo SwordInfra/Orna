@@ -74,25 +74,19 @@ test('no automatic authorization prompt in normal record interfaces',async()=>{
   for(const file of ['src/popup.js','src/library.js'])assert.doesNotMatch(await readFile(file,'utf8'),/offerOnce|claim-cover-intro|permissions\.request/);
 });
 
-test('Chrome alone offers optional page tracking permission, and only after explicit click',async()=>{
+test('Chrome requests the automatic capture grant through website access; Edge stays scoped',async()=>{
   const html=await readFile('src/welcome.html','utf8');
-  for(const [ua,expected] of [['Mozilla Chrome/158.0',true],['Mozilla Chrome/158.0 Edg/158.0',false]]){
+  for(const [ua,origins] of [['Mozilla Chrome/158.0',['<all_urls>']],['Mozilla Chrome/158.0 Edg/158.0',['http://*/*','https://*/*']]]){
     const doc=new JSDOM(html).window.document;
     Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:ua});
     const requests=[];let granted=false;
-    const api={runtime:{id:'test'},permissions:{contains:async details=>details.permissions?granted:false,request:async details=>{requests.push(details);granted=true;return true;}},extension:{isAllowedFileSchemeAccess:async()=>false},tabs:{create:async()=>{}}};
+    const api={runtime:{id:'test'},permissions:{contains:async details=>{assert.deepEqual(details,{origins});return granted;},request:async details=>{requests.push(details);granted=true;return true;}},extension:{isAllowedFileSchemeAccess:async()=>false},tabs:{create:async()=>{}}};
     const controller=installWelcome(doc,api);await controller.refresh();
-    const row=doc.querySelector('#welcome-visual-row'),button=doc.querySelector('#welcome-visual');
-    assert.equal(row.hidden,!expected);
+    assert.equal(doc.querySelector('#welcome-visual-row'),null);
     assert.equal(requests.length,0);
-    if(expected){
-      button.click();await new Promise(r=>setTimeout(r,0));
-      assert.deepEqual(requests,[{permissions:['activeTab']}]);
-      assert.equal(button.disabled,true);
-    }else{
-      button.click();await new Promise(r=>setTimeout(r,0));
-      assert.equal(requests.length,0);
-    }
+    doc.querySelector('#welcome-access').click();await new Promise(r=>setTimeout(r,0));
+    assert.deepEqual(requests,[{origins}]);
+    assert.equal(doc.querySelector('#welcome-access').disabled,true);
   }
 });
 
@@ -107,8 +101,8 @@ test('first install requires every applicable permission before completing setup
     const start=doc.querySelector('#welcome-start');
     await controller.refresh();assert.equal(start.disabled,true);
     web=true;file=true;await controller.refresh();
-    assert.equal(start.disabled,!ua.includes('Edg/'));
-    visual=true;await controller.refresh();assert.equal(start.disabled,false);
+    assert.equal(start.disabled,false);
+
     file=false;start.click();await new Promise(r=>setTimeout(r,0));
     assert.equal(navigated,0);assert.equal(data.welcomeAuthorizationPending,true);
     file=true;await controller.refresh();start.click();await new Promise(r=>setTimeout(r,0));

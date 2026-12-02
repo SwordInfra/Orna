@@ -28,7 +28,8 @@
   "optional_permissions": ["activeTab"],
   "optional_host_permissions": [
     "http://*/*",
-    "https://*/*"
+    "https://*/*",
+    "<all_urls>"
   ],
   "host_permissions": [
     "file:///*",
