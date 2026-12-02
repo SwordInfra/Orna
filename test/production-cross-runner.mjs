@@ -28,19 +28,19 @@ const pair=process.env.ORNA_ACCEPTANCE_PAIR||'edge';
 assert.ok(['edge','mixed'].includes(pair));
 const mixedChrome=pair==='mixed'&&role==='B';
 const scenario=upgrade?'upgrade_retention':process.env.ORNA_ACCEPTANCE_SCENARIO||'progress';
-const cloudUpgrade=production&&scenario==='cloud_upgrade',withUpgrade=upgrade||cloudUpgrade;
+const cloudUpgrade=production&&scenario==='cloud_upgrade',offUpgrade=production&&scenario==='off_upgrade',withUpgrade=upgrade||cloudUpgrade||offUpgrade;
 if(withUpgrade)assert.ok(oldPayload,'pinned old release payload required');
 const direction=process.env.ORNA_ACCEPTANCE_DIRECTION||'edge_to_chrome';
 assert.ok(['edge_to_chrome','chrome_to_edge'].includes(direction));
 const uploader=direction==='edge_to_chrome'?'A':'B';
 const brand=role==='A'?'Edge':'Chrome',peer=role==='A'?'Chrome':'Edge';
-assert.ok(['progress','library_storage','local_pdf_storage','upgrade_retention','cloud_upgrade'].includes(scenario));
+assert.ok(['progress','library_storage','local_pdf_storage','upgrade_retention','cloud_upgrade','off_upgrade'].includes(scenario));
 if(scenario!=='progress')assert.ok((production||upgrade)&&pair==='mixed','storage acceptance requires production mixed pair');
 const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
 assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
 const home='/home/orna-ci-'+role.toLowerCase();
-const url='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run+'-'+attempt;
-const localDir='/tmp/orna-local-acceptance-'+run+'-'+attempt;
+const url='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run+'-'+attempt+(offUpgrade?'-'+role:'');
+const localDir='/tmp/orna-local-acceptance-'+run+'-'+attempt+(offUpgrade?'-'+role:'');
 const localPath=join(localDir,'Orna 本地 PDF (acceptance).pdf');
 const localUrl=pathToFileURL(localPath).href;
 let localFixtureCreated=false;
@@ -412,12 +412,21 @@ async function activateUpgrade(d){
   }
 }
 async function acceptUpgrade(d){
+  if(offUpgrade){
+    session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId,expectedMode:'off'});
+    report.account=digest(session.userId);
+    await d.lib.evaluate(credential=>chrome.storage.local.set({swordlabAccountCredential:credential}),{token:session.token,expiresAt:session.expiresAt});
+    const auth=await call(d,'swordlab-account','status');
+    assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
+    const cloud=await call(d,'orna-cloud','status');
+    assert.equal(cloud.state,'disabled');assert.equal(cloud.mode,'off');
+  }
   await mkdir(localDir);localFixtureCreated=true;
   await writeFile(localPath,fixturePdf('Orna upgrade fixture'));
   const category=(await command(d,'create-category',{name:'Upgrade retention'})).category;
   const local=(await command(d,'enroll-link',{url:localUrl,title:'Local upgrade PDF',shelfId:category.id})).book;
   const online=(await command(d,'enroll-link',{url,title:'Online upgrade PDF',shelfId:category.id})).book;
-  const web=(await command(d,'enroll-link',{url:'https://example.com/?orna-upgrade='+run,title:'Upgrade article',shelfId:category.id})).book;
+  const web=(await command(d,'enroll-link',{url:'https://example.com/?orna-upgrade='+run+(offUpgrade?'-'+role:''),title:'Upgrade article',shelfId:category.id})).book;
   for(const [b,status] of [[local,'reading'],[online,'finished'],[web,'unread']])await command(d,'set-reading-status',{bookId:b.id,status});
   if(d.chrome){
     const tab=await d.chrome.open(localUrl+'#page=1',1);
@@ -426,7 +435,8 @@ async function acceptUpgrade(d){
     const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
     await wait(()=>viewerPage(d),'native local upgrade PDF');await selectPage(d,tab,7);await capture(d,7,localUrl);await tab.close();
   }
-  const snapshot=()=>d.lib.evaluate(async()=>{
+  const snapshot=async()=>{
+    const localSnapshot=await d.lib.evaluate(async()=>{
     const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
     const {getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
     const {books,shelves}=await createRecordStore(chrome.storage.local).list(['shelves']);
@@ -443,7 +453,20 @@ async function acceptUpgrade(d){
     }
     for(const row of rows)if(row.type!=='local'){delete row.pageCount;delete row.page;}
     return {version:chrome.runtime.getManifest().version,id:chrome.runtime.id,fileAccess:await chrome.extension.isAllowedFileSchemeAccess(),permissions:{permissions:[...(permissions.permissions||[])].sort(),origins:[...(permissions.origins||[])].sort()},shelves:shelves.slice().sort((a,b)=>a.id.localeCompare(b.id)),books:rows.sort((a,b)=>a.id.localeCompare(b.id)),signedOut:!stored.swordlabAccountCredential,reloadAttempt:stored.ornaDirectReloadAttempt};
-  });
+    });
+    if(offUpgrade){
+      const auth=await call(d,'swordlab-account','status');
+      assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
+      const cloud=await call(d,'orna-cloud','status');
+      const storage=await call(d,'orna-pdf-storage','snapshot');
+      const credentialRetained=await d.lib.evaluate(async expected=>{
+        const c=(await chrome.storage.local.get('swordlabAccountCredential')).swordlabAccountCredential;
+        return c?.token===expected.token&&c?.expiresAt===expected.expiresAt;
+      },{token:session.token,expiresAt:session.expiresAt});
+      localSnapshot.off={account:digest(auth.user.id),credentialRetained,settings:await session.settings(),disabled:cloud.state==='disabled'&&cloud.mode==='off',storageDisabled:Object.keys(storage.records||{}).length===0};
+    }
+    return localSnapshot;
+  };
   const before=await wait(async()=>{const s=await snapshot(),b=s.books.find(x=>x.id===local.id);return b?.page===7&&b.pageCount===12&&b.coverHash&&s;},'old version local progress and cover',120000);
   assert.equal(before.version,'0.0.48');
   assert.equal(before.id,d.clientId);
@@ -452,11 +475,11 @@ async function acceptUpgrade(d){
   const expected=JSON.parse(await readFile('manifest.json','utf8')).version;
   await activateUpgrade(d);
   const after=await snapshot();
-  verifyUpgradeRetention(before,after,expected);
+  verifyUpgradeRetention(before,after,expected,{signedInOff:offUpgrade});
   passed(brand+' automatic reload retained records and permissions',{from:before.version,to:after.version});
   if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
   const restarted=await snapshot();
-  verifyUpgradeRetention(before,restarted,expected);
+  verifyUpgradeRetention(before,restarted,expected,{signedInOff:offUpgrade});
   const opened=await command(d,'open-record',{bookId:local.id});
   if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
   else{
@@ -479,11 +502,12 @@ async function acceptUpgrade(d){
     }
   }
   report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7};
+  if(offUpgrade)report.offUpgrade={before,after,restarted};
   report.version=expected;
   passed(brand+' restart retained native page 7');
 }
 async function accept(d){
-  if(upgrade)return acceptUpgrade(d);
+  if(upgrade||offUpgrade)return acceptUpgrade(d);
   if(scenario==='local_pdf_storage'||cloudUpgrade){assert.equal(await book(d,localUrl),undefined,'fresh profile must not contain local fixture');}
   if(scenario==='library_storage'&&role!==uploader){
     assert.equal(await book(d),undefined,'fresh receiving profile must not contain the PDF before authentication');
@@ -590,7 +614,7 @@ async function setupEdge(){
     manifest.host_permissions.push('https://swordlab.dev/*');
     if(scenario==='library_storage'&&role===uploader)manifest.host_permissions.push('https://mozilla.github.io/*');
     await writeFile(manifestPath,JSON.stringify(manifest));
-    if(cloudUpgrade){
+    if(cloudUpgrade||offUpgrade){
       const candidatePath=join(temp,'candidate','manifest.json');
       const candidate=JSON.parse(await readFile(candidatePath,'utf8'));
       if(!candidate.host_permissions.includes('https://swordlab.dev/*'))candidate.host_permissions.push('https://swordlab.dev/*');

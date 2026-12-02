@@ -91,3 +91,15 @@ test('local PDF scenario enables only local storage and preserves online prefere
   assert.deepEqual(f.writes,[{sync_mode:'orna_cloud',sync_local_pdfs:true,store_online_pdfs:true,online_pdf_preference:'source',expected_updated_at:10}]);
   await s.ensureLocalPdfStorage();assert.equal(f.writes.length,1);await s.close();
 });
+
+test('Off acceptance authenticates only an already-Off account and never changes settings',async()=>{
+  const f=fake({mode:'off'});
+  const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'off'});
+  assert.equal((await s.settings()).sync_mode,'off');
+  await assert.rejects(s.ensureLocalPdfStorage(),/Off/);
+  await assert.rejects(s.ensureOnlinePdfStorage(),/Off/);
+  assert.equal(f.writes.length,0);await s.close();
+  const cloud=fake();
+  await assert.rejects(openProductionSession({email,password,clientId:id,fetcher:cloud.fetcher,expectedMode:'off'}),/must be verified/);
+  assert.equal(cloud.writes.length,0);
+});

@@ -39,3 +39,21 @@ of stable stored objects, not a count of transient network requests.
 This scenario requires an already-enabled, dedicated production test
 account. Signed-in Off mode requires a separate Off account; do not disable
 the cloud test account or delete its data to test Off.
+
+## Signed-in Cloud Sync Off (production)
+
+Dispatch `production-cross-runner.yml` with scenario `off_upgrade` and
+pair `mixed` on the candidate PR branch. Configure an independent verified
+account already in Off mode in the protected acceptance environment using
+`ORNA_OFF_TEST_EMAIL` and `ORNA_OFF_TEST_PASSWORD`. The existing Cloud
+account credentials are not used in this scenario. The test fails closed
+if either secret is missing or the account is not already Off; no settings
+mutation or data deletion is performed.
+
+Both real browsers enroll distinct device-local fixtures and verify
+the original login, unchanged Off configuration, no local archive status
+entries, stable extension ID, record/category/status, page, cover and
+permissions across actual payload replacement, automatic reload and restart.
+The final verifier checks both independent host reports and disjoint fixture
+URLs. Actual native installer/host upgrade and rollback remain deferred
+until the installation architecture is stable.

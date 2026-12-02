@@ -31,6 +31,7 @@ on:
           - library_storage
           - local_pdf_storage
           - cloud_upgrade
+          - off_upgrade
       direction:
         description: Library archive upload direction
         type: choice
@@ -112,13 +113,13 @@ jobs:
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B' && inputs.pair == 'mixed'
       - uses: actions/checkout@v4
-        if: inputs.scenario == 'cloud_upgrade'
+        if: inputs.scenario == 'cloud_upgrade' || inputs.scenario == 'off_upgrade'
         with:
           ref: 879c6b9b905f929a711369ef480176ed81614b88
           path: upgrade-baseline
           persist-credentials: false
       - name: Build authentic 0.0.48 release
-        if: inputs.scenario == 'cloud_upgrade'
+        if: inputs.scenario == 'cloud_upgrade' || inputs.scenario == 'off_upgrade'
         run: |
           npm ci --prefix upgrade-baseline
           node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
@@ -131,8 +132,8 @@ jobs:
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
           ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}
-          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
-          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+          ORNA_TEST_EMAIL: ${{ secrets[inputs.scenario == 'off_upgrade' && 'ORNA_OFF_TEST_EMAIL' || 'ORNA_TEST_EMAIL'] }}
+          ORNA_TEST_PASSWORD: ${{ secrets[inputs.scenario == 'off_upgrade' && 'ORNA_OFF_TEST_PASSWORD' || 'ORNA_TEST_PASSWORD'] }}
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
         run: |
           test -n "$ORNA_TEST_EMAIL" && test -n "$ORNA_TEST_PASSWORD" || { echo 'Configure dedicated acceptance account environment secrets'; exit 1; }

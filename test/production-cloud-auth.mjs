@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import {createAuthorization,parseCallback} from '../src/account-client.mjs';
 
 const origin='https://swordlab.dev';
-export async function openProductionSession({email,password,clientId,fetcher=fetch}){
+export async function openProductionSession({email,password,clientId,fetcher=fetch,expectedMode='orna_cloud'}){
+  if(!['orna_cloud','off'].includes(expectedMode))throw Error('Invalid acceptance mode');
   if(!email||!password)throw Error('Configure the dedicated acceptance account secrets');
   let cookie='',token;
   async function request(path,{body,web=false,bearer=false}={}){
@@ -34,8 +35,9 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     token=result.access_token;
     const {user}=await (await request('/api/orna/v1/account/me',{bearer:true})).json();
     const settings=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-    if(!user?.id||settings.user_id!==user.id||settings.sync_mode!=='orna_cloud')throw Error('Acceptance account must be verified and have Orna Cloud enabled');
+    if(!user?.id||settings.user_id!==user.id||settings.sync_mode!==expectedMode)throw Error('Acceptance account must be verified and already use '+expectedMode);
     async function ensurePdfStorage(local){
+      if(expectedMode==='off')throw Error('Off acceptance must never change settings');
       const desired=local?{local:true}:{online:true,preference:'cloud'};
       for(let attempt=0;attempt<3;attempt++){
         const current=await (await request('/api/orna/v1/settings',{bearer:true})).json();
@@ -54,7 +56,7 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     }
     async function readSettings(){
       const cfg=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-      if(cfg.user_id!==user.id||cfg.sync_mode!=='orna_cloud'||typeof cfg.sync_local_pdfs!=='boolean'||typeof cfg.store_online_pdfs!=='boolean'||!['source','cloud'].includes(cfg.online_pdf_preference)||!Number.isSafeInteger(cfg.updated_at))throw Error('Unexpected acceptance settings');
+      if(cfg.user_id!==user.id||cfg.sync_mode!==expectedMode||typeof cfg.sync_local_pdfs!=='boolean'||typeof cfg.store_online_pdfs!=='boolean'||!['source','cloud'].includes(cfg.online_pdf_preference)||!Number.isSafeInteger(cfg.updated_at))throw Error('Unexpected acceptance settings');
       const {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at}=cfg;
       return {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at};
     }
