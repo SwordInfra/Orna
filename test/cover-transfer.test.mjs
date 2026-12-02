@@ -46,3 +46,15 @@ test('outer watchdog resets only on increasing bytes or newly obtained page coun
   clock.advance(15);assert.equal(timedOut,1);
   watchdog.stop();assert.equal(clock.pending(),0);
 });
+
+test('external cancellation interrupts the current download and clears its watchdog',async()=>{
+  const clock=fakeClock(),controller=new AbortController();
+  let cancelled=false;
+  await assert.rejects(readPdfData('https://example.test/book.pdf',{
+    timers:clock,signal:controller.signal,fetcher:async(_url,{signal})=>({ok:true,headers:new Headers(),body:{getReader:()=>({
+      async read(){controller.abort(Error('Cover rendering cancelled'));signal.throwIfAborted();},
+      async cancel(){cancelled=true;}
+    })}})
+  }),/Cover rendering cancelled/);
+  assert.equal(cancelled,true);assert.equal(clock.pending(),0);
+});

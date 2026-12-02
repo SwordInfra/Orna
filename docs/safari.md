@@ -23,14 +23,14 @@ matrix or a guarantee that this build works on any particular Safari release.
 | Capability | Experimental build |
 | --- | --- |
 | Browser identity | macOS Safari distinct from Chrome and Edge; no Chromium extension settings URL |
-| Manifest | MV3 module service worker; removes Chromium-only file scheme, idle, offscreen, identity and native messaging permissions; adds scripting and required activeTab for explicit diagnostics |
+| Manifest | MV3 nonpersistent background document (Safari only); removes Chromium-only file scheme, idle, offscreen, identity and native messaging permissions; adds scripting and required activeTab for explicit diagnostics |
 | Host permissions | Retains existing HTTP(S) authorization flow; real Safari grants and persistence still need device testing |
 | Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; verified-layout automatic capture or individually confirmed pages use existing progress and cloud sync |
 | File access | Chromium-specific toggle is not required at onboarding; absence of that API does not imply local file byte access |
-| Covers | Existing offscreen renderer fails safely if unavailable; a Safari-compatible rendering context is a follow-up |
+| Covers | Shared PDF.js and webpage renderer runs in the Safari background document; no offscreen API or extra tab; native Safari acceptance pending |
 | Reading duration | Skips sampling if idle or session storage API is absent; does not invent foreground reading time |
 | Account | Ordinary consent tab, S256 PKCE, session-persisted transaction, fixed callback; server deployment and real Safari validation required |
-| Alarms / tabs / storage / lifecycle | Shared APIs retained; actual browser behavior and service-worker wakeup need device validation |
+| Alarms / tabs / storage / lifecycle | Shared APIs retained; actual browser behavior and background wakeup need device validation |
 | Installation | Temporary developer build only; no native runtime dependency |
 
 ## Native PDF geometry experiment (phase 2)
@@ -141,7 +141,7 @@ application, alternate account system, new cloud API or D1 migration is needed.
 The extension requests access to the SwordLab origin on explicit sign-in.
 It creates one consent tab, stores the state and verifier in extension session
 storage for up to ten minutes, and accepts the fixed HTTPS fragment callback
-only from that tab. The transaction survives service-worker suspension.
+only from that tab. The transaction survives background suspension.
 Successful exchange uses the existing token storage and cloud initialization,
 returns to the library, and closes only the authorization/account tabs it owns.
 Cancel or closing the authorization tab discards the transaction. The
@@ -152,6 +152,28 @@ SwordLab website access, sign in, approve the request, verify the library
 return and account identity, and test cancellation, repeat sign-in,
 worker suspension, sign-out and Cloud Sync. Chrome and Edge retain their
 existing identity API flow.
+
+## Cover generation
+
+Safari does not provide Chromium's offscreen-document API. Its experimental
+manifest instead selects a nonpersistent background HTML document (MV3),
+which runs the same background module and invokes the existing document-side
+cover renderer directly. Chromium continues to use its original service worker
+and offscreen document. There is no extra tab, native application or custom
+PDF reader. Only saved records are eligible; original source permissions and
+cloud download authorization remain mandatory.
+
+Both paths reuse the same PDF.js thumbnail and page-count extraction,
+IndexedDB cache, record status and Cloud Sync metadata contract. The Safari
+path also cancels timed-out fetch/render operations without closing its
+background document. Previously recorded unsupported-renderer errors are
+retried once; other old failures and ready covers are not reset.
+
+For native acceptance, save an online PDF, verify the thumbnail and actual
+total pages, close the popup while rendering, retry a failed download, and
+restart Safari to check recovery. Repeat with Cloud Sync and an ordinary
+webpage. Local-file bytes remain a separate permission/reader gate and are
+not assumed accessible just because Safari has a DOM background.
 
 ## Next steps
 
