@@ -143,7 +143,10 @@ test('background native messaging and setup dismissal cannot implicitly open Orn
   assert.match(host,/Contents\/Helpers\/OrnaNativeHost/);
   assert.match(build,/Sources\/NativeHost\/main.swift/);
   assert.doesNotMatch(helper,/import AppKit|NSApplication|NSWorkspace/);
-  assert.match(helper,/NativeActivation.run\(\)/);
+  const updater=read('installer/macos/Sources/NativeUpdate.swift');
+  assert.match(helper,/NativeUpdateHost.run\(application: application\)/);
+  assert.match(updater,/NativeActivation.receive\(body\)/);
+  assert.doesNotMatch(updater,/import AppKit|NSApplication|NSWorkspace/);
   assert.match(installer,/onDismiss:.*terminate/s);
   assert.match(installer,/guard !busy, setup\?\.window.isVisible != true/);
   const dismissal=setup.slice(setup.indexOf('func windowWillClose('),setup.indexOf('#if ORNA_PREVIEW',setup.indexOf('func windowWillClose(')));

@@ -1,6 +1,7 @@
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createInstalledUpdateCheck} from './installed-update.mjs';
+import {createNativeUpdateController} from './native-update.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
@@ -29,6 +30,8 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const checkInstalledUpdate=createInstalledUpdateCheck(chrome);
 const UPDATE_ALARM='orna-installed-update';
+const REMOTE_UPDATE_ALARM='orna-remote-update';
+const nativeUpdate=createNativeUpdateController(chrome,{activate:()=>scheduleInstalledUpdate(true)});
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const records=createRecordStore(chrome.storage.local);
@@ -268,6 +271,7 @@ async function init() {
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
   if(chrome.runtime.getManifest?.().key&&!await chrome.alarms.get?.(UPDATE_ALARM))await chrome.alarms.create(UPDATE_ALARM,{periodInMinutes:0.5});
+  if(chrome.runtime.getManifest?.().key&&chrome.runtime.getManifest?.().permissions?.includes('nativeMessaging')&&(await chrome.runtime.getPlatformInfo()).os==='mac'&&!await chrome.alarms.get?.(REMOTE_UPDATE_ALARM))await chrome.alarms.create(REMOTE_UPDATE_ALARM,{periodInMinutes:30});
   if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
   if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
 }
@@ -287,11 +291,20 @@ ready.then(async () => {
     }
   }
 }).catch(console.error);
-function scheduleInstalledUpdate(){
-  if(!chrome.runtime.getManifest?.().key)return;
+function scheduleInstalledUpdate(force=false){
+  if(!chrome.runtime.getManifest?.().key||(!force&&nativeUpdate.isInstalling()))return;
   serialWrite(async signal=>{await ready;await checkInstalledUpdate(signal);},{background:true}).catch(console.error);
 }
-ready.then(scheduleInstalledUpdate).catch(console.error);
+ready.then(()=>scheduleInstalledUpdate()).catch(console.error);
+ready.then(()=>nativeUpdate.check()).catch(()=>{});
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.namespace!=='orna-native-update')return false;
+  if(sender.id!==chrome.runtime.id||![chrome.runtime.getURL('src/popup.html'),chrome.runtime.getURL('src/library.html')].some(url=>sender.url===url||sender.url?.startsWith(url+'#')))return false;
+  const action=({status:()=>nativeUpdate.check(),check:()=>nativeUpdate.check(true),install:()=>nativeUpdate.install(message.version),dismiss:()=>nativeUpdate.dismiss(message.version)})[message.type];
+  if(!Object.hasOwn({status:1,check:1,install:1,dismiss:1},message.type))return false;
+  action().then(state=>reply({ok:true,state}),async()=>reply({ok:false,state:await nativeUpdate.status()}));
+  return true;
+});
 
 async function updateKnownTab(tab) {
   const url = tab?.url || tab?.pendingUrl;
@@ -741,6 +754,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
 
   if(alarm.name===UPDATE_ALARM)scheduleInstalledUpdate();
+  if(alarm.name===REMOTE_UPDATE_ALARM)nativeUpdate.check().catch(()=>{});
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(console.error);
   }

@@ -1,5 +1,14 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  '软件更新':'Software Update',
+  '检查更新':'Check for updates',
+  '关闭更新提示':'Dismiss update notice',
+  '正在更新 Orna…':'Updating Orna…',
+  '更新失败，请重试。':'Update failed. Please try again.',
+  '无法检查更新，请确认 Orna App 已更新。':'Unable to check. Make sure Orna App is up to date.',
+  'Orna {0} 可用':'Orna {0} is available',
+  '已是最新版本':'Up to date',
+  '立即更新':'Update now',
   '取消登录':'Cancel sign-in',
   '继续登录':'Continue sign-in',
   '请在 SwordLab 标签页完成登录。':'Finish signing in in the SwordLab tab.',
