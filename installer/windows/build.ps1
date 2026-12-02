@@ -8,6 +8,7 @@ try {
   dotnet publish "$PSScriptRoot/Orna.csproj" -c Release -r win-x64 --self-contained true -p:Version=$version -o $stage
   if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
   $exe=Join-Path $stage 'Orna.exe'
+  if ($env:GITHUB_ACTIONS) { $env:ORNA_WINDOWS_UI_ARTIFACTS=Join-Path $env:RUNNER_TEMP "orna-windows-ui" }
   $test=Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
   if ($test.ExitCode -ne 0) { throw "Native tests failed: $($test.ExitCode)" }
   New-Item -ItemType Directory -Force $Output | Out-Null

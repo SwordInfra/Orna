@@ -10,15 +10,28 @@ and Edge. The executable is installed at
 `%LOCALAPPDATA%\SwordLab\Orna\Orna.exe` with a Start menu shortcut and a
 per-user Windows uninstall entry.
 
-Open the installer, click Install Orna, open the desired browser's Extensions
-page, turn on Developer mode, select Load unpacked and select the managed
-Extension folder. Browser UI interaction is intentional: Orna does not change
-browser preferences, bypass enterprise restrictions or silently install.
-Explicitly select Open Orna to launch the companion; closing the installer
-does not launch it. The companion checks signed releases, repairs the extension,
-and uninstalls the app. The managed extension directory is retained by default;
-browser profile data and cloud records are not touched. Browser removal may
-delete browser-local reading records.
+The Windows-native UI follows the macOS installer and companion action layout:
+Install / Update / Repair / Open Orna (based on installed files and version),
+then one multi-browser setup wizard for initial or repaired installation.
+Select one or more installed browsers. Each selected browser advances through
+Developer mode, Install Orna extension and Verify installation automatically
+based on read-only standard Chromium preferences and a matching native ACK.
+The installer floats alongside the browser and opens its Extensions page once
+when the drag step becomes active. Drag the actual managed folder from the
+purple guide into the real browser window. The collapsed Load unpacked fallback
+offers Copy folder path and Show in Explorer. Open Orna requires every selected
+browser to be verified; Set up later explicitly opens the companion without
+marking unfinished browsers ready. Closing the wizard does not open the app.
+
+The companion automatically checks for updates when opened, then offers Update
+now only when a newer release is available. The compact window groups Software
+Update, Browsers (Manage / Set up / Activate), and collapsed Advanced (Uninstall).
+It waits for running browser activation after replacement and distinguishes
+closed-browser next-launch activation. Retry activation resets the bounded
+extension-side reload budget. Uninstall defaults to Cancel and retains the
+extension files unless explicitly selected; browser and cloud data are untouched.
+No browser preferences are modified or enterprise restrictions bypassed.
+Custom browser user-data directories are not supported.
 
 The HKCU native messaging manifest permits only the fixed Orna extension ID.
 The same executable switches to a headless, bounded stdio protocol before any
@@ -43,7 +56,7 @@ On Windows with .NET 8 SDK:
 
 The build runs the native self-tests, including signature, wrong release kind,
 traversal rejection, failed-swap rollback, stable manifest identity and the
-activation protocol. GitHub Actions runs the Windows native build and
+activation protocol, browser registration and setup transitions. It also opens native Windows forms with injected browser observations to verify explicit finish/later and collapsed Advanced, and uploads UI snapshots in CI. GitHub Actions runs the Windows native build and
 publishes immutable R2 artifacts only after verification. Windows ARM64,
 custom browser profiles, real-browser interactive installation validation
 and Authenticode signing are not covered by this initial implementation.

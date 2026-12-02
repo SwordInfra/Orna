@@ -57,6 +57,12 @@ jobs:
         shell: pwsh
         run: installer/windows/build.ps1 -Output "$env:RUNNER_TEMP/release"
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-ui
+          path: ${{ runner.temp }}/orna-windows-ui/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
         with:
           name: verified-windows-installer
           path: ${{ runner.temp }}/release/*

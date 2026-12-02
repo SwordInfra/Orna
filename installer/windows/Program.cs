@@ -17,7 +17,7 @@ internal record Browser(string Id,string Name,string Vendor,string Product,strin
         return null;
     }
     internal string RegistryPath => $@"Software\{Vendor}\{Product}\NativeMessagingHosts\dev.swordlab.orna";
-    internal void Open() { var exe=Executable()??throw new IOException("Browser not found.");var p=new ProcessStartInfo(exe){UseShellExecute=false};p.ArgumentList.Add(ExtensionsUrl);Process.Start(p); }
+    internal void Open(string? profile=null) { var exe=Executable()??throw new IOException("Browser not found.");var p=new ProcessStartInfo(exe){UseShellExecute=false};if(profile!=null)p.ArgumentList.Add("--profile-directory="+profile);p.ArgumentList.Add(ExtensionsUrl);Process.Start(p); }
 }
 internal static class Native
 {
@@ -54,7 +54,10 @@ internal static class Native
         if(browser is not ("chrome" or "edge") || !Guid.TryParse(r.GetProperty("profile").GetString(),out var profile))throw new InvalidDataException("Invalid native request.");
         var current=Core.Manifest(folder);
         Core.AtomicJson(Path.Combine(reports,$"{browser}-{profile:D}.json"),new {version,browser,profile=profile.ToString("D"),seen=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
-        return JsonSerializer.SerializeToUtf8Bytes(new {version=current,generation=""});
+        var retry=BrowserSetup.Read(Path.Combine(reports,"retry.json"));
+        string generation="";
+        if(retry.ValueKind==JsonValueKind.Object&&retry.TryGetProperty("version",out var target)&&target.GetString()==current&&retry.TryGetProperty("generation",out var value))generation=value.GetString()??"";
+        return JsonSerializer.SerializeToUtf8Bytes(new {version=current,generation});
     }
     internal static int Run(Stream input,Stream output)
     {
@@ -68,6 +71,7 @@ internal static class Native
             output.Write(header);output.Write(reply);output.Flush();return 0;
         }catch{return 1;}
     }
+    internal static void RequestRetry(string version,string? reports=null)=>Core.AtomicJson(Path.Combine(reports??Reports,"retry.json"),new {version,generation=Guid.NewGuid().ToString("D")});
     internal static bool Verified(Browser browser,string? version)
     {
         if(version==null||!Directory.Exists(Reports))return false;
@@ -136,78 +140,34 @@ internal static class Program
         // Chromium passes the pinned origin as the first argument. This path never initializes WinForms.
         if(args.Length>0&&args[0]==Core.ExtensionOrigin)return Native.Run(Console.OpenStandardInput(),Console.OpenStandardOutput());
         if(args.Length>0&&args[0].StartsWith("chrome-extension:",StringComparison.OrdinalIgnoreCase))return 1;
-        if(args is ["--self-test"])return SelfTest.Run();
         ApplicationConfiguration.Initialize();
+        if(args is ["--self-test"])return SelfTest.Run();
         try{
-            if(args is ["--replace",var parent,var version]){WaitParent(parent);if(version!=Core.Version)throw new IOException("Native update version mismatch.");using(var gate=Lock())InstallApp();Process.Start(Command(Core.App));return 0;}
+            if(args is ["--replace",var parent,var version]){WaitParent(parent);if(version!=Core.Version)throw new IOException("Native update version mismatch.");using(var gate=Lock())InstallApp();Process.Start(Command(Core.App,"--updated"));return 0;}
             if(args is ["--remove",var pid,var files]){WaitParent(pid);using(var gate=Lock())Remove(files=="yes");return 0;}
             // File-based lock serializes installation, upgrade and uninstall UI sessions.
             Directory.CreateDirectory(Core.Root);
-            bool launch=false;
+            bool launch=false,updated=false;
             using(var installLock=Lock()){
                 if(args is ["--uninstall"]){ConfirmRemove();return 0;}
-                using var window=new Window(Installed,InstallApp);
-                Application.Run(window);launch=window.LaunchCompanion;
+                using var window=new Window(Installed,InstallApp,args is ["--updated"]);
+                Application.Run(window);launch=window.LaunchCompanion;updated=window.LaunchUpdated;
             }
-            if(launch)Process.Start(Command(Core.App));
+            if(launch)Process.Start(updated?Command(Core.App,"--updated"):Command(Core.App));
             return 0;
         }catch(Exception ex){MessageBox.Show(ex.Message,"Orna",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
     }
     static FileStream Lock(){Directory.CreateDirectory(Core.Root);return File.Open(Path.Combine(Core.Root,"installer.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
     internal static void ConfirmRemove()
     {
-        var result=MessageBox.Show("Uninstall Orna? Browser reading records and cloud data will not be removed.\n\nYes: also remove managed extension files.\nNo: keep the managed extension files.\nCancel: keep Orna.", "Uninstall Orna",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
-        if(result!=DialogResult.Cancel)StartRemoval(result==DialogResult.Yes);
-    }
-}
-internal sealed class Window : Form
-{
-    readonly Label status=new(){AutoSize=true,MaximumSize=new Size(440,0)};
-    readonly FlowLayoutPanel stack=new(){FlowDirection=FlowDirection.TopDown,WrapContents=false,Dock=DockStyle.Fill,AutoScroll=true,Padding=new Padding(24)};
-    readonly bool companion;readonly Action installApp;readonly List<Button> buttons=[]; Button? open;
-    static readonly Color Purple=Color.FromArgb(108,74,183);
-    internal Window(bool installed,Action install)
-    {
-        companion=installed;installApp=install;
-        Text=installed?"Orna":"Orna Installer";ClientSize=new Size(520,560);MinimumSize=new Size(450,420);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
-        Controls.Add(stack);
-        stack.Controls.Add(new Label{Text="SwordLab  /  Orna",ForeColor=Purple,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true});
-        stack.Controls.Add(new Label{Text="A simple yet powerful browser-native reader",AutoSize=true});
-        stack.Controls.Add(status);
-        Add(installed?"Check for updates":"Install Orna",async()=>await Update(false),true);
-        if(installed)Add("Repair extension",async()=>await Update(true));
-        foreach(var browser in Browser.All.Where(x=>x.Executable()!=null)){
-            stack.Controls.Add(new Label{Text=browser.Name,AutoSize=true,Font=new Font("Segoe UI",11,FontStyle.Bold)});
-            Add("Open "+browser.Name+" extensions",()=>{browser.Open();return Task.CompletedTask;});
-        }
-        stack.Controls.Add(new Label{Text="Enable Developer mode, select Load unpacked, then choose the managed Orna folder. Keep the same folder for future updates.",AutoSize=true,MaximumSize=new Size(440,0)});
-        Add("Copy extension folder",()=>{Clipboard.SetText(Core.Extension);return Task.CompletedTask;});
-        Add("Show extension folder",()=>{if(Directory.Exists(Core.Extension))Process.Start(new ProcessStartInfo(Core.Extension){UseShellExecute=true});return Task.CompletedTask;});
-        if(installed)Add("Uninstall…",()=>{Program.ConfirmRemove();return Task.CompletedTask;});
-        else open=Add("Open Orna",()=>{if(File.Exists(Core.App)){LaunchCompanion=true;Close();}return Task.CompletedTask;});
-        var timer=new System.Windows.Forms.Timer{Interval=2000};timer.Tick+=(_,_)=>RefreshStatus();timer.Start();FormClosed+=(_,_)=>timer.Dispose();
-        RefreshStatus();
-    }
-    internal bool LaunchCompanion {get;private set;}
-    bool busy;
-    void RefreshStatus()
-    {
-        if(busy)return;
-        var version=Core.Installed();if(open!=null)open.Enabled=version!=null&&File.Exists(Core.App);
-        status.Text=$"Native {Core.Version}  ·  Extension {version??"not installed"}\n"+string.Join("\n",Browser.All.Where(x=>x.Executable()!=null).Select(b=>$"{b.Name}: {(Native.Verified(b,version)?"last verified":"setup or activation required")}"));
-    }
-    Button Add(string label,Func<Task> action,bool primary=false)
-    {
-        var b=new Button{Text=label,Width=440,Height=34,FlatStyle=FlatStyle.Flat,ForeColor=primary?Color.White:Purple,BackColor=primary?Purple:Color.White};
-        buttons.Add(b);stack.Controls.Add(b);b.Click+=async(_,_)=>{if(busy)return;busy=true;foreach(var button in buttons)button.Enabled=false;try{await action();}catch(Exception ex){MessageBox.Show(this,ex.Message,"Orna",MessageBoxButtons.OK,MessageBoxIcon.Error);}finally{busy=false;foreach(var button in buttons)button.Enabled=true;RefreshStatus();}};return b;
-    }
-    async Task Update(bool repair)
-    {
-        status.Text="Checking signed releases…";
-        var ext=await Core.Feed("extension");
-        var current=Core.Installed();
-        if(current==null||repair||Core.Parse(ext.version)>Core.Parse(current)){status.Text="Downloading and verifying extension…";await Core.InstallExtension(ext);}
-        installApp();
-        if(companion&&!repair){var native=await Core.Feed("windows-installer");if(Core.Parse(native.version)>Core.Parse(Core.Version)){status.Text="Updating Orna…";await Program.UpgradeNative(native);}}
+        using var confirm=new Form{Text="Uninstall Orna?",FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(430,205),MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false};
+        var panel=Ui.Stack(390);panel.Location=new Point(18,14);confirm.Controls.Add(panel);
+        panel.Controls.Add(Ui.Label("Uninstall Orna?",14,true,390));
+        panel.Controls.Add(Ui.Label("Local reading history and cloud records will not be deleted.",10,false,390));
+        var checkbox=new CheckBox{Text="Also remove browser extension files",AutoSize=true,Checked=false};panel.Controls.Add(checkbox);
+        panel.Controls.Add(Ui.Label("Removing the extension separately in your browser may delete local reading records.",9,false,390));
+        var row=Ui.Row();var cancel=Ui.Button("Cancel",178);cancel.DialogResult=DialogResult.Cancel;row.Controls.Add(cancel);var remove=Ui.Button("Uninstall",178);remove.DialogResult=DialogResult.OK;row.Controls.Add(remove);panel.Controls.Add(row);
+        confirm.AcceptButton=confirm.CancelButton=cancel;
+        if(confirm.ShowDialog()==DialogResult.OK)StartRemoval(checkbox.Checked);
     }
 }
