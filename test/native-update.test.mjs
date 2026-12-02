@@ -75,3 +75,22 @@ test('silent host failure never suppresses extension availability; retries on ne
  await controller.maintainHost();assert.equal(calls.filter(c=>c==='installHostUpdate').length,1);
  now+=1800001;await controller.maintainHost();assert.equal(calls.filter(c=>c==='installHostUpdate').length,2);
 });
+
+test('approved update persists the restore intent before native replacement and clears it on failure',async()=>{
+ for(const fail of [false,true]){
+  const data={},calls=[],sender={url:'chrome-extension://orna/src/popup.html'};
+  const browser={runtime:{getManifest:()=>({version:'1.1.0',key:'fixed',permissions:['nativeMessaging']}),getPlatformInfo:async()=>({os:'mac'})},storage:{local:{get:async k=>({[k]:data[k]}),set:async v=>Object.assign(data,v)}}};
+  const pending={target:'1.2.0'};
+  const controller=createNativeUpdateController(browser,{
+   resume:{prepare:async(version,source)=>{assert.equal(version,pending.target);assert.equal(source,sender);calls.push('prepare');return pending;},
+    cancel:async value=>{assert.equal(value,pending);calls.push('cancel');}},
+   request:async message=>{
+    if(message.command==='checkUpdate')return {protocolVersion:'1',installedVersion:'1.1.0',availableVersion:pending.target};
+    calls.push('replace');if(fail)throw Error('offline');
+    return {protocolVersion:'1',installedVersion:pending.target};
+   },activate:()=>calls.push('reload')});
+  await controller.check();assert.deepEqual(calls,[]);
+  if(fail){await assert.rejects(controller.install(pending.target,sender));assert.deepEqual(calls,['prepare','replace','cancel']);}
+  else{const state=await controller.install(pending.target,sender);assert.equal(state.restarting,true);assert.deepEqual(calls,['prepare','replace','reload']);}
+ }
+});

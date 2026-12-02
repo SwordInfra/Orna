@@ -48,7 +48,7 @@ $('#exit-settings').addEventListener('click',event=>{
   $('#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
-installNativeUpdateUI();
+installNativeUpdateUI(document,chrome,{toast:addToast});
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
