@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate two disposable CRX3 releases and one ordinary profile. No product key."""
 import json
+import re
 import pathlib
 import subprocess
 import sys
@@ -12,14 +13,15 @@ from crx_package import (build_crx, verify_crx, public_der, extension_id, make_z
 ROOT = pathlib.Path(sys.argv[1]).resolve()
 BROWSER = sys.argv[2]
 DOMAIN = {'chrome': 'com.google.Chrome', 'edge': 'com.microsoft.Edge'}[BROWSER]
-URL = sys.argv[3] if len(sys.argv)>3 else 'http://127.0.0.1:8765/orna-crx-test/'
-PAYLOAD = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv)>4 else None
+URL = sys.argv[3]
+PAYLOAD = pathlib.Path(sys.argv[4]).resolve()
+ACCOUNT = sys.argv[5]
 parsed = urlsplit(URL)
-if parsed.path != '/orna-crx-test/' or parsed.query or parsed.fragment or parsed.username or parsed.password:
-    raise ValueError('Invalid experiment URL')
-if PAYLOAD and (parsed.scheme != 'https' or not parsed.hostname or not parsed.hostname.endswith('.trycloudflare.com') or parsed.port is not None):
-    raise ValueError('Full payload requires trusted disposable HTTPS origin')
-SOURCE = f'{parsed.scheme}://{parsed.hostname}{parsed.path}*'
+if not re.fullmatch(r'https://assets\.swordlab\.dev/orna/crx-ci/[a-f0-9]{32}/', URL) or not re.fullmatch(r'[a-f0-9]{32}', ACCOUNT):
+    raise ValueError('Fixture must use an isolated official HTTPS R2 path')
+INSTALL_URL = 'https://swordlab.dev/products/orna/download/ci/' + parsed.path.split('/')[-2] + '/'
+SOURCE = INSTALL_URL + '*'
+R2_SOURCE = 'https://' + ACCOUNT + '.r2.cloudflarestorage.com/swordlab-downloads' + parsed.path + '*'
 if PAYLOAD:
     original = json.loads((PAYLOAD/'manifest.json').read_text())
     version_parts = list(map(int, original['version'].split('.')))
@@ -50,9 +52,9 @@ document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((
 });"""
         package=build_crx(make_zip(files),key,public)
         if verify_crx(package,public,version,URL,experiment=True)!=eid: raise ValueError('Experiment identity mismatch')
-        (ROOT / ('orna-test-' + version + '.crx')).write_bytes(package)
+        (ROOT / ('Orna-' + version + '.crx')).write_bytes(package)
 finally:
     key.unlink(missing_ok=True)
-(ROOT/'test.mobileconfig').write_bytes(profile_bytes(BROWSER,eid,URL,sources=[SOURCE],experiment=True))
-(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE}))
+(ROOT/('Orna-'+BROWSER+'.mobileconfig')).write_bytes(profile_bytes(BROWSER,eid,URL,sources=[SOURCE,URL+'*',R2_SOURCE],experiment=True))
+(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE, 'r2Source': R2_SOURCE, 'assetSource': URL+'*', 'installUrl': INSTALL_URL, 'browser': BROWSER, 'r2Account': ACCOUNT}))
 print(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE}))

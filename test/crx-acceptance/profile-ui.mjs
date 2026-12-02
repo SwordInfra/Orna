@@ -35,10 +35,10 @@ export function chooseAction(lines,title,mode,state={}){
   if(titleLine&&has('Profile not installed')&&has('Double-click to review'))
    return {type:'dc',...titleLine};
  }
- const expectedHost=state.expectedHost||'127.0.0.1:8765';
+ const expectedHost=state.expectedHost||'swordlab.dev';
  if(mode==='install-link'&&lines.some(l=>{
   const text=normal(l.text).replace(/^https?:\/\//,'');
-  return text===expectedHost||text.startsWith(expectedHost+'/orna-crx-test');
+  return text===expectedHost||text===expectedHost+(state.expectedPath||'/products/orna/download/ci/');
  })){
   const link=button(['install test extension']);
   if(link)return {type:'c',...link};

@@ -38,6 +38,19 @@ jobs:
           python3 test/crx-acceptance/prepare_test.py
           node --test test/crx-acceptance/*.test.mjs
           node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
+      - name: Check deployed fixture routes before allocating macOS
+        if: needs.scope.outputs.macos == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        run: |
+          set -euo pipefail
+          nonce=00000000000000000000000000000000
+          for url in "https://swordlab.dev/products/orna/download/ci/$nonce/" "https://assets.swordlab.dev/orna/crx-ci/$nonce/Orna-0.0.1.crx"; do
+            status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' --request POST "$url")
+            if [[ "$status" != 405 ]]; then
+              echo "::error::Deploy the unified Worker CI fixture routes first (expected 405, got $status)."
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: needs.scope.outputs.macos == 'true'
         with:
@@ -47,9 +60,9 @@ jobs:
   ordinary-profile:
     name: HTTPS full payload / ${{ matrix.browser }}
     needs: [scope, payload]
-    if: needs.scope.outputs.macos == 'true'
+    if: needs.scope.outputs.macos == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -57,6 +70,8 @@ jobs:
         browser: [edge, chrome]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -75,49 +90,37 @@ jobs:
             test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || brew install --cask google-chrome
           fi
           command -v cliclick || brew install cliclick
-          command -v cloudflared || brew install cloudflared
           mkdir -p "$RUNNER_TEMP/crx-test/evidence"
           swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/crx-test/recognize"
-      - name: Run actual macOS HTTPS profile and browser acceptance
+      - name: Stage isolated fixtures and verify real signed R2 downloads
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/crx-test"
-          tunnel=''
-          server=''
-          trap 'if [[ -n "$tunnel" ]]; then kill "$tunnel" 2>/dev/null || true; fi; if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
-          origin=''
-          # Quick Tunnels are rate-limited. Wait and retry only on a transient
-          # provisioning failure; do not run competing provisioning jobs.
-          for attempt in 1 2 3; do
-            log="$root/evidence/tunnel-$attempt.log"
-            cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2 > "$log" 2>&1 &
-            tunnel=$!
-            for i in {1..30}; do
-              origin=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$log" | head -1 || true)
-              [[ -n "$origin" ]] && break
-              kill -0 "$tunnel" 2>/dev/null || break
-              sleep 2
-            done
-            [[ -n "$origin" ]] && break
-            kill "$tunnel" 2>/dev/null || true
-            wait "$tunnel" 2>/dev/null || true
-            tunnel=''
-            [[ "$attempt" == 3 ]] || sleep "$((attempt * 30))"
-          done
-          [[ -n "$origin" ]] || { echo "::error::Temporary HTTPS tunnel provisioning failed"; exit 1; }
-          python3 test/crx-acceptance/prepare.py "$root" "${{ matrix.browser }}" "$origin/orna-crx-test/" "$RUNNER_TEMP/orna-payload"
+          nonce=$(openssl rand -hex 16)
+          origin="https://assets.swordlab.dev/orna/crx-ci/$nonce/"
+          python3 test/crx-acceptance/prepare.py "$root" "${{ matrix.browser }}" "$origin" "$RUNNER_TEMP/orna-payload" "$CLOUDFLARE_ACCOUNT_ID"
           cp "$root/metadata.json" "$root/evidence/"
           shasum -a 256 "$root"/*.crx > "$root/evidence/crx-sha256.txt"
-          python3 test/crx-acceptance/server.py "$root" > "$root/evidence/server.log" 2>&1 &
-          server=$!
-          ready=0
-          for i in {1..25}; do
-            if curl -fsS --max-time 15 "$origin/orna-crx-test/" | grep -q 'Install test extension'; then ready=1; break; fi
-            sleep 2
-          done
-          [[ "$ready" == 1 ]]
-          node test/crx-acceptance/run.mjs "${{ matrix.browser }}" "$root"
+          node test/crx-acceptance/r2-fixture.mjs stage "$root"
+      - name: Run actual macOS native install and signed R2 upgrade
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node test/crx-acceptance/run.mjs "${{ matrix.browser }}" "$RUNNER_TEMP/crx-test"
+      - name: Delete only this run's isolated fixture objects
+        if: always()
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/crx-test/metadata.json" ]]; then
+            node test/crx-acceptance/r2-fixture.mjs cleanup "$RUNNER_TEMP/crx-test"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

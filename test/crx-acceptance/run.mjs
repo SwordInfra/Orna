@@ -4,6 +4,7 @@ import {openSync,closeSync} from 'node:fs';
 import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
+import {offerUpdate} from './r2-fixture.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
@@ -26,7 +27,7 @@ const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',time
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
 const profileReviewState={};
-const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.url).host}});
+const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
 const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
@@ -38,7 +39,8 @@ async function launch(){
  await rm(join(profileDir,'DevToolsActivePort'),{force:true});
  const browserLog=openSync(join(evidence,'browser.log'),'a');
  try{
-  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--vmodule=extension_updater=2,extension_downloader=2,crx_installer=2,extension_service=2,update_install_gate=2','about:blank'],{stdio:['ignore',browserLog,browserLog]});
+  const {ORNA_CRX_CI_R2_WRITE_TOKEN,...browserEnv}=process.env;
+  child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--vmodule=extension_updater=2,extension_downloader=2,crx_installer=2,extension_service=2,update_install_gate=2','about:blank'],{stdio:['ignore',browserLog,browserLog],env:browserEnv});
  }finally{closeSync(browserLog);}
  await connect();
 }
@@ -150,27 +152,28 @@ try{
   const exactPolicy=name=>{
    const start=text.indexOf(name+' [');
    if(start<0)return '';
-   return text.slice(start,start+400).split(/Mandatory OK/)[0]+' '+(text.slice(start,start+400).includes('Mandatory OK')?'OK':'');
+   return text.slice(start,start+1200).split(/Mandatory OK/)[0]+' '+(text.slice(start,start+1200).includes('Mandatory OK')?'OK':'');
   };
   const source=exactPolicy('ExtensionInstallSources'),allow=exactPolicy('ExtensionInstallAllowlist');
-  return source.includes(meta.source)&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
+  return source.includes(meta.source)&&source.includes(meta.r2Source)&&source.includes(meta.assetSource)&&source.endsWith(' OK')&&allow.includes(meta.id)&&allow.endsWith(' OK');
  },30000,'browser policy not active');
  result.policyConfirmed=true;
  stage='website-install';
  const install=await context.newPage();
- const response=await install.goto(meta.url,{waitUntil:'domcontentloaded'});
+ const response=await install.goto(meta.installUrl,{waitUntil:'domcontentloaded'});
  assert.ok(response?.ok(),'install page unavailable');
- assert.equal(response.url(),meta.url);
+ assert.equal(response.url(),meta.installUrl);
  if(meta.fullPayload){
   assert.equal(new URL(response.url()).protocol,'https:');
   const tls=await response.securityDetails();
   assert.ok(tls?.issuer,'missing trusted HTTPS connection details');
   await writeFile(join(evidence,'tls.json'),JSON.stringify(tls,null,2));
   result.https=true;
+  result.r2SignedTransport=true;
  }
  await install.bringToFront();
  // Native mouse action on the visible hyperlink, without CDP download handling.
- await clickInstallLink(install,meta.url);
+ await clickInstallLink(install,meta.installUrl);
  await screenshot('after-install-click');
  await until(async()=>{
   try{if(await checkVersion(initialVersion))return true;}catch{}
@@ -192,7 +195,7 @@ try{
  result.restartConfirmed=true;
  await closeExtensionViews(context,meta.id);
  stage='native-update';
- await writeFile(join(root,'offer'),nextVersion);
+ await offerUpdate(root,nextVersion);
  const status=await page('chrome-extension://'+meta.id+'/status.html');
  try{
   await status.locator('#check').click();
@@ -267,6 +270,7 @@ try{
 }finally{
  await report();
  await stop().catch(e=>console.error('cleanup browser:',e.message));
+ try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
  if(result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
 }
