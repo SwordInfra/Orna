@@ -1,0 +1,20 @@
+name: Verify CRX production signing identity
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: orna-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify private key and pinned public identity without publication
+        env:
+          ORNA_CRX_SIGNING_KEY: ${{ secrets.ORNA_CRX_PRODUCTION_SIGNING_KEY }}
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
+        run: python3 scripts/verify-crx-signing-identity.py
