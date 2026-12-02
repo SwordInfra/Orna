@@ -17,10 +17,3 @@ export function missingCoverPageCount(book,status) {
     !(status?.url===book.url&&valid(status.pageCount))&&
     !valid(book.progress?.pageCount);
 }
-
-// Retry the specific failure recorded by older Safari experimental builds,
-// without re-rendering successful covers or retrying unrelated failures.
-export function needsSafariCoverRetry(status) {
-  return ['error','web-fallback'].includes(status?.state) &&
-    status.error==='Cover rendering is not supported by this browser yet';
-}

@@ -21,13 +21,6 @@ jobs:
           npm run check
       - name: Run tests
         run: npm test
-      - name: Build experimental Safari payload
-        run: node scripts/build-safari-payload.mjs "$RUNNER_TEMP/orna-safari"
-      - name: Upload experimental Safari payload
-        uses: actions/upload-artifact@v4
-        with:
-          name: orna-safari-dev-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/orna-safari
       - name: Install Chromium with extension support
         run: npx playwright install --with-deps --no-shell chromium
       - name: Run real extension PDF cover regression

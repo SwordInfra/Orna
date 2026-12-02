@@ -25,7 +25,7 @@ import {
   normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
-import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, needsSafariCoverRetry } from './cover-state.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 registerWebInstall(chrome);
@@ -49,20 +49,11 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
-const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
-// Use the same serialized queue as imported/cloud progress and restore.
-chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-  if(message?.namespace!=='orna-safari-progress'||!confirmedProgress)return false;
-  serialWrite(async signal=>{await ready;signal?.throwIfAborted();return confirmedProgress.confirm(message,sender);})
-    .then(result=>reply({ok:true,...result}),error=>reply({ok:false,error:error.message||String(error)}));
-  return true;
-});
 async function syncCloudFallback(){
   await cloudLifecycle.flush();
   return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
 }
 const coverJobs = new Map();
-const documentCoverRenderer=getBrowserAdapter().coverRenderer?.();
 let offscreenOpening = null;
 let coverQueue = Promise.resolve();
 const coverWatchdogs=new Map();
@@ -82,7 +73,6 @@ async function mayReadCoverSource(url) {
 }
 
 async function openCoverRenderer() {
-  if(documentCoverRenderer)return;
   if (!chrome.offscreen?.hasDocument || !chrome.offscreen?.createDocument) throw new Error('Cover rendering is not supported by this browser yet');
   if (await chrome.offscreen.hasDocument()) return;
   if (!offscreenOpening) {
@@ -170,25 +160,20 @@ function scheduleCover(book, { force = false } = {}) {
           watchdog=createCoverWatchdog(()=>reject(new Error('封面生成超时')));
           coverWatchdogs.set(jobId,watchdog);
         });
-        const render=documentCoverRenderer
-          ?documentCoverRenderer.render({book,jobId,needPageCount:!web&&!pageCount,sourceUrl:cloud?.url},progress=>watchdog.report(progress))
-          :renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url);
+        const render=renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url);
         result=await Promise.race([render,timeout]);
         if(!result?.ok)throw Object.assign(new Error(result?.error||'第一页封面渲染失败'),{pageCount:result?.pageCount});
         pageCount=result.pageCount??watchdog.pageCount??pageCount;
       } catch (error) {
         pageCount=error.pageCount??watchdog?.pageCount??pageCount;
         if (error.message === '封面生成超时') {
-          if(documentCoverRenderer)documentCoverRenderer.cancel(jobId);
-          else await chrome.offscreen.closeDocument().catch(() => {});
+          await chrome.offscreen.closeDocument().catch(() => {});
         }
         throw error;
       } finally { watchdog?.stop();coverWatchdogs.delete(jobId); }
       const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata() },book.url);
       // A removal during rendering must not resurrect a cached webpage cover.
-      if(!retained&&documentCoverRenderer){
-        await documentCoverRenderer.remove(book.id).catch(()=>{});
-      }else if (!retained && web && result.rich) {
+      if (!retained && web && result.rich) {
         await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id});
       }
     } catch (error) {
@@ -299,10 +284,9 @@ ready.then(async () => {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
-    const safariRetry=Boolean(documentCoverRenderer&&needsSafariCoverRetry(status));
     const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status);
-    if (book.tracked && (recover||safariRetry)) {
-      scheduleCover(book,{force:safariRetry}).catch(console.error);
+    if (book.tracked && recover) {
+      scheduleCover(book).catch(console.error);
     }
   }
 }).catch(console.error);
@@ -701,7 +685,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
-  if(confirmedProgress&&(changes.url||changes.status==='loading'))serialWrite(()=>confirmedProgress.revoke(_tabId),{background:true}).catch(()=>{});
   if(changes.url){
     invalidateNativeCache();visualProgress?.invalidate();
     if(visualProgress)serialWrite(()=>visualProgress.stop(_tabId),{background:true}).catch(()=>{});
@@ -716,7 +699,6 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 // and on the existing reading alarm; only changed online pages are queued.
 chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
 chrome.tabs.onRemoved?.addListener(tabId=>{
-  if(confirmedProgress)serialWrite(()=>confirmedProgress.revoke(tabId),{background:true}).catch(()=>{});
   visualProgress?.invalidate();
   if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});
   invalidateNativeCache();

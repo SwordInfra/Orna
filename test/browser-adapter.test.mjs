@@ -27,26 +27,11 @@ test('Edge adapter exposes the existing private key and capture operations', () 
   assert.equal(typeof native.prepareHandoff,'function');
 });
 
-test('macOS Safari is isolated from Chromium private capabilities', async () => {
-  const {browserKind,hasFileSchemeAccess}=await import('../src/browser/identity.mjs');
-  const ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.3.1 Safari/605.1.15';
-  assert.equal(browserKind(ua),'safari');
-  assert.equal(browserKind('Mozilla Chrome/158.0 Safari/537.36'),'chrome');
-  assert.equal(browserKind('Mozilla Chrome/158.0 Safari/537.36 Edg/158.0'),'edge');
-  assert.equal(browserKind('Mozilla iPhone Version/26.3 Safari/605.1.15'),'chrome');
-  const adapter=getBrowserAdapter(ua);
-  assert.equal(adapter.extensionSettingsUrl('id'),null);
-  assert.equal(adapter.nativeProgress,null);
-  assert.equal(adapter.visualProgress,null);
-  assert.equal(typeof adapter.geometryProgress,'function');
-  assert.equal(typeof adapter.confirmedProgress,'function');
-  assert.equal(typeof adapter.accountAuthorization,'function');
-  assert.equal(getBrowserAdapter('Chrome/158.0').accountAuthorization,null);
-  assert.equal(getBrowserAdapter('Edg/158.0').accountAuthorization,null);
-  assert.equal(getBrowserAdapter('Chrome/158.0').confirmedProgress,null);
-  assert.equal(getBrowserAdapter('Edg/158.0').confirmedProgress,null);
-  assert.equal(getBrowserAdapter('Chrome/158.0').geometryProgress,null);
-  assert.equal(getBrowserAdapter('Edg/158.0').geometryProgress,null);
+test('only the supported native and visual progress adapters are exposed',async()=>{
+  const {hasFileSchemeAccess}=await import('../src/browser/identity.mjs');
+  for(const ua of ['Chrome/158.0','Chrome/158.0 Edg/158.0']){
+    assert.deepEqual(Object.keys(getBrowserAdapter(ua)).sort(),['extensionSettingsUrl','nativeProgress','visualProgress']);
+  }
   assert.equal(await hasFileSchemeAccess({}),false);
   assert.equal(await hasFileSchemeAccess({extension:{isAllowedFileSchemeAccess:async()=>true}}),true);
   assert.equal(await hasFileSchemeAccess({extension:{isAllowedFileSchemeAccess:async()=>false}}),false);

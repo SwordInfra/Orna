@@ -1,17 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchTrackedPdfTab,readerDocumentUrl,cloudReaderPath} from '../src/core.mjs';
+import {matchTrackedPdfTab,cloudReaderPath} from '../src/core.mjs';
 import {matchVisualBook} from '../src/browser/chrome-visual-progress.mjs';
-import {createSafariGeometryProgress} from '../src/browser/safari-progress.mjs';
-import {createSafariProgressWriter} from '../src/browser/safari-persistence.mjs';
-import {fixtureStorage} from './record-storage-fixture.mjs';
-import {changedOnlineIds} from '../src/cloud-lifecycle.mjs';
-import {readingUrl} from '../src/native-progress.mjs';
 const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+'b'.repeat(43)+'/12345678-1234-1234-1234-123456789abc/book.pdf?X-Amz-Signature='+'c'.repeat(64);
 const book={id:'a',tracked:true,kind:'pdf',type:'online',url:'https://example.test/book.pdf',cloudReader:{path:cloudReaderPath(signed),scope:'account-a'},progress:{version:2,page:8,updatedAt:100}};
 const tab={id:7,url:signed+'#page=8',active:true,status:'complete'};
 test('shared PDF matcher recognizes original and rotated signed URLs only for current scope',()=>{
-  assert.equal(readerDocumentUrl(tab.url),signed);
   assert.equal(matchTrackedPdfTab([book],tab,'account-a'),book);
   assert.equal(matchVisualBook([book],tab,'account-a'),book);
   assert.equal(matchTrackedPdfTab([book],{...tab,url:signed.replace('c'.repeat(64),'d'.repeat(64))},'account-a'),book);
@@ -19,44 +13,4 @@ test('shared PDF matcher recognizes original and rotated signed URLs only for cu
   assert.equal(matchTrackedPdfTab([book],{...tab,url:signed.replace('/user/','/other/')},'account-a'),null);
   assert.equal(matchTrackedPdfTab([book],{...tab,pendingUrl:book.url},'account-a'),null);
   assert.equal(matchTrackedPdfTab([book],{...tab,url:book.url},null),book);
-});
-test('Safari geometry uses the actual signed URL without enrolling it and rechecks identity before applying layout',async()=>{
-  const calls=[];let scope='account-a';
-  const api={tabs:{get:async()=>tab},scripting:{executeScript:async o=>{
-    if(o.files)return [];
-    const method=o.func.toString();
-    calls.push(o.args);
-    if(method.includes('.begin('))return [{result:5}];
-    if(method.includes('.chunk('))return [{result:btoa('%PDF-')}];
-    if(method.includes('.start('))return [{result:{pageCount:1}}];
-    return [{result:null}];
-  }}};
-  const resolve=async()=>matchTrackedPdfTab([book],tab,scope)?{bookId:book.id,scope}:null;
-  const controller=createSafariGeometryProgress(api,{resolve,parse:async()=>[{w:612,h:792}]});
-  assert.equal((await controller.start(tab,book,'en')).pageCount,1);
-  assert.equal(calls[0][0],signed);
-  const start=calls.find(a=>a?.length===6);
-  assert.equal(start[2],book.id);assert.equal(start[5],'account-a');
-  scope='account-b';
-  await assert.rejects(controller.start(tab,book,'en'));
-  scope='account-a';
-  const stale=createSafariGeometryProgress(api,{resolve,parse:async()=>{scope='account-b';return [{w:612,h:792}];}});
-  await assert.rejects(stale.start(tab,book,'en'));
-});
-test('signed reader writes original record and queues original ID; wrong account, alias and stale sessions cannot write',async()=>{
-  const data={books:[structuredClone(book)]},session={};let scope='account-a',ids=[];
-  const sender={id:'ext',frameId:0,url:tab.url,tab,documentId:'doc'};
-  const api={runtime:{id:'ext'},storage:{local:fixtureStorage(data),session:{get:async k=>({[k]:session[k]}),set:async p=>Object.assign(session,p),remove:async k=>delete session[k]}},tabs:{get:async()=>tab}};
-  const writer=createSafariProgressWriter(api,{getScope:async()=>scope,now:()=>200,onChanged:(a,b)=>ids.push(...changedOnlineIds(a,b))});
-  const msg={bookId:'a',page:3,pageCount:17,expectedRevision:100,expectedPage:8,readerScope:'account-a',type:'confirm-page'};
-  await assert.rejects(writer.confirm({...msg,readerScope:undefined},sender));
-  scope='account-b';await assert.rejects(writer.confirm(msg,sender));scope='account-a';
-  const enabled={...msg,type:'enable-auto',page:15,sessionId:'session-1234567890',checkpoints:[{page:3,y:2000},{page:15,y:13600}]};
-  await writer.confirm(enabled,sender);
-  await writer.confirm({...msg,type:'auto-page',sessionId:enabled.sessionId},sender);
-  assert.equal(data.books[0].url,book.url);assert.deepEqual(ids,['a']);
-  assert.equal(readingUrl({...data.books[0],url:signed}),signed+'#page=3');
-  scope='account-b';
-  await assert.rejects(writer.confirm({...msg,page:4,expectedRevision:200,expectedPage:3},sender));
-  assert.equal(data.books[0].progress.page,3);
 });

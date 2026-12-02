@@ -1,5 +1,5 @@
 /* Chromium MV3 offscreen document. Permission checks and queue ownership
- * remain in the background worker. Safari calls the same document renderer. */
+ * remain in the background worker. */
 import {renderCoverJob,removeCover} from './cover-document.mjs';
 
 chrome.runtime.onMessage.addListener((message,_sender,sendResponse)=>{
