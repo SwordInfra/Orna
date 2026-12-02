@@ -1,3 +1,4 @@
+import {cloudReaderPath,matchTrackedPdfTab} from '../core.mjs';
 import {createSafariAutoCapture,checkpointDistance} from './safari-auto.mjs';
 import {buildGeometry,estimateHeight,locatePage,pageScrollTarget,centeringOffset} from './safari-geometry.mjs';
 
@@ -34,7 +35,8 @@ async function begin(url,token){
   function reset(){clearTimeout(t.timer);t.timer=setTimeout(()=>{if(transfer===t)cancelTransfer();},20000);}
   reset();
   try{
-    const response=await fetch(url,{signal:controller.signal,credentials:'same-origin'});
+    const signed=Boolean(cloudReaderPath(url));
+    const response=await fetch(url,{signal:controller.signal,credentials:signed?'omit':'same-origin',...(signed?{redirect:'error',referrerPolicy:'no-referrer'}:{})});
     if(!response.ok&&response.status!==0)throw Error('PDF fetch failed ('+response.status+')');
     if(Number(response.headers.get('content-length'))>MAX_BYTES||!response.body)throw Error('PDF exceeds transfer limit or has no response stream');
     const reader=response.body.getReader(),parts=[];let size=0;
@@ -58,10 +60,10 @@ function chunk(url,token,offset){
 }
 function release(token){if(transfer?.token===token)cancelTransfer();}
 function finish(token){release(token);if(ticket===token)ticket=null;}
-async function start(url,token,bookId,pages,language='en'){
+async function start(url,token,bookId,pages,language='en',readerScope=null){
   assertDocument(url);
   const key='book:'+bookId;
-  const valid=book=>book?.tracked===true&&book.kind!=='web'&&book.url===url;
+  const valid=book=>Boolean(matchTrackedPdfTab(book?[book]:[],{url,status:'complete'},readerScope));
   const book=(await api.storage.local.get(key))[key];
   if(!valid(book))throw Error('PDF record is no longer available');
   assertDocument(url);
@@ -101,7 +103,7 @@ async function start(url,token,bookId,pages,language='en'){
     scrollTo(0,target);requestAnimationFrame(()=>{if(state!==s)return;sample();report('jump',{page,target,actual:scrollY,observed:s.current?.page});});
   }
   function observation(){return s.current&&{page:s.current.page,y:scrollY};}
-  const message=(type,page,extra={})=>api.runtime.sendMessage({namespace:'orna-safari-progress',type,bookId,page,pageCount:pages.length,expectedRevision:s.revision,expectedPage:s.savedPage,...extra});
+  const message=(type,page,extra={})=>api.runtime.sendMessage({namespace:'orna-safari-progress',type,bookId,page,pageCount:pages.length,expectedRevision:s.revision,expectedPage:s.savedPage,...(cloudReaderPath(url)?{readerScope}:{}),...extra});
   function cancelTimer(){if(s.timer!==null)clearTimeout(s.timer);s.timer=null;}
   function pauseAuto(note){
     cancelTimer();s.auto.reset();

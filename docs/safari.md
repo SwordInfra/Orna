@@ -90,8 +90,7 @@ experiment, the fragment takes precedence over the saved page and the
 candidate layout is aligned after initialization. An existing open PDF tab
 is focused as usual. Real-device validation of the message sender fields,
 restart persistence, fragment navigation, local file access, sign-in and
-end-to-end Cloud Sync is still required. Signed cloud reader URL aliases
-are not accepted by the experimental writer yet. Automatic progress remains experimental and opt-in, as described below.
+end-to-end Cloud Sync is still required. Signed cloud reader URL aliases use the shared account-scoped reader identity described below. Automatic progress remains experimental and opt-in, as described below.
 
 ## Experimental automatic saving
 
@@ -128,8 +127,30 @@ changes. Safari's internal scrollbar and native zoom can change position
 without a detectable outer scroll or DOM geometry change; two checkpoints
 cannot prove every page accurate. Do not use this experimental mode on a
 document with mismatching estimates. Real Safari validation is required
-before enabling it by default. Signed cloud reader aliases, local PDF bytes
-and native internal-scroll accuracy remain separate gates.
+before enabling it by default. Local PDF bytes and native internal-scroll accuracy remain separate gates.
+
+## Online PDF cloud reader identity
+
+Safari now uses the same account-scoped PDF tab matcher as Chrome visual
+progress. The stable cloud reader path is the existing alias stored by the
+common Continue Reading operation; the original saved record URL and ID
+remain the cloud progress identity. The popup resolves the currently active
+PDF tab through the background before enabling capture, and resolves it again
+after reading page dimensions. Only an existing saved PDF and the currently
+signed-in account's alias are accepted. A rotated signature for the same
+archive path is supported, but navigation or a different archive path
+requires a new capture session. The signed URL is used only to fetch native
+PDF bytes, with cookies omitted, redirects rejected and no referrer. It is
+not enrolled as a second record or uploaded as the source URL.
+
+Confirmed and opt-in automatic page writes use the original record ID,
+existing revision guard and Cloud Sync lifecycle. An account mismatch,
+removed alias or stale revision prevents writing. Continue Reading obtains
+a fresh signature and appends the current page as `#page=N`. The Linux
+integration test covers open, confirmed capture, cloud push and reopening
+with a new signature using mocked production API responses. Native Safari
+PDF injection, signed-download behavior (including expiry), and actual
+cross-device production synchronization still require real-device acceptance.
 
 ## SwordLab sign-in
 

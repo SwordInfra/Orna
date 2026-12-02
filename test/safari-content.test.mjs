@@ -106,3 +106,28 @@ test('verified experimental auto-save debounces outer scroll and stops on layout
     assert.equal($('checkpoint').disabled,true);
   }finally{controller.stop();w.close();}
 });
+
+
+test('signed native PDF fetch uses the actual URL, scoped original record and no cookies or redirects',async()=>{
+  const {outputFiles}=await build({entryPoints:['src/browser/safari-content.mjs'],bundle:true,format:'iife',write:false});
+  const path='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+'b'.repeat(43)+'/12345678-1234-1234-1234-123456789abc/book.pdf';
+  const url=path+'?X-Amz-Signature='+'c'.repeat(64),book={id:'a',tracked:true,kind:'pdf',url:'https://example.test/book.pdf',cloudReader:{path,scope:'account-a'},progress:{version:2,page:1,updatedAt:10}};
+  const dom=new JSDOM('<html><body><embed type="application/pdf" style="height:100%"></body></html>',{url:url+'#page=2',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document;let changed,options;
+  Object.defineProperty(d,'contentType',{value:'application/pdf'});
+  w.browser={storage:{local:{get:async()=>({'book:a':book})},onChanged:{addListener:fn=>{changed=fn;},removeListener(){}}}};
+  w.TextDecoder=TextDecoder;w.scrollTo=()=>{};
+  w.fetch=async(u,o)=>{assert.equal(u,url);options=o;return new Response('%PDF-1.5 mock');};
+  const embed=d.querySelector('embed');
+  embed.getBoundingClientRect=()=>({width:1310,height:parseFloat(embed.style.height),top:0});
+  w.eval(outputFiles[0].text);const c=w.__ornaSafariGeometry,pages=[{w:612,h:792},{w:612,h:792}];
+  try{
+    await c.begin(url,'ticket');c.release('ticket');
+    assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.equal(options.referrerPolicy,'no-referrer');
+    await assert.rejects(c.start(url,'ticket','a',pages,'en','wrong'),/no longer available/);
+    await c.start(url,'ticket','a',pages,'en','account-a');
+    assert.notEqual(embed.style.height,'100%');
+    changed({'book:a':{newValue:{...book,cloudReader:undefined}}},'local');
+    assert.equal(embed.style.height,'100%');
+  }finally{c.stop();w.close();}
+});
