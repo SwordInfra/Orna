@@ -11,10 +11,13 @@ function idleDeadline(onTimeout, idleMs, timers) {
   return {reset, stop(){ stopped = true; timers.clearTimeout(timer); }};
 }
 
-export async function readPdfData(url, {fetcher=fetch, timers=globalThis, idleMs=20000, onProgress, credentials='include'}={}) {
+export async function readPdfData(url, {fetcher=fetch, timers=globalThis, idleMs=20000, onProgress, credentials='include',signal}={}) {
   const controller = new AbortController();
   const deadline = idleDeadline(() => controller.abort(new Error('PDF 下载停滞超时')), idleMs, timers);
+  const abort=()=>controller.abort(signal.reason);
+  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   try {
+    controller.signal.throwIfAborted();
     const response = await fetcher(url, {method:'GET', signal:controller.signal, credentials, redirect:'follow'});
     controller.signal.throwIfAborted();
     if (!response.ok) throw new Error('文件读取失败 (' + response.status + ')');
@@ -51,7 +54,7 @@ export async function readPdfData(url, {fetcher=fetch, timers=globalThis, idleMs
   } catch(error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     throw error;
-  } finally { deadline.stop(); }
+  } finally { deadline.stop();signal?.removeEventListener('abort',abort); }
 }
 
 // Reset the service worker watchdog only on actual transfer/parse progress.

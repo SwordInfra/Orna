@@ -13,7 +13,9 @@ test('Safari development payload derives from the common runtime without Chromiu
     const manifest=JSON.parse(await readFile(join(dest,'manifest.json')));
     const original=JSON.parse(await readFile('manifest.json'));
     assert.equal(manifest.version,original.version);
-    assert.deepEqual(manifest.background,{service_worker:'src/background.js',type:'module'});
+    assert.deepEqual(manifest.background,{page:'src/browser/safari-background.html',persistent:false});
+    assert.deepEqual(original.background,{service_worker:'src/background.js',type:'module'});
+    assert.match(await readFile(join(dest,manifest.background.page),'utf8'),/type="module" src="..\/background.js"/);
     assert.equal(manifest.minimum_chrome_version,undefined);
     assert.equal(manifest.key,undefined);
     for(const permission of ['idle','offscreen','identity','nativeMessaging'])assert.ok(!manifest.permissions.includes(permission));

@@ -23,7 +23,7 @@ import {
   normalizePdfUrl, cloudReaderPath, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
-import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, needsSafariCoverRetry } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 const DEFAULT_SHELF = 'reading';
@@ -57,6 +57,7 @@ async function syncCloudFallback(){
   return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
 }
 const coverJobs = new Map();
+const documentCoverRenderer=getBrowserAdapter().coverRenderer?.();
 let offscreenOpening = null;
 let coverQueue = Promise.resolve();
 const coverWatchdogs=new Map();
@@ -76,6 +77,7 @@ async function mayReadCoverSource(url) {
 }
 
 async function openCoverRenderer() {
+  if(documentCoverRenderer)return;
   if (!chrome.offscreen?.hasDocument || !chrome.offscreen?.createDocument) throw new Error('Cover rendering is not supported by this browser yet');
   if (await chrome.offscreen.hasDocument()) return;
   if (!offscreenOpening) {
@@ -163,18 +165,25 @@ function scheduleCover(book, { force = false } = {}) {
           watchdog=createCoverWatchdog(()=>reject(new Error('封面生成超时')));
           coverWatchdogs.set(jobId,watchdog);
         });
-        result=await Promise.race([renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url),timeout]);
+        const render=documentCoverRenderer
+          ?documentCoverRenderer.render({book,jobId,needPageCount:!web&&!pageCount,sourceUrl:cloud?.url},progress=>watchdog.report(progress))
+          :renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url);
+        result=await Promise.race([render,timeout]);
+        if(!result?.ok)throw Object.assign(new Error(result?.error||'第一页封面渲染失败'),{pageCount:result?.pageCount});
         pageCount=result.pageCount??watchdog.pageCount??pageCount;
       } catch (error) {
         pageCount=error.pageCount??watchdog?.pageCount??pageCount;
         if (error.message === '封面生成超时') {
-          await chrome.offscreen.closeDocument().catch(() => {});
+          if(documentCoverRenderer)documentCoverRenderer.cancel(jobId);
+          else await chrome.offscreen.closeDocument().catch(() => {});
         }
         throw error;
       } finally { watchdog?.stop();coverWatchdogs.delete(jobId); }
       const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata() },book.url);
       // A removal during rendering must not resurrect a cached webpage cover.
-      if (!retained && web && result.rich) {
+      if(!retained&&documentCoverRenderer){
+        await documentCoverRenderer.remove(book.id).catch(()=>{});
+      }else if (!retained && web && result.rich) {
         await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id});
       }
     } catch (error) {
@@ -285,9 +294,10 @@ ready.then(async () => {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
+    const safariRetry=Boolean(documentCoverRenderer&&needsSafariCoverRetry(status));
     const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status);
-    if (book.tracked && recover) {
-      scheduleCover(book).catch(console.error);
+    if (book.tracked && (recover||safariRetry)) {
+      scheduleCover(book,{force:safariRetry}).catch(console.error);
     }
   }
 }).catch(console.error);
@@ -347,7 +357,7 @@ async function refreshNativeProgress(includeSamples=false,signal) {
       if(book.nativeProgressRestore!=='armed')return book;
       const next={...book};delete next.nativeProgressSample;return next;
     }):activeBooks;
-    const next=native.apply(baseline,samples);
+    const next=native.apply(baseline,samples,undefined,keys);
     if(next!==books){
       await records.replace(next,{},books);
       cloudLifecycle.mark(changedOnlineIds(books,next));
@@ -461,7 +471,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       // Reuse a pre-open native snapshot for the restore baseline instead
       // of re-reading SQLite after a remote page changed.
       const baselined=native&&refreshed.sampled&&book.nativeProgressRestore==='pending'&&book.nativeProgressSample===undefined
-        ?native.apply((await records.identities()).map(b=>b.id===book.id?book:b),refreshed.samples).find(b=>b.id===book.id)||book:book;
+        ?native.apply((await records.identities()).map(b=>b.id===book.id?book:b),refreshed.samples,undefined,refreshed.sampledKeys).find(b=>b.id===book.id)||book:book;
       let safeBook=baselined;
       if(!alias&&baselined.cloudReader&&baselined.cloudReader.scope!==loginScope){
         safeBook={...baselined};

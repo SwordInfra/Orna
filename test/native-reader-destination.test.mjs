@@ -28,3 +28,23 @@ test('existing destination row is a baseline; failure never fabricates absence',
   assert.equal(unknown.nativeProgressSample,undefined);
   assert.equal(applyNativeProgress([unknown],new Map([[key,row]]))[0].progress.page,7);
 });
+
+test('verified missing signed reader row after opening establishes baseline for first real turn',()=>{
+  const armed=prepareReaderHandoff(book,signed,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys);
+  assert.equal(armed.nativeProgressSample,undefined);
+  const afterOpen=applyNativeProgress([armed],new Map(),2,new Set([key,source]))[0];
+  assert.equal(afterOpen.nativeProgressSample,null);
+  assert.equal(afterOpen.progress.page,7);
+  assert.equal(afterOpen.nativeProgressRestore,'armed');
+  const afterTurn=applyNativeProgress([afterOpen],new Map([[key,{page:3,stamp:3}]]),4,new Set([key,source]))[0];
+  assert.equal(afterTurn.progress.page,3);
+  assert.equal(afterTurn.nativeProgressRestore,undefined);
+});
+test('partial samples and ambiguous keys never establish absent destination baseline',()=>{
+  const armed=prepareReaderHandoff(book,signed,alias,refreshed.samples,refreshed.sampled,refreshed.sampledKeys);
+  assert.equal(applyNativeProgress([armed],new Map(),2,new Set([source]))[0].nativeProgressSample,undefined);
+  assert.equal(applyNativeProgress([armed],new Map(),2)[0].nativeProgressSample,undefined);
+  assert.equal(applyNativeProgress([armed,{...armed,id:'other'}],new Map(),2,new Set([key]))[0].nativeProgressSample,undefined);
+  const known={...armed,nativeProgressSample:{page:3,stamp:5}};
+  assert.deepEqual(applyNativeProgress([known],new Map(),2,new Set([key]))[0],known);
+});
