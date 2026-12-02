@@ -41,6 +41,14 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
+const confirmedProgress=getBrowserAdapter().confirmedProgress?.(chrome,{onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
+// Use the same serialized queue as imported/cloud progress and restore.
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.namespace!=='orna-safari-progress'||!confirmedProgress)return false;
+  serialWrite(async signal=>{await ready;signal?.throwIfAborted();return confirmedProgress.confirm(message,sender);})
+    .then(result=>reply({ok:true,...result}),error=>reply({ok:false,error:error.message||String(error)}));
+  return true;
+});
 async function syncCloudFallback(){
   await cloudLifecycle.flush();
   return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});

@@ -61,7 +61,8 @@ async function start(url,token,bookId,pages,language='en'){
   assertDocument(url);
   const key='book:'+bookId;
   const valid=book=>book?.tracked===true&&book.kind!=='web'&&book.url===url;
-  if(!valid((await api.storage.local.get(key))[key]))throw Error('PDF record is no longer available');
+  const book=(await api.storage.local.get(key))[key];
+  if(!valid(book))throw Error('PDF record is no longer available');
   assertDocument(url);
   if(ticket!==token)throw Error('PDF document changed');
   stop();
@@ -71,11 +72,13 @@ async function start(url,token,bookId,pages,language='en'){
   panel.style.cssText='position:fixed;top:10px;right:20px;z-index:2147483647;';
   const root=panel.attachShadow({mode:'closed'});
   // Only constant UI strings are used as markup. No PDF text or URL is displayed.
-  root.innerHTML='<style>:host{all:initial}section{font:13px -apple-system,sans-serif;color:#292136;background:#fff;border:1px solid #b5a0dd;border-radius:10px;padding:10px;width:235px;box-shadow:0 3px 14px #0002}strong,small{display:block;margin:6px 0}strong{font-size:22px}button,input,textarea{font:inherit;margin:3px;border:1px solid #c5b7df;border-radius:5px;padding:4px;color:#51368a;background:#fff}input{width:65px}textarea{width:95%;height:90px}</style><section><b>Orna · Safari PDF</b><button id="close" style="float:right">×</button><strong id="page"></strong><small id="note"></small><input id="to" type="number" min="1" value="1"><button id="jump"></button><button id="copy"></button><textarea id="report" hidden readonly></textarea></section>';
+  root.innerHTML='<style>:host{all:initial}section{font:13px -apple-system,sans-serif;color:#292136;background:#fff;border:1px solid #b5a0dd;border-radius:10px;padding:10px;width:235px;box-shadow:0 3px 14px #0002}strong,small{display:block;margin:6px 0}strong{font-size:22px}button,input,textarea{font:inherit;margin:3px;border:1px solid #c5b7df;border-radius:5px;padding:4px;color:#51368a;background:#fff}input{width:65px}textarea{width:95%;height:90px}</style><section><b>Orna · Safari PDF</b><button id="close" style="float:right">×</button><strong id="page"></strong><small id="note"></small><input id="to" type="number" min="1" value="1"><button id="jump"></button><button id="copy"></button><hr><label id="confirm-label" for="confirmed"></label><input id="confirmed" type="number" min="1" placeholder="—"><button id="save"></button><small id="save-note" role="status"></small><textarea id="report" hidden readonly></textarea></section>';
   const $=id=>root.getElementById(id);
   $('jump').textContent=tr('Jump','跳页');$('copy').textContent=tr('Copy report','复制报告');$('to').max=pages.length;
+  $('confirmed').max=pages.length;
+  $('confirm-label').textContent=tr('Actual page','实际页码');$('save').textContent=tr('Save verified page','保存确认页码');
   const styles=[[document.documentElement,'overflow','auto'],[document.body,'overflow','visible'],[embed,'height',height+'px']].map(([el,prop,value])=>[el,prop,el.style.getPropertyValue(prop),el.style.getPropertyPriority(prop),value]);
-  const s={panel,styles,model,height,initialY:scrollY,raf:0,invalid:false,events:[],current:null};
+  const s={panel,styles,model,height,initialY:scrollY,raf:0,invalid:false,events:[],current:null,revision:book.progress?.updatedAt??null,savedPage:book.progress?.page??null,saving:false,stale:false};
   const report=(kind,extra={})=>{s.events.push({kind,...extra});if(s.events.length>60)s.events.shift();};
   function sample(){
     if(state!==s||s.invalid)return;
@@ -90,25 +93,59 @@ async function start(url,token,bookId,pages,language='en'){
     scrollTo(0,target);requestAnimationFrame(()=>{if(state!==s)return;sample();report('jump',{page,target,actual:scrollY,observed:s.current?.page});});
   }
   s.scroll=()=>{cancelAnimationFrame(s.raf);s.raf=requestAnimationFrame(sample);};
-  s.resize=()=>{s.invalid=true;$('page').textContent='—';$('note').textContent=tr('Viewport changed; close and start again.','视口变化，请关闭后重新启动。');$('jump').disabled=true;report('resize');};
+  s.resize=()=>{s.invalid=true;$('page').textContent='—';$('note').textContent=tr('Viewport changed; close and start again.','视口变化，请关闭后重新启动。');$('jump').disabled=true;$('save').disabled=true;report('resize');};
   s.hash=()=>{if(base()!==url)stop();else s.resize();};
-  s.changed=(changes,area)=>{if(area==='local'&&Object.hasOwn(changes,key)&&!valid(changes[key].newValue))stop();};
+  const updateSavedNote=()=>{$('save-note').textContent=s.savedPage===null?tr('No saved page.','尚无已保存页码。'):tr('Saved page: ','已保存页码：')+s.savedPage;};
+  function stale(){
+    s.stale=true;$('save').disabled=true;
+    $('save-note').textContent=tr('Progress or account changed; restart the experiment.','进度或账号已变化，请重新启动实验。');
+  }
+  s.changed=(changes,area)=>{
+    if(area!=='local')return;
+    if(Object.hasOwn(changes,key)){
+      const next=changes[key].newValue;
+      if(!valid(next)){stop();return;}
+      if(!s.saving&&((next.progress?.updatedAt??null)!==s.revision||(next.progress?.page??null)!==s.savedPage))stale();
+    }
+    if(Object.hasOwn(changes,'swordlabAccountCredential'))stale();
+  };
+  $('save').onclick=async event=>{
+    if(!event.isTrusted||state!==s||s.stale||s.saving||s.invalid)return;
+    const page=Number($('confirmed').value);
+    if(!Number.isInteger(page)||page<1||page>pages.length){$('save-note').textContent=tr('Enter the actual page number.','请输入实际页码。');return;}
+    s.saving=true;$('save').disabled=true;
+    try{
+      const result=await api.runtime.sendMessage({namespace:'orna-safari-progress',type:'confirm-page',bookId,page,pageCount:pages.length,expectedRevision:s.revision,expectedPage:s.savedPage});
+      if(state!==s)return;
+      if(!result?.ok||result.progress?.page!==page)throw Error(result?.error||'Save failed');
+      s.revision=result.progress.updatedAt;s.savedPage=page;
+      const latest=(await api.storage.local.get(key))[key];
+      if(state!==s)return;
+      if(!valid(latest)){stop();return;}
+      if(latest.progress?.updatedAt!==s.revision||latest.progress?.page!==page){stale();return;}
+      if(!s.stale){updateSavedNote();$('confirmed').value='';report('confirmed-save',{page});}
+    }catch(e){if(state===s){stale();report('save-rejected');}}
+    finally{if(state===s){s.saving=false;$('save').disabled=s.stale||s.invalid;}}
+  };
   $('close').onclick=stop;
   $('jump').onclick=()=>{try{jump(Number($('to').value));}catch(e){$('note').textContent=e.message;}};
   $('copy').onclick=async()=>{
     const r=embed.getBoundingClientRect();
-    const value=JSON.stringify({confidence:s.invalid?'invalid':'estimated',pageCount:pages.length,current:s.invalid?null:s.current,scale:model.scale,modelHeight:model.total,embedHeight:r.height,embedWidth:r.width,scrollY,viewport:{width:innerWidth,height:innerHeight},events:s.events},null,2);
+    const value=JSON.stringify({confidence:s.invalid?'invalid':'estimated',pageCount:pages.length,current:s.invalid?null:s.current,savedPage:s.savedPage,scale:model.scale,modelHeight:model.total,embedHeight:r.height,embedWidth:r.width,scrollY,viewport:{width:innerWidth,height:innerHeight},events:s.events},null,2);
     try{await navigator.clipboard.writeText(value);}catch{const ta=$('report');ta.hidden=false;ta.value=value;ta.select();}
   };
   state=s;
   try{
     for(const [el,prop,,,value] of styles)el.style.setProperty(prop,value,'important');
     document.body.append(panel);
-    $('note').textContent=tr('Estimated layout — not saved or synced.','估算布局，不保存或同步。');
+    $('note').textContent=tr('Estimate only. Enter the actual page to save.','仅估算，输入实际页码后才保存。');
+    updateSavedNote();
     addEventListener('scroll',s.scroll,{passive:true});addEventListener('resize',s.resize,{passive:true});addEventListener('hashchange',s.hash);
     api.storage.onChanged?.addListener(s.changed);
     const requested=Number(new URLSearchParams(location.hash.slice(1)).get('page'));
-    requestAnimationFrame(()=>{if(state!==s)return;jump(Number.isInteger(requested)&&requested>=1&&requested<=pages.length?requested:1);sample();});
+    const inRange=p=>Number.isInteger(p)&&p>=1&&p<=pages.length;
+    const resume=inRange(requested)?requested:inRange(s.savedPage)?s.savedPage:1;
+    requestAnimationFrame(()=>{if(state!==s)return;jump(resume);sample();});
     report('layout',{height,modelHeight:model.total,scale:model.scale,first:pages[0],last:pages.at(-1)});
     return {pageCount:pages.length,height,confidence:'estimated'};
   }catch(e){stop();throw e;}

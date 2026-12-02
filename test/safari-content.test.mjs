@@ -9,8 +9,11 @@ test('Safari content experiment requires same-document ticket and tracked record
   const dom=new JSDOM('<html style="overflow:hidden"><body><embed type="application/pdf" style="height:100%;width:100%"></body></html>',{url,runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,d=w.document;
   Object.defineProperty(d,'contentType',{value:'application/pdf'});
-  let tracked=true,changed;
-  w.browser={storage:{local:{get:async()=>({'book:a':tracked?{tracked:true,kind:'pdf',url}:null})},onChanged:{addListener:fn=>{changed=fn;},removeListener:()=>{changed=null;}}}};
+  let tracked=true,changed,shadow;
+  const originalAttach=w.Element.prototype.attachShadow;
+  w.Element.prototype.attachShadow=function(init){shadow=originalAttach.call(this,init);return shadow;};
+  const messages=[];
+  w.browser={runtime:{sendMessage:async message=>{messages.push(message);throw Error('Unexpected write');}},storage:{local:{get:async()=>({'book:a':tracked?{tracked:true,kind:'pdf',url}:null})},onChanged:{addListener:fn=>{changed=fn;},removeListener:()=>{changed=null;}}}};
   w.fetch=async()=>new Response('%PDF-1.5 mock');
   w.TextDecoder=TextDecoder;
   w.scrollTo=()=>{};
@@ -31,6 +34,14 @@ test('Safari content experiment requires same-document ticket and tracked record
     assert.equal(embed.style.height,result.height+'px');
     assert.equal(d.documentElement.style.overflow,'auto');
     assert.equal(typeof changed,'function');
+    // Programmatic clicks and scrolling must not write estimated progress.
+    shadow.getElementById('confirmed').value='2';
+    shadow.getElementById('save').click();
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise(resolve=>setTimeout(resolve,25));
+    assert.deepEqual(messages,[]);
+    changed({'book:a':{newValue:{tracked:true,kind:'pdf',url,progress:{version:2,page:2,updatedAt:100}}}},'local');
+    assert.equal(shadow.getElementById('save').disabled,true);
     tracked=false;changed({'book:a':{newValue:null}},'local');
     assert.equal(embed.style.height,'100%');
     assert.equal(d.documentElement.style.overflow,'hidden');

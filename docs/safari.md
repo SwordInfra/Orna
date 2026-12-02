@@ -25,7 +25,7 @@ matrix or a guarantee that this build works on any particular Safari release.
 | Browser identity | macOS Safari distinct from Chrome and Edge; no Chromium extension settings URL |
 | Manifest | MV3 module service worker; removes Chromium-only file scheme, idle, offscreen, identity and native messaging permissions; adds scripting and required activeTab for explicit diagnostics |
 | Host permissions | Retains existing HTTP(S) authorization flow; real Safari grants and persistence still need device testing |
-| Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; estimates only, no record or cloud writes |
+| Native PDF progress | Opt-in geometry diagnostic for a saved native PDF; only explicit user-confirmed pages are stored and eligible for existing cloud sync |
 | File access | Chromium-specific toggle is not required at onboarding; absence of that API does not imply local file byte access |
 | Covers | Existing offscreen renderer fails safely if unavailable; a Safari-compatible rendering context is a follow-up |
 | Reading duration | Skips sampling if idle or session storage API is absent; does not invent foreground reading time |
@@ -68,6 +68,33 @@ record restores the styles. A document-scoped ticket prevents a same-URL
 reload from applying stale geometry. The report contains no PDF text or URL.
 No estimated progress is written to normal records, backup or cloud sync.
 
+## Confirmed progress and resume (phase 3 foundation)
+
+The overlay now has a separate **Actual page** field and **Save verified page**
+button. This is a temporary validation mechanism, not the intended final
+automatic tracking UX. The field is deliberately not pre-filled with the
+geometry estimate. Enter the actual page after checking the document, then
+save. The background accepts only the extension's top-level, currently active
+PDF tab matching the saved record, with a valid page and matching progress
+revision. Changes to the saved page or account invalidate the overlay; a stale
+session must restart rather than overwrite a remote/imported revision.
+Repeated confirmation of the same page does not advance its timestamp;
+backwards reading is supported. All confirmed updates use the existing
+serialized record queue and portable v2 progress, and notify the existing
+cloud lifecycle for eligible records. No new cloud protocol or storage key
+is introduced.
+
+Close the PDF tab and select **Continue Reading** from My Records. It opens
+the existing native URL with `#page=N`. When explicitly restarting the
+experiment, the fragment takes precedence over the saved page and the
+candidate layout is aligned after initialization. An existing open PDF tab
+is focused as usual. Real-device validation of the message sender fields,
+restart persistence, fragment navigation, local file access, sign-in and
+end-to-end Cloud Sync is still required. Signed cloud reader URL aliases
+are not accepted by the experimental writer yet. No automatic progress
+write is enabled until the geometry and internal-scroll accuracy gates
+are resolved.
+
 ## Next steps
 
 Verify automatic
@@ -75,8 +102,8 @@ layout, page counts, actual scroll positions, native zoom and long-document erro
 Two scrollbars are visually acceptable only if internal scroll cannot silently
 corrupt progress. Read local PDF bytes and verify permissions rather than assuming
 that script injection proves byte access. Restore via `#page=N` and reconcile
-outer scroll after layout before saving; reuse the portable page-only progress
-and cloud synchronization contracts. Do not depend on Orna.app or a custom PDF
+outer scroll after layout before automatic saving. Validate the confirmed-page
+writer and existing cloud synchronization contracts on real Safari. Do not depend on Orna.app or a custom PDF
 viewer. Keep official installation and production publication disabled until
 real Safari acceptance tests pass.
 
