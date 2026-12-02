@@ -177,7 +177,7 @@ export function progressKeys(books){
   return new Set(books.filter(b=>b.tracked&&(b.url||b.cloudReader?.nativeKey)&&recordKind(b)==='pdf').flatMap(nativeKeys));
 }
 
-export function applyNativeProgress(books,samples,now=Date.now()){
+export function applyNativeProgress(books,samples,now=Date.now(),sampledKeys){
   // A 32-bit native key can collide. Never assign one row to two saved URLs.
   const counts=new Map();
   for(const b of books)if(b.tracked&&(b.url||b.cloudReader?.nativeKey)&&recordKind(b)==='pdf'){for(const key of nativeKeys(b))counts.set(key,(counts.get(key)||0)+1);}
@@ -209,7 +209,10 @@ export function applyNativeProgress(books,samples,now=Date.now()){
       // Edge may first persist page 1 while loading a fresh URL, even after
       // navigation supplied #page=N. Never publish that ambiguous sample
       // before a real restore or a different subsequent page is observed.
-      if(!row)return book;
+      // A successful post-open read can prove absence even if the
+      // destination database was unavailable before the reader opened.
+      // Never reset an existing baseline or infer absence from partial reads.
+      if(!row)return previous===undefined&&available.length===1&&sampledKeys?.has(available[0])?observe():book;
       if(row.page===book.progress?.page){
         changed=true;const out={...book,nativeProgressSample:row};
         delete out.nativeProgressRestore;delete out.nativeProgressRestoreSource;return out;
