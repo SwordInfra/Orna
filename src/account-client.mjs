@@ -17,21 +17,22 @@ function responseError(response){
   if(response.status>=500)return accountError('service_unavailable');
   return accountError('invalid_response');
 }
-export async function createAuthorization(clientId,redirect){
+export async function createAuthorization(clientId,redirect,{fragment=false}={}){
   const state=random(),verifier=random();
   const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
   const url=new URL(ORIGIN+'/account/');
   for(const [key,value] of Object.entries({client_id:clientId,redirect_uri:redirect,state,code_challenge:challenge,code_challenge_method:'S256'}))url.searchParams.set(key,value);
-  return {url:url.href,state,verifier,redirect,clientId};
+  return {url:url.href,state,verifier,redirect,clientId,...(fragment?{fragment:true}:{})};
 }
 export function parseCallback(value,auth){
   const url=new URL(value),expected=new URL(auth.redirect);
-  if(url.origin!==expected.origin||url.pathname!==expected.pathname||url.hash||url.username||url.password||
-     url.searchParams.getAll('state').length!==1||url.searchParams.get('state')!==auth.state||
-     url.searchParams.getAll('code').length!==1||!pattern.test(url.searchParams.get('code')||'')||url.searchParams.has('error'))throw new Error('Invalid authorization callback');
-  return url.searchParams.get('code');
+  const params=auth.fragment?new URLSearchParams(url.hash.slice(1)):url.searchParams;
+  if(url.origin!==expected.origin||url.pathname!==expected.pathname||(auth.fragment?url.search: url.hash)||url.username||url.password||
+     params.getAll('state').length!==1||params.get('state')!==auth.state||
+     params.getAll('code').length!==1||!pattern.test(params.get('code')||'')||params.has('error'))throw new Error('Invalid authorization callback');
+  return params.get('code');
 }
-export function createAccountClient(browser,fetcher=fetch){
+export function createAccountClient(browser,fetcher=fetch,{tabAuth=null,onLogin=()=>{}}={}){
   const storage=browser.storage.local;
   let pending=null, generation=0, storageQueue=Promise.resolve();
   const serial=task=>{
@@ -60,7 +61,7 @@ export function createAccountClient(browser,fetcher=fetch){
   }
   async function status(){
     const saved=await serial(credential);
-    if(!saved)return {state:'signed-out'};
+    if(!saved)return {state:tabAuth&&await serial(()=>tabAuth.get())?'authorizing':'signed-out'};
     try{
       const response=await request('me',{token:saved.token});
       if(response.status===401){
@@ -75,39 +76,72 @@ export function createAccountClient(browser,fetcher=fetch){
       return {state:'signed-in',user:{id:user.id,name:user.name,email:user.email}};
     }catch(error){return {state:'unavailable',error:accountErrorCode(error)};}
   }
-  function signIn(){
+  async function exchange(auth,callback,accept,isCurrent=()=>true){
+    let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
+    const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}});
+    if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
+    const data=await readJSON(response);
+    if(data?.token_type!=='Bearer'||!pattern.test(data.access_token||'')||!Number.isFinite(data.expires_at)||data.expires_at<=Date.now())throw accountError('invalid_response');
+    const result=await serial(async()=>{
+      if(!await accept())return {accepted:false};
+      const previous=await credential();
+      await storage.set({[ACCOUNT_KEY]:{token:data.access_token,expiresAt:data.expires_at}});
+      return {accepted:true,previous};
+    }).catch(()=>{throw accountError('storage_error');});
+    if(!result.accepted){await request('logout',{token:data.access_token,body:{}}).catch(()=>{});return {state:'signed-out'};}
+    const {previous}=result;
+    if(previous&&previous.token!==data.access_token)await request('logout',{token:previous.token,body:{}}).catch(()=>{});
+    const resultStatus=await status();
+    if(resultStatus.state==='signed-out'&&isCurrent())throw accountError('invalid_grant');
+    return resultStatus;
+  }
+  let callbackQueue=Promise.resolve();
+  function completeTab(id,callback){
+    const next=callbackQueue.then(async()=>{
+      const flow=await serial(()=>tabAuth.get());
+      if(!flow||flow.tabId!==id||flow.tab.url!==callback)return;
+      try{
+        const result=await exchange(flow.auth,callback,async()=>{
+          const latest=await tabAuth.get();
+          if(!latest||latest.tabId!==id||latest.tab.url!==callback||latest.auth.state!==flow.auth.state)return false;
+          return tabAuth.clear(flow);
+        });
+        if(result.state==='signed-in'){onLogin();await tabAuth.finish(flow).catch(()=>{});}
+      }catch{await serial(()=>tabAuth.clear(flow)).catch(()=>{});}
+    });
+    callbackQueue=next.catch(()=>{});
+    return next;
+  }
+  if(tabAuth)tabAuth.watch(completeTab,id=>serial(async()=>{
+    const flow=await tabAuth.get();
+    if(flow?.tabId===id)await tabAuth.clear(flow);
+  }),()=>serial(()=>tabAuth.get()));
+  function signIn({tabId}={}){
     if(pending)return pending;
     const current=++generation;
     pending=(async()=>{
+      if(tabAuth){
+        const auth=await createAuthorization(tabAuth.clientId,tabAuth.redirect,{fragment:tabAuth.fragment});
+        return serial(async()=>{
+          if(current!==generation)return {state:'signed-out'};
+          await tabAuth.start(auth,tabId);
+          return {state:'authorizing'};
+        });
+      }
       if (!browser.identity?.getRedirectURL || !browser.identity?.launchWebAuthFlow) throw accountError('authorization_failed');
       const auth=await createAuthorization(browser.runtime.id,browser.identity.getRedirectURL('swordlab'));
       let callback;
       try{callback=await browser.identity.launchWebAuthFlow({url:auth.url,interactive:true});}
       catch(error){throw accountError(/user did not approve|user (?:cancelled|canceled|closed)/i.test(error?.message||'')?'authorization_cancelled':'authorization_failed');}
       if(!callback)throw accountError('authorization_cancelled');
-      let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
-      const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}});
-      if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
-      const data=await readJSON(response);
-      if(data?.token_type!=='Bearer'||!pattern.test(data.access_token||'')||!Number.isFinite(data.expires_at)||data.expires_at<=Date.now())throw accountError('invalid_response');
-      const result=await serial(async()=>{
-        if(current!==generation)return {accepted:false};
-        const previous=await credential();
-        await storage.set({[ACCOUNT_KEY]:{token:data.access_token,expiresAt:data.expires_at}});
-        return {accepted:true,previous};
-      }).catch(()=>{throw accountError('storage_error');});
-      if(!result.accepted){await request('logout',{token:data.access_token,body:{}}).catch(()=>{});return {state:'signed-out'};}
-      const {previous}=result;
-      if(previous&&previous.token!==data.access_token)await request('logout',{token:previous.token,body:{}}).catch(()=>{});
-      const resultStatus=await status();
-      if(resultStatus.state==='signed-out'&&current===generation)throw accountError('invalid_grant');
-      return resultStatus;
+      return exchange(auth,callback,()=>current===generation,()=>current===generation);
     })().finally(()=>{pending=null;});
     return pending;
   }
   async function signOut(){
     generation++;
     const saved=await serial(async()=>{
+      if(tabAuth)await tabAuth.cancel();
       const value=await credential();
       await storage.remove(ACCOUNT_KEY);
       return value;
