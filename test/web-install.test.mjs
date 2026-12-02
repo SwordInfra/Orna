@@ -71,3 +71,25 @@ test('dedicated CRX probe verifies production update channel, stable runtime ide
  x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://elsewhere.test/update.xml'});
  assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:false});
 });
+
+test('only the official CRX install page can open the Orna library',async()=>{
+ const x=fixture({version:'0.0.59'});
+ x.api.runtime.id='a'.repeat(32);
+ const manifest=x.api.runtime.getManifest;
+ x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://assets.swordlab.dev/orna/crx/update.xml',options_page:'src/library.html'});
+ let opened=0;
+ x.api.runtime.openOptionsPage=async()=>{opened++;};
+ const request={type:'orna-crx-open-library'};
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{opened:true});
+ assert.equal(opened,1);
+ assert.equal(await verifyWebInstall(x.api,request,{url:'https://evil.test/'},{userAgent:'Edg/158'}),null);
+ assert.equal(await verifyWebInstall(x.api,{...request,url:'https://evil.test/'},sender,{userAgent:'Edg/158'}),null);
+ assert.equal(await verifyWebInstall(x.api,request,{...sender,origin:'https://evil.test'},{userAgent:'Edg/158'}),null);
+ assert.equal(opened,1);
+ x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://elsewhere.test/update.xml'});
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:false});
+ assert.equal(opened,1);
+ x.api.runtime.getManifest=()=>({...manifest(),permissions:['storage'],update_url:'https://assets.swordlab.dev/orna/crx/update.xml'});
+ x.api.runtime.openOptionsPage=async()=>{throw Error('cannot open');};
+ assert.deepEqual(await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/158'}),{ready:false});
+});

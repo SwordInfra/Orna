@@ -3,14 +3,18 @@ export const WEB_INSTALL_URL='https://swordlab.dev/products/orna/download/';
 export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.navigator?.userAgent||''}={}){
  if(sender?.url!==WEB_INSTALL_URL&&sender?.url!==WEB_INSTALL_URL+'#macos-install')return null;
  if(sender.origin&&sender.origin!=='https://swordlab.dev')return null;
- if(!['orna-install-status','orna-browser-install-status','orna-crx-install-status'].includes(message?.type)||Object.keys(message).length!==1)return null;
+ if(!['orna-install-status','orna-browser-install-status','orna-crx-install-status','orna-crx-open-library'].includes(message?.type)||Object.keys(message).length!==1)return null;
  const manifest=api.runtime.getManifest();
  const browser=browserKind(userAgent);
  if(!manifest.key)return {ready:false};
  try{
   if((await api.runtime.getPlatformInfo()).os!=='mac')return {ready:false};
-  if(message.type==='orna-crx-install-status'){
+  if(message.type==='orna-crx-install-status'||message.type==='orna-crx-open-library'){
    if(manifest.update_url!=='https://assets.swordlab.dev/orna/crx/update.xml'||manifest.permissions?.includes('nativeMessaging')||!/^[a-p]{32}$/.test(api.runtime.id)||!/\b(?:Chrome|Edg)\//.test(userAgent))return {ready:false};
+   if(message.type==='orna-crx-open-library'){
+    await api.runtime.openOptionsPage();
+    return {opened:true};
+   }
    return {ready:true,version:manifest.version,browser,id:api.runtime.id,channel:'crx'};
   }
   // Browser-native installation has no companion app. Keep this probe
