@@ -1,10 +1,29 @@
 import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
 // Production acceptance uses ordinary verified-account login and the same
 // PKCE exchange as Orna. Never grant D1 admin access to a runner or log secrets.
 import {createAuthorization,parseCallback} from '../src/account-client.mjs';
 
 const origin='https://swordlab.dev';
-export async function openProductionSession({email,password,clientId,fetcher=fetch}){
+export function scenarioSettings(scenario){
+  const policies={
+    progress:['orna_cloud',false,false,'source'],
+    library_storage:['orna_cloud',false,true,'cloud'],
+    local_pdf_storage:['orna_cloud',true,false,'source'],
+    cloud_upgrade:['orna_cloud',true,true,'cloud'],
+    off_upgrade:['off',false,false,'source']
+  };
+  if(!Object.hasOwn(policies,scenario))throw Error('Unknown acceptance scenario');
+  const [sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference]=policies[scenario];
+  return {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference};
+}
+export function assertScenarioSettings(scenario,settings){
+  for(const [key,value] of Object.entries(scenarioSettings(scenario)))assert.equal(settings?.[key],value,'Unexpected scenario setting '+key);
+  return settings;
+}
+const matches=(settings,desired)=>Object.entries(desired).every(([key,value])=>settings[key]===value);
+export async function openProductionSession({email,password,clientId,fetcher=fetch,expectedMode='orna_cloud'}){
+  if(!['orna_cloud','off','any'].includes(expectedMode))throw Error('Invalid acceptance mode');
   if(!email||!password)throw Error('Configure the dedicated acceptance account secrets');
   let cookie='',token;
   async function request(path,{body,web=false,bearer=false}={}){
@@ -34,29 +53,33 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     token=result.access_token;
     const {user}=await (await request('/api/orna/v1/account/me',{bearer:true})).json();
     const settings=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-    if(!user?.id||settings.user_id!==user.id||settings.sync_mode!=='orna_cloud')throw Error('Acceptance account must be verified and have Orna Cloud enabled');
-    async function ensurePdfStorage(local){
-      const desired=local?{local:true}:{online:true,preference:'cloud'};
-      for(let attempt=0;attempt<3;attempt++){
-        const current=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-        if(current.user_id!==user.id||current.sync_mode!=='orna_cloud'||typeof current.sync_local_pdfs!=='boolean'||typeof current.store_online_pdfs!=='boolean'||!['source','cloud'].includes(current.online_pdf_preference)||!Number.isSafeInteger(current.updated_at))throw Error('Invalid acceptance account settings');
-        const patch={sync_mode:'orna_cloud',sync_local_pdfs:local||current.sync_local_pdfs,
-          store_online_pdfs:!local||current.store_online_pdfs,
-          online_pdf_preference:local?current.online_pdf_preference:'cloud',expected_updated_at:current.updated_at};
-        if(current.sync_local_pdfs===patch.sync_local_pdfs&&current.store_online_pdfs===patch.store_online_pdfs&&current.online_pdf_preference===patch.online_pdf_preference)return desired;
-        try{
-          const saved=await (await request('/api/orna/v1/settings',{bearer:true,body:patch})).json();
-          if(saved.user_id!==user.id||saved.sync_mode!==patch.sync_mode||saved.sync_local_pdfs!==patch.sync_local_pdfs||saved.store_online_pdfs!==patch.store_online_pdfs||saved.online_pdf_preference!==patch.online_pdf_preference)throw Error('Acceptance settings update not confirmed');
-          return desired;
-        }catch(error){if(error.status!==409||attempt===2)throw error;}
-      }
-      throw Error('Acceptance settings update conflicted');
-    }
-    async function readSettings(){
-      const cfg=await (await request('/api/orna/v1/settings',{bearer:true})).json();
-      if(cfg.user_id!==user.id||cfg.sync_mode!=='orna_cloud'||typeof cfg.sync_local_pdfs!=='boolean'||typeof cfg.store_online_pdfs!=='boolean'||!['source','cloud'].includes(cfg.online_pdf_preference)||!Number.isSafeInteger(cfg.updated_at))throw Error('Unexpected acceptance settings');
+    if(!user?.id||settings.user_id!==user.id||!['orna_cloud','off'].includes(settings.sync_mode)||(expectedMode!=='any'&&settings.sync_mode!==expectedMode))throw Error('Acceptance account must be verified and already use '+expectedMode);
+    function validated(cfg){
+      if(cfg.user_id!==user.id||!['orna_cloud','off'].includes(cfg.sync_mode)||(expectedMode!=='any'&&cfg.sync_mode!==expectedMode)||typeof cfg.sync_local_pdfs!=='boolean'||typeof cfg.store_online_pdfs!=='boolean'||!['source','cloud'].includes(cfg.online_pdf_preference)||!(Number.isSafeInteger(cfg.updated_at)||(cfg.sync_mode==='off'&&cfg.updated_at===null)))throw Error('Unexpected acceptance settings');
       const {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at}=cfg;
       return {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at};
+    }
+    async function readSettings(){
+      return validated(await (await request('/api/orna/v1/settings',{bearer:true})).json());
+    }
+    async function configureScenario(scenario){
+      if(expectedMode!=='any')throw Error('Only the settings coordinator may configure scenarios');
+      const desired=scenarioSettings(scenario);
+      for(let attempt=0;attempt<6;attempt++){
+        const current=await readSettings();
+        if(matches(current,desired))return current;
+        // The API only supports Off writes as confirmed Cloud -> Off transitions.
+        const target=desired.sync_mode==='off'&&current.sync_mode==='off'?{...desired,sync_mode:'orna_cloud'}:desired;
+        const patch={...target,expected_updated_at:current.updated_at,...(target.sync_mode==='off'?{confirm_disable:true}:{})};
+        try{
+          const saved=validated(await (await request('/api/orna/v1/settings',{bearer:true,body:patch})).json());
+          if(!matches(saved,target))throw Error('Acceptance settings update not confirmed');
+          const confirmed=await readSettings();
+          if(!matches(confirmed,target)||confirmed.updated_at!==saved.updated_at)throw Error('Acceptance settings changed after update');
+          if(matches(confirmed,desired))return confirmed;
+        }catch(error){if(error.status!==409)throw error;}
+      }
+      throw Error('Acceptance settings update conflicted');
     }
     const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
     async function archiveEvidence(key,m){
@@ -83,8 +106,7 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     }
     return {token,expiresAt:result.expires_at,userId:user.id,close,settings:readSettings,archiveEvidence,
       pdfPolicy:{online:settings.store_online_pdfs===true,preference:settings.online_pdf_preference==='cloud'?'cloud':'source'},
-      ensureOnlinePdfStorage:()=>ensurePdfStorage(false),
-      ensureLocalPdfStorage:()=>ensurePdfStorage(true),
+      configureScenario,
       async pull(key){const {records}=await (await request('/api/orna/v1/progress/pull',{body:{keys:[key]},bearer:true})).json();return records?.find(r=>r.key===key)||null;}};
   }catch(e){await close();throw e;}
 }

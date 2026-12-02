@@ -19,7 +19,7 @@ export async function replaceUpgradePayload(installed,next,backup){
   return {from:old.version,to:candidate.version};
 }
 
-export function verifyUpgradeRetention(before,after,version){
+export function verifyUpgradeRetention(before,after,version,{signedInOff=false}={}){
   assert.ok(newer(version,before.version),'real upgrade required');
   assert.equal(after.version,version);
   assert.equal(after.reloadAttempt,before.version+'->'+version,'automatic reload evidence');
@@ -27,8 +27,16 @@ export function verifyUpgradeRetention(before,after,version){
   assert.equal(after.id,before.id);
   assert.equal(before.fileAccess,true);
   assert.equal(after.fileAccess,true);
-  assert.equal(before.signedOut,true);
-  assert.equal(after.signedOut,true);
+  assert.equal(before.signedOut,!signedInOff);
+  assert.equal(after.signedOut,!signedInOff);
+  if(signedInOff){
+    assert.ok(before.off?.account);
+    assert.equal(before.off.credentialRetained,true);
+    assert.equal(before.off.disabled,true);
+    assert.equal(before.off.storageDisabled,true);
+    assert.equal(before.off.settings.sync_mode,'off');
+    assert.deepEqual(after.off,before.off,'Off login and settings must survive upgrade');
+  }
   assert.equal(before.books.length,3);
   assert.equal(new Set(before.books.map(b=>b.id)).size,3);
   const local=before.books.find(b=>b.kind==='pdf'&&b.type==='local');

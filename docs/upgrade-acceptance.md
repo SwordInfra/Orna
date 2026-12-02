@@ -36,6 +36,40 @@ publish page 3 and a rename back to the sender. Execute both directions
 on the same candidate commit before merging. Archive equality is evidence
 of stable stored objects, not a count of transient network requests.
 
-This scenario requires an already-enabled, dedicated production test
-account. Signed-in Off mode requires a separate Off account; do not disable
-the cloud test account or delete its data to test Off.
+## Shared production test account settings
+
+Every dispatched production scenario explicitly declares its complete settings
+policy. A single protected preparation job authenticates using the dedicated
+acceptance account and sets the policy through the versioned Settings API.
+Both browser runners independently read and verify that policy and its revision
+before and after acceptance. The final verifier requires the same revision.
+Production workflows sharing this account are serialized; PR smoke tests are
+separate and never use the account. No scenario restores the previous settings.
+
+| Scenario | Mode | Sync local PDF | Store online PDF | Online preference |
+| --- | --- | --- | --- | --- |
+| progress | Cloud | Off | Off | source |
+| library_storage | Cloud | Off | On | cloud |
+| local_pdf_storage | Cloud | On | Off | source |
+| cloud_upgrade | Cloud | On | On | cloud |
+| off_upgrade | Off | Off | Off | source |
+
+The same protected environment and existing `ORNA_TEST_EMAIL` /
+`ORNA_TEST_PASSWORD` secrets are used for all scenarios. Cloud-to-Off requires
+the API's explicit disable confirmation and deletes the dedicated test account's
+cloud data. Never use a real user's account. If already Off with the correct
+policy, verify without writing; if Off has stale preferences, normalize through
+a Cloud-to-Off transition before either browser starts.
+
+## Signed-in Cloud Sync Off (production)
+
+Dispatch `production-cross-runner.yml` with scenario `off_upgrade` and
+pair `mixed` on the candidate PR branch. The preparation job sets Off mode.
+
+Both real browsers enroll distinct device-local fixtures and verify
+the original login, unchanged Off configuration, no local archive status
+entries, stable extension ID, record/category/status, page, cover and
+permissions across actual payload replacement, automatic reload and restart.
+The final verifier checks both independent host reports and disjoint fixture
+URLs. Actual native installer/host upgrade and rollback remain deferred
+until the installation architecture is stable.

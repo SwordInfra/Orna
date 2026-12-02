@@ -47,3 +47,10 @@ test('native resume evidence requires the exact local document and actual page',
     assert.throws(()=>verifyNativeResume('file:///fixture.pdf',7,bad));
   }
 });
+test('signed-in Off retention requires original login and unchanged disabled settings',()=>{
+  const a={...structuredClone(before),signedOut:false,off:{account:'account-hash',credentialRetained:true,settings:{sync_mode:'off',sync_local_pdfs:false,store_online_pdfs:false,online_pdf_preference:'source',updated_at:1},disabled:true,storageDisabled:true}};
+  const b={...structuredClone(a),version:'0.0.49',reloadAttempt:'0.0.48->0.0.49'};
+  verifyUpgradeRetention(a,b,'0.0.49',{signedInOff:true});
+  for(const mutate of [x=>x.signedOut=true,x=>x.off.credentialRetained=false,x=>x.off.account='changed',x=>x.off.disabled=false,x=>x.off.storageDisabled=false,x=>x.off.settings.sync_mode='orna_cloud',x=>x.off.settings.updated_at++]){const bad=structuredClone(b);mutate(bad);assert.throws(()=>verifyUpgradeRetention(a,bad,'0.0.49',{signedInOff:true}));}
+  assert.throws(()=>verifyUpgradeRetention(a,b,'0.0.49'));
+});
