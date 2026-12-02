@@ -4,7 +4,7 @@ export function installViewportProbe(){
   const key='__ornaViewportProbe';
   if(globalThis[key])return globalThis[key].capability;
   const messages=[];
-  const state={messages,dropped:0,capability:null};
+  const state={messages,dropped:0,capability:null,outerEvents:{}};
   const allowed=['viewport','documentLoaded','passwordPrompted'];
   window.addEventListener('message',e=>{
     const m=e.data;
@@ -21,6 +21,15 @@ export function installViewportProbe(){
   });
   const embed=document.querySelector('embed,object'),frame=document.querySelector('iframe');
   const capability={embed:!!embed,iframe:!!frame,embedPostMessage:typeof embed?.postMessage,framePostMessage:!!frame?.contentWindow,handshake:'unavailable'};
+  // Only observe the authorized outer document, never a child PDF frame.
+  for(const [name,target] of [['window',window],['document',document],['embed',embed],['visualViewport',window.visualViewport]]){
+    if(!target)continue;
+    for(const type of ['scroll','scrollend']){
+      const key=name+type[0].toUpperCase()+type.slice(1);
+      state.outerEvents[key]=0;
+      target.addEventListener(type,()=>{state.outerEvents[key]++;},{passive:true});
+    }
+  }
   state.capability=capability;
   globalThis[key]=state;
   try{
@@ -39,7 +48,19 @@ export function installViewportProbe(){
 export function readViewportProbe(){
   const state=globalThis.__ornaViewportProbe;
   if(!state)return {messages:[],dropped:0};
-  const batch={messages:state.messages.splice(0),dropped:state.dropped};
+  const embed=document.querySelector('embed,object,iframe'),scroller=document.scrollingElement;
+  const values={
+    windowX:window.scrollX,windowY:window.scrollY,
+    documentX:scroller?.scrollLeft,documentY:scroller?.scrollTop,
+    embedX:embed?.scrollLeft,embedY:embed?.scrollTop,
+    visualPageX:window.visualViewport?.pageLeft,visualPageY:window.visualViewport?.pageTop,
+    visualOffsetX:window.visualViewport?.offsetLeft,visualOffsetY:window.visualViewport?.offsetTop,
+    embedRectX:embed?.getBoundingClientRect().x,embedRectY:embed?.getBoundingClientRect().y
+  };
+  const offsets=Object.fromEntries(Object.entries(values).filter(([,v])=>Number.isFinite(v)));
+  const outer={offsets,events:{...state.outerEvents}};
+  for(const key of Object.keys(state.outerEvents))state.outerEvents[key]=0;
+  const batch={messages:state.messages.splice(0),dropped:state.dropped,outer};
   state.dropped=0;
   return batch;
 }
@@ -93,4 +114,25 @@ export function hasGeometryCollision(samples){
     seen.set(key,sample.expected);
   }
   return false;
+}
+
+
+// Different native page numbers with invariant outer offsets disprove
+// an absolute position signal. Variations alone are not page evidence.
+export function classifyOuterScroll(samples){
+  const eventCounts={};
+  for(const sample of samples){
+    for(const [key,value] of Object.entries(sample.outer?.events??{})){
+      eventCounts[key]=(eventCounts[key]??0)+value;
+    }
+  }
+  const changedFields=[];
+  const result=r=>({result:r,changedFields,eventCounts});
+  if(new Set(samples.map(s=>s.expected)).size<2)return result('insufficient-samples');
+  const fields=Object.keys(samples[0].outer?.offsets??{}).filter(key=>samples.every(s=>Number.isFinite(s.outer?.offsets?.[key])));
+  if(!fields.length)return result('no-offsets');
+  for(const key of fields){
+    if(new Set(samples.map(s=>s.outer.offsets[key])).size>1)changedFields.push(key);
+  }
+  return result(changedFields.length?'varying-offsets-unverified':'invariant-offsets');
 }

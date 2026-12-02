@@ -1,5 +1,5 @@
 import {readAutomationPage,classifyAutomationSamples,hasCompleteAutomationEvidence} from './chrome-automation-probe.mjs';
-import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll,hasGeometryCollision} from './chrome-viewport-probe.mjs';
+import {installViewportProbe,readViewportProbe,classifyViewportSamples,estimateUniformScroll,hasGeometryCollision,classifyOuterScroll} from './chrome-viewport-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
@@ -36,6 +36,9 @@ const server=createServer((req,res)=>{
   if(viewportProbe&&['/embed','/iframe'].includes(req.url)){
     const tag=req.url==='/embed'?'<embed type="application/pdf" src="/book.pdf#page=2" width="100%" height="100%">':'<iframe src="/book.pdf#page=2" width="100%" height="100%" style="border:0"></iframe>';
     res.writeHead(200,{'content-type':'text/html'});return res.end('<!doctype html><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}</style>'+tag);
+  }
+  if(viewportProbe&&req.url==='/scroll-control'){
+    res.writeHead(200,{'content-type':'text/html'});return res.end('<!doctype html><body style="height:4000px">Outer scroll control</body>');
   }
   res.writeHead(200,{'content-type':'text/html'});res.end('<title>Orna web fixture</title>');
 });
@@ -195,9 +198,9 @@ async function probeViewportJumps(execute,model){
     const batch=await execute(readViewportProbe);
     model=estimateUniformScroll(model,batch.messages,batch.dropped);
     const last=batch.messages.filter(m=>m.type==='viewport').at(-1);
-    samples.push({expected:targetPage,estimatedPage:model.page,estimateReason:model.reason,dropped:batch.dropped,eventCount:batch.messages.length,messages:last?[last]:[]});
+    samples.push({expected:targetPage,estimatedPage:model.page,estimateReason:model.reason,dropped:batch.dropped,eventCount:batch.messages.length,outer:batch.outer,messages:last?[last]:[]});
   }
-  return {samples,matched:samples.every(s=>s.estimatedPage===s.expected),geometryCollision:hasGeometryCollision(samples)};
+  return {samples,matched:samples.every(s=>s.estimatedPage===s.expected),geometryCollision:hasGeometryCollision(samples),outerScroll:classifyOuterScroll(samples)};
 }
 async function investigateViewportBridge(lib,origin,url,localUrl,id){
   const embedded=[['same-origin-embed',origin+'/embed'],['same-origin-iframe',origin+'/iframe']];
@@ -235,6 +238,7 @@ async function investigateViewportBridge(lib,origin,url,localUrl,id){
       const initial=await execute(readViewportProbe);
       row.initialMessages=initial.messages;
       row.initialDropped=initial.dropped;
+      row.initialOuter=initial.outer;
       // Use only the requested URL/fixture anchor, never oracle feedback.
       let model={page:2,previous:null};
       if(initial.dropped)model={page:null,previous:null,reason:'events-dropped'};
@@ -242,11 +246,14 @@ async function investigateViewportBridge(lib,origin,url,localUrl,id){
       let previous=2;
       for(const targetPage of [3,5,4,2]){
         const messages=[];
-        let dropped=0;
+        let dropped=0,outer;
+        const outerEvents={};
         const drain=async()=>{
           const batch=await execute(readViewportProbe);
           messages.push(...batch.messages);
           dropped+=batch.dropped;
+          outer=batch.outer;
+          for(const [key,value] of Object.entries(outer?.events??{}))outerEvents[key]=(outerEvents[key]??0)+value;
         };
         const actual=await scrollNativePage({
           readPage:async()=>(await viewer())?.page,
@@ -263,15 +270,16 @@ async function investigateViewportBridge(lib,origin,url,localUrl,id){
         // Preserve intervening observations as research evidence, separately
         // from the final settled message for this actual page.
         const last=messages.filter(m=>m.type==='viewport').at(-1);
-        row.samples.push({expected:actual,messages:last?[last]:[],events:messages,dropped,estimatedPage:model.page,estimateReason:model.reason});
+        row.samples.push({expected:actual,messages:last?[last]:[],events:messages,dropped,outer:{offsets:outer?.offsets,events:outerEvents},estimatedPage:model.page,estimateReason:model.reason});
         previous=actual;
       }
       row.result=classifyViewportSamples(row.samples);
+      row.outerScroll=classifyOuterScroll(row.samples);
       row.continuousScrollModel={
         matched:row.samples.every(s=>s.estimatedPage===s.expected),
         samples:row.samples.map(({expected,estimatedPage,dropped,estimateReason})=>({expected,estimatedPage,dropped,estimateReason}))
       };
-      if(viewportWorld==='MAIN'&&row.result==='geometry-only'){
+      if(viewportWorld==='MAIN'){
         row.directJumps=await probeViewportJumps(execute,model);
       }
     }catch(error){row.result=row.result==='native-load-unverified'?row.result:'experiment-error';row.error=error.message;}
@@ -280,6 +288,28 @@ async function investigateViewportBridge(lib,origin,url,localUrl,id){
     console.log('VIEWPORT_BRIDGE_PROBE',JSON.stringify(row));
   }
   report.viewportBridgeProbe=evidence;
+  if(viewportWorld==='MAIN'){
+    const address=origin+'/scroll-control',tab=await openPdf(address);
+    try{
+      const execute=async fn=>evaluate(lib.sessionId,`(async()=>{
+        const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        if(!tab||tab.url!==${JSON.stringify(address)})throw Error('unexpected control tab');
+        const [result]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',func:${fn.toString()}});
+        return result.result;
+      })()`);
+      await wait(()=>evaluate(tab.sessionId,'document.readyState==="complete"'),'outer scroll control ready');
+      await execute(installViewportProbe);
+      const initial=await execute(readViewportProbe);
+      await evaluate(tab.sessionId,'window.scrollTo(0,500)');
+      await sleep(300);
+      const final=await execute(readViewportProbe);
+      report.outerScrollPositiveControl={initial:initial.outer,final:final.outer};
+      console.log('OUTER_SCROLL_POSITIVE_CONTROL',JSON.stringify(report.outerScrollPositiveControl));
+      assert.equal(initial.outer.offsets.windowY,0);
+      assert.equal(final.outer.offsets.windowY,500);
+      assert.ok(final.outer.events.windowScroll>0);
+    }finally{await closeTab(tab.targetId);}
+  }
   assert.equal(evidence.length,cases.length);
   assert.ok(evidence.every(r=>r.result!=='experiment-error'),'all research scenarios must actually execute');
   passed('native viewport bridge research completed',{results:evidence.map(({label,result})=>({label,result}))});

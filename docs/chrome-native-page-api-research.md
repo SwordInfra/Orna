@@ -87,3 +87,26 @@ a Blob made from the authorized loopback fixture. Neither is a product
 viewer; the existing native viewer remains the renderer. These pages exist
 only in the disposable test payload; the shipped manifest/CSP is unchanged.
 If native load cannot be verified, report it separately from absent geometry.
+
+## Internal global scroll transport vs. outer-document observability
+
+Run [46851923487](https://github.com/SwordInfra/Orna/actions/runs/46851923487)
+proved that all three embeds (HTML, packaged PDF, HTTP Blob) can emit viewport
+geometry, but their immediate native jumps to 7, 2, 9 all returned the same
+settled rectangle. Each estimator returned 3, 3, 3. Do not ship that model.
+
+Chromium's [internal plugin wrapper](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_internal_plugin_wrapper.ts)
+does transport document-wide offsets via syncScrollToRemote and
+syncScrollFromRemote on its private MessageChannel. The external scripting
+protocol does not expose those messages. Do not attempt to bind or intercept
+the protected internal channel.
+
+A final standard-Web-API comparison checks whether those changes are reflected
+in the authorized outer document: window/document scroll offsets, embed
+scroll offsets and bounding rectangle, visualViewport offsets, and scroll/
+scrollend event counts. Record independent native jumps even for top-level PDF
+and iframe controls where no viewport messages exist. A plain HTML positive
+control must report its own 500px scroll and event, to establish probe validity.
+Invariant values across different native pages disprove an absolute signal;
+varying values alone are not evidence of page identity. No change to product
+code, manifest, or version. No protected-frame access by the candidate.

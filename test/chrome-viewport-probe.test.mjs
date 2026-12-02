@@ -42,3 +42,17 @@ test('identical screen rectangles at distinct pages prove absolute-position ambi
   assert.equal(hasGeometryCollision([{expected:2,messages:[rect]},{expected:7,messages:[{...rect,pageY:100}]}]),false);
   assert.equal(hasGeometryCollision([{expected:2,messages:[rect]},{expected:7,messages:[]}]),false);
 });
+
+test('outer scroll candidates distinguish missing, invariant and varying offsets',async()=>{
+  const {classifyOuterScroll}=await import('./chrome-viewport-probe.mjs');
+  const sample=(expected,offsets,events={})=>({expected,outer:{offsets,events}});
+  assert.equal(classifyOuterScroll([]).result,'insufficient-samples');
+  assert.equal(classifyOuterScroll([sample(2,{}),sample(7,{})]).result,'no-offsets');
+  const stationary=classifyOuterScroll([sample(2,{windowY:0,embedY:0}),sample(7,{windowY:0,embedY:0},{windowScroll:2}),sample(9,{windowY:0,embedY:0})]);
+  assert.equal(stationary.result,'invariant-offsets');
+  assert.deepEqual(stationary.changedFields,[]);
+  assert.equal(stationary.eventCounts.windowScroll,2);
+  const changing=classifyOuterScroll([sample(2,{windowY:100,embedY:0}),sample(7,{windowY:700,embedY:0}),sample(9,{windowY:900,embedY:0})]);
+  assert.equal(changing.result,'varying-offsets-unverified');
+  assert.deepEqual(changing.changedFields,['windowY']);
+});
