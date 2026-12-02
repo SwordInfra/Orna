@@ -20,3 +20,22 @@ it does not validate the macOS/Windows installer or Native Host transaction,
 authenticated Cloud Sync, signed-in Off mode, or cross-device continuation
 after upgrade. Those are separate acceptance cases. No production credentials
 are used by this workflow.
+
+## Authenticated Cloud Sync upgrade (production)
+
+The protected independent-host workflow's `cloud_upgrade` scenario uses
+the same pinned 0.0.48 release and candidate payload. The sender enrolls a
+unique synthetic local PDF, assigns a category and reads page 7. Both hosts
+must preserve the original account credential (verified without exporting
+it), extension/device identity, record/category/status, server settings,
+page, cloud revision, PDF object identity and digest, cover identity and
+digest, and total pages through automatic reload and browser restart.
+The receiver waits for the sender's upgrade-ready cloud record before
+upgrading; only after both upgrades does it open the archived PDF and
+publish page 3 and a rename back to the sender. Execute both directions
+on the same candidate commit before merging. Archive equality is evidence
+of stable stored objects, not a count of transient network requests.
+
+This scenario requires an already-enabled, dedicated production test
+account. Signed-in Off mode requires a separate Off account; do not disable
+the cloud test account or delete its data to test Off.

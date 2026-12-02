@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // Production acceptance uses ordinary verified-account login and the same
 // PKCE exchange as Orna. Never grant D1 admin access to a runner or log secrets.
 import {createAuthorization,parseCallback} from '../src/account-client.mjs';
@@ -51,7 +52,36 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
       }
       throw Error('Acceptance settings update conflicted');
     }
-    return {token,expiresAt:result.expires_at,userId:user.id,close,
+    async function readSettings(){
+      const cfg=await (await request('/api/orna/v1/settings',{bearer:true})).json();
+      if(cfg.user_id!==user.id||cfg.sync_mode!=='orna_cloud'||typeof cfg.sync_local_pdfs!=='boolean'||typeof cfg.store_online_pdfs!=='boolean'||!['source','cloud'].includes(cfg.online_pdf_preference)||!Number.isSafeInteger(cfg.updated_at))throw Error('Unexpected acceptance settings');
+      const {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at}=cfg;
+      return {sync_mode,sync_local_pdfs,store_online_pdfs,online_pdf_preference,updated_at};
+    }
+    const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+    async function archiveEvidence(key,m){
+      if(!/^[A-Za-z0-9_-]{43}$/.test(key))throw Error('Invalid archive key');
+      const path='/api/orna/v1/pdf/'+key;
+      if((await (await request(path,{bearer:true})).json()).status!=='stored')throw Error('Archive not stored');
+      const {url}=await (await request(path+'/open-direct',{body:{},bearer:true})).json();
+      let identity,sha256,bytes,etag,lastModified;
+      try{
+        const u=new URL(url);
+        if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname)||!u.pathname.startsWith('/orna-storage/'+encodeURIComponent(user.id)+'/'+key+'/')||!/^[a-f0-9]{64}$/.test(u.searchParams.get('X-Amz-Signature')||''))throw Error();
+        const r=await fetcher(u.href,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
+        if(!r.ok)throw Error();
+        const data=Buffer.from(await r.arrayBuffer());if(data.subarray(0,5).toString()!=='%PDF-')throw Error();
+        identity=digest(u.origin+u.pathname);sha256=digest(data);bytes=data.length;etag=r.headers.get('etag');lastModified=r.headers.get('last-modified');
+      }catch{throw Error('Archive identity or integrity unavailable');}
+      const metadataPath='/api/orna/v1/pdf-metadata/'+key;
+      if(m?.page_count!==12||!/^[a-f0-9-]{36}$/.test(m.cover_id||''))throw Error('Cloud PDF metadata not ready');
+      const cover=await request(metadataPath+'/cover',{bearer:true});
+      if(!/^image\/jpeg(?:;|$)/i.test(cover.headers.get('content-type')||''))throw Error('Cloud PDF cover not ready');
+      const data=Buffer.from(await cover.arrayBuffer());
+      if(data.length<4)throw Error('Empty cloud cover');
+      return {identity,sha256,bytes,etag,lastModified,coverId:m.cover_id,coverHash:digest(data),pageCount:m.page_count};
+    }
+    return {token,expiresAt:result.expires_at,userId:user.id,close,settings:readSettings,archiveEvidence,
       pdfPolicy:{online:settings.store_online_pdfs===true,preference:settings.online_pdf_preference==='cloud'?'cloud':'source'},
       ensureOnlinePdfStorage:()=>ensurePdfStorage(false),
       ensureLocalPdfStorage:()=>ensurePdfStorage(true),

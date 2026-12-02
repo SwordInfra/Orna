@@ -437,7 +437,6 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .about-brand { display:grid; justify-items:center; gap:5px; padding:6px 0 17px; }
 .about-brand img { margin-bottom:5px; }
 .about-brand h2 { margin:0; font-size:23px; letter-spacing:-.5px; }
-.about-version { font-size:10px; letter-spacing:1.5px; color:var(--muted); }
 .about-brand p { margin:2px 0 0; font-size:13px; color:var(--muted); }
 .about-details { display:grid; gap:9px; padding:14px 0; margin:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); font-size:13px; }
 .about-details > div { display:flex; align-items:center; justify-content:space-between; gap:10px; }
@@ -874,6 +873,27 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .native-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
 .native-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
 .library .native-update-banner { max-width:1120px; margin:8px auto; }
-.native-update-about { border:1px solid var(--line); border-radius:9px; padding:12px; margin:12px 0; }
-.native-update-about p { font-size:12px; margin:6px 0 10px; }
-.native-update-about > div { display:flex; gap:8px; flex-wrap:wrap; }
+/* About owns one version card, using the same palette in light/dark themes. */
+.native-update-about { display:grid; gap:14px; background:var(--bg); border:1px solid var(--line); border-radius:11px; padding:14px; margin:0 0 10px; }
+.native-update-about svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+.update-heading { display:flex; align-items:center; gap:7px; color:var(--ink); font-size:13px; }
+.update-heading svg { color:var(--accent-dark); }
+.update-versions { display:flex; gap:10px; align-items:center; justify-content:space-between; min-width:0; }
+.update-version { display:grid; gap:2px; min-width:0; }
+.update-version span { color:var(--muted); font-size:11px; }
+.update-version strong { font-size:18px; line-height:1.35; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.update-arrow { color:var(--muted-icon); }
+.update-target { color:var(--accent-dark); }
+.update-target span { color:var(--accent-dark); }
+.update-status { display:grid; justify-items:center; gap:4px; min-width:0; color:var(--muted); text-align:right; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+.update-status [data-status-icon] { display:grid; place-items:center; }
+.update-status svg { width:21px; height:21px; }
+.native-update-about[data-state="current"] .update-status { color:var(--accent-dark); }
+.native-update-about[data-state$="-error"] .update-versions { flex-wrap:wrap; }
+.native-update-about[data-state$="-error"] .update-status { width:100%; display:flex; align-items:center; justify-content:flex-start; gap:6px; text-align:left; color:var(--error-text); }
+.native-update-about[data-state="unsupported"] .update-status { max-width:57%; }
+.native-update-about > button { width:100%; min-height:33px; padding:7px 10px; font-size:12px; }
+.native-update-about .update-working { display:flex; gap:7px; align-items:center; justify-content:center; background:var(--accent-soft); border-color:transparent; color:var(--accent-dark); opacity:1; }
+.update-working svg { width:15px; height:15px; animation:orna-update-spin 1.4s linear infinite; }
+@keyframes orna-update-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .update-working svg { animation:none; } }

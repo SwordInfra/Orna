@@ -43,7 +43,11 @@ try{
   await writeFile(join(extension,'manifest.json'),JSON.stringify(old));
   await writeFile(join(extension,'installed-version.json'),JSON.stringify({version:old.version}));
   let page=await launch();
-  await page.evaluate(()=>chrome.storage.local.set({installerUpgradeProbe:'retained'}));
+  await page.evaluate(async target=>{
+    await chrome.storage.local.set({installerUpgradeProbe:'retained'});
+    const {createUpdateResume}=await import(chrome.runtime.getURL('src/update-resume.mjs'));
+    await createUpdateResume(chrome).prepare(target,{url:location.href,tab:await chrome.tabs.getCurrent()});
+  },current.version);
   assert.equal(await page.evaluate(()=>chrome.runtime.getManifest().version),old.version);
   // Replace the installed files without changing the directory or extension ID.
   await rename(extension,join(root,'Old'));
@@ -57,17 +61,24 @@ try{
   const deadline=Date.now()+45000;
   while(context.serviceWorkers().includes(originalWorker)&&Date.now()<deadline)await delay(100);
   assert.ok(!context.serviceWorkers().includes(originalWorker),'old worker must terminate after automatic reload');
-  // A new worker is lazy; open a fresh extension page in the SAME running
-  // browser, before any browser restart can independently load the new files.
-  const probe=await context.newPage();
-  const activationDeadline=Date.now()+15000;
-  for(;;){
-    try{await probe.goto('chrome-extension://'+expected+'/src/library.html',{timeout:2000});break;}
-    catch(error){
-      if(Date.now()>=activationDeadline)throw error;
-      await delay(250);
+  // Do not open a new page in the test. The new runtime must restore the
+  // initiating library automatically and render the success confirmation.
+  const activationDeadline=Date.now()+25000;
+  let probe;
+  while(!probe&&Date.now()<activationDeadline){
+    for(const candidate of context.pages()){
+      if(!candidate.url().endsWith('/src/library.html'))continue;
+      try{
+        if(await candidate.evaluate(()=>chrome.runtime.getManifest().version)===current.version&&
+           await candidate.locator('#add-toast').isVisible()&&
+           (await candidate.locator('#add-toast').textContent()).includes(current.version)){
+          probe=candidate;break;
+        }
+      }catch{}
     }
+    if(!probe)await delay(100);
   }
+  assert.ok(probe,'the new runtime must reopen the library and show the actual upgraded version without a user click');
   await probe.locator('#category-filter .category-trigger').waitFor();
   const activated=await probe.evaluate(async()=>({
     version:chrome.runtime.getManifest().version,
@@ -79,7 +90,7 @@ try{
   await context.close();context=undefined;
   page=await launch();
   assert.equal(await page.evaluate(async()=> (await chrome.storage.local.get('installerUpgradeProbe')).installerUpgradeProbe),'retained');
-  console.log('PASS: automatic reload after replacement, stable extension ID and browser storage');
+  console.log('PASS: automatic reload, automatic library recovery, success confirmation, stable extension ID and browser storage');
 }finally{
   await context?.close();
   await rm(root,{recursive:true,force:true});

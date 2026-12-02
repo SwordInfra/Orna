@@ -29,7 +29,7 @@ export function createToast(doc, {timer=doc.defaultView}={}) {
     delete root.dataset.leaving;
     message.textContent='';
   }
-  function show(kind,value){
+  function show(kind,value,duration){
     cancelTimer();
     delete root.dataset.leaving;
     root.dataset.kind=kind;
@@ -38,11 +38,11 @@ export function createToast(doc, {timer=doc.defaultView}={}) {
     pending=timer.setTimeout(()=>{
       root.dataset.leaving='true';
       pending=timer.setTimeout(dismiss,160);
-    },kind==='success'?2000:5000);
+    },duration??(kind==='success'?2000:5000));
   }
   close.addEventListener('click',dismiss);
   return {
-    success:value=>show('success',value),
+    success:(value,duration)=>show('success',value,duration),
     error:value=>show('error',value),
     clearError(){if(root.dataset.kind==='error') dismiss();},
     dismiss

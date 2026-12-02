@@ -10,6 +10,7 @@ on:
       - 'test/production-cloud-auth*.mjs'
       - 'test/verify-cross-runner*.mjs'
       - 'test/library-storage-evidence*.mjs'
+      - 'test/cloud-upgrade-evidence*.mjs'
       - '.github/workflows/production-cross-runner.yml'
       - '.github/actions/prepare-edge/**'
   workflow_dispatch:
@@ -29,6 +30,7 @@ on:
           - progress
           - library_storage
           - local_pdf_storage
+          - cloud_upgrade
       direction:
         description: Library archive upload direction
         type: choice
@@ -100,7 +102,7 @@ jobs:
       matrix:
         role: [A, B]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-edge
@@ -109,10 +111,23 @@ jobs:
           role: ${{ matrix.role }}
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B' && inputs.pair == 'mixed'
+      - uses: actions/checkout@v4
+        if: inputs.scenario == 'cloud_upgrade'
+        with:
+          ref: 879c6b9b905f929a711369ef480176ed81614b88
+          path: upgrade-baseline
+          persist-credentials: false
+      - name: Build authentic 0.0.48 release
+        if: inputs.scenario == 'cloud_upgrade'
+        run: |
+          npm ci --prefix upgrade-baseline
+          node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
+          node -e 'if(require(process.argv[1]).version!=="0.0.48")process.exit(1)' "$RUNNER_TEMP/old-extension/manifest.json"
       - name: Verify production Orna Cloud between independent hosts
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: production
+          ORNA_OLD_PAYLOAD: ${{ runner.temp }}/old-extension
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
           ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}
