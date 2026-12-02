@@ -16,6 +16,9 @@ then one multi-browser setup wizard for initial or repaired installation.
 Select one or more installed browsers. Each selected browser advances through
 Developer mode, Install Orna extension and Verify installation automatically
 based on read-only standard Chromium preferences and a matching native ACK.
+The Developer mode step uses the same illustrated instructions as macOS:
+Chrome top-right corner, Edge left sidebar. The user enables the switch; the
+installer detects the change automatically.
 The installer floats alongside the browser and opens its Extensions page once
 when the drag step becomes active. Drag the actual managed folder from the
 purple guide into the real browser window. The collapsed Load unpacked fallback
@@ -62,3 +65,12 @@ custom browser profiles, real-browser interactive installation validation
 and Authenticode signing are not covered by this initial implementation.
 
 Release artifacts use `Orna-Installer-Windows-<native-version>.exe`. The existing signed immutable updater URL and independent native version remain unchanged, so installed clients continue to work.
+
+An existing or updated native application is not proof of browser setup: if
+a detected browser is not verified, reopening the installer offers the setup
+wizard instead of opening the companion directly. Finish rechecks selected
+browsers. The shared approved setup illustrations are maintained under
+`installer/macos/assets/setup/` and packaged into both platforms.
+See [desktop acceptance](../../docs/installer-desktop-acceptance.md) for the
+real-browser verification checklist; fixture-based native UI tests alone do
+not establish drag-and-drop compatibility.

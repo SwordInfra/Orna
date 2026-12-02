@@ -14,6 +14,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$ROOT/extension-public-key.txt" "$APP/Contents/Resources/ExtensionPublicKey.txt"
 cp "$ROOT/update-public-key.txt" "$APP/Contents/Resources/UpdatePublicKey.txt"
 cp "$ROOT/assets/swordlab.png" "$APP/Contents/Resources/swordlab.png"
+mkdir -p "$APP/Contents/Resources/setup"
+cp "$ROOT"/assets/setup/*.png "$APP/Contents/Resources/setup/"
 mkdir "$WORK/Orna.iconset"
 for SIZE in 16 32 128 256 512; do
   sips -z "$SIZE" "$SIZE" "$ROOT/assets/icon-128.png" --out "$WORK/Orna.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
@@ -46,6 +48,8 @@ INSTALLER="$WORK/image/Orna Installer.app"
 mkdir -p "$INSTALLER/Contents/MacOS" "$INSTALLER/Contents/Resources" "$INSTALLER/Contents/Helpers"
 /usr/bin/ditto "$APP" "$INSTALLER/Contents/Helpers/Orna.app"
 cp "$APP/Contents/Resources/Orna.icns" "$INSTALLER/Contents/Resources/Orna.icns"
+cp "$APP/Contents/Resources/swordlab.png" "$INSTALLER/Contents/Resources/swordlab.png"
+/usr/bin/ditto "$APP/Contents/Resources/setup" "$INSTALLER/Contents/Resources/setup"
 for ARCH in arm64 x86_64; do
   bash "$ROOT/scripts/compile-installer.sh" "$ARCH" "$WORK/setup-$ARCH"
 done

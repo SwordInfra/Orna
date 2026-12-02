@@ -29,6 +29,15 @@ internal static class SelfTest
             Check(InstallerState.Intent("1.0.1","1.0.1",false)==InstallIntent.Repair);
             Check(InstallerState.Intent("1.0.1","1.0.2",false)==InstallIntent.Blocked);
             Check(InstallerState.Labels(InstallIntent.Open).action=="Open Orna");
+            // Existing app/extension files do not imply the browser is configured.
+            Check(InstallerState.NeedsSetup(new[]{false,true}));
+            Check(InstallerState.NeedsSetup(new[]{false}));
+            Check(InstallerState.NeedsSetup(Array.Empty<bool>()));
+            Check(!InstallerState.NeedsSetup(new[]{true,true}));
+            Check(InstallerState.NextAction(InstallIntent.Open,true,false)=="Set up browsers");
+            Check(InstallerState.NextAction(InstallIntent.Newer,true,false)=="Set up browsers");
+            Check(InstallerState.NextAction(InstallIntent.Update,true,false)=="Update");
+            Check(InstallerState.NextAction(InstallIntent.Open,false,false)=="Open Orna");
             var zip=Path.Combine(temp,"bad.zip");using(var a=ZipFile.Open(zip,ZipArchiveMode.Create))a.CreateEntry("../escape");
             var stage=Path.Combine(temp,"stage");Directory.CreateDirectory(stage);
             Reject(()=>Core.Extract(zip,stage));Check(!File.Exists(Path.Combine(temp,"escape")));
