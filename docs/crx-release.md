@@ -41,6 +41,15 @@ requiring R2 credentials run only on trusted repository branches. Manual
 dispatch always runs both browsers. Preserve the Linux harness and package
 tests. A skipped job is not new acceptance evidence.
 
+Windows Edge native acceptance runs separately on relevant shared transport
+or Windows-specific changes, or on manual dispatch. The independent
+[passing Windows run](https://github.com/SwordInfra/Orna/actions/runs/46902998618)
+verified ordinary installation, restart, native on-demand update, sentinel
+retention, and cleanup using only exact current-user registry policies on
+non-domain-joined Windows Server 2025. Consumer Windows 11 acceptance remains
+outstanding; this PR does not expose a Windows production install route.
+See [Windows native acceptance](../test/crx-windows/README.md).
+
 ## Public artifacts
 
 - `https://assets.swordlab.dev/orna/crx/update.xml`: one stable ID, current

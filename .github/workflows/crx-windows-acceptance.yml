@@ -1,22 +1,41 @@
-name: CRX Windows native feasibility
+name: CRX Windows acceptance
 on:
-  push:
-    branches: [experiment/crx-windows-native-acceptance]
+  pull_request:
     paths:
-      - '.github/workflows/crx-windows-experiment.yml'
+      - '.github/workflows/crx-windows-acceptance.yml'
       - 'test/crx-windows/**'
       - 'test/crx-acceptance/**'
       - 'scripts/crx_package.py'
+      - 'scripts/crx-release.mjs'
       - 'scripts/build-installer-payload.mjs'
+      - 'scripts/crx-windows-trigger.mjs'
+      - 'scripts/crx-macos-trigger.mjs'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: crx-windows-native-experiment
+  group: crx-windows-acceptance-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  scope:
+    name: Determine Windows acceptance scope (Linux)
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.scope.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/crx-windows/workflow.test.mjs
+      - id: scope
+        run: node scripts/crx-windows-trigger.mjs
   fixture:
-    if: github.ref == 'refs/heads/experiment/crx-windows-native-acceptance'
+    needs: scope
+    if: needs.scope.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +113,7 @@ jobs:
           if-no-files-found: warn
   cleanup:
     needs: [fixture, edge]
-    if: always() && github.ref == 'refs/heads/experiment/crx-windows-native-acceptance'
+    if: always() && needs.fixture.result != 'skipped' && needs.fixture.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -104,7 +123,6 @@ jobs:
         with:
           node-version: '22'
       - uses: actions/download-artifact@v4
-        continue-on-error: false
         with:
           name: windows-crx-fixture
           path: ${{ runner.temp }}/crx-test

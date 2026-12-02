@@ -1,7 +1,7 @@
-# Windows native CRX feasibility (#165)
+# Windows native CRX acceptance (#165)
 
-This experiment is deliberately isolated from regular pull request CI and
-production publishing. Microsoft documents an Active Directory requirement
+This workflow is independent of production publishing and only runs Windows
+for native Windows-relevant changes or explicit dispatch. Microsoft documents an Active Directory requirement
 for self-hosted Windows extensions outside Edge Add-ons:
 https://learn.microsoft.com/en-us/deployedge/microsoft-edge-manage-extensions-webstore
 
@@ -23,8 +23,9 @@ or use a native helper. A blocked result is evidence, not a passing test.
   A positive result still requires a real unmanaged Windows 11 check before
   enabling the website installation flow. No public Windows install claim yet.
 
-The experiment branch's push workflow is independent of ordinary PRs; restore
-a scoped Windows workflow via PR only after genuine evidence.
+The scoped Windows workflow runs on trusted PR branches or manual dispatch;
+Linux validation retains the Windows policy and trigger unit tests.
+Changes only to Windows adapters do not allocate macOS runners.
 
 
 ## First run
@@ -34,5 +35,6 @@ verified Edge 158 on non-domain-joined Windows Server 2025, without MDM or
 Entra enrollment: exact HKCU policies active, HTTPS/R2 CRX consent and install,
 restart, on-demand native 0.0.58 -> 0.0.59 update and sentinel retention.
 The job failed only in registry cleanup due to Windows PowerShell 5.1
-top-level JSON array handling. The next run must verify cleanup as well.
+top-level JSON array handling. The [second run 46902998618](https://github.com/SwordInfra/Orna/actions/runs/46902998618)
+passed every job, including registry cleanup and R2 fixture deletion.
 This does not establish unmanaged consumer Windows 11 or periodic updates.
