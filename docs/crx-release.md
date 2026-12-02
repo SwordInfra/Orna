@@ -18,28 +18,23 @@ required.
 The production artifact is independently verified for CRX3 header, pinned RSA
 public key and ID, signature, version, manifest and safe ZIP entries. Test
 packages use disposable signing identities. The macOS acceptance harness shares
-the release-format packer/verifier and uses a temporary HTTPS origin. Native
+the release-format packer/verifier and uses isolated fixtures on the official HTTPS origin. Native
 on-demand update, restart and data continuity are exercised; periodic scheduling
 and the eventual official website's installation flow are not established by
 this harness.
 
 ## Native acceptance cadence
 
-Routine plugin changes and Linux-only fixes use Linux CI. The native CRX
-workflow evaluates the incremental PR push before allocating macOS runners:
-package/profile builder or actual acceptance harness changes trigger both
-browsers; unrelated follow-up commits do not. A new or reopened PR compares
-the full PR diff. Missing comparison history fails safe. Manual dispatch
-always runs both browsers. Changes to the workflow's actual native execution
-steps or the official install policy require a manual run if the path gate
-does not trigger them.
+While the native harness is being stabilized, all ordinary pull requests use
+Linux CI, including CRX packaging and the native harness unit tests. The
+independent `CRX macOS acceptance` Action is manual-only. Dispatch it on a
+dedicated acceptance branch, run both branded browsers, and restore automatic
+change-scoped native checks in a separate PR only after it passes.
 
-Before first production cutover, require successful macOS Edge and Chrome
-acceptance for the relevant CRX implementation. A skipped job is not new
-evidence, and must not be used to ignore an earlier failure or unfinished
-acceptance. Run the workflow explicitly on the target branch if evidence
-is missing or invalidated. Routine releases after cutover do not need new
-macOS jobs unless the native integration changes.
+Merging Linux-validated changes is permitted during this period. Maintainer
+pre-release testing is distinct from public cutover. Before public release,
+require successful real Edge and Chrome installation and upgrade evidence.
+A skipped or failed job is not acceptance evidence.
 
 ## Public artifacts
 

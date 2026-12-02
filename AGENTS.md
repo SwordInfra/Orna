@@ -8,7 +8,7 @@
 - Avoid macOS-hosted runners whenever an equivalent Linux workflow is possible. Use macOS only when native macOS-specific validation, installer packaging, signing, notarization, or a release genuinely requires it.
 - Scope necessary macOS jobs to relevant changes, explicit dispatches, or releases where practical. Do not run macOS jobs on every push or pull request by default, and do not skip required platform-specific validation solely to reduce cost.
 - Explain any new or expanded macOS CI usage in the pull request, including why Linux is insufficient.
-- CRX macOS acceptance is change-scoped: allocate macOS only for a new or changed CRX package format, profile generator, common payload builder, or native acceptance harness, or explicit workflow dispatch. Linux-only follow-up fixes and routine extension versions must not requeue macOS merely because earlier commits in the PR changed CRX infrastructure. Before first production cutover, and when acceptance execution/policy changes materially, require successful native Edge and Chrome evidence; a skipped job is not new acceptance evidence.
+- CRX macOS acceptance is temporarily independent of pull-request CI while its harness is being stabilized. Run it explicitly with workflow_dispatch on a dedicated acceptance branch; do not launch macOS from ordinary PRs. Preserve Linux unit, package, and browser checks. Restore change-scoped native CI in a separate PR only after both branded browsers pass the independent workflow. Pre-release maintainer testing is allowed; public release requires successful native acceptance evidence. A skipped job is not evidence.
 
 ## Chrome and Edge architecture
 
