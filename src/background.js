@@ -225,6 +225,7 @@ chrome.storage.onChanged?.addListener((changes,area)=>{
     }
   }
 });
+chrome.permissions.onRemoved?.addListener(()=>visualProgress?.invalidate());
 chrome.permissions.onAdded.addListener(() => {
   // When the user explicitly enables optional website access, retry
   // previously enrolled records without depending on the popup remaining open.
@@ -386,14 +387,6 @@ function nativeKeyForCloudReader(url){
 async function handleAction(message,signal,receivedAt=performance.now()) {
   await ready;
   switch (message.type) {
-    case 'chrome-visual-start': {
-      if(!visualProgress)throw Error('当前浏览器不支持此采集方式。');
-      const result=await visualProgress.start(message.tabId,message.url,signal);
-      // The action popup can temporarily own focus. Retry after it closes;
-      // the normal reading alarm remains the durable fallback.
-      if(!result.recognized)setTimeout(()=>serialWrite(s=>visualProgress.sample(s),{background:true}).catch(()=>{}),1000);
-      return result;
-    }
     case 'resolve-pdf-reader': {
       const tab=await chrome.tabs.get(message.tabId);
       if(!tab?.active||tab.url!==message.expectedUrl)return {reader:null};
@@ -403,9 +396,6 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const latest=await chrome.tabs.get(tab.id);
       if(latest.url!==tab.url||!latest.active||scope&&await pdfStorage.sessionScope()!==scope)return {reader:null};
       return {reader:matchTrackedPdfTab(book?[book]:[],latest,scope)?{bookId:book.id,scope}:null};
-    }
-    case 'chrome-visual-stop': {
-      return visualProgress?.stop(message.tabId)||{enabled:false};
     }
     case 'refresh-native-progress': {
       const native=await refreshNativeProgress(false,signal);
@@ -676,7 +666,7 @@ async function scheduleLibrarySync(){
 }
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
-  if(['chrome-visual-start','chrome-visual-stop','resolve-pdf-reader'].includes(message.type)&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
+  if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   serialWrite(signal=>handleAction(message,signal,receivedAt),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
     .then(result => {
@@ -703,7 +693,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 chrome.tabs.onUpdated.addListener((_tabId, changes, tab) => {
   if(changes.url){
     invalidateNativeCache();visualProgress?.invalidate();
-    if(visualProgress)serialWrite(()=>visualProgress.stop(_tabId),{background:true}).catch(()=>{});
+    if(visualProgress)serialWrite(()=>visualProgress.forget(_tabId),{background:true}).catch(()=>{});
   }
   if (changes.url || changes.status === 'complete') updateKnownTab(tab).catch(console.error);
 });
@@ -716,7 +706,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 chrome.windows?.onFocusChanged?.addListener(()=>visualProgress?.invalidate());
 chrome.tabs.onRemoved?.addListener(tabId=>{
   visualProgress?.invalidate();
-  if(visualProgress)serialWrite(()=>visualProgress.stop(tabId),{background:true}).catch(()=>{});
+  if(visualProgress)serialWrite(()=>visualProgress.forget(tabId),{background:true}).catch(()=>{});
   invalidateNativeCache();
   serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);},{background:true})
     .then(()=>cloudLifecycle.flush()).catch(()=>{});

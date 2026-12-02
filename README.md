@@ -131,6 +131,10 @@ Orna supports English and Simplified Chinese. By default it follows the browser 
 
 The full-page record list scrolls independently while its title, backup actions, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable. Exporting a backup downloads the file silently; export errors appear briefly rather than leaving a persistent message.
 
+## Chrome automatic PDF reading progress
+
+After granting site access and local file access, Chrome automatically recognizes the native PDF toolbar of saved foreground PDFs using the existing reading alarm. No per-tab action or tracking setting is required. Images remain in memory and are never saved or uploaded; unsupported toolbar layouts preserve the last verified page. See [Chrome native PDF capabilities](docs/chrome-native-pdf.md).
+
 ## Edge native PDF reading progress and portable backups
 
 Reading progress is captured locally and included in portable backups. No server, Microsoft account, custom reader, or new permissions are needed.
@@ -175,9 +179,12 @@ The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome a
 
 The browser-native installation migration is tracked in [#157](https://github.com/SwordInfra/Orna/issues/157). Version 0.0.55 introduces a separate origin-restricted `orna-browser-install-status` probe for the running macOS extension, without calling Native Messaging. The current installer-backed verification remains available during the transition; this protocol alone does not enable the new website installation or browser-only updates.
 
+### CRX distribution acceptance
 
-### Browser-native upgrades (macOS Edge)
+See [the macOS HTTPS acceptance harness](test/crx-acceptance/README.md) for the full-payload browser-native install and upgrade gate (#163).
 
-Version 0.0.56 introduces signed browser-native updates for installations prepared by the receipt-aware SwordLab website. The local receipt identifies the installation and the previous immutable package. On the first update, choose the original installation folder; later updates reuse its IndexedDB directory handle and request permission only if needed. The updater verifies both releases, refuses unrecognized or modified files, replaces verified files, records the new release last, and reloads the same extension ID. The existing resume intent restores the initiating view and confirms the running version. Native-installed copies continue to use their existing host-based channel during the transition.
+### Superseded file-system upgrade prototype (paused)
 
-The 0.0.55 browser installation lacks the new updater and receipt; it cannot self-upgrade to 0.0.56. Browser-only installation from 0.0.56 onward is the new baseline. Directory writes are individually committed rather than an atomic directory swap; recoverable write errors attempt rollback, but abrupt browser/OS termination during replacement is not yet covered by an atomic recovery mechanism. Target-platform installation and upgrade acceptance remains tracked in #157.
+The implementation on this branch is an archived prototype from the earlier #157 file-system approach. The revised #157 plan uses self-hosted CRX3 and browser-native updates instead. Do not merge or release this branch while that replacement is being developed. Main has already released 0.0.56 independently of this prototype; a fresh version and matching website capability gating would be required if the prototype were ever explicitly revived.
+
+The prototype uses a local installation receipt, an IndexedDB directory handle, signed release verification, per-file replacement with best-effort rollback, and reload/resume. It is not an atomic directory swap; abrupt interruption recovery and actual macOS Edge upgrade acceptance remain unverified.

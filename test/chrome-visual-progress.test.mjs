@@ -39,41 +39,40 @@ test('only explicitly tracked complete PDF URLs match',()=>{
   assert.equal(matchVisualBook([tracked],{...tab,pendingUrl:tracked.url}),null);
   assert.equal(matchVisualBook([{...tracked,kind:'web'}],tab),null);
 });
-test('opt-in, foreground identity and revocation gate capture',async()=>{
+test('automatically captures saved foreground PDFs, including after restart, and honors revocation',async()=>{
   let tab={id:1,windowId:1,url:tracked.url,status:'complete'};
   let books=[tracked],sessions={},calls=0,focused=true,idle='active',page=7,changed=0,permitted=true;
   const api={
     storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
-    permissions:{contains:async()=>permitted},
+    permissions:{contains:async p=>{assert.deepEqual(p,{origins:['<all_urls>']});return permitted;}},
     windows:{getLastFocused:async()=>({id:1,focused})},idle:{queryState:async()=>idle},
-    tabs:{get:async()=>tab,query:async()=>[tab]}
+    tabs:{query:async()=>[tab]}
   };
-  const controller=createChromeVisualProgress(api,{capture:async()=>{calls++;return {page:{page,total:12},metrics:{}};},onChanged:()=>changed++});
-  await controller.sample();assert.equal(calls,0);
-  await controller.start(1,tab.url);assert.equal(books[0].progress.page,7);
+  const make=()=>createChromeVisualProgress(api,{capture:async()=>{calls++;return {page:{page,total:12},metrics:{}};},onChanged:()=>changed++});
+  let controller=make();
+  await controller.sample();assert.equal(books[0].progress.page,7);
   page=8;await controller.sample();assert.equal(books[0].progress.page,8);
   focused=false;await controller.sample();assert.equal(calls,2);
   focused=true;idle='idle';await controller.sample();assert.equal(calls,2);
   idle='active';tab={...tab,url:tracked.url+'?other'};await controller.sample();assert.equal(calls,2);
   permitted=false;tab={...tab,url:tracked.url};await controller.sample();assert.equal(calls,2);assert.deepEqual(sessions,{});
-  await assert.rejects(controller.start(1,tab.url),/授权/);
-  await controller.stop(1);tab={...tab,url:tracked.url};await controller.sample();assert.equal(calls,2);assert.equal(changed,2);
+  permitted=true;sessions={};controller=make();tab={...tab,id:9};await controller.sample();
+  page=9;await controller.sample();assert.equal(books[0].progress.page,9);assert.equal(changed,3);
+  await controller.forget(9);assert.deepEqual(sessions,{});
 });
 
-test('registration uses the explicit active PDF tab even while the popup owns focus',async()=>{
-  const tab={id:9,windowId:2,url:tracked.url,status:'complete',active:true};
-  let focused=false,sessions={},books=[tracked],captures=0;
+test('an in-flight screenshot is discarded on foreground change or permission revocation',async()=>{
+  const tab={id:9,windowId:2,url:tracked.url,status:'complete'};
+  let books=[tracked],sessions={},permitted=true,controller,change='tab';
   const api={
     storage:{session:{get:async()=>({[VISUAL_SESSIONS]:sessions}),set:async v=>{sessions=v[VISUAL_SESSIONS];}},local:fixtureStorage({get books(){return books;},set books(value){books=value;}})},
-    permissions:{contains:async()=>true},
-    windows:{getLastFocused:async()=>({id:2,focused})},idle:{queryState:async()=> 'active'},
-    tabs:{get:async id=>id===tab.id?tab:undefined,query:async q=>q.windowId===2?[tab]:[]}
+    permissions:{contains:async()=>permitted},
+    windows:{getLastFocused:async()=>({id:2,focused:true})},idle:{queryState:async()=> 'active'},tabs:{query:async()=>[tab]}
   };
-  const controller=createChromeVisualProgress(api,{capture:async()=>{captures++;return {page:{page:4,total:12}};}});
-  const result=await controller.start(tab.id,tab.url);
-  assert.equal(result.enabled,true);assert.equal(captures,0);
-  assert.equal(sessions[tab.id].bookId,tracked.id);
-  focused=true;await controller.sample();assert.equal(books[0].progress.page,4);
+  controller=createChromeVisualProgress(api,{capture:async()=>{if(change==='tab')controller.invalidate();else permitted=false;return {page:{page:4,total:12}};}});
+  await controller.sample();assert.equal(books[0].progress,undefined);
+  change='permission';await controller.sample();assert.equal(books[0].progress,undefined);
+  assert.deepEqual(sessions,{});
 });
 
 test('recognizes alternate rasterization of total page digit 4 from real 14-page PDF',()=>{
