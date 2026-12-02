@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm,stat,cp} from 'node:fs/promises';
 import {tmpdir,hostname} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -14,21 +14,24 @@ import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {replaceUpgradePayload,verifyUpgradeRetention} from './upgrade-retention-evidence.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
-assert.ok(['A','B'].includes(role)&&['smoke','production'].includes(mode));
-const production=mode==='production';
+assert.ok(['A','B'].includes(role)&&['smoke','production','upgrade'].includes(mode));
+const production=mode==='production',upgrade=mode==='upgrade';
+const oldPayload=process.env.ORNA_OLD_PAYLOAD;
+if(upgrade)assert.ok(oldPayload,'pinned old release payload required');
 const pair=process.env.ORNA_ACCEPTANCE_PAIR||'edge';
 assert.ok(['edge','mixed'].includes(pair));
 const mixedChrome=pair==='mixed'&&role==='B';
-const scenario=process.env.ORNA_ACCEPTANCE_SCENARIO||'progress';
+const scenario=upgrade?'upgrade_retention':process.env.ORNA_ACCEPTANCE_SCENARIO||'progress';
 const direction=process.env.ORNA_ACCEPTANCE_DIRECTION||'edge_to_chrome';
 assert.ok(['edge_to_chrome','chrome_to_edge'].includes(direction));
 const uploader=direction==='edge_to_chrome'?'A':'B';
 const brand=role==='A'?'Edge':'Chrome',peer=role==='A'?'Chrome':'Edge';
-assert.ok(['progress','library_storage','local_pdf_storage'].includes(scenario));
-if(scenario!=='progress')assert.ok(production&&pair==='mixed','storage acceptance requires production mixed pair');
+assert.ok(['progress','library_storage','local_pdf_storage','upgrade_retention'].includes(scenario));
+if(scenario!=='progress')assert.ok((production||upgrade)&&pair==='mixed','storage acceptance requires production mixed pair');
 const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
 assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
 const home='/home/orna-ci-'+role.toLowerCase();
@@ -49,10 +52,11 @@ const wait=async(fn,label,ms=45000)=>{
 };
 function passed(name,details={}){report.cases.push({name,...details});console.log('PASS',name,JSON.stringify(details));}
 let devices=[];
-async function launch(home){
+async function launch(home,initialize=true){
   const profile=join(home,'.config','microsoft-edge');
   await mkdir(profile,{recursive:true});
-  const proc=spawn(executable,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-dev-shm-usage','--renderer-process-limit=4','--load-extension='+payload,'--window-size=1200,850','about:blank'],{env:{...process.env,HOME:home},stdio:['ignore','ignore','pipe']});
+  await rm(join(profile,'DevToolsActivePort'),{force:true});
+  const proc=spawn(executable,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-dev-shm-usage','--renderer-process-limit=4',...(initialize?['--load-extension='+payload]:[]),'--window-size=1200,850','about:blank'],{env:{...process.env,HOME:home},stdio:['ignore','ignore','pipe']});
   let stderr='';proc.stderr.on('data',c=>{stderr=(stderr+c).slice(-5000);});
   const d={proc,profile,async stop(){
     if(d.send)await d.send('Browser.close').catch(()=>{});
@@ -68,11 +72,21 @@ async function launch(home){
   let id=0;const pending=new Map();
   d.ws.onmessage=e=>{const x=JSON.parse(e.data);if(pending.has(x.id)){const [r,j,t]=pending.get(x.id);clearTimeout(t);pending.delete(x.id);x.error?j(Error(x.error.message)):r(x.result);}};
   d.send=(method,params={},sessionId)=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout '+method));},5000);pending.set(n,[r,j,t]);d.ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));});
-  const ext=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker');
+  const ext=initialize?await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker'):{url:'chrome-extension://'+(await readFile('installer/macos/extension-id.txt','utf8')).trim()+'/src/background.js'};
   d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
+  if(initialize){
+  if(upgrade){
+    const manager=await d.ctx.newPage();
+    await manager.goto('edge://extensions/');
+    await manager.waitForFunction(()=>typeof chrome.developerPrivate?.updateProfileConfiguration==='function');
+    await manager.evaluate(()=>chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}));
+    await manager.waitForFunction(()=>chrome.developerPrivate.getProfileConfiguration().then(c=>c.inDeveloperMode===true));
+    await manager.close();
+  }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/welcome.html');
   await d.lib.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+  }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
@@ -337,7 +351,68 @@ async function acceptLocalPdfStorage(d){
     report.record=metadata(updated);passed(brand+' published local rename');
   }
 }
+async function acceptUpgrade(d){
+  await mkdir(localDir);localFixtureCreated=true;
+  await writeFile(localPath,fixturePdf('Orna upgrade fixture'));
+  const category=(await command(d,'create-category',{name:'Upgrade retention'})).category;
+  const local=(await command(d,'enroll-link',{url:localUrl,title:'Local upgrade PDF',shelfId:category.id})).book;
+  const online=(await command(d,'enroll-link',{url,title:'Online upgrade PDF',shelfId:category.id})).book;
+  const web=(await command(d,'enroll-link',{url:'https://example.com/?orna-upgrade='+run,title:'Upgrade article',shelfId:category.id})).book;
+  for(const [b,status] of [[local,'reading'],[online,'finished'],[web,'unread']])await command(d,'set-reading-status',{bookId:b.id,status});
+  if(d.chrome){
+    const tab=await d.chrome.open(localUrl+'#page=1',1);
+    assert.equal(await d.chrome.track(tab,local,1,7),7);
+  }else{
+    const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
+    await wait(()=>viewerPage(d),'native local upgrade PDF');await selectPage(d,tab,7);await capture(d,7,localUrl);await tab.close();
+  }
+  const snapshot=()=>d.lib.evaluate(async()=>{
+    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+    const {getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
+    const {books,shelves}=await createRecordStore(chrome.storage.local).list(['shelves']);
+    const stored=await chrome.storage.local.get(['swordlabAccountCredential','ornaDirectReloadAttempt']);
+    const permissions=await chrome.permissions.getAll();
+    const rows=[];
+    for(const b of books){
+      const row={id:b.id,kind:b.kind,type:b.type,url:b.url,title:b.title,shelfId:b.shelfId,readingStatus:b.readingStatus,page:b.progress?.page,pageCount:b.pdfMetadata?.pageCount};
+      if(b.kind==='pdf'&&b.type==='local'){
+        const cover=await getCoverBlob(b.id);
+        if(cover)row.coverHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await cover.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
+      }
+      rows.push(row);
+    }
+    for(const row of rows)if(row.type!=='local'){delete row.pageCount;delete row.page;}
+    return {version:chrome.runtime.getManifest().version,id:chrome.runtime.id,fileAccess:await chrome.extension.isAllowedFileSchemeAccess(),permissions:{permissions:[...(permissions.permissions||[])].sort(),origins:[...(permissions.origins||[])].sort()},shelves:shelves.slice().sort((a,b)=>a.id.localeCompare(b.id)),books:rows.sort((a,b)=>a.id.localeCompare(b.id)),signedOut:!stored.swordlabAccountCredential,reloadAttempt:stored.ornaDirectReloadAttempt};
+  });
+  const before=await wait(async()=>{const s=await snapshot(),b=s.books.find(x=>x.id===local.id);return b?.page===7&&b.pageCount===12&&b.coverHash&&s;},'old version local progress and cover',120000);
+  assert.equal(before.version,'0.0.48');
+  assert.equal(before.id,d.clientId);
+  if(d.chrome)assert.ok(before.permissions.permissions.includes('activeTab'));
+  passed(brand+' old version real data populated',{version:before.version,page:7,records:3});
+  const expected=JSON.parse(await readFile('manifest.json','utf8')).version;
+  if(d.chrome)await d.chrome.upgrade();
+  else{
+    const worker=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'old Edge worker');
+    await replaceUpgradePayload(payload,join(temp,'candidate'),join(temp,'old-extension'));
+    await d.lib.evaluate(()=>chrome.alarms.create('orna-installed-update',{when:Date.now()+100}));
+    await wait(async()=>!(await d.send('Target.getTargets')).targetInfos.some(t=>t.targetId===worker.targetId),'old Edge worker reloaded');
+    d.lib=await d.ctx.newPage();await d.lib.goto('chrome-extension://'+d.clientId+'/src/library.html');await d.lib.waitForSelector('#category-filter .category-trigger');
+  }
+  const after=await snapshot();
+  verifyUpgradeRetention(before,after,expected);
+  passed(brand+' automatic reload retained records and permissions',{from:before.version,to:after.version});
+  if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
+  const restarted=await snapshot();
+  verifyUpgradeRetention(before,restarted,expected);
+  await command(d,'open-record',{bookId:local.id});
+  if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
+  else{await wait(()=>viewerPage(d)===7,'restarted Edge restored native page 7');}
+  report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7};
+  report.version=expected;
+  passed(brand+' restart retained native page 7');
+}
 async function accept(d){
+  if(upgrade)return acceptUpgrade(d);
   if(scenario==='local_pdf_storage'){assert.equal(await book(d,localUrl),undefined,'fresh profile must not contain local fixture');}
   if(scenario==='library_storage'&&role!==uploader){
     assert.equal(await book(d),undefined,'fresh receiving profile must not contain the PDF before authentication');
@@ -434,7 +509,8 @@ async function accept(d){
 }
 async function setupEdge(){
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  if(upgrade)await cp(oldPayload,payload,{recursive:true});
+  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',upgrade?join(temp,'candidate'):payload],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   if(production){
@@ -449,6 +525,7 @@ async function setupEdge(){
 try{
   if(mixedChrome){
     await runChromeNative({
+      oldPayload:upgrade?oldPayload:undefined,
       prepareManifest(manifest){
         if(production&&!manifest.host_permissions.includes('https://swordlab.dev/*'))manifest.host_permissions.push('https://swordlab.dev/*');
         if(scenario==='library_storage'&&role===uploader)manifest.host_permissions.push('https://mozilla.github.io/*');

@@ -170,3 +170,5 @@ Install Orna.app once, then use Check for updates in Applications to upgrade the
 For Windows 10/11 x64, see the [Windows installer and updater](installer/windows/README.md).
 
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
+
+- [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
