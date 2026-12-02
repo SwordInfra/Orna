@@ -12,6 +12,7 @@ import {recordKey} from '../src/cloud-progress.mjs';
 import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
+import {fixturePdf} from './native-pdf-fixture.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
@@ -25,12 +26,16 @@ const direction=process.env.ORNA_ACCEPTANCE_DIRECTION||'edge_to_chrome';
 assert.ok(['edge_to_chrome','chrome_to_edge'].includes(direction));
 const uploader=direction==='edge_to_chrome'?'A':'B';
 const brand=role==='A'?'Edge':'Chrome',peer=role==='A'?'Chrome':'Edge';
-assert.ok(['progress','library_storage'].includes(scenario));
-if(scenario==='library_storage')assert.ok(production&&pair==='mixed','library_storage requires production mixed pair');
+assert.ok(['progress','library_storage','local_pdf_storage'].includes(scenario));
+if(scenario!=='progress')assert.ok(production&&pair==='mixed','storage acceptance requires production mixed pair');
 const run=process.env.GITHUB_RUN_ID,attempt=process.env.GITHUB_RUN_ATTEMPT;
 assert.match(run||'',/^\d+$/);assert.match(attempt||'',/^\d+$/);
 const home='/home/orna-ci-'+role.toLowerCase();
 const url='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run+'-'+attempt;
+const localDir='/tmp/orna-local-acceptance-'+run+'-'+attempt;
+const localPath=join(localDir,'Orna 本地 PDF (acceptance).pdf');
+const localUrl=pathToFileURL(localPath).href;
+let localFixtureCreated=false;
 const temp=await mkdtemp(join(tmpdir(),'orna-cross-runner-'));
 const payload=join(temp,'extension');
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -101,10 +106,10 @@ async function turn(d,tab,delta,check){
   await tab.bringToFront();await tab.mouse.move(600,500);await tab.mouse.wheel(0,delta);
   return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'native PDF page changed');
 }
-async function capture(d,p){
+async function capture(d,p,source=url){
   const start=Date.now();
   await d.lib.bringToFront();
-  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
+  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d,source);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
   const discovered=await d.lib.evaluate(()=>chrome.storage.local.get('nativeProgressDb').then(x=>x.nativeProgressDb));
   assert.equal(discovered,pathToFileURL(join(d.profile,'Default','Pdf','pdfSQLite')).href,'must discover own native database');
   assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
@@ -225,7 +230,93 @@ async function acceptLibraryStorage(d){
     passed(brand+' published record rename');
   }
 }
+async function acceptLocalPdfStorage(d){
+  const title='Orna acceptance local PDF',renamed='Orna acceptance renamed local PDF';
+  const getBook=()=>book(d,localUrl);
+  const poll=(fn,label)=>wait(async()=>{await sync(d);return fn();},label,300000);
+  const stored=async id=>(await call(d,'orna-pdf-storage','snapshot')).records?.[id]?.status==='stored';
+  const metadata=b=>({kind:b.kind,type:b.type,url:b.url,cloudLocalId:b.cloudLocalId,title:b.title});
+  const proof=r=>({page:r.page,revision:r.revision,deviceId:r.device_id});
+  const remote=async b=>session.pull(await recordKey(session.userId,b));
+  const resumeSource=async page=>{
+    await command(d,'open-record',{bookId:(await getBook()).id});
+    const destination=localUrl+'#page='+page;
+    const alias=(await getBook()).cloudReader;
+    // The source record may resume from its available local file or its
+    // archive. Report the actual source; missing-file receiver MUST use R2.
+    report.sourceResume=alias?.path?'r2':'local';
+    if(d.chrome)return alias?.path?d.chrome.restoredArchive(alias.path,page):d.chrome.restored(destination,page);
+    const tab=await wait(()=>d.ctx.pages().find(t=>alias?.path?cloudReaderPath(t.url())===alias.path:t.url()===destination),'native source resume URL');
+    await wait(async()=>await viewerPage(d)===page,'Edge native local record page '+page);
+    return tab;
+  };
+  const close=tab=>d.chrome?d.chrome.close(tab):tab.close();
+  if(role===uploader){
+    assert.equal(await getBook(),undefined,'unique local fixture must not exist before enrollment');
+    await mkdir(localDir);localFixtureCreated=true;
+    const bytes=fixturePdf('Orna local '+run+' '+attempt);await writeFile(localPath,bytes,{flag:'wx'});
+    report.file={bytes:bytes.length,sha256:digest(bytes)};
+    const added=await command(d,'enroll-link',{url:localUrl,title});
+    assert.equal(added.book.type,'local');assert.equal(added.book.url,localUrl);
+    passed(brand+' saved local PDF');
+    await call(d,'orna-cloud','consent');
+    const saved=await poll(async()=>{const b=await getBook();return b?.cloudLocalId&&await stored(b.id)&&b;},brand+' local archive stored');
+    passed(brand+' observed local R2 stored');
+    // Real native page capture; never seed a synthetic progress row.
+    if(d.chrome){
+      const tab=await d.chrome.open(localUrl+'#page=1',1);
+      assert.equal(await d.chrome.track(tab,saved,1,7),7);
+    }else{
+      const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
+      await wait(()=>viewerPage(d),'Edge local native reader');
+      await selectPage(d,tab,7);await capture(d,7,localUrl);await close(tab);
+    }
+    const first=await poll(async()=>{const r=await remote(saved);return r?.page===7&&r;},'local source native page 7 persisted');
+    report.first=proof(first);
+    const reverse=await poll(async()=>{const b=await getBook(),r=await remote(saved);return r?.page===3&&r.revision>first.revision&&b?.progress?.page===3&&r;},'reverse native page 3 persisted');
+    report.reverse=proof(reverse);assert.notEqual(first.device_id,reverse.device_id);
+    const resumed=await resumeSource(3);await close(resumed);
+    passed(brand+' restored local native page 3');
+    const updated=await poll(async()=>{const b=await getBook();return b?.title===renamed&&b;},'local reverse metadata');
+    report.record=metadata(updated);passed(brand+' received '+peer+' local rename');
+  }else{
+    // Both hosts know only the synthetic path; the bytes exist exclusively on the uploader.
+    await assert.rejects(stat(localPath),{code:'ENOENT'});
+    passed(brand+' local source absent');
+    const restored=await poll(async()=>{const b=await getBook();return b?.cloudLocalId&&b;},'restore local catalog without enrollment');
+    assert.equal(restored.type,'local');assert.equal(restored.title,title);assert.equal(restored.url,localUrl);
+    passed(brand+' restored local record without enrollment');
+    await poll(()=>stored(restored.id),'receiver sees stored local archive');
+    const first=await poll(async()=>{const b=await getBook(),r=await remote(restored);return r?.page===7&&b?.progress?.page===7&&r;},'receiver restored native page 7');
+    report.first=proof(first);
+    await assert.rejects(stat(localPath),{code:'ENOENT'});
+    await command(d,'open-record',{bookId:restored.id});
+    const alias=(await getBook()).cloudReader;
+    assert.ok(alias?.path,'missing local source must open signed R2 archive');
+    let tab,signed;
+    if(d.chrome){tab=await d.chrome.restoredArchive(alias.path,7);signed=tab.url;}
+    else{
+      tab=await wait(()=>d.ctx.pages().find(t=>cloudReaderPath(t.url())===alias.path),'Edge signed local archive');
+      await wait(async()=>await viewerPage(d)===7,'Edge native R2 page 7');signed=tab.url();
+    }
+    assert.equal(cloudReaderPath(signed),alias.path);
+    report.file=await pdfEvidence(signed);
+    passed(brand+' opened native R2 PDF page 7');
+    if(d.chrome)assert.equal(await d.chrome.track(tab,await getBook(),7,3),3);
+    else{await capture(d,7,localUrl);await selectPage(d,tab,3);await capture(d,3,localUrl);await close(tab);}
+    const reverse=await poll(async()=>{const r=await remote(restored);return r?.page===3&&r.revision>first.revision&&r;},'receiver native page 3 persisted');
+    assert.notEqual(first.device_id,reverse.device_id);report.reverse=proof(reverse);
+    passed(brand+' published native page 3');
+    await sync(d);
+    const current=await getBook();
+    assert.equal(current.id,restored.id);assert.equal(current.cloudLocalId,restored.cloudLocalId);
+    await command(d,'rename-record',{bookId:current.id,title:renamed});
+    const updated=await poll(async()=>{const b=await getBook();return b?.title===renamed&&b;},'receiver local rename');
+    report.record=metadata(updated);passed(brand+' published local rename');
+  }
+}
 async function accept(d){
+  if(scenario==='local_pdf_storage'){assert.equal(await book(d,localUrl),undefined,'fresh profile must not contain local fixture');}
   if(scenario==='library_storage'&&role!==uploader){
     assert.equal(await book(d),undefined,'fresh receiving profile must not contain the PDF before authentication');
     assert.equal(await book(d,'https://mozilla.github.io/pdf.js/?orna-ci='+run+'-'+attempt),undefined);
@@ -246,6 +337,7 @@ async function accept(d){
   if(production){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId});
     if(scenario==='library_storage'){session.pdfPolicy=await session.ensureOnlinePdfStorage();passed('production PDF storage settings verified');}
+    if(scenario==='local_pdf_storage'){await session.ensureLocalPdfStorage();passed('production local PDF storage settings verified');}
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
     await d.lib.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token:session.token,expiresAt:session.expiresAt});
     report.account=digest(session.userId);
@@ -255,6 +347,7 @@ async function accept(d){
     assert.equal(settings.state,'enabled');
     passed('production authenticated account and cloud enabled');
     if(scenario==='library_storage'){await acceptLibraryStorage(d);return;}
+    if(scenario==='local_pdf_storage'){await acceptLocalPdfStorage(d);return;}
   }
   const key=production?await recordKey(session.userId,{tracked:true,kind:'pdf',url}):null;
   const getRemote=()=>session.pull(key);
@@ -354,5 +447,6 @@ try{
   await session?.close();
   if(process.env.ORNA_EDGE_REPORT)await writeFile(process.env.ORNA_EDGE_REPORT,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
+  if(localFixtureCreated)await rm(localDir,{recursive:true,force:true});
   await rm(temp,{recursive:true,force:true});
 }
