@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWebInstall,WEB_INSTALL_URL} from '../src/web-install.mjs';
+import {registerWebInstall,verifyWebInstall,WEB_INSTALL_URL} from '../src/web-install.mjs';
 function fixture({os='mac',version='0.0.53',installed='0.0.53',fail=false,key='fixed'}={}){
  let calls=0;
  const api={runtime:{getManifest:()=>({version,key,permissions:['nativeMessaging']}),getPlatformInfo:async()=>({os}),sendNativeMessage:async(name,message)=>{
@@ -23,4 +23,21 @@ test('unsupported platform, missing host or mismatched native files never verify
  for(const options of [{os:'win'},{key:''},{fail:true},{installed:'0.0.54'}]){
   const x=fixture(options);assert.equal((await verifyWebInstall(x.api,request,sender,{userAgent:'Edg/150'}))?.ready,false);
  }
+});
+
+test('registration safely skips runtimes without external messaging or manifest support',()=>{
+ for(const api of [{runtime:{}},{runtime:{onMessageExternal:{addListener:()=>assert.fail('unexpected listener')}}},{runtime:{getManifest:()=>({}),onMessageExternal:{addListener:()=>assert.fail('store listener')}}}]){
+  assert.doesNotThrow(()=>registerWebInstall(api));
+ }
+});
+test('direct distribution registers exactly one restricted external status listener',async()=>{
+ const {api}=fixture();
+ const getManifest=api.runtime.getManifest;
+ api.runtime.getManifest=()=>({...getManifest(),externally_connectable:{matches:[WEB_INSTALL_URL+'*']}});
+ let listener;
+ api.runtime.onMessageExternal={addListener:fn=>{assert.equal(listener,undefined);listener=fn;}};
+ registerWebInstall(api);
+ assert.equal(typeof listener,'function');
+ const result=await new Promise(resolve=>assert.equal(listener(request,{url:'https://example.com/'},resolve),true));
+ assert.deepEqual(result,{ready:false});
 });

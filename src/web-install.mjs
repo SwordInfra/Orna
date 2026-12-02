@@ -20,7 +20,7 @@ export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.
  }catch{return {ready:false};}
 }
 export function registerWebInstall(api){
- if(!api.runtime.getManifest().externally_connectable||!api.runtime.onMessageExternal)return;
+ if(typeof api.runtime?.onMessageExternal?.addListener!=='function'||!api.runtime.getManifest?.()?.externally_connectable)return;
  api.runtime.onMessageExternal.addListener((message,sender,reply)=>{
   verifyWebInstall(api,message,sender).then(value=>reply(value??{ready:false}),()=>reply({ready:false}));
   return true;
