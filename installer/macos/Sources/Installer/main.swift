@@ -270,6 +270,8 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
         guard !busy else { return }
         if !complete { refresh() }
         if complete || intent == .open || intent == .newer {
+            do { try NativeActivation.register(application: target) }
+            catch { status.stringValue = error.localizedDescription; status.textColor = .systemRed; return }
             openManager()
             return
         }
@@ -306,9 +308,14 @@ final class InstallerWindow: NSObject, NSWindowDelegate {
                 self.secondary.frame = NSRect(x: 125, y: 10, width: 150, height: 28)
                 switch result {
                 case .success(let installed):
+                    do { try NativeActivation.register(application: self.target) }
+                    catch {
+                        self.refresh()
+                        self.status.stringValue = error.localizedDescription
+                        self.status.textColor = .systemRed
+                        return
+                    }
                     self.finishInstallation(installed, configure: configure)
-                    do { try NativeActivation.register(application: self.target, browsers: InstallerBrowser.allCases.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }) }
-                    catch { NSLog("Native activation registration failed: %@", error.localizedDescription) }
                     if configure { self.presentSetup(version: installed) }
                 case .failure(let error):
                     self.refresh()

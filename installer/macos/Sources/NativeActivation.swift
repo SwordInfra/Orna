@@ -18,8 +18,15 @@ enum NativeActivation {
         let path = browser == .chrome ? "Library/Application Support/Google/Chrome/NativeMessagingHosts" : "Library/Application Support/Microsoft Edge/NativeMessagingHosts"
         return home.appendingPathComponent(path).appendingPathComponent(name + ".json")
     }
+    static func hostRoot(home: URL = NativeActivation.home) -> URL {
+        ExtensionInstaller.destination(in: home).deletingLastPathComponent().appendingPathComponent("NativeHost", isDirectory: true)
+    }
+    static func hostExecutable(home: URL = NativeActivation.home) -> URL {
+        hostRoot(home: home).appendingPathComponent("Contents/Helpers/OrnaNativeHost")
+    }
     static func register(application: URL, browsers: [InstallerBrowser] = InstallerBrowser.allCases, home: URL = NativeActivation.home) throws {
-        let path = application.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path
+        _ = try ExtensionInstaller().installNativeHost(source: application, destination: hostRoot(home: home))
+        let path = hostExecutable(home: home).path
         guard fm.isExecutableFile(atPath: path) else { throw InstallFailure(message: "Orna native host is missing.") }
         let data = try JSONSerialization.data(withJSONObject: [
             "name": name, "description": "Orna update activation", "path": path,
@@ -36,7 +43,7 @@ enum NativeActivation {
         if !failures.isEmpty { throw InstallFailure(message: failures.joined(separator: "; ")) }
     }
     static func unregister(application: URL, home: URL = NativeActivation.home, root: URL = statusRoot) {
-        let paths = [application.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path,
+        let paths = [hostExecutable(home: home).path, application.appendingPathComponent("Contents/Helpers/OrnaNativeHost").path,
                      application.appendingPathComponent("Contents/MacOS/Orna").path]
         for browser in InstallerBrowser.allCases {
             let url = hostManifest(browser, home: home)
@@ -46,6 +53,7 @@ enum NativeActivation {
                 try? fm.removeItem(at: url)
             }
         }
+        try? fm.removeItem(at: hostRoot(home: home))
         try? fm.removeItem(at: root)
     }
     struct Retry: Codable {
