@@ -342,7 +342,7 @@ async function refreshNativeProgress(includeSamples=false,signal) {
       if(book.nativeProgressRestore!=='armed')return book;
       const next={...book};delete next.nativeProgressSample;return next;
     }):activeBooks;
-    const next=native.apply(baseline,samples);
+    const next=native.apply(baseline,samples,undefined,keys);
     if(next!==books){
       await records.replace(next,{},books);
       cloudLifecycle.mark(changedOnlineIds(books,next));
@@ -456,7 +456,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       // Reuse a pre-open native snapshot for the restore baseline instead
       // of re-reading SQLite after a remote page changed.
       const baselined=native&&refreshed.sampled&&book.nativeProgressRestore==='pending'&&book.nativeProgressSample===undefined
-        ?native.apply((await records.identities()).map(b=>b.id===book.id?book:b),refreshed.samples).find(b=>b.id===book.id)||book:book;
+        ?native.apply((await records.identities()).map(b=>b.id===book.id?book:b),refreshed.samples,undefined,refreshed.sampledKeys).find(b=>b.id===book.id)||book:book;
       let safeBook=baselined;
       if(!alias&&baselined.cloudReader&&baselined.cloudReader.scope!==loginScope){
         safeBook={...baselined};
