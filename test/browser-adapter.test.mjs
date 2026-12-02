@@ -40,6 +40,9 @@ test('macOS Safari is isolated from Chromium private capabilities', async () => 
   assert.equal(adapter.visualProgress,null);
   assert.equal(typeof adapter.geometryProgress,'function');
   assert.equal(typeof adapter.confirmedProgress,'function');
+  assert.equal(typeof adapter.accountAuthorization,'function');
+  assert.equal(getBrowserAdapter('Chrome/158.0').accountAuthorization,null);
+  assert.equal(getBrowserAdapter('Edg/158.0').accountAuthorization,null);
   assert.equal(getBrowserAdapter('Chrome/158.0').confirmedProgress,null);
   assert.equal(getBrowserAdapter('Edg/158.0').confirmedProgress,null);
   assert.equal(getBrowserAdapter('Chrome/158.0').geometryProgress,null);

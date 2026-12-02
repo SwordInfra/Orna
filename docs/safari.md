@@ -29,7 +29,7 @@ matrix or a guarantee that this build works on any particular Safari release.
 | File access | Chromium-specific toggle is not required at onboarding; absence of that API does not imply local file byte access |
 | Covers | Existing offscreen renderer fails safely if unavailable; a Safari-compatible rendering context is a follow-up |
 | Reading duration | Skips sampling if idle or session storage API is absent; does not invent foreground reading time |
-| Account | Missing identity API yields existing authorization failure; Safari OAuth redirect/PKCE flow and server compatibility are follow-ups |
+| Account | Ordinary consent tab, S256 PKCE, session-persisted transaction, fixed callback; server deployment and real Safari validation required |
 | Alarms / tabs / storage / lifecycle | Shared APIs retained; actual browser behavior and service-worker wakeup need device validation |
 | Installation | Temporary developer build only; no native runtime dependency |
 
@@ -94,6 +94,28 @@ end-to-end Cloud Sync is still required. Signed cloud reader URL aliases
 are not accepted by the experimental writer yet. No automatic progress
 write is enabled until the geometry and internal-scroll accuracy gates
 are resolved.
+
+## SwordLab sign-in
+
+Safari uses a normal browser tab rather than Chromium's identity API. The
+server counterpart is [swordlab-website#60](https://github.com/SwordInfra/swordlab-website/pull/60).
+It must be deployed before testing against the production endpoint. No native
+application, alternate account system, new cloud API or D1 migration is needed.
+
+The extension requests access to the SwordLab origin on explicit sign-in.
+It creates one consent tab, stores the state and verifier in extension session
+storage for up to ten minutes, and accepts the fixed HTTPS fragment callback
+only from that tab. The transaction survives service-worker suspension.
+Successful exchange uses the existing token storage and cloud initialization,
+returns to the library, and closes only the authorization/account tabs it owns.
+Cancel or closing the authorization tab discards the transaction. The
+authorization code remains single-use and expires after two minutes.
+
+For real-device acceptance, install the Safari development artifact, grant
+SwordLab website access, sign in, approve the request, verify the library
+return and account identity, and test cancellation, repeat sign-in,
+worker suspension, sign-out and Cloud Sync. Chrome and Edge retain their
+existing identity API flow.
 
 ## Next steps
 
