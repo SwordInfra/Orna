@@ -1,5 +1,8 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  '取消登录':'Cancel sign-in',
+  '继续登录':'Continue sign-in',
+  '请在 SwordLab 标签页完成登录。':'Finish signing in in the SwordLab tab.',
   'Safari 页码实验':'Safari page experiment',
   '实验性页码估算，仅保存用户确认的页码。':'Experimental page estimate; only user-confirmed pages are saved.',
   '正在读取 PDF 页面尺寸…':'Reading PDF page dimensions…',

@@ -3,7 +3,7 @@ await initLocale();
 const $=id=>document.getElementById(id);
 const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry'),status=$('account-status');
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
-let busy=false;
+let busy=false,awaitingAuthorization=false;
 const errorMessages={
   access_redirect:'账号服务返回了访问认证跳转，请联系 SwordLab 支持。',
   access_denied:'账号服务拒绝了访问，请重试或联系支持。',
@@ -40,15 +40,18 @@ $('account-back').addEventListener('click',event=>{
   returnToRecords().catch(()=>window.location.replace($('account-back').href));
 });
 function render(result){
-  const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
+  const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable', authorizing=result?.state==='authorizing';
+  awaitingAuthorization=authorizing;
   $('account-profile').hidden=!signedIn;
   $('account-name').textContent=signedIn?result.user.name:'';
   $('account-email').textContent=signedIn?result.user.email:'';
-  login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
+  login.hidden=signedIn||unavailable||authorizing;logout.hidden=!signedIn&&!unavailable&&!authorizing;retry.hidden=!unavailable&&!authorizing;
+  logout.textContent=t(authorizing?'取消登录':'退出登录');
+  retry.textContent=t(authorizing?'继续登录':'重试');
   $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
   $('account-website').hidden=!signedIn;
   if(unavailable&&result.error)showError(result.error);
-  else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':'尚未登录',unavailable?'error':signedIn?'success':'info');
+  else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':authorizing?'请在 SwordLab 标签页完成登录。':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
 async function action(type){
   if(busy)return;busy=true;
@@ -77,5 +80,6 @@ login.onclick=async()=>{
     }
     await action('login');
   }catch{showError('permission_denied');}
-};logout.onclick=()=>action('logout');retry.onclick=()=>action('status');
+};logout.onclick=()=>action('logout');retry.onclick=()=>action(awaitingAuthorization?'login':'status');
+window.addEventListener('focus',()=>{if(!busy&&awaitingAuthorization)action('status');});
 await action('status');
