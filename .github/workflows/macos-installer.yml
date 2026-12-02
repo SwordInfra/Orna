@@ -124,9 +124,9 @@ jobs:
           bash installer/macos/scripts/build-macos.sh "$RUNNER_TEMP/release"
           version=$(cat installer/macos/version.txt)
           if [[ "$RELEASE_BUILD" == 1 ]]; then
-            dmg="$RUNNER_TEMP/release/Orna-Installer-$version.dmg"
+            dmg="$RUNNER_TEMP/release/Orna-Installer-macOS-$version.dmg"
           else
-            dmg="$RUNNER_TEMP/release/Orna-Installer-$version-test.dmg"
+            dmg="$RUNNER_TEMP/release/Orna-Installer-macOS-$version-test.dmg"
           fi
           # Never attempt verification of an unmatched wildcard after a failed build.
           test -s "$dmg"

@@ -11,8 +11,8 @@ try {
   $test=Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
   if ($test.ExitCode -ne 0) { throw "Native tests failed: $($test.ExitCode)" }
   New-Item -ItemType Directory -Force $Output | Out-Null
-  $file=Join-Path $Output "Orna-Installer-$version.exe"
+  $file=Join-Path $Output "Orna-Installer-Windows-$version.exe"
   Copy-Item $exe $file
   $hash=(Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
-  Set-Content "$file.sha256" "$hash  Orna-Installer-$version.exe" -Encoding ascii
+  Set-Content "$file.sha256" "$hash  Orna-Installer-Windows-$version.exe" -Encoding ascii
 } finally { if (Test-Path $stage) { Remove-Item $stage -Recurse -Force } }
