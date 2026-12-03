@@ -1,75 +1,125 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAuthorization, parseCallback, createAccountClient } from '../src/account-client.mjs';
+import {createAuthorization,parseCallback,createAccountClient,ACCOUNT_AUTH_KEY,ACCOUNT_KEY} from '../src/account-client.mjs';
 
 const id='a'.repeat(32), redirect='https://'+id+'.chromiumapp.org/swordlab';
-test('authorization binds state, client and PKCE challenge; rejects forged callbacks', async()=>{
-  const auth=await createAuthorization(id,redirect);
-  const url=new URL(auth.url);
-  assert.equal(url.origin,'https://swordlab.dev');
-  assert.equal(url.searchParams.get('client_id'),id);
-  assert.equal(url.searchParams.get('redirect_uri'),redirect);
-  assert.equal(url.searchParams.get('code_challenge_method'),'S256');
-  assert.equal(url.searchParams.get('state'),auth.state);
-  assert.notEqual(url.searchParams.get('code_challenge'),auth.verifier);
-  const code='c'.repeat(43);
-  assert.equal(parseCallback(redirect+'?state='+auth.state+'&code='+code,auth),code);
-  for(const invalid of [redirect+'?state=wrong&code='+code,redirect+'?state='+auth.state+'&code=x','https://evil.test/swordlab?state='+auth.state+'&code='+code,redirect+'?state='+auth.state+'&code='+code+'&code='+code]){
-    assert.throws(()=>parseCallback(invalid,auth));
-  }
-});
-test('sign in stores only extension credential; sign out preserves records',async()=>{
-  const storage={books:[{id:'original'}]};
-  const calls=[];
-  const chrome={runtime:{id},identity:{getRedirectURL:()=>redirect,launchWebAuthFlow:async({url})=>redirect+'?state='+new URL(url).searchParams.get('state')+'&code='+'c'.repeat(43)},storage:{local:{
-    get:async key=>({[key]:storage[key]}),set:async values=>Object.assign(storage,values),remove:async key=>{delete storage[key];}
-  }}};
-  const fetcher=async(url,options)=>{calls.push([url,options]);if(url.endsWith('/token'))return Response.json({access_token:'t'.repeat(43),expires_at:Date.now()+50000,token_type:'Bearer'});if(url.endsWith('/me'))return Response.json({user:{id:'u',name:'Reader',email:'r@example.test'}});return Response.json({ok:true});};
-  const client=createAccountClient(chrome,fetcher);
-  assert.equal((await client.status()).state,'signed-out');
-  assert.equal((await client.signIn()).user.name,'Reader');
-  assert.equal(calls[0][1].credentials,'omit');
-  assert.equal(calls[1][1].headers.Authorization,'Bearer '+'t'.repeat(43));
-  assert.equal((await client.signOut()).state,'signed-out');
-  assert.deepEqual(calls.map(([url])=>url), ['token','me','logout'].map(endpoint=>'https://swordlab.dev/api/orna/v1/account/'+endpoint));
-  assert.deepEqual(storage,{books:[{id:'original'}]});
+const source={id:3,windowId:7,url:'chrome-extension://'+id+'/src/account.html'};
+const token='t'.repeat(43), user={id:'u',name:'Reader',email:'r@example.test'};
+const storageAPI=values=>({get:async key=>({[key]:values[key]}),set:async patch=>Object.assign(values,structuredClone(patch)),remove:async key=>{delete values[key];}});
+function fixture(){
+ const local={books:[{id:'original'}]},session={},tabs=new Map([[source.id,{...source}]]),calls=[];
+ let nextId=10;
+ const browser={runtime:{id},identity:{getRedirectURL:()=>redirect,launchWebAuthFlow:()=>assert.fail('must not open an auth popup')},
+  storage:{local:storageAPI(local),session:storageAPI(session)},tabs:{
+   create:async options=>{calls.push(['create',options]);const tab={id:nextId++,...options};tabs.set(tab.id,tab);return {...tab};},
+   get:async tabId=>{if(!tabs.has(tabId))throw Error('closed');return {...tabs.get(tabId)};},
+   update:async(tabId,props)=>{calls.push(['update',tabId,props]);if(!tabs.has(tabId))throw Error('closed');Object.assign(tabs.get(tabId),props);return {...tabs.get(tabId)};}
+  },windows:{update:async(...args)=>calls.push(['window',...args])}};
+ const pending=()=>session[ACCOUNT_AUTH_KEY];
+ const callback=(auth=pending()?.auth)=>{const url=new URL(auth.url);url.hash='orna-callback='+encodeURIComponent(redirect+'?state='+auth.state+'&code='+'c'.repeat(43));return url.href;};
+ return {local,session,tabs,calls,browser,pending,callback};
+}
+const successful=async(url,options)=>{
+ if(url.endsWith('/token'))return Response.json({access_token:token,expires_at:Date.now()+50000,token_type:'Bearer'});
+ if(url.endsWith('/me'))return Response.json({user});
+ if(url.endsWith('/logout'))return Response.json({ok:true});
+ throw Error('Unexpected request');
+};
+
+test('authorization binds state, client and PKCE challenge; rejects forged callbacks',async()=>{
+ const auth=await createAuthorization(id,redirect);
+ const url=new URL(auth.url);
+ assert.equal(url.origin,'https://swordlab.dev');
+ assert.equal(url.searchParams.get('client_id'),id);
+ assert.equal(url.searchParams.get('redirect_uri'),redirect);
+ assert.equal(url.searchParams.get('code_challenge_method'),'S256');
+ assert.equal(url.searchParams.get('state'),auth.state);
+ assert.notEqual(url.searchParams.get('code_challenge'),auth.verifier);
+ const code='c'.repeat(43);
+ assert.equal(parseCallback(redirect+'?state='+auth.state+'&code='+code,auth),code);
+ for(const invalid of [redirect+'?state=wrong&code='+code,redirect+'?state='+auth.state+'&code=x','https://evil.test/swordlab?state='+auth.state+'&code='+code,redirect+'?state='+auth.state+'&code='+code+'&code='+code])assert.throws(()=>parseCallback(invalid,auth));
 });
 
-test('logout during authorization prevents a late credential from being retained',async()=>{
-  const storage={};let release,entered;
-  const enteredPromise=new Promise(resolve=>{entered=resolve;});
-  const browser={runtime:{id},identity:{getRedirectURL:()=>redirect,launchWebAuthFlow:({url})=>new Promise(resolve=>{release=()=>resolve(redirect+'?state='+new URL(url).searchParams.get('state')+'&code='+'c'.repeat(43));entered();})},storage:{local:{
-    get:async key=>({[key]:storage[key]}),set:async values=>Object.assign(storage,values),remove:async key=>{delete storage[key];}
-  }}};
-  let revoked=false;
-  const fetcher=async url=>{
-    if(url.endsWith('/token'))return Response.json({access_token:'t'.repeat(43),expires_at:Date.now()+50000,token_type:'Bearer'});
-    if(url.endsWith('/logout')){revoked=true;return Response.json({ok:true});}
-    throw new Error('Unexpected request');
-  };
-  const client=createAccountClient(browser,fetcher);
-  const login=client.signIn();await enteredPromise;await client.signOut();release();
-  assert.equal((await login).state,'signed-out');
-  assert.equal((await client.localStatus()).state,'signed-out');
-  assert.equal(revoked,true);
-  assert.deepEqual(storage,{});
+test('opens a normal tab in the initiating browser window and reuses it on repeated login',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,successful);
+ assert.equal((await client.signIn(source)).state,'authorizing');
+ const pending=x.pending();
+ assert.equal(pending.sourceTabId,source.id);
+ assert.equal(pending.windowId,source.windowId);
+ assert.deepEqual(x.calls[0],['create',{windowId:source.windowId,url:'about:blank',active:true}]);
+ assert.equal(new URL(x.tabs.get(pending.tabId).url).searchParams.get('transport'),'tab');
+ assert.equal((await client.signIn(source)).state,'authorizing');
+ assert.equal(x.calls.filter(c=>c[0]==='create').length,1);
+ assert.equal((await client.status()).state,'authorizing');
 });
 
-test('login exposes safe failure categories for Access redirects, invalid grants, network and browser callbacks',async()=>{
-  const browser=()=>({runtime:{id},identity:{getRedirectURL:()=>redirect,launchWebAuthFlow:async({url})=>redirect+'?state='+new URL(url).searchParams.get('state')+'&code='+'c'.repeat(43)},storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}}}});
-  for(const [fetcher,code] of [
-    [async()=>new Response(null,{status:302,headers:{location:'https://example.test/private'}}),'access_redirect'],
-    [async()=>({type:'opaqueredirect',status:0,ok:false}),'access_redirect'],
-    [async()=>Response.json({error:'invalid_grant'},{status:400}),'invalid_grant'],
-    [async()=>Response.json({error:'unavailable'},{status:503}),'service_unavailable'],
-    [async()=>{throw new TypeError('sensitive network details');},'network_error'],
-    [async()=>new Response('<html>login</html>',{status:200}),'invalid_response']
-  ]){
-    const client=createAccountClient(browser(),async(url,options)=>{assert.equal(options.redirect,'manual');return fetcher();});
-    await assert.rejects(client.signIn(),{code});
-  }
-  const rejected=browser();rejected.identity.launchWebAuthFlow=async()=>{throw new Error('The user did not approve access.');};
-  await assert.rejects(createAccountClient(rejected).signIn(),{code:'authorization_cancelled'});
-  const invalid=browser();invalid.identity.launchWebAuthFlow=async()=>redirect+'?state=bad';
-  await assert.rejects(createAccountClient(invalid).signIn(),{code:'invalid_callback'});
+test('callback survives background restart, saves only extension credential and sign out preserves records',async()=>{
+ const x=fixture(),requests=[];
+ const fetcher=async(url,options)=>{requests.push([url,options]);return successful(url,options);};
+ await createAccountClient(x.browser,fetcher).signIn(source);
+ const {tabId}=x.pending(),url=x.callback();
+ x.tabs.get(tabId).url=url;
+ const resumed=createAccountClient(x.browser,fetcher);
+ const result=await resumed.completeSignIn(tabId,url);
+ assert.equal(result.result.user.name,'Reader');
+ assert.equal(result.flow.sourceTabId,source.id);
+ assert.equal(x.pending(),undefined);
+ assert.equal(requests[0][1].credentials,'omit');
+ assert.equal(requests[1][1].headers.Authorization,'Bearer '+token);
+ assert.deepEqual(Object.keys(x.local).sort(),[ACCOUNT_KEY,'books'].sort());
+ assert.equal((await resumed.signOut()).state,'signed-out');
+ assert.deepEqual(requests.map(([url])=>url),['token','me','logout'].map(endpoint=>'https://swordlab.dev/api/orna/v1/account/'+endpoint));
+ assert.deepEqual(x.local,{books:[{id:'original'}]});
+});
+
+test('rejects foreign tabs, origins, changed query state and forged callbacks before exchange',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,()=>assert.fail('must not exchange forged code'));
+ await client.signIn(source);
+ const {tabId}=x.pending(),url=x.callback();
+ assert.equal(await client.completeSignIn(tabId+1,url),null);
+ for(const bad of [url.replace('swordlab.dev','evil.test'),url.replace('/account/','/other/'),url.replace('transport=tab','transport=popup'),url.replace('code_challenge_method=S256','code_challenge_method=plain'),url.replace(/state%3D[A-Za-z0-9_-]+/,'state%3Dwrong')])assert.equal(await client.completeSignIn(tabId,bad),null);
+ assert.ok(x.pending());
+ await client.cancelSignIn(tabId);
+ assert.equal(x.pending(),undefined);
+ assert.equal((await client.status()).state,'signed-out');
+});
+
+test('logout during token exchange prevents a late credential from being retained',async()=>{
+ const x=fixture();let release,entered,revoked=false;
+ const enteredPromise=new Promise(resolve=>{entered=resolve;});
+ const client=createAccountClient(x.browser,async(url,options)=>{
+  if(url.endsWith('/token')){entered();await new Promise(resolve=>{release=resolve;});}
+  if(url.endsWith('/logout'))revoked=true;
+  return successful(url,options);
+ });
+ await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+ const completion=client.completeSignIn(tabId,url);await enteredPromise;
+ await client.signOut();release();
+ assert.equal(await completion,null);
+ assert.equal((await client.localStatus()).state,'signed-out');assert.equal(revoked,true);
+ assert.deepEqual(x.local,{books:[{id:'original'}]});
+});
+
+test('duplicate callback events exchange the one-time code only once',async()=>{
+ const x=fixture();let requests=0;
+ const client=createAccountClient(x.browser,async(url,options)=>{if(url.endsWith('/token'))requests++;return successful(url,options);});
+ await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+ const results=await Promise.all([client.completeSignIn(tabId,url),client.completeSignIn(tabId,url)]);
+ assert.equal(requests,1);assert.equal(results.filter(Boolean).length,1);
+});
+
+test('login exposes safe failure categories for redirects, invalid grants and network errors',async()=>{
+ for(const [fetcher,code] of [
+  [async()=>new Response(null,{status:302,headers:{location:'https://example.test/private'}}),'access_redirect'],
+  [async()=>({type:'opaqueredirect',status:0,ok:false}),'access_redirect'],
+  [async()=>Response.json({error:'invalid_grant'},{status:400}),'invalid_grant'],
+  [async()=>Response.json({error:'unavailable'},{status:503}),'service_unavailable'],
+  [async()=>{throw new TypeError('sensitive network details');},'network_error'],
+  [async()=>new Response('<html>login</html>',{status:200}),'invalid_response']
+ ]){
+  const x=fixture(),client=createAccountClient(x.browser,async(url,options)=>{assert.equal(options.redirect,'manual');return fetcher();});
+  await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+  const result=await client.completeSignIn(tabId,url);
+  assert.equal(result.error,code);assert.equal(x.pending(),undefined);
+ }
 });

@@ -108,6 +108,7 @@ export const EN = Object.freeze({
   "暂时无法验证账号，请重试。": "Unable to verify account. Try again.",
   "已登录": "Signed in",
   "尚未登录": "Not signed in",
+  "请在浏览器标签页完成登录或注册。": "Complete sign-in or registration in the browser tab.",
   "已在本机退出，但远端会话撤销失败。": "Signed out locally, but remote revocation failed.",
   "登录未完成，请重试。": "Sign-in was not completed. Try again.",
   "账号服务返回了访问认证跳转，请联系 SwordLab 支持。": "Account service returned an access authentication redirect. Contact SwordLab support.",

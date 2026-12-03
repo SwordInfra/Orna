@@ -115,10 +115,16 @@ grant must return JSON 400, and an account query without a token must return
 JSON 401. The client refuses redirects and reports a localized error category
 without exposing credentials or callback parameters.
 
-- `identity.launchWebAuthFlow` opens the SwordLab-hosted account page. An
-  explicit sign-in requests the narrowly scoped optional `https://swordlab.dev/*`
-  host permission. No broad host grant, password handling or account requests
-  during normal local reading.
+- An explicit sign-in opens the SwordLab-hosted account page in a normal
+  tab in the initiating browser window, requesting only the optional
+  `https://swordlab.dev/*` host permission. The website must support
+  `transport=tab` before this release is published. The pending tab ID and
+  PKCE verifier are stored only in extension session storage, with a two-hour
+  expiry, and cleared after completion, cancellation, or sign-out. The
+  extension accepts the original URL and validated same-document callback
+  fragment only from that tab; no new permissions or website password handling
+  are needed. Completion returns to the library in the same window. No broad
+  host grant or account requests occur during normal local reading.
 - A random state and S256 PKCE verifier bind the callback to this browser flow.
   The background exchanges the one-time code with the versioned
   `/api/orna/v1/account/token` endpoint. It verifies identity using
