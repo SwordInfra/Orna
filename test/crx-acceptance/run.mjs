@@ -11,7 +11,7 @@ import {updatePackagePresent} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
 import * as windows from '../crx-windows/platform.mjs';
-import {readUninstalledState,uninstalledStateConfirmed,extensionListStatus} from '../crx-windows/uninstalled-state.mjs';
+import {readUninstalledState,uninstalledStateConfirmed,extensionListStatus,observeFreshExtensionList} from '../crx-windows/uninstalled-state.mjs';
 import {within,pollUntil} from './deadline.mjs';
 import {verifyNativeSeries} from './native-series.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -410,10 +410,18 @@ try{
    installed:async()=>{
     if(details.url()===windows.extensionDetailsUrl(meta.id))return await details.getByText(meta.title,{exact:true}).first().isVisible();
     assert.equal(details.url(),scheme+'://extensions/','unexpected extension removal page');
-    const aria=await details.locator('body').ariaSnapshot({timeout:5000});
-    const status=extensionListStatus(aria,meta.title);
-    assert.ok(status.ready,'extension list not hydrated');
-    return status.present;
+    return observeFreshExtensionList({
+     title:meta.title,
+     open:()=>page(scheme+'://extensions/'),
+     read:p=>p.locator('body').ariaSnapshot({timeout:5000}),
+     close:p=>p.close(),
+     record:async(aria,status)=>{
+      await writeFile(join(evidence,'windows-uninstall-fresh-list-aria.txt'),aria);
+      await writeFile(join(evidence,'windows-uninstall-fresh-list-status.json'),JSON.stringify(status,null,2));
+      const state=await readUninstalledState(profileDir,meta.id);
+      await writeFile(join(evidence,'windows-uninstall-pre-revoke-state.json'),JSON.stringify(state,null,2));
+     }
+    });
    },
    clickRemove:async()=>{confirm=await windows.removeFromEdge({
     details,meta,nativeConsent:()=>windows.uninstallConsent(child.pid,meta.title,evidence),
