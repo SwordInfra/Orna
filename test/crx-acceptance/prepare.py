@@ -30,7 +30,9 @@ else:
     original = {'manifest_version': 3, 'permissions': ['storage'], 'action': {'default_popup': 'status.html'}}
     VERSIONS = ['1.0.0', '1.0.1', '1.0.2']
 PROFILE = 'dev.swordlab.experimental.crx.' + BROWSER
-TITLE = 'Orna CRX Test ' + BROWSER
+# Short disposable name fits Edge's narrow native Add Extension dialog.
+TITLE = 'OrnaCI-E' if BROWSER == 'edge' else 'OrnaCI-C'
+PROFILE_TITLE = 'Orna CRX Test ' + BROWSER
 ROOT.mkdir(parents=True, exist_ok=True)
 
 key = ROOT / 'disposable-key.pem'
@@ -54,5 +56,5 @@ document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((
 finally:
     key.unlink(missing_ok=True)
 (ROOT/('Orna-'+BROWSER+'.mobileconfig')).write_bytes(profile_bytes(BROWSER,eid,URL,sources=[SOURCE,URL+'*',R2_SOURCE],experiment=True))
-(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE, 'r2Source': R2_SOURCE, 'assetSource': URL+'*', 'installUrl': INSTALL_URL, 'browser': BROWSER, 'r2Account': ACCOUNT}))
+(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'profileTitle': PROFILE_TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE, 'r2Source': R2_SOURCE, 'assetSource': URL+'*', 'installUrl': INSTALL_URL, 'browser': BROWSER, 'r2Account': ACCOUNT}))
 print(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE}))

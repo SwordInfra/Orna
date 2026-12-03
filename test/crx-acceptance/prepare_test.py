@@ -44,10 +44,13 @@ class FullPayload(unittest.TestCase):
             meta = json.loads((out/'metadata.json').read_text())
             self.assertEqual(meta['versions'], ['0.0.55', '0.0.56', '0.0.57'])
             self.assertEqual(meta['url'], url)
+            self.assertEqual(meta['title'], 'OrnaCI-C')
+            self.assertEqual(meta['profileTitle'], 'Orna CRX Test chrome')
             for v in meta['versions']:
                 with unpack(out/f'Orna-{v}.crx') as z:
                     manifest = json.loads(z.read('manifest.json'))
                     self.assertEqual(manifest['version'], v)
+                    self.assertEqual(manifest['name'], meta['title'])
                     self.assertEqual(manifest['background']['service_worker'], 'src/background.js')
                     self.assertEqual(manifest['update_url'], url+'update.xml')
                     self.assertEqual(manifest['permissions'], ['storage'])
@@ -60,6 +63,7 @@ class FullPayload(unittest.TestCase):
             profile = plistlib.loads((out/'Orna-chrome.mobileconfig').read_bytes())
             prefs = profile['PayloadContent'][0]['PayloadContent']['com.google.Chrome']['Forced'][0]['mcx_preference_settings']
             self.assertEqual(prefs, {'ExtensionInstallSources': ['https://swordlab.dev/products/orna/download/ci/'+'a'*32+'/*',url+'*', r2_source], 'ExtensionInstallAllowlist': [meta['id']]})
+            self.assertEqual(profile['PayloadDisplayName'], meta['profileTitle'])
             self.assertEqual(profile['PayloadScope'], 'User')
             self.assertFalse(profile['PayloadRemovalDisallowed'])
             self.assertFalse((out/'disposable-key.pem').exists())

@@ -59,3 +59,14 @@ third version without uninstalling; the local storage sentinel, a real Orna reco
 with PDF progress, and an IndexedDB cover must survive activation and restart.
 Preflight records whether the browser actually returned throttled; a successful
 direct overwrite alone does not imply that throttling was observed.
+
+The second experiment separates package staging and actual runtime activation.
+Use a short disposable extension name for native consent; the profile name
+remains unchanged. Once the third package is staged, release all extension
+views and CDP, observe idle activation, then try the installed extension's
+`runtime.reload()` if needed. Record the activation mode and reload attempt.
+A diagnostic restart after failed in-session activation never passes the
+no-restart gate. Stage durations, bounded browser operations and independent
+workflow step deadlines leave time to publish evidence and clean R2. On
+failed browser cleanup, only the disposable spawned process may be killed;
+forced cleanup does not count as successful normal shutdown.
