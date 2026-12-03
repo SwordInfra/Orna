@@ -15,12 +15,13 @@ required.
 ## In-extension update
 
 Production CRX installations expose **Settings → Software Update** in both the
-toolbar popup and the full library, with a separate sidebar entry in the
-library. About displays only the installed version. The user initiates
+toolbar popup and the full library, immediately before About in both layouts. About displays only the installed version. The user initiates
 `runtime.requestUpdateCheck()`; no periodic app-owned update polling is added.
 The browser's `onUpdateAvailable` event or a successful update-check response
-offers the newer staged version. A dismissible banner is shown while Orna is
-open, and **Update now** calls `runtime.reload()` only when the browser has
+offers the newer staged version. A red count of 1 appears on Software Update
+only while a newer version is pending. A dismissible floating notification
+is shown while Orna is open; dismissal is shared across views for that version
+and does not clear the count. **Update now** calls `runtime.reload()` only when the browser has
 reported an available newer version. The installed manifest remains the
 authoritative version; an update is never reported as installed before the
 new runtime loads. Browser throttling and errors are shown separately.

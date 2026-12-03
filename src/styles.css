@@ -887,9 +887,15 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .crx-update-card[data-state="current"] .crx-update-status,
 .crx-update-card[data-state="available"] .crx-update-status { color:var(--accent-dark); }
 .crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
-.crx-update-banner { display:flex; align-items:center; gap:8px; padding:8px 12px; margin:8px 16px; border:1px solid var(--accent-border); border-radius:9px; color:var(--accent-dark); background:var(--accent-pale); font-size:12px; }
+.crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
+.crx-update-banner > svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:var(--accent-dark); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .crx-update-banner span { flex:1; min-width:0; font-weight:600; }
 .crx-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
 .crx-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
-.library .crx-update-banner { max-width:1120px; margin:8px auto; }
+/* Notification count is the sole red accent and never reserves space when hidden. */
+.settings-nav [data-settings-section="update"], .popup #settings-update h3 { position:relative; }
+.settings-nav [data-settings-section="update"]:has(.crx-update-badge:not([hidden])) { padding-right:29px; }
+.crx-update-badge { position:absolute; right:5px; top:3px; display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; border-radius:999px; background:#d92d20; color:white; font-size:11px; line-height:1; font-weight:650; font-variant-numeric:tabular-nums; }
+.popup #settings-update h3 .crx-update-badge { right:0; top:0; }
+.crx-update-badge[hidden] { display:none; }
 .crx-update-banner[hidden], .crx-update-card [hidden] { display:none; }

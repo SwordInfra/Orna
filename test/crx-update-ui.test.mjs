@@ -7,13 +7,13 @@ import {installCrxUpdateUI} from '../src/crx-update-ui.mjs';
 
 const manifest={version:'0.0.59',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'};
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
-function fixture({stored}={}){
+function fixture({stored,installed=manifest}={}){
  const listeners=[],changes=[],calls=[];
  let result,fail=false,reply;
- const runtime={getManifest:()=>manifest,onUpdateAvailable:{addListener:fn=>listeners.push(fn)},
+ const runtime={getManifest:()=>installed,onUpdateAvailable:{addListener:fn=>listeners.push(fn)},
    requestUpdateCheck:fn=>{calls.push('check');reply=fn;},
    reload:()=>{calls.push('reload');if(fail)throw Error('reload');}};
- const api={runtime,storage:{session:{get:async()=>stored??{},set:async value=>{stored=value;}},onChanged:{addListener:fn=>changes.push(fn)}}};
+ const api={runtime,storage:{session:{get:async()=>stored??{},set:async value=>{stored={...stored,...value};}},onChanged:{addListener:fn=>changes.push(fn)}}};
  return {api,calls,emit:version=>listeners.forEach(fn=>fn({version})),
    reply:(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;},
    failReload:()=>{fail=true;},get stored(){return stored;}};
@@ -28,12 +28,12 @@ async function page(path,api,inline=false){
 test('CRX has a visible independent update section in both settings interfaces, not a nested About action',async()=>{
  for(const [path,inline] of [['src/library.html',true],['src/popup.html',false]]){
   const x=fixture(),{doc,settings,about,ui}=await page(path,x.api,inline);
-  assert.equal(settings.querySelector('#settings-general').nextElementSibling.id,'settings-update');
+  assert.equal(settings.querySelector('#settings-about').previousElementSibling.id,'settings-update');
   assert.ok(ui.card.querySelector('[data-check]'));
   assert.equal(ui.card.querySelector('[data-current-version]').textContent,manifest.version);
   assert.equal(about.querySelector('[data-check]'),null);
   assert.match(about.textContent,/0\.0\.59/);
-  if(inline)assert.equal(doc.querySelector('[data-settings-section="general"]').nextElementSibling.getAttribute('aria-controls'),'settings-update');
+  if(inline)assert.equal(doc.querySelector('[data-settings-section="about"]').previousElementSibling.getAttribute('aria-controls'),'settings-update');
   assert.equal(ui.banner.hidden,true);
   assert.deepEqual(x.calls,[]); // Never automatically call the throttled on-demand API.
  }
@@ -104,7 +104,7 @@ test('modern callback shape, stale versions and dismissal do not lose the settin
 test('full library scroll spy sees the CRX section and About remains last',async()=>{
  const {installSettingsNavigation}=await import('../src/settings-navigation.mjs');
  const x=fixture(),{doc,settings}=await page('src/library.html',x.api,true);
- const ids=['general','update','appearance','permissions','cloud','backup','about'];
+ const ids=['general','appearance','permissions','cloud','backup','update','about'];
  assert.deepEqual([...doc.querySelectorAll('#settings-nav [data-settings-section]')].map(b=>b.dataset.settingsSection),ids);
  assert.deepEqual([...settings.querySelectorAll(':scope > .settings-card')].map(s=>s.id),ids.map(id=>'settings-'+id));
  const scroll=doc.querySelector('#view-settings');
@@ -119,6 +119,43 @@ test('full library scroll spy sees the CRX section and About remains last',async
  const nav=installSettingsNavigation(doc);
  nav.reset();
  doc.querySelector('[data-settings-section="update"]').click();
- assert.equal(scroll.scrollTop,150);
+ assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
+});
+
+test('show the red count only for a newer browser-confirmed release, in both settings layouts',async()=>{
+ for(const [path,inline] of [['src/library.html',true],['src/popup.html',false]]){
+  const x=fixture(),{doc,ui}=await page(path,x.api,inline);
+  const badge=doc.querySelector('[data-update-badge]');
+  assert.equal(doc.querySelectorAll('[data-update-badge]').length,1);
+  assert.ok(badge.hidden);
+  assert.equal(badge.textContent,'1');
+  assert.ok(badge.closest(inline?'[data-settings-section="update"]':'#settings-update'));
+  x.emit('0.0.59');assert.ok(badge.hidden);
+  x.emit('0.0.60');assert.equal(badge.hidden,false);
+  assert.equal(ui.banner.hidden,false);
+  assert.ok(ui.banner.classList.contains('crx-update-pop'));
+  ui.banner.querySelector('[data-dismiss]').click();
+  assert.equal(ui.banner.hidden,true);
+  assert.equal(badge.hidden,false);
+  x.emit('0.0.61');assert.equal(ui.banner.hidden,false);
+  assert.equal(badge.textContent,'1');
+ }
+});
+
+test('dismissed pop stays dismissed across views while pending badge remains, and installed version clears both',async()=>{
+ const x=fixture(),first=await page('src/popup.html',x.api);
+ x.emit('0.0.60');await tick();
+ first.ui.banner.querySelector('[data-dismiss]').click();await tick();
+ const y=fixture({stored:x.stored}),second=await page('src/library.html',y.api,true);
+ await tick();
+ assert.equal(second.ui.banner.hidden,true);
+ assert.equal(second.doc.querySelector('[data-update-badge]').hidden,false);
+ assert.equal(second.ui.card.querySelector('[data-install]').hidden,false);
+ y.emit('0.0.61');assert.equal(second.ui.banner.hidden,false);
+ const z=fixture({stored:x.stored,installed:{...manifest,version:'0.0.60'}});
+ const updated=await page('src/library.html',z.api,true);
+ await tick();
+ assert.equal(updated.ui.banner.hidden,true);
+ assert.equal(updated.doc.querySelector('[data-update-badge]').hidden,true);
 });

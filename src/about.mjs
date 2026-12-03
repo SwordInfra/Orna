@@ -99,7 +99,7 @@ export function installSettings(doc = document, language, send = message => chro
     <section id="settings-about" class="settings-card" aria-labelledby="open-about"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
 `;
   if(isCrxDistribution(manifest)){
-    dialog.querySelector('#settings-general').after(createCrxUpdateSection(doc,manifest,inline));
+    dialog.querySelector('#settings-about').before(createCrxUpdateSection(doc,manifest,inline));
   }
   if (inline) {
     const general=dialog.querySelector('#settings-general');
@@ -117,9 +117,9 @@ export function installSettings(doc = document, language, send = message => chro
     permissions.innerHTML='<h3 id="settings-permissions-title">访问权限</h3>';
     permissions.append(general.querySelector('.settings-local-file'),general.querySelector('.about-links'));
     permissions.querySelector('[data-cover-authorization] span').firstChild.nodeValue='网站内容访问';
-    (dialog.querySelector('#settings-update')||general).after(appearance,permissions);
+    general.after(appearance,permissions);
     const backup=doc.querySelector('#settings-backup');
-    if (backup) dialog.querySelector('#settings-about').before(backup);
+    if (backup) (dialog.querySelector('#settings-update')||dialog.querySelector('#settings-about')).before(backup);
     for (const item of doc.querySelectorAll('#settings-nav [data-settings-section]')) {
       const section=dialog.querySelector('#'+item.getAttribute('aria-controls'));
       const heading=section?.querySelector('h3');

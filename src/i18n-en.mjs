@@ -1,6 +1,7 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
   '软件更新':'Software Update',
+  '有 1 个软件更新':'1 software update available',
   '当前版本':'Current version',
   '检查更新过于频繁，请稍后再试。':'Too many update checks. Please try again later.',
   '新版本已准备就绪。':'An update is ready to install.',

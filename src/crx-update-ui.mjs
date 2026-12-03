@@ -2,6 +2,7 @@ import {t} from './i18n.mjs';
 
 const UPDATE_URL='https://assets.swordlab.dev/orna/crx/update.xml';
 const PENDING_KEY='ornaCrxPendingUpdate';
+const DISMISSED_KEY='ornaCrxDismissedUpdate';
 const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 12-2L20 9M4 15l2.5 3a7 7 0 0 0 12-2"/></svg>';
 
 export const isCrxDistribution=manifest=>manifest?.update_url===UPDATE_URL;
@@ -36,9 +37,20 @@ export function createCrxUpdateSection(doc,manifest,inline){
   button.type='button';button.className='settings-nav-item';button.dataset.settingsSection='update';
   button.setAttribute('aria-controls',section.id);
   button.innerHTML=icon+'<span>'+t('软件更新')+'</span>';
-  nav?.querySelector('[data-settings-section="general"]')?.after(button);
+  nav?.querySelector('[data-settings-section="about"]')?.before(button);
+  button.append(createBadge(doc));
+ }else{
+  section.querySelector('h3').append(createBadge(doc));
  }
  return section;
+}
+
+function createBadge(doc){
+ const badge=doc.createElement('span');
+ badge.className='crx-update-badge';badge.dataset.updateBadge='';
+ badge.hidden=true;badge.textContent='1';
+ badge.setAttribute('role','img');badge.setAttribute('aria-label',t('有 1 个软件更新'));
+ return badge;
 }
 
 // Only live extension UI listens; do not keep the MV3 worker awake or override
@@ -50,8 +62,8 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  const card=doc.querySelector('#settings-update'),header=doc.querySelector('header');
  if(!card||!header)return null;
  const banner=doc.createElement('section');
- banner.className='crx-update-banner';banner.hidden=true;
- banner.innerHTML='<span role="status" aria-live="polite"></span><button class="primary" type="button" data-install></button><button class="icon-button" type="button" data-dismiss>×</button>';
+ banner.className='crx-update-banner crx-update-pop';banner.hidden=true;
+ banner.innerHTML=icon+'<span role="status" aria-live="polite"></span><button class="primary" type="button" data-install></button><button class="icon-button" type="button" data-dismiss>×</button>';
  banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
  banner.querySelector('[data-install]').textContent=t('立即更新');
  header.after(banner);
@@ -69,6 +81,7 @@ export function installCrxUpdateUI(doc=document,api=chrome){
   card.querySelector('[data-target-version]').textContent=pending;
   const message={current:'已是最新版本',throttled:'检查更新过于频繁，请稍后再试。','check-error':'无法检查更新，请重试。',available:'新版本已准备就绪。',restarting:'正在重新启动 Orna…','install-error':'更新失败，请重试。'}[mode];
   status.hidden=!message;status.textContent=message?t(message):'';
+  for(const badge of doc.querySelectorAll('[data-update-badge]'))badge.hidden=!pending;
   banner.hidden=!pending||dismissed===pending;
   banner.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
   banner.querySelector('[data-install]').disabled=working;
@@ -81,9 +94,14 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  }
  runtime.onUpdateAvailable?.addListener(({version})=>offer(version,true));
  api.storage?.onChanged?.addListener((changes,area)=>{
-  if(area==='session')offer(changes[PENDING_KEY]?.newValue);
+  if(area!=='session')return;
+  if(changes[DISMISSED_KEY]?.newValue){dismissed=changes[DISMISSED_KEY].newValue;render();}
+  offer(changes[PENDING_KEY]?.newValue);
  });
- void session?.get(PENDING_KEY).then(values=>offer(values[PENDING_KEY])).catch(()=>{});
+ void session?.get([PENDING_KEY,DISMISSED_KEY]).then(values=>{
+  if(!dismissed&&values[DISMISSED_KEY])dismissed=values[DISMISSED_KEY];
+  offer(values[PENDING_KEY]);render();
+ }).catch(()=>{});
  check.addEventListener('click',()=>{
   if(checking||pending)return;
   checking=true;mode='checking';render();
@@ -110,7 +128,7 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  }
  install.addEventListener('click',activate);
  banner.querySelector('[data-install]').addEventListener('click',activate);
- banner.querySelector('[data-dismiss]').addEventListener('click',()=>{dismissed=pending;render();});
+ banner.querySelector('[data-dismiss]').addEventListener('click',()=>{dismissed=pending;render();void session?.set({[DISMISSED_KEY]:dismissed}).catch(()=>{});});
  render();
  return {card,banner};
 }
