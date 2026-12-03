@@ -148,3 +148,25 @@ The normalized original URL remains the logical progress identity. Switching to/
 A live reader is focused first. A newly opened online reader always pulls its current server revision while Cloud Sync is enabled, even if it was synchronized seconds ago. Settings are refreshed independently of reading. A new cloud-backed reader requests a fresh signed R2 URL concurrently with the progress pull; no Resume API or wire protocol change is needed. Opening an online PDF enters the cloud path only with a valid, unexpired account credential. Local files and signed-out opens skip both cloud configuration and PDF storage state. Native captures with a saved page are reused while their reader lifecycle remains settled, rather than expiring after two seconds. Tab close, URL navigation, account changes and source changes invalidate the in-memory snapshot; a failed capture, a missing page or a service-worker restart also requires a fresh bounded pre-open capture. Unknown tab events are conservatively treated as invalidations. The pre-open native read has a 250 ms cooperative deadline, while normal background sampling retains its original timeout. The pre-open sample is reused for restoration instead of reading SQLite twice again after a pull. Signing has a three-second deadline and falls back to the source URL on failure. The two independent I/O budgets overlap, not add. A pull timeout retains the local page; a rejected account or inactive mode discards the signed URL and triggers settings refresh. Durable progress and settings mutations remain serialized. No signature or URL is logged or exported. The service-worker console emits [Orna] Continue reading stage timings (queueMs, nativeMs, progressMs, signingMs, totalMs) without book identifiers. The timings end at tab creation, not PDF rendering. These deadlines are cooperative I/O budgets, not hard guarantees on browser scheduling or other durable mutations.
 
 For repeatable stage measurements and the 0.0.22 baseline, see [Continue reading performance benchmark](resume-benchmark.md).
+
+### Persistent device authentication
+
+Orna uses the v2 account exchange and a durable device identity. Access
+credentials expire, but the device session does not expire merely from
+inactivity, browser restart or network loss. The background account client
+serializes renewal and persists the complete rotation proposal before sending.
+Exact replay recovers a lost response; a confirmed revoked grant requires
+reauthorization. Existing live legacy credentials are upgraded by the settings
+maintenance alarm; a legacy credential that already expired before upgrade
+requires one interactive authorization.
+
+All authenticated cloud requests share the background credential manager.
+A 401 on a persistent session may trigger a single renewal and retry; network
+failure leaves local identity and progress intact. The local session scope
+is stable across token rotations, including the legacy upgrade, so cached
+settings, PDF storage state and observed revisions are not reset. The 30-second
+maintenance alarm and connectivity recovery resume network activity without
+requiring the account page. Explicit sign-out clears active credentials locally
+and durably queues remote revocation when offline. Account-owned local data
+isolation is tracked separately in #204 and lossless reconciliation in #203;
+do not publish this authentication change alone.

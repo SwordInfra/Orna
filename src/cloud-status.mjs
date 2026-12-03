@@ -1,4 +1,4 @@
-import {ACCOUNT_KEY} from './account-client.mjs';
+import {ACCOUNT_KEY,storedCredential,credentialScope} from './account-client.mjs';
 
 export const CLOUD_STATUS_KEY='ornaCloudSyncStatusV1';
 const idle=(state='unavailable')=>({state,lastSyncAt:null,syncState:'idle'});
@@ -11,9 +11,7 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
   let active=null;
   async function scope(){
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
-    if(!c||!Number.isFinite(c.expiresAt)||c.expiresAt<=Date.now()||!/^[A-Za-z0-9_-]{43}$/.test(c.token||''))return null;
-    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.token));
-    return btoa(String.fromCharCode(...new Uint8Array(digest)));
+    return credentialScope(storedCredential(c));
   }
   async function cached(id){
     if(!id)return idle('signed-out');

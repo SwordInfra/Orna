@@ -44,6 +44,8 @@ test('signed out or switched credentials never expose cached status of another a
   s.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+60000};
   assert.equal((await s.monitor.snapshot()).lastSyncAt,null);
   s.data[ACCOUNT_KEY].expiresAt=0;
+  assert.equal((await s.monitor.snapshot()).state,'unavailable');
+  delete s.data[ACCOUNT_KEY];
   assert.equal((await s.monitor.snapshot()).state,'signed-out');
 });
 test('disabled mode resets success; a partial batch is not a global up-to-date claim',async()=>{
@@ -70,4 +72,13 @@ test('a settings refresh cannot hide a failed progress sync after a successful c
   assert.equal((await s.monitor.status()).syncState,'error');
   s.fail(null);await s.monitor.sync();
   assert.equal((await s.monitor.snapshot()).syncState,'success');
+});
+
+test('expiry and access-token rotation retain the same device sync status',async()=>{
+  const s=setup();s.data[ACCOUNT_KEY].scope='device:stable';
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100});await s.monitor.sync();
+  s.data[ACCOUNT_KEY].expiresAt=0;
+  assert.equal((await s.monitor.snapshot()).lastSyncAt,100);
+  s.data[ACCOUNT_KEY].token='b'.repeat(43);
+  assert.equal((await s.monitor.snapshot()).lastSyncAt,100);
 });

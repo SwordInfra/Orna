@@ -1,11 +1,24 @@
 // Only the background worker owns credentials. Reading records never enter this module.
 export const ACCOUNT_KEY='swordlabAccountCredential';
+export const REVOCATIONS_KEY='ornaPendingDeviceRevocations';
 export const ACCOUNT_AUTH_KEY='swordlabAccountAuthorization';
 const AUTH_TTL=2*60*60*1000;
 const ORIGIN='https://swordlab.dev';
 const API=ORIGIN+'/api/orna/v1/account/';
 const pattern=/^[A-Za-z0-9_-]{43}$/;
 const base64url=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const validToken=value=>typeof value==='string'&&pattern.test(value);
+export const credentialIdentity=c=>c?.scope||(validToken(c?.token)?c.token:null);
+export const sameCredential=(a,b)=>Boolean(credentialIdentity(a)&&credentialIdentity(b)&&(credentialIdentity(a)===credentialIdentity(b)||(!a.scope||!b.scope)&&a.token===b.token));
+export async function credentialScope(c){
+  if(!credentialIdentity(c))return null;
+  if(c.scope)return c.scope;
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.token));
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+}
+export const storedCredential=c=>validToken(c?.token)&&Number.isFinite(c.expiresAt)?c:null;
+export const cloudCredential=c=>{const value=storedCredential(c);return value&&(value.refreshToken||value.renewal||value.expiresAt>Date.now())?value:null;};
+const validUser=u=>typeof u?.id==='string'&&Boolean(u.id)&&typeof u.name==='string'&&typeof u.email==='string';
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
 const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited']);
 export const accountErrorCode=error=>errorCodes.has(error?.code)?error.code:'authorization_failed';
@@ -53,7 +66,7 @@ function isAuthorizationPage(value,auth){
 export function createAccountClient(browser,fetcher=fetch){
   const storage=browser.storage.local;
   const session=browser.storage.session;
-  let pending=null, storageQueue=Promise.resolve();
+  let pending=null, storageQueue=Promise.resolve(), renewing=null, revoking=null;
   const completing=new Set();
   const serial=task=>{
     const next=storageQueue.then(task,task);
@@ -69,12 +82,7 @@ export function createAccountClient(browser,fetcher=fetch){
     return flow;
   }
   async function credential(){
-    const value=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
-    if(!value)return null;
-    if(!pattern.test(value.token||'')||!Number.isFinite(value.expiresAt)||value.expiresAt<=Date.now()){
-      await storage.remove(ACCOUNT_KEY);return null;
-    }
-    return value;
+    return storedCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
   }
   async function request(path,{token,body}={}){
     const headers={};
@@ -87,38 +95,156 @@ export function createAccountClient(browser,fetcher=fetch){
     if(response.type==='opaqueredirect'||(response.status>=300&&response.status<400))throw accountError('access_redirect');
     return response;
   }
+  function decode(data,previous){
+    if(data?.token_type!=='Bearer'||!validToken(data.access_token)||!Number.isFinite(data.expires_at))throw accountError('invalid_response');
+    if(!data.refresh_token&&!previous?.refreshToken)return {token:data.access_token,expiresAt:data.expires_at};
+    if(!validToken(data.refresh_token)||typeof data.device_id!=='string'||!data.device_id||!validUser(data.user)||
+      previous?.deviceId&&previous.deviceId!==data.device_id||previous?.user&&previous.user.id!==data.user.id)throw accountError('invalid_response');
+    return {token:data.access_token,expiresAt:data.expires_at,refreshToken:data.refresh_token,deviceId:data.device_id,user:data.user,scope:previous?.scope||'device:'+data.device_id};
+  }
+  async function enqueueRevocation(c,{clear=false}={}){
+    if(!c){if(clear)await storage.remove(ACCOUNT_KEY);return;}
+    const tokens=[c.refreshToken,c.renewal?.next_refresh_token].filter(validToken);
+    const items=tokens.length?tokens.map(refreshToken=>({refreshToken})): [{token:c.token}];
+    if(c.renewal&&!c.refreshToken)items.push({token:c.token});
+    const old=(await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[];
+    const queue=[...new Map([...old,...items].map(item=>[item.refreshToken||item.token,item])).values()];
+    await storage.set({[REVOCATIONS_KEY]:queue,...(clear?{[ACCOUNT_KEY]:{signedOut:true}}:{})});
+    if(clear)await storage.remove(ACCOUNT_KEY);
+  }
+  function drainRevocations(){
+    if(revoking)return revoking;
+    revoking=(async()=>{
+      const items=(await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[];
+      for(const item of items){
+        try{
+          const r=await request('logout',item.refreshToken?{body:{client_id:browser.runtime.id,refresh_token:item.refreshToken}}:{token:item.token,body:{}});
+          if(!r.ok)continue;
+          await serial(async()=>{
+            const queue=((await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[]).filter(i=>(i.refreshToken||i.token)!==(item.refreshToken||item.token));
+            if(queue.length)await storage.set({[REVOCATIONS_KEY]:queue});else await storage.remove(REVOCATIONS_KEY);
+          });
+        }catch{}
+      }
+      return !((await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[]).length;
+    })().finally(()=>{revoking=null;});
+    return revoking;
+  }
+  async function ensureAccess({expected,force=false,upgrade=false}={}){
+    // One shared renewal per active session. Wait for a concurrent renewal,
+    // then recheck the original identity before using its result.
+    if(renewing){await renewing;const c=await serial(credential);return c&&(!expected||sameCredential(c,expected))&&c.expiresAt>Date.now()?c:null;}
+    const operation=(async()=>{
+      let c=await serial(credential);
+      if(!c||expected&&!sameCredential(c,expected))return null;
+      if(!c.refreshToken&&!upgrade&&!c.renewal&&c.expiresAt>Date.now())return c;
+      if(c.refreshToken&&!force&&!c.renewal&&c.expiresAt>Date.now()+30000)return c;
+      if(!c.refreshToken&&!c.renewal&&c.expiresAt<=Date.now())throw accountError('invalid_grant');
+      for(let attempt=0;attempt<2;attempt++){
+        const old=c;
+        c=await serial(async()=>{
+          const current=await credential();
+          if(!sameCredential(current,old))return null;
+          if(current.renewal)return current;
+          const next={...current,scope:await credentialScope(current),renewal:{client_id:browser.runtime.id,next_access_token:random(),next_refresh_token:random()}};
+          await storage.set({[ACCOUNT_KEY]:next});return next;
+        });
+        if(!c)return null;
+        const path=c.refreshToken?'refresh':'upgrade';
+        const response=await request(path,{...(c.refreshToken?{}:{token:c.token}),body:{...c.renewal,...(c.refreshToken?{refresh_token:c.refreshToken}:{})}});
+        if(!response.ok){
+          if(response.status===400&&(await readJSON(response))?.error==='invalid_grant'){
+            await serial(async()=>{if(sameCredential(await credential(),c))await storage.remove(ACCOUNT_KEY);});
+            throw accountError('invalid_grant');
+          }
+          throw responseError(response);
+        }
+        const data=await readJSON(response);
+        if(data.access_token!==c.renewal.next_access_token||data.refresh_token!==c.renewal.next_refresh_token)throw accountError('invalid_response');
+        const next=decode(data,c);
+        const saved=await serial(async()=>{
+          if(!sameCredential(await credential(),c)){await enqueueRevocation(next);return false;}
+          await storage.set({[ACCOUNT_KEY]:next});return true;
+        });
+        if(!saved){void drainRevocations();return null;}
+        c=next;
+        if(c.expiresAt>Date.now())return c;
+      }
+      throw accountError('service_unavailable');
+    })();
+    renewing=operation;
+    try{return await operation;}finally{if(renewing===operation)renewing=null;}
+  }
+  async function maintain(){
+    await drainRevocations();
+    try{return await ensureAccess({upgrade:true});}catch{return null;}
+  }
+  async function authorizedFetch(url,options,expected){
+    if(!String(url).startsWith(ORIGIN+'/api/orna/v1/'))throw accountError('access_denied');
+    let c;
+    try{c=await ensureAccess({expected});}catch(error){const latest=await serial(credential);if(!latest?.refreshToken&&latest?.expiresAt>Date.now()&&sameCredential(latest,expected))c=latest;else throw error;}
+    if(!c||!sameCredential(c,expected))throw accountError('access_denied');
+    const send=async value=>{
+      options.signal?.throwIfAborted();
+      const headers={...options.headers,Authorization:'Bearer '+value.token};
+      return fetcher(url,{...options,headers});
+    };
+    let response=await send(c);
+    if(response.status===401&&c.refreshToken){
+      const current=await serial(credential);
+      const next=await ensureAccess({expected,force:current?.token===c.token});
+      if(!next||!sameCredential(next,expected))throw accountError('access_denied');
+      response=await send(next);
+    }
+    if(!sameCredential(await serial(credential),expected)||response.status===401&&c.refreshToken)throw accountError('access_denied');
+    return response;
+  }
   async function status(){
     const saved=await serial(credential);
     if(!saved)return {state:await serial(authorization)?'authorizing':'signed-out'};
     try{
-      const response=await request('me',{token:saved.token});
-      if(response.status===401){
-        // A concurrently completed sign-in must not be cleared by a stale response.
-        await serial(async()=>{if((await credential())?.token===saved.token)await storage.remove(ACCOUNT_KEY);});
+      const c=await ensureAccess({expected:saved});
+      if(!c)return {state:'signed-out'};
+      let response=await request('me',{token:c.token});
+      if(response.status===401&&c.refreshToken){
+        const next=await ensureAccess({expected:c,force:true});
+        if(!next)return {state:'signed-out'};
+        response=await request('me',{token:next.token});
+      }
+      if(response.status===401&&!c.refreshToken){
+        await serial(async()=>{if(sameCredential(await credential(),c))await storage.remove(ACCOUNT_KEY);});
         return {state:'signed-out'};
       }
       if(!response.ok)throw responseError(response);
       const {user}=await readJSON(response)||{};
-      if(!user||typeof user.id!=='string'||typeof user.name!=='string'||typeof user.email!=='string')throw accountError('invalid_response');
-      if((await serial(credential))?.token!==saved.token)return {state:'signed-out'};
-      return {state:'signed-in',user:{id:user.id,name:user.name,email:user.email}};
-    }catch(error){return {state:'unavailable',error:accountErrorCode(error)};}
+      if(!validUser(user)||c.user&&c.user.id!==user.id)throw accountError('invalid_response');
+      return await serial(async()=>{
+        const latest=await credential();if(!sameCredential(latest,c))return {state:'signed-out'};
+        if(JSON.stringify(latest.user)!==JSON.stringify(user))await storage.set({[ACCOUNT_KEY]:{...latest,user}});
+        return {state:'signed-in',user};
+      });
+    }catch(error){
+      const latest=await serial(credential);
+      if(!sameCredential(latest,saved))return {state:'signed-out'};
+      if(validUser(latest.user))return {state:'signed-in',user:latest.user,offline:true,error:accountErrorCode(error)};
+      return {state:'unavailable',error:accountErrorCode(error)};
+    }
   }
   async function exchange(auth,callback,accept){
     let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
-    const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}});
+    const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier,session_version:2}});
     if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
     const data=await readJSON(response);
-    if(data?.token_type!=='Bearer'||!pattern.test(data.access_token||'')||!Number.isFinite(data.expires_at)||data.expires_at<=Date.now())throw accountError('invalid_response');
+    const next=decode(data);if(next.expiresAt<=Date.now())throw accountError('invalid_response');
     const result=await serial(async()=>{
       if(!await accept())return {accepted:false};
       const previous=await credential();
-      await storage.set({[ACCOUNT_KEY]:{token:data.access_token,expiresAt:data.expires_at}});
+      await storage.set({[ACCOUNT_KEY]:next});
       return {accepted:true,previous};
     }).catch(()=>{throw accountError('storage_error');});
-    if(!result.accepted){await request('logout',{token:data.access_token,body:{}}).catch(()=>{});return {state:'signed-out'};}
+    if(!result.accepted){await serial(()=>enqueueRevocation(next));await drainRevocations();return {state:'signed-out'};}
     const {previous}=result;
-    if(previous&&previous.token!==data.access_token)await request('logout',{token:previous.token,body:{}}).catch(()=>{});
+    if(previous&&!sameCredential(previous,next)){await serial(()=>enqueueRevocation(previous));void drainRevocations();}
     return status();
   }
   function signIn(sourceTab){
@@ -191,18 +317,12 @@ export function createAccountClient(browser,fetcher=fetch){
     });
   }
   async function signOut(){
-    const saved=await serial(async()=>{
+    await serial(async()=>{
       await session?.remove(ACCOUNT_AUTH_KEY);
-      const value=await credential();
-      await storage.remove(ACCOUNT_KEY);
-      return value;
+      await enqueueRevocation(await credential(),{clear:true});
     });
-    if(!saved)return {state:'signed-out'};
-    try{
-      const response=await request('logout',{token:saved.token,body:{}});
-      return {state:'signed-out',revoked:response.ok};
-    }catch{return {state:'signed-out',revoked:false};}
+    return {state:'signed-out',revoked:await drainRevocations()};
   }
   const localStatus=async()=>({state:await serial(credential)?'signed-in':'signed-out'});
-  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn};
+  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,authorizedFetch};
 }

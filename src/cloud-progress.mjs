@@ -1,5 +1,5 @@
 import {createRecordStore,bookKey} from './record-store.mjs';
-import {ACCOUNT_KEY} from './account-client.mjs';
+import {ACCOUNT_KEY,cloudCredential,sameCredential} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
 import {validPage,pageProgress} from './pdf-progress.mjs';
 
@@ -73,17 +73,17 @@ function createProgressIndex(){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
 }
-export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,onSettingsInvalidated=()=>{}}={}){
+export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,onSettingsInvalidated=()=>{},authorizedFetch=(url,opts)=>fetcher(url,opts)}={}){
   const storage=browser.storage.local;
   const records=createRecordStore(storage);
   const progressIndex=createProgressIndex();
   const credential=async()=>{
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
-    return c&&keyPattern.test(c.token||'')&&c.expiresAt>Date.now()?c:null;
+    return cloudCredential(c);
   };
-  async function request(path,token,body,signal){
+  async function request(path,c,body,signal){
     signal?.throwIfAborted();
-    const res=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
+    const res=await authorizedFetch(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+c.token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)},c);
     signal?.throwIfAborted();
     if(res.status===401)return null;
     if(res.status===400&&path==='library/list'){
@@ -101,7 +101,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
   }
   async function settings(c,signal){
     if(!c)return null;
-    const result=await request('settings',c.token,undefined,signal);
+    const result=await request('settings',c,undefined,signal);
     if(!result)return null;
     if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string')throw Error('Invalid sync settings');
     return result;
@@ -116,7 +116,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(useCachedSettings&&!attach&&pdfStorage){
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
       const scope=await pdfStorage.sessionScope();
-      if(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&(await credential())?.token===c.token){
+      if(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
         signal?.throwIfAborted();
         const state=cfg.mode==='off'?'disabled':Object.hasOwn(providers,cfg.mode)?'enabled':'unsupported';
         return {state,mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
@@ -124,7 +124,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     if(cacheOnly){onSettingsInvalidated();return {state:'unavailable'};}
     const remote=await settings(c,signal);
-    if(!remote||(await credential())?.token!==c.token)return {state:'signed-out'};
+    if(!remote||!sameCredential(await credential(),c))return {state:'signed-out'};
     const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
     let cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
     if(cfg&&cfg.userId!==userId&&!attach)return {state:'account-changed',mode};
@@ -158,19 +158,19 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       await storage.set({[CLOUD_KEY]:cfg});
     }
     const settingsScope=pdfStorage?await pdfStorage.sessionScope():null;
-    if((await credential())?.token!==c.token)return {state:'signed-out'};
+    if(!sameCredential(await credential(),c))return {state:'signed-out'};
     signal?.throwIfAborted();
-    if(pdfStorage)await pdfStorage.configure(remote,c.token);
-    if((await credential())?.token!==c.token)return {state:'signed-out'};
+    if(pdfStorage)await pdfStorage.configure(remote,c.scope?c:c.token);
+    if(!sameCredential(await credential(),c))return {state:'signed-out'};
     cfg={...cfg,localEnabled:remote.sync_local_pdfs===true,settingsCheckedAt:Date.now(),settingsScope};
     await storage.set({[CLOUD_KEY]:cfg});
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
     return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};
   }
   const publicStatus=({state,mode,lastSyncAt})=>({state,mode,lastSyncAt:lastSyncAt||null});
-  const active=async p=>(await credential())?.token===p.c?.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===p.userId;
+  const active=async p=>sameCredential(await credential(),p.c)&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===p.userId;
   const librarySync=(p,options)=>library.sync({userId:p.userId,mode:p.mode,settingsUpdatedAt:p.cfg.settingsUpdatedAt,active:()=>active(p),
-    request:(op,body)=>request('library/'+op,p.c.token,body,options.signal),...options});
+    request:(op,body)=>request('library/'+op,p.c,body,options.signal),...options});
   const status=async(signal,{refresh=false}={})=>{
     const p=await prepare({signal,useCachedSettings:!refresh});
     if(library&&p.userId&&p.state==='disabled')await librarySync(p,{signal});
@@ -218,7 +218,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       if(error.code==='signed-out')return {state:'signed-out'};
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
-      if(cfg?.userId===prepared.userId&&(await credential())?.token===prepared.c.token){
+      if(cfg?.userId===prepared.userId&&sameCredential(await credential(),prepared.c)){
         await storage.set({[CLOUD_KEY]:{...cfg,mode:null,known:{},cursor:0,lastSyncAt:null}});
         onSettingsInvalidated();
       }
@@ -251,9 +251,9 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     const byId=new Map((await records.getMany(chosen.map(e=>e.id))).map(b=>[b.id,b]));
     const batch=chosen.filter(e=>{const b=byId.get(e.id),i=identities[e.position];return b?.tracked&&b.url===i.url&&recordKind(b)===recordKind(i)&&b.cloudLocalId===i.cloudLocalId;}).map(e=>({book:byId.get(e.id),key:e.key}));
     if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
-    const active=async()=>(await credential())?.token===c.token&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===userId;
+    const active=async()=>sameCredential(await credential(),c)&&(await storage.get(CLOUD_KEY))[CLOUD_KEY]?.userId===userId;
     if(!await active())return {state:'signed-out'};
-    const pulled=await request('progress/pull',c.token,{keys:batch.map(e=>e.key)},signal);
+    const pulled=await request('progress/pull',c,{keys:batch.map(e=>e.key)},signal);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
     const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(Object.entries(cfg.known||{}).filter(([key,value])=>{const entry=index.byKey.get(key);return entry&&entry.id===value?.bookId;}));
@@ -289,7 +289,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     if(changes.length){
       if(!await active())return {state:'signed-out'};
-      const pushed=await request('progress/push',c.token,{changes},signal);
+      const pushed=await request('progress/push',c,{changes},signal);
       if(!pushed)return {state:'signed-out'};
       if(!Array.isArray(pushed.results)||pushed.results.length!==changes.length||new Set(pushed.results.map(r=>r.key)).size!==changes.length)throw Error('Invalid cloud response');
       for(const result of pushed.results){
