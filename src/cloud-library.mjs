@@ -21,6 +21,37 @@ function localSource(raw){
   return url;
 }
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const editableFields=p=>p?.kind==='category'?['name']:p?.kind==='record'?['title','category_id','reading_status']:[];
+const validTime=t=>Number.isSafeInteger(t)&&t>0;
+function fieldTimes(p,t){
+  return Object.fromEntries(editableFields(p).filter(k=>validTime(t?.[k])).map(k=>[k,t[k]]));
+}
+function withTimes(item,times){
+  const next={...item};
+  if(Object.keys(times).length)next.libraryFieldTimes=times;
+  else delete next.libraryFieldTimes;
+  return next;
+}
+// Only actual local metadata mutations get timestamps. Sync/download and
+// unrelated PDF, cover and browsing-statistics updates never stamp fields.
+export function stampRecordFields(next,previous,now=Date.now()){
+  const before=previous&&{title:previous.title,category_id:previous.shelfId,reading_status:getReadingStatus(previous)};
+  const after={title:next.title,category_id:next.shelfId,reading_status:getReadingStatus(next)};
+  const times={...next.libraryFieldTimes};
+  let changed=false;
+  for(const key of Object.keys(after))if(!before||before[key]!==after[key]){
+    times[key]=now;changed=true;
+  }
+  return changed?withTimes(next,times):next;
+}
+export function stampCategoryName(next,previous,now=Date.now()){
+  return previous?.name===next.name?next:withTimes(next,{name:now});
+}
+export function stampRecordChanges(books,previous,now=Date.now()){
+  const old=new Map(previous.map(b=>[b.id,b]));
+  return books.map(b=>stampRecordFields(b,old.get(b.id),now));
+}
+
 export async function libraryKey(user,p){
   const type=p.kind==='category'?'category':p.source;
   const id=p.kind==='category'?p.id:type==='local_pdf'?p.local_id:p.url;
@@ -57,20 +88,23 @@ function canonical(p){
 async function validateRow(user,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
+  const rawTimes=row.field_times;
+  if(rawTimes!=null&&(!p||typeof rawTimes!=='object'||Array.isArray(rawTimes)||
+    Object.entries(rawTimes).some(([k,v])=>!editableFields(p).includes(k)||!validTime(v))))throw Error('Invalid library field times');
   if(p&&await libraryKey(user,p)!==row.key)throw Error('Invalid library identity');
   const m=row.pdf_metadata;
   if(m!==undefined&&(!p||p.kind!=='record'||p.source==='web'||!m||
     !(m.page_count===null||Number.isSafeInteger(m.page_count)&&m.page_count>0&&m.page_count<=10000000)||
     !(m.cover_id===null||uuid(m.cover_id))))throw Error('Invalid PDF metadata');
-  return {...row,payload:p};
+  return {...row,payload:p,field_times:fieldTimes(p,rawTimes)};
 }
 async function entries(user,books,shelves){
   const map=new Map();
   for(const shelf of shelves){
-    const p=categoryPayload(shelf);if(p)map.set(await libraryKey(user,p),{payload:p,id:shelf.id});
+    const p=categoryPayload(shelf);if(p)map.set(await libraryKey(user,p),{payload:p,id:shelf.id,times:fieldTimes(p,shelf.libraryFieldTimes)});
   }
   for(const book of books){
-    const p=payload(book);if(p){const key=await libraryKey(user,p);if(!map.has(key))map.set(key,{payload:p,id:book.id});}
+    const p=payload(book);if(p){const key=await libraryKey(user,p);if(!map.has(key))map.set(key,{payload:p,id:book.id,times:fieldTimes(p,book.libraryFieldTimes)});}
   }
   return map;
 }
@@ -144,27 +178,34 @@ export function createCloudLibrary(storage){
     let local=await entries(userId,books,shelves);
     const apply=(row,{mergeLocal=false}={})=>{
       const previous=state.known[row.key],existing=local.get(row.key);
-      let p=row.payload;
-      // A newer remote revision wins for conflicting edits to the same field,
-      // but must not erase an independent local edit that has not been sent.
-      if(mergeLocal&&p?.kind==='record'&&previous?.payload?.kind==='record'&&existing?.payload?.kind==='record'){
-        const baseline=previous.payload,localPayload=existing.payload;
+      let p=row.payload,times=fieldTimes(p,row.field_times);
+      // Compare independently observed field operations, including edits
+      // that returned a field to its previous value. With unknown historical
+      // times retain the original baseline-based independent-edit policy.
+      if(mergeLocal&&p&&existing?.payload?.kind===p.kind){
+        const baseline=previous?.payload,localPayload=existing.payload;
         p={...p};
-        for(const field of ['title','category_id','reading_status']){
-          if(equal(p[field],baseline[field])&&!equal(localPayload[field],baseline[field]))p[field]=localPayload[field];
+        for(const field of editableFields(p)){
+          const localAt=existing.times[field],remoteAt=times[field];
+          const localWins=validTime(localAt)&&validTime(remoteAt)?localAt>remoteAt:
+            baseline?.kind===p.kind&&equal(p[field],baseline[field])&&!equal(localPayload[field],baseline[field]);
+          if(localWins){
+            p[field]=localPayload[field];
+            if(validTime(localAt))times[field]=localAt;else delete times[field];
+          }
         }
       }
       if(p===null){
         const old=existing?.payload||previous?.payload;
         if(old?.kind==='category'){
           const id=old.id;shelves=shelves.filter(s=>s.id!==id);
-          books=books.map(b=>b.shelfId===id?{...b,shelfId:'reading'}:b);
+          books=books.map(b=>b.shelfId===id?withTimes({...b,shelfId:'reading'},Object.fromEntries(Object.entries(b.libraryFieldTimes||{}).filter(([k])=>k!=='category_id'))):b);
         }else if(existing)books=books.filter(b=>b.id!==existing.id);
         local.delete(row.key);
       }else if(p.kind==='category'){
         const old=shelves.find(s=>s.id===p.id);
-        shelves=old?shelves.map(s=>s.id===p.id?{...s,name:p.name}:s):[...shelves,{id:p.id,name:p.name}];
-        local.set(row.key,{id:p.id,payload:p});
+        shelves=old?shelves.map(s=>s.id===p.id?withTimes({...s,name:p.name},times):s):[...shelves,withTimes({id:p.id,name:p.name},times)];
+        local.set(row.key,{id:p.id,payload:p,times});
       }else{
         const old=existing&&books.find(b=>b.id===existing.id);
         const id=old?.id||crypto.randomUUID();
@@ -173,8 +214,9 @@ export function createCloudLibrary(storage){
           url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
         if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.url)next.cloudSourceUrl=p.url;else delete next.cloudSourceUrl;if(p.content_hash)next.contentHash=p.content_hash;}
         if(p.reading_status!=='finished')delete next.finishedAt;
-        books=old?books.map(b=>b.id===id?next:b):[...books,next];
-        local.set(row.key,{id,payload:p});
+        const stamped=withTimes(next,times);
+        books=old?books.map(b=>b.id===id?stamped:b):[...books,stamped];
+        local.set(row.key,{id,payload:p,times});
       }
     };
     function applyMetadata(row){
@@ -201,7 +243,7 @@ export function createCloudLibrary(storage){
           // If the server applied our in-flight write, preserve edits made
           // after the request was sent; otherwise the new remote revision wins.
           const own=pending?.mutation_id===row.mutation_id;
-          if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)))apply(row,{mergeLocal:!own&&!intent});
+          if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)&&equal(local.get(row.key)?.times??{},fieldTimes(pending.payload,pending.field_times))))apply(row,{mergeLocal:!own&&!intent});
           if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
           delete state.pending[row.key];
           state.known[row.key]=row;
@@ -226,16 +268,17 @@ export function createCloudLibrary(storage){
     }
     // A category may have been deleted remotely while records still reference it.
     const shelfIds=new Set(shelves.map(s=>s.id));
-    books=books.map(b=>shelfIds.has(b.shelfId)?b:{...b,shelfId:'reading'});
+    books=books.map(b=>shelfIds.has(b.shelfId)?b:withTimes({...b,shelfId:'reading'},Object.fromEntries(Object.entries(b.libraryFieldTimes||{}).filter(([k])=>k!=='category_id'))));
     local=await entries(userId,books,shelves);
     const changes=[];
     for(const [key,entry] of local){
       const previous=state.known[key];
       if(state.deletes[key])delete state.deletes[key]; // explicitly re-added
-      if(equal(previous?.payload,entry.payload))continue;
+      if(equal(previous?.payload,entry.payload)&&equal(fieldTimes(entry.payload,previous?.field_times),entry.times))continue;
       const pending=state.pending[key];
       changes.push({key,payload:entry.payload,base_revision:previous?.revision||0,
-        mutation_id:pending&&pending.base_revision===(previous?.revision||0)&&equal(pending.payload,entry.payload)?pending.mutation_id:crypto.randomUUID()});
+        ...(Object.keys(entry.times).length?{field_times:entry.times}:{}),
+        mutation_id:pending&&pending.base_revision===(previous?.revision||0)&&equal(pending.payload,entry.payload)&&equal(fieldTimes(pending.payload,pending.field_times),entry.times)?pending.mutation_id:crypto.randomUUID()});
     }
     for(const [key,intent] of Object.entries(state.deletes)){
       const previous=state.known[key];
@@ -261,7 +304,7 @@ export function createCloudLibrary(storage){
         if(result.status==='quota')throw Error('Cloud library quota reached');
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
-        if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload))))throw Error('Invalid library write response');
+        if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times)))))throw Error('Invalid library write response');
         if(result.status==='conflict')apply(row,{mergeLocal:change.payload!==null});
         state.known[row.key]=row;
         applyMetadata(row);

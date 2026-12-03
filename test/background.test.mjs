@@ -123,8 +123,11 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
 
   const bookId = local.books[0].id;
   const originalRecord={...local.books[0]};
+  assert.deepEqual(Object.keys(originalRecord.libraryFieldTimes).sort(),['category_id','reading_status','title']);
   assert.equal((await action('rename-record',{bookId,title:'   新 PDF 标题   '})).ok,true);
-  assert.deepEqual(local.books[0],{...originalRecord,title:'新 PDF 标题'});
+  const renamedAt=local.books[0].libraryFieldTimes.title;
+  assert.ok(Number.isSafeInteger(renamedAt)&&renamedAt>=originalRecord.libraryFieldTimes.title);
+  assert.deepEqual(local.books[0],{...originalRecord,title:'新 PDF 标题',libraryFieldTimes:{...originalRecord.libraryFieldTimes,title:renamedAt}});
   assert.equal((await action('rename-record',{bookId,title:'  '})).ok,false);
   assert.equal((await action('rename-record',{bookId:'missing',title:'X'})).ok,false);
   assert.equal((await action('enroll-current',{tabId:101,expectedUrl:'file:///wrong.pdf',shelfId:'reading'})).ok,false);
@@ -154,16 +157,21 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   response = await action('move-book', { bookId, shelfId: newId });
   assert.equal(response.ok, true);
   assert.equal(local.books[0].shelfId, newId);
+  assert.equal(local.books[0].libraryFieldTimes.title,renamedAt);
+  assert.ok(Number.isSafeInteger(local.books[0].libraryFieldTimes.category_id));
   const beforeCategoryChange=structuredClone(local.books[0]);
   assert.equal((await action('rename-category',{shelfId:newId,name:'  技术文档  '})).ok,true);
   assert.equal(local.shelves.find(c=>c.id===newId).name,'技术文档');
+  assert.ok(Number.isSafeInteger(local.shelves.find(c=>c.id===newId).libraryFieldTimes.name));
   assert.deepEqual(local.books[0],beforeCategoryChange);
   assert.equal((await action('rename-category',{shelfId:'reading',name:'X'})).ok,false);
   assert.equal((await action('delete-category',{shelfId:'reading'})).ok,false);
   assert.equal((await action('delete-category',{shelfId:newId})).ok,true);
   assert.ok(storageWrites.at(-1).includes('shelves')&&storageWrites.at(-1).some(k=>k.startsWith('book:')));
   assert.equal(local.shelves.some(c=>c.id===newId),false);
-  assert.deepEqual(local.books[0],{...beforeCategoryChange,shelfId:'reading'});
+  const movedAt=local.books[0].libraryFieldTimes.category_id;
+  assert.ok(movedAt>=beforeCategoryChange.libraryFieldTimes.category_id);
+  assert.deepEqual(local.books[0],{...beforeCategoryChange,shelfId:'reading',libraryFieldTimes:{...beforeCategoryChange.libraryFieldTimes,category_id:movedAt}});
   assert.equal((await action('move-book',{bookId,shelfId:newId})).ok,false);
 
   response = await action('remove-book', { bookId });
@@ -331,6 +339,8 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(finished.readingStatus,'finished');
   assert.ok(Number.isSafeInteger(finished.finishedAt));
   assert.equal(finished.shelfId,originalWeb.shelfId);
+  assert.ok(Number.isSafeInteger(finished.libraryFieldTimes.reading_status));
+  assert.equal(finished.libraryFieldTimes.title,originalWeb.libraryFieldTimes.title);
   assert.equal((await action('set-reading-status', {bookId:webId,status:'bogus'})).ok,false);
   assert.equal((await action('set-reading-status', {bookId:'missing',status:'reading'})).ok,false);
   assert.equal(local.books.find(b => b.id === webId).readingStatus,'finished');
