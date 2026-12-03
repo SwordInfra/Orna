@@ -120,3 +120,20 @@ test('new locales translate static labels and preserve identifiers and user inpu
     } finally {setLocale('zh-CN');}
   }
 });
+
+test('Chinese display copy is polished without changing source message keys or user content',()=>{
+  const key='你的私人阅读空间';
+  try {
+    setLocale('zh-CN');
+    assert.equal(t(key),'你的专属阅读空间');
+    const doc=new JSDOM('<p>你的私人阅读空间</p><input value="你的私人阅读空间">').window.document;
+    localizeStatic(doc);
+    assert.equal(doc.querySelector('p').textContent,'你的专属阅读空间');
+    assert.equal(doc.querySelector('input').value,key);
+    assert.equal(t('登录是可选的。阅读记录保留在当前浏览器中。'),'登录可按需选择，阅读记录保留在当前浏览器中。');
+    setLocale('zh-TW');
+    assert.equal(t(key),'你的專屬閱讀空間');
+    setLocale('en');
+    assert.equal(t(key),'Your personal reading space');
+  }finally{setLocale('zh-CN');}
+});

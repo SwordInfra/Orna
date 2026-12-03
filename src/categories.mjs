@@ -144,7 +144,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
 }
 
 /** Shared visual language for non-editable filters, such as PDF source. */
-export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction } = {}) {
+export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction, displayName } = {}) {
   const document = mount.ownerDocument;
   let value = initialValue ?? options[0]?.id;
   const root = document.createElement('div');
@@ -190,7 +190,8 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   }
   function render() {
     if (!options.some(o => o.id === value)) value = options[0]?.id;
-    label.textContent = options.find(o => o.id === value)?.name ?? t('选择');
+    const selected = options.find(o => o.id === value);
+    label.textContent = (displayName ? displayName(selected) : selected?.name) ?? t('选择');
     choices.replaceChildren();
     for (const option of options) {
       const item = document.createElement('button');
