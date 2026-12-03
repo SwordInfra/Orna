@@ -32,11 +32,10 @@ class FullPayload(unittest.TestCase):
             (payload / 'vendor' / 'library.js').write_text('const x=1')
             (payload / 'manifest.json').write_text(json.dumps({
                 'manifest_version': 3, 'name': 'Orna', 'version': '0.0.55',
-                'permissions': ['storage', 'nativeMessaging'],
+                'permissions': ['storage'],
                 'key': 'old-public-key',
                 'background': {'service_worker': 'src/background.js'}
             }))
-            (payload / 'installed-version.json').write_text('{"version":"0.0.55"}')
             out = root / 'out'
             url = 'https://assets.swordlab.dev/orna/crx-ci/'+'a'*32+'/'
             account = 'b'*32
@@ -52,7 +51,7 @@ class FullPayload(unittest.TestCase):
                     self.assertEqual(manifest['background']['service_worker'], 'src/background.js')
                     self.assertEqual(manifest['update_url'], url+'update.xml')
                     self.assertEqual(manifest['permissions'], ['storage'])
-                    self.assertEqual(json.loads(z.read('installed-version.json'))['version'], v)
+                    self.assertNotIn('installed-version.json', z.namelist())
                     self.assertEqual(z.read('src/background.js'), b'console.log("runtime")')
                     self.assertIn('vendor/library.js', z.namelist())
                     self.assertIn('status.js', z.namelist())

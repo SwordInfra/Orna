@@ -1,7 +1,7 @@
 import {browserKind} from './browser/identity.mjs';
 export const WEB_INSTALL_URL='https://swordlab.dev/products/orna/download/';
 export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.navigator?.userAgent||''}={}){
- if(sender?.url!==WEB_INSTALL_URL&&sender?.url!==WEB_INSTALL_URL+'#macos-install')return null;
+ if(sender?.url!==WEB_INSTALL_URL)return null;
  if(sender.origin&&sender.origin!=='https://swordlab.dev')return null;
  if(!['orna-crx-install-status','orna-crx-open-library'].includes(message?.type)||Object.keys(message).length!==1)return null;
  const manifest=api.runtime.getManifest();

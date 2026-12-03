@@ -48,8 +48,9 @@ def validate_public(public):
 def production_manifest(original,public,base=ASSET_BASE):
     if original.get('manifest_version')!=3 or not valid_version(original.get('version')):
         raise ValueError('Invalid product manifest')
+    if any('nativeMessaging' in original.get(field,[]) for field in ('permissions','optional_permissions')):
+        raise ValueError('Native messaging is not permitted in CRX payloads')
     result={**original,'key':base64.b64encode(public).decode(),'update_url':base+'update.xml',
-            'permissions':[p for p in original.get('permissions',[]) if p!='nativeMessaging'],
             'externally_connectable':{'matches':[INSTALL_PAGE+'*']}}
     return result
 
@@ -111,7 +112,7 @@ def valid_path(name):
         raise ValueError('Unsafe ZIP path')
     if len(name)>512 or any(len(p)>255 for p in parts) or re.search(r'\.(pem|key|pfx|p12|map|ts)$',name,re.I):
         raise ValueError('Unexpected ZIP entry')
-    if name!='manifest.json' and not name.startswith(('src/','vendor/','_locales/','status.','installed-version.json')):
+    if name!='manifest.json' and not name.startswith(('src/','vendor/','_locales/','status.')):
         raise ValueError('Unexpected payload root')
 
 def check_names(names):
@@ -184,7 +185,7 @@ def load_payload(payload):
         if path.is_symlink(): raise ValueError('Unexpected symlink')
         if path.is_dir(): continue
         name=path.relative_to(payload).as_posix()
-        if name=='installed-version.json': continue
+        valid_path(name)
         if not path.is_file() or path.stat().st_size>MAX_BYTES: raise ValueError('Invalid payload file')
         files[name]=path.read_bytes()
     return files
