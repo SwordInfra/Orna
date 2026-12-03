@@ -52,7 +52,11 @@ do not remove the extension to update it.
 
 To add a local PDF, enable **Allow access to file URLs** in the extension
 details. In Edge, enable **Open PDFs to last viewed location when you reopen
-files**. Orna uses the browser's built-in PDF reader.
+files**. Orna uses the browser's built-in PDF reader. When browsing local PDFs,
+Windows starts at the C: drive on a fresh library, or the most recent saved
+Windows PDF directory. Other platforms use their native filesystem root or a
+compatible recent directory. Paths synchronized from an incompatible operating
+system are not used as browsing starting points.
 
 ## 安全升级与备份（重要）
 

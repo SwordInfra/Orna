@@ -10,7 +10,7 @@ import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
-import { createLocalPdfBrowser, localPdfDirectory } from './local-pdf-browser.mjs';
+import { createLocalPdfBrowser } from './local-pdf-browser.mjs';
 import { initLocale, t, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
@@ -188,7 +188,7 @@ const localBrowser=createLocalPdfBrowser({
 for(const selector of ['#browse-local-pdf','#replace-local-pdf']) $(selector).addEventListener('click',()=>{
   linkForm.close();
   addToast.clearError();
-  localBrowser.open(localPdfDirectory(state.records)).catch(addError);
+  localBrowser.open(state.records).catch(addError);
 });
 
 async function enroll(details,choice) {
