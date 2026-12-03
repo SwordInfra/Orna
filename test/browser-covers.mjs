@@ -102,6 +102,8 @@ try {
     if(!welcome) await sleep(100);
   }
   assert.ok(welcome,'fresh installation opens a welcome tab');
+  assert.deepEqual(await welcome.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'})),{ok:true,version:1});
+  assert.equal(await welcome.evaluate(async()=>(await chrome.storage.local.get('ornaDataSchema')).ornaDataSchema),1,'fresh install establishes V1');
   await welcome.waitForFunction(()=>document.documentElement.lang==='en' && !document.querySelector('#welcome-access').disabled);
   assert.equal(await welcome.locator('h1').textContent(),'Welcome to Orna');
   assert.equal(await welcome.evaluate(()=>chrome.permissions.contains({origins:['http://*/*','https://*/*']})),false);
@@ -335,6 +337,8 @@ try {
       return img?.complete && img.naturalWidth>0;
     },bookId,{timeout:25000});
   }
+  assert.deepEqual(await page.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'})),{ok:true,version:1});
+  assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('ornaDataSchema')).ornaDataSchema),1,'current V1 persists across restart');
   const rows = page.locator('.record-row');
   assert.equal(await rows.count(), 9);
   await waitReady('legacy-web');

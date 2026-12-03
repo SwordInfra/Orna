@@ -1,4 +1,4 @@
+import {gateSchemaPage} from './schema-page.mjs';
 import { initLocale } from './i18n.mjs';
 import { installWelcome } from './welcome.mjs';
-await initLocale();
-await installWelcome().refresh();
+if(await gateSchemaPage()){await initLocale();await installWelcome().refresh();}

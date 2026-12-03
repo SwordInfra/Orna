@@ -1,0 +1,183 @@
+{
+  "bookIndex": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "url": "file:///Users/fixture/Archive.pdf",
+      "tracked": true,
+      "kind": "pdf",
+      "type": "local",
+      "cloudLocalId": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "url": "https://example.test/book.pdf",
+      "tracked": true,
+      "kind": "pdf"
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "url": "https://example.test/article",
+      "tracked": true,
+      "kind": "web"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555555",
+      "url": "",
+      "tracked": true,
+      "kind": "pdf",
+      "type": "local",
+      "cloudLocalId": "66666666-6666-4666-8666-666666666666"
+    }
+  ],
+  "book:11111111-1111-4111-8111-111111111111": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "kind": "pdf",
+    "type": "local",
+    "url": "file:///Users/fixture/Archive.pdf",
+    "title": "Archive",
+    "tracked": true,
+    "shelfId": "reading",
+    "firstOpenedAt": 100,
+    "lastOpenedAt": 300,
+    "openCount": 5,
+    "readSeconds": 180,
+    "progress": {
+      "version": 2,
+      "page": 7,
+      "updatedAt": 300
+    },
+    "readingStatus": "reading",
+    "pdfMetadata": {
+      "url": "file:///Users/fixture/Archive.pdf",
+      "pageCount": 20
+    },
+    "cloudLocalId": "11111111-1111-4111-8111-111111111111"
+  },
+  "book:22222222-2222-4222-8222-222222222222": {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "kind": "pdf",
+    "type": "online",
+    "url": "https://example.test/book.pdf",
+    "title": "Online book",
+    "tracked": true,
+    "shelfId": "33333333-3333-4333-8333-333333333333",
+    "firstOpenedAt": 150,
+    "lastOpenedAt": 400,
+    "openCount": 3,
+    "readSeconds": 90,
+    "progress": {
+      "version": 2,
+      "page": 11,
+      "updatedAt": 400
+    },
+    "readingStatus": "finished"
+  },
+  "book:44444444-4444-4444-8444-444444444444": {
+    "id": "44444444-4444-4444-8444-444444444444",
+    "kind": "web",
+    "type": "online",
+    "url": "https://example.test/article",
+    "title": "Article",
+    "tracked": true,
+    "shelfId": "33333333-3333-4333-8333-333333333333",
+    "firstOpenedAt": 200,
+    "lastOpenedAt": 500,
+    "openCount": 2,
+    "readSeconds": 60,
+    "readingStatus": "unread"
+  },
+  "book:55555555-5555-4555-8555-555555555555": {
+    "id": "55555555-5555-4555-8555-555555555555",
+    "kind": "pdf",
+    "type": "local",
+    "url": "",
+    "title": "Cloud-restored PDF",
+    "tracked": true,
+    "shelfId": "reading",
+    "firstOpenedAt": 250,
+    "cloudLocalId": "66666666-6666-4666-8666-666666666666",
+    "progress": {
+      "version": 2,
+      "page": 3,
+      "updatedAt": 450
+    }
+  },
+  "shelves": [
+    {
+      "id": "reading",
+      "name": "未分类"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "Research"
+    }
+  ],
+  "uiTheme": "dark",
+  "uiLanguage": "ja",
+  "welcomeIntroduced": true,
+  "welcomeAuthorizationPending": false,
+  "swordlabAccountCredential": {
+    "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expiresAt": 1700000000000
+  },
+  "ornaCloudLibraryV1": {
+    "userId": "fixture-user",
+    "mode": "orna_cloud",
+    "cursor": 6,
+    "settingsUpdatedAt": 100,
+    "known": {},
+    "pending": {
+      "fixture-pending": {
+        "mutation_id": "77777777-7777-4777-8777-777777777777",
+        "base_revision": 2,
+        "payload": {
+          "kind": "record",
+          "source": "online_pdf",
+          "url": "https://example.test/book.pdf",
+          "title": "Online book"
+        }
+      }
+    },
+    "deletes": {
+      "fixture-deleted": {
+        "revision": 2,
+        "mutation_id": "88888888-8888-4888-8888-888888888888"
+      }
+    }
+  },
+  "ornaCloudProgressV1": {
+    "userId": "fixture-user",
+    "mode": "orna_cloud",
+    "known": {
+      "fixture-key": {
+        "bookId": "22222222-2222-4222-8222-222222222222",
+        "page": 11,
+        "revision": 3
+      }
+    },
+    "cursor": 1,
+    "lastSyncAt": 500
+  },
+  "ornaPdfStorageV1": {
+    "scope": "fixture-scope",
+    "enabled": true,
+    "localEnabled": true,
+    "records": {
+      "11111111-1111-4111-8111-111111111111": {
+        "status": "stored"
+      }
+    }
+  },
+  "coverStatuses": {
+    "11111111-1111-4111-8111-111111111111": {
+      "state": "ready",
+      "pageCount": 20,
+      "url": "file:///Users/fixture/Archive.pdf"
+    }
+  },
+  "ornaCloudSyncStatusV1": {
+    "scope": "fixture-scope",
+    "state": "enabled"
+  },
+  "nativeProgressDb": "file:///fixture/pdfSQLite"
+}

@@ -28,7 +28,7 @@ export async function finishAccountTab(browser,outcome,callbackUrl){
     await browser.tabs.remove(source.id);
   }
 }
-export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=fetch){
+export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=fetch,waitUntilReady=()=>Promise.resolve()){
   const client=createAccountClient(browser,fetcher);
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='swordlab-account')return false;
@@ -36,17 +36,17 @@ export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=f
     if(sender.id!==browser.runtime.id||!sender.url?.startsWith(browser.runtime.getURL('src/')))return false;
     const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut'}[message.type];
     if(!method)return false;
-    client[method](sender.tab).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
+    Promise.resolve().then(waitUntilReady).then(()=>client[method](sender.tab)).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
     return true;
   });
   browser.tabs?.onUpdated?.addListener((tabId,changes,tab)=>{
     const url=changes.url||(changes.status==='complete'?tab?.url:null);
     if(!url?.startsWith('https://swordlab.dev/account/?')||!url.includes('#orna-callback='))return;
-    void client.completeSignIn(tabId,url).then(async outcome=>{
+    void Promise.resolve().then(waitUntilReady).then(()=>client.completeSignIn(tabId,url)).then(async outcome=>{
       if(!outcome)return;
       if(outcome.result?.state==='signed-in'&&!outcome.error)onLogin();
       await finishAccountTab(browser,outcome,url);
     }).catch(()=>{});
   });
-  browser.tabs?.onRemoved?.addListener(tabId=>{void client.cancelSignIn(tabId).catch(()=>{});});
+  browser.tabs?.onRemoved?.addListener(tabId=>{void Promise.resolve().then(waitUntilReady).then(()=>client.cancelSignIn(tabId)).catch(()=>{});});
 }
