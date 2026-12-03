@@ -34,3 +34,17 @@ export async function waitForDesktopPid({readPid,launcherState,timeout=45000,int
  }while(Date.now()<deadline);
  throw Error('LaunchServices browser process timed out');
 }
+
+// Request an ephemeral loopback port for the isolated desktop test. The
+// caller separately verifies the listener's PID before connecting to CDP.
+export async function reserveLoopbackPort(){
+ const {createServer}=await import('node:net');
+ const server=createServer();
+ await new Promise((resolve,reject)=>{
+  server.once('error',reject);
+  server.listen(0,'127.0.0.1',resolve);
+ });
+ const {port}=server.address();
+ await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+ return port;
+}

@@ -9,8 +9,8 @@ on:
       mode:
         description: Refresh candidate
         type: choice
-        default: passive-launchservices
-        options: [passive-launchservices, passive, native]
+        default: both
+        options: [both, passive-launchservices, passive, native]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        mode: ["${{ inputs.mode || 'passive-launchservices' }}"]
+        mode: ${{ fromJSON(inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive' && '["passive"]' || inputs.mode == 'native' && '["native"]' || '["passive-launchservices","passive"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -38,3 +38,17 @@ test('desktop readiness reports a launcher failure and never claims a missing br
   timeout:15,interval:1
  }),/LaunchServices browser process timed out/);
 });
+
+test('desktop diagnostic port is allocated on loopback and accepts a new listener',async()=>{
+ const {reserveLoopbackPort}=await import('./process.mjs');
+ const {createServer}=await import('node:net');
+ const port=await reserveLoopbackPort();
+ assert.ok(Number.isInteger(port)&&port>0&&port<65536);
+ const server=createServer();
+ try{
+  await new Promise((resolve,reject)=>{
+   server.once('error',reject);server.listen(port,'127.0.0.1',resolve);
+  });
+  assert.equal(server.address().address,'127.0.0.1');
+ }finally{if(server.listening)await new Promise(resolve=>server.close(resolve));}
+});

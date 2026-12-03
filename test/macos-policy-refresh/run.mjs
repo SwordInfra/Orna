@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {spawn,execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile,writeFile,mkdir,stat,realpath} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,stat,realpath,readdir} from 'node:fs/promises';
 import {userInfo} from 'node:os';
-import {findOwnedEdgePid,waitForDesktopPid} from './process.mjs';
+import {findOwnedEdgePid,waitForDesktopPid,reserveLoopbackPort} from './process.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -41,7 +41,9 @@ async function preferenceFiles(){
 }
 try{
  await mkdir(profileDir,{recursive:true});
- const args=['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'];
+ const desktopPort=desktop?await reserveLoopbackPort():0;
+ result.requestedDebugPort=desktopPort;
+ const args=['--user-data-dir='+profileDir,'--remote-debugging-port='+desktopPort,'--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'];
  assert.equal(ownedPid(),null,'disposable data directory must not have an existing browser');
  result.preferenceFilesBeforeLaunch=await preferenceFiles();
  if(desktop){
@@ -49,7 +51,11 @@ try{
   // a unique test directory. No product launch or preferences are modified.
   const log=openSync(join(evidence,'browser.log'),'a');
   try{
-   launcher=spawn('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--args',...args],{stdio:['ignore',log,log]});
+   // open supports explicit redirection for the application itself.
+   // Redirecting only the launcher would miss early browser diagnostics.
+   const stdout=join(evidence,'edge-stdout.log'),stderr=join(evidence,'edge-stderr.log');
+   await writeFile(stdout,'');await writeFile(stderr,'');
+   launcher=spawn('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--stdin','/dev/null','--stdout',stdout,'--stderr',stderr,'--args',...args],{stdio:['ignore',log,log]});
    launcher.on('error',error=>{launchError=error;});
   }finally{closeSync(log);}
   desktopPid=await waitForDesktopPid({
@@ -63,11 +69,22 @@ try{
   finally{closeSync(log);}
  }
  const pid=desktop?desktopPid:child.pid;
+ result.pid=pid;
+ result.processSession=cmd('/bin/ps',['-p',String(pid),'-o','pid=,ppid=,uid=,tty=,command=']);
  const port=await pollUntil(async()=>{
   assert.ok(isRunning(pid),'original browser process not running');
-  const port=Number((await readFile(join(profileDir,'DevToolsActivePort'),'utf8')).split('\n')[0]);
-  return (await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)})).ok&&port;
- },30000,'Edge ready');
+  // The LaunchServices path uses an explicit port rather than requiring
+  // creation of DevToolsActivePort. Accept only our disposable Edge PID.
+  const port=desktop?desktopPort:Number((await readFile(join(profileDir,'DevToolsActivePort'),'utf8')).split('\n')[0]);
+  assert.ok(Number.isInteger(port)&&port>0&&port<65536,'invalid CDP port');
+  const response=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)});
+  if(!response.ok)return false;
+  if(desktop){
+   const listener=cmd('/usr/sbin/lsof',['-nP','-a','-p',String(pid),'-iTCP:'+port,'-sTCP:LISTEN','-t']);
+   assert.ok(listener.split(/\s+/).includes(String(pid)),'CDP listener must belong to the original browser');
+  }
+  return port;
+ },30000,'Edge CDP endpoint ready');
  browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{noDefaults:true});
  const ctx=browser.contexts()[0],policy=await ctx.newPage();
  await policy.goto('edge://policy/');
@@ -141,7 +158,21 @@ try{
  }
  console.log('MAC_POLICY_REFRESH_RESULT',JSON.stringify(result));
  // A negative result is experimental evidence, not approval.
-}catch(e){result.error=e.message;process.exitCode=1;console.error(e);}
+}catch(e){
+ result.error=e.message;process.exitCode=1;console.error(e);
+ // Preserve the real desktop before closing the browser or removing the
+ // fixture. A missing CDP endpoint must not conceal a native dialog.
+ try{cmd('/usr/sbin/screencapture',['-x',join(evidence,'failure-desktop.png')]);}catch{}
+ try{
+  const rows=processList().split('\n').filter(line=>line.includes(profileDir));
+  await writeFile(join(evidence,'failure-processes.txt'),rows.join('\n'));
+  await writeFile(join(evidence,'failure-profile-files.json'),JSON.stringify(await readdir(profileDir),null,2));
+  const pid=desktopPid||child?.pid;
+  if(pid){
+   try{cmd('/usr/bin/sample',[String(pid),'2','-file',join(evidence,'failure-process-sample.txt')]);}catch{}
+  }
+ }catch(diagnosticError){result.diagnosticError=diagnosticError.message;}
+}
 finally{
  if(observer)await observer.detach().catch(()=>{});
  if(browser)try{const c=await browser.newBrowserCDPSession();await within(()=>c.send('Browser.close'),5000,'browser close');}catch{}
