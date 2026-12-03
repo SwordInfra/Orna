@@ -151,11 +151,32 @@ try {
   assert.equal(await localePage.locator('.empty-state-title').textContent(),'No reading records yet');
   assert.equal(await localePage.locator('.empty-state-legacy').isVisible(),false);
   assert.equal(await localePage.locator('.site-header').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
-  assert.equal(await localePage.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 250)');
+  assert.equal(await localePage.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(227, 219, 242)');
+  const emptyLayout=await localePage.evaluate(()=>{
+    const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+    const panel=rect('#view-records'), empty=rect('.empty-state'), nav=rect('.library-tabs');
+    return {panelBottom:panel.bottom,viewport:innerHeight,emptyBottom:empty.bottom,
+      points:[[Math.round(panel.left+panel.width/2),innerHeight-16],
+        [Math.round(nav.left+nav.width/2),innerHeight-16],
+        [Math.round(empty.left+20),Math.round(empty.top+20)]]};
+  });
+  assert.ok(emptyLayout.viewport-emptyLayout.panelBottom>=80,JSON.stringify(emptyLayout));
+  assert.ok(emptyLayout.panelBottom>=emptyLayout.emptyBottom && emptyLayout.panelBottom-emptyLayout.emptyBottom<100,JSON.stringify(emptyLayout));
+  // Check painted pixels, not only the declared CSS tokens. The screenshot is
+  // the same one retained by CI for visual inspection.
+  const emptyScreenshot=await localePage.screenshot({scale:'css'});
   if(process.env.ORNA_UI_SCREENSHOTS){
     await mkdir(process.env.ORNA_UI_SCREENSHOTS,{recursive:true});
-    await localePage.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'empty-library-light.png')});
+    await writeFile(join(process.env.ORNA_UI_SCREENSHOTS,'empty-library-light.png'),emptyScreenshot);
   }
+  const painted=await localePage.evaluate(async({png,points})=>{
+    const bytes=Uint8Array.from(atob(png),c=>c.charCodeAt(0));
+    const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+    const canvas=new OffscreenCanvas(bitmap.width,bitmap.height);
+    const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+    return points.map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data).slice(0,3));
+  },{png:emptyScreenshot.toString('base64'),points:emptyLayout.points});
+  assert.deepEqual(painted,[[227,219,242],[227,219,242],[238,232,248]]);
   await localePage.locator('.empty-state-content .primary').click();
   assert.equal(await localePage.locator('#view-add').isVisible(),true);
   await localePage.locator('.top-tab[data-view="records"]').click();
@@ -1011,7 +1032,7 @@ try {
       )].filter(el=>el.getClientRects().length>0 && (theme==='dark'||!el.closest('.library-about-entry')));
       const active=document.querySelector('.library-tabs .top-tab.active');
       return controls.length>=(theme==='dark'?6:4) && active &&
-        getComputedStyle(active).backgroundColor===(theme==='dark'?expected.background:'rgb(232, 223, 248)') &&
+        getComputedStyle(active).backgroundColor===(theme==='dark'?expected.background:'rgb(222, 208, 244)') &&
         controls.every(el=>{
           const css=getComputedStyle(el);
           return css.backgroundColor===expected.background &&
@@ -1022,7 +1043,7 @@ try {
   await waitForRecordPalette('light');
   // Actual computed styles use the shared violet palette in every extension
   // view. Real thumbnails and semantic success/error states remain distinct.
-  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 250)');
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(227, 219, 242)');
   assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(101, 66, 183)');
   assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
   assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(121, 82, 200)');
@@ -1050,7 +1071,7 @@ try {
         panelBorder:panel.borderTopWidth==='1px' && panel.borderRadius==='12px',
         headerMatches:style('.records-header').backgroundColor===panel.backgroundColor,
         branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color && s.borderTopColor===control.borderTopColor),
-        active:style('.library-tabs .top-tab.active').backgroundColor===(theme==='dark'?control.backgroundColor:'rgb(232, 223, 248)'),
+        active:style('.library-tabs .top-tab.active').backgroundColor===(theme==='dark'?control.backgroundColor:'rgb(222, 208, 244)'),
         control:control.backgroundColor,
         threeLayers:new Set([canvas,panel.backgroundColor,control.backgroundColor]).size===3,
         flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
@@ -1061,7 +1082,7 @@ try {
         canvas
       };
     },theme);
-    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(245, 243, 250)'});
+    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(227, 219, 242)'});
     const status=page.locator('.record-status-menu').first();
     await status.locator('summary').click();
     const menu=await status.locator('.reading-menu-panel').evaluate(el=>({
@@ -1083,7 +1104,7 @@ try {
   await page.locator('#exit-settings').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
-  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(250, 248, 253)');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(238, 232, 248)');
   assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(121, 82, 200)');
   await themePopup.locator('[data-view="records"]').click();
   assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
