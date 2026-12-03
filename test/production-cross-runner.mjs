@@ -18,7 +18,7 @@ import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
-import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume} from './upgrade-retention-evidence.mjs';
+import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
@@ -466,6 +466,11 @@ async function acceptUpgrade(d){
     const {books,shelves}=await store.list(['shelves']);
     const stored=await chrome.storage.local.get(['swordlabAccountCredential','ornaDirectReloadAttempt']);
     const permissions=await chrome.permissions.getAll();
+    if(permissions.origins?.includes('<all_urls>')){
+      for(const origin of ['<all_urls>','http://*/*','https://*/*']){
+        if(!await chrome.permissions.contains({origins:[origin]}))throw Error('Missing effective grant: '+origin);
+      }
+    }
     const rows=[];
     for(const b of books){
       const row={id:b.id,kind:b.kind,type:b.type,url:b.url,title:b.title,shelfId:b.shelfId,readingStatus:b.readingStatus,page:b.progress?.page,pageCount:b.pdfMetadata?.pageCount};
@@ -522,7 +527,7 @@ async function acceptUpgrade(d){
   const activeAfter=await snapshot();
   assert.deepEqual(activeAfter.books,activeBefore.books,'new scoped library survives browser restart');
   assert.deepEqual(activeAfter.shelves,activeBefore.shelves);
-  assert.deepEqual(activeAfter.permissions,activeBefore.permissions,'explicitly granted permissions survive restart');
+  verifyPermissionRetention(activeBefore.permissions,activeAfter.permissions);
   const opened=await command(d,'open-record',{bookId:baselineLocal.id});
   if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
   else{
