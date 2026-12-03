@@ -12,6 +12,8 @@
 
 - Windows native CRX acceptance is change-scoped for Edge on a real Windows runner. Shared CRX transport and harness changes run both native platforms; Windows-only changes run Windows, not macOS. Ordinary PRs for business logic and version changes use Linux; real Windows Edge acceptance is mandatory for every new production CRX version. Windows Server runner acceptance does not establish unmanaged consumer Windows 11 compatibility; retain that distinction until real consumer verification. Never use production signing keys, forced install, domain enrollment or broad browser-security changes for acceptance.
 
+- Native Windows uninstall and authorization revocation have their own change-scoped dual-Windows CI in `test/crx-windows-uninstall/`. This qualification installs a signed fixture once; it is not called by the production release workflow. Preserve all existing install/update release gates. Uninstall-only changes must not allocate the regular native acceptance runners.
+
 ## Chrome and Edge architecture
 
 - Treat Google Chrome and Microsoft Edge as first-class supported browsers. Maintain one extension codebase, manifest, distribution payload, and shared browser-managed CRX distribution workflow; do not fork product features or introduce separate browser builds without a demonstrated platform requirement.

@@ -44,6 +44,7 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 ## Direct distribution
 
 - [CRX3 production distribution (Linux)](docs/crx-release.md)
+- [Windows native uninstall acceptance](test/crx-windows-uninstall/README.md)
 
 ## Install and update
 
