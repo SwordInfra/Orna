@@ -135,7 +135,7 @@ jobs:
               throw 'Expected an actual Windows 11 ARM64 client OS'
             }
           }
-      - name: Verify Edge installation, five native updates and removal on unmanaged Windows
+      - name: Verify normal Edge installation and five consecutive native updates on unmanaged Windows
         timeout-minutes: 15
         shell: pwsh
         env:

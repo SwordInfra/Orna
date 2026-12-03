@@ -45,11 +45,3 @@ export async function refreshPolicy(evidence,browserExecutable,profileDir){
  if(result.exitCode!==0)throw Error('Windows native silent policy refresh failed');
  return result;
 }
-
-export function uninstallConsent(pid,title,evidence){
- return ps('uninstall-consent.ps1',[String(pid),title,evidence]).includes('Native Remove extension clicked');
-}
-export function unrelatedPolicy(mode,evidence){
- ps('uninstall-policy.ps1',[mode,evidence]);
-}
-export {extensionDetailsUrl,verifyNativeRemoval,removeFromEdge} from './uninstall.mjs';
