@@ -68,6 +68,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   }
   async function configure(remote,expectedToken){
     const c=await credential();if(!c||expectedToken&&(typeof expectedToken==='string'?c.token!==expectedToken:!sameCredential(c,expectedToken)))return;
+    if(c.user?.id&&c.user.id!==remote.user_id)throw Error('Account changed');
     const scope=await credentialScope(c);
     const next={scope,userId:remote.user_id,enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source'};
     await serial(async()=>{

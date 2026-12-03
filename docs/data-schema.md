@@ -17,6 +17,17 @@ a consecutive migration and frozen historical fixtures. Future releases
 must retain the migration path from V1 unless an explicit support policy
 and safe recovery path supersede it.
 
+## Account library ownership baseline (#204)
+
+The candidate retains record schema V1 but introduces the independent
+`ornaAccountLibraryLayoutV1` ownership marker. Library keys in the inventory
+below are logical keys within `ornaLibrary:<encoded-owner>:` namespaces.
+Account and guest data are separate; pre-isolation shared keys are retained
+in quarantine, not assigned to the current login. See
+[account-owned library isolation](account-library-isolation.md) for the
+migration and access contract. Downgrade to the shared-library runtime is
+unsupported.
+
 ## V1 persistence inventory
 
 | Store | Data | Ownership |

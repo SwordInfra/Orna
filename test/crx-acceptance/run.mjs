@@ -126,8 +126,12 @@ async function readingData(write=false){
  try{
   return await bounded(()=>p.evaluate(async({write,token})=>{
    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-   const {putCover,getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
-   const store=createRecordStore(chrome.storage.local),id='crx-series-'+token;
+   const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+   const {createScopedCoverCache}=await import(chrome.runtime.getURL('src/scoped-cover-cache.mjs'));
+   const lease=await openAccountLibrary(chrome.storage.local);
+   if(lease.owner!=='guest')throw Error('Disposable CRX profile must use the guest library');
+   const {putCover,getCoverBlob}=createScopedCoverCache(lease);
+   const store=createRecordStore(lease),id='crx-series-'+token;
    const expected={id,kind:'pdf',type:'local',tracked:true,title:'CRX retention PDF',url:'file:///orna-ci-test.pdf',progress:{version:2,page:37},openCount:4,readSeconds:120};
    if(write){await store.replace([expected]);await putCover(id,new Blob([token],{type:'image/jpeg'}));}
    const record=await store.get(id),cover=await getCoverBlob(id);

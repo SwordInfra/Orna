@@ -1,5 +1,6 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "旧版阅读数据已保留并锁定。已同步的记录可通过云同步恢复。": "舊版閱讀資料已保留並鎖定。已同步的紀錄可透過雲端同步復原。",
   "Orna 已成功更新至 {0}。": "Orna 已成功更新至 {0}。",
   "发现新版本。": "發現新版本。",
   "正在下载更新…": "正在下載更新…",

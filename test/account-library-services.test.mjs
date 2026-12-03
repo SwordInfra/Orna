@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient} from '../src/account-client.mjs';
+import {initializeAccountLibraries,libraryStorageKey} from '../src/account-library-storage.mjs';
+import {createAccountLibraryServices} from '../src/account-library-services.mjs';
+import {CLOUD_KEY} from '../src/cloud-progress.mjs';
+import {LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
+
+function fixture(){
+  const data={},sessionData={},listeners=new Set(),covers=new Map(),calls=[];
+  const raw={
+    get:async keys=>structuredClone(keys===null?data:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]))),
+    set:async patch=>{
+      const changes={};for(const [key,value] of Object.entries(patch)){changes[key]={oldValue:data[key],newValue:value};data[key]=structuredClone(value);}
+      for(const fn of [...listeners])fn(changes,'local');
+    },
+    remove:async keys=>{const changes={};for(const key of Array.isArray(keys)?keys:[keys]){changes[key]={oldValue:data[key]};delete data[key];}for(const fn of [...listeners])fn(changes,'local');}
+  };
+  const browser={runtime:{id:'fixture'},storage:{local:raw,session:{get:async keys=>structuredClone(Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(sessionData,k)).map(k=>[k,sessionData[k]]))),set:async patch=>Object.assign(sessionData,structuredClone(patch)),remove:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])delete sessionData[key];}},onChanged:{addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)}}};
+  const account=id=>({user:{id,name:id,email:id+'@test.invalid'},token:(id==='A'?'a':'b').repeat(43),refreshToken:'r'.repeat(43),scope:'device:'+id,expiresAt:Date.now()+3600000});
+  const login=(id,epoch)=>raw.set({[ACCOUNT_KEY]:account(id),[ACCOUNT_EPOCH_KEY]:epoch});
+  const cache={getCoverBlob:async key=>covers.get(key),putCover:async(key,value)=>covers.set(key,value),removeCover:async key=>covers.delete(key)};
+  let network=async(url,opts)=>{calls.push([url,opts.headers?.Authorization]);if(url.endsWith('/settings'))return Response.json({user_id:opts.headers.Authorization.endsWith('a'.repeat(43))?'A':'B',sync_mode:'off',updated_at:1});throw Error('unexpected request '+url);};
+  const fetcher=(...args)=>network(...args);
+  const client=createAccountClient(browser,fetcher);
+  const open=()=>createAccountLibraryServices(browser,client,{fetcher,cache});
+  return {raw,data,login,browser,client,open,covers,calls,network:fn=>network=fn};
+}
+const book=(title)=>({id:'same',title,url:'https://example.test/same.pdf',kind:'pdf',type:'online',tracked:true,shelfId:'reading',progress:{page:5,updatedAt:1}});
+test('real cloud, record and cover services are bound to account libraries; offline logout never reveals them to guest or B',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.open();
+  await a.records.replace([book('A only')],{shelves:[{id:'reading',name:'A category'}]});
+  await a.cache.putCover('same',new Blob(['A cover']));
+  assert.equal((await a.cloudProgress.status()).state,'disabled');
+  assert.equal((await a.storage.get(CLOUD_KEY))[CLOUD_KEY].userId,'A');
+  await a.storage.set({[LIBRARY_KEY]:{userId:'A',pending:{change:1}},[PDF_STORAGE_KEY]:{scope:'device:A',userId:'A',records:{same:{title:'A only',status:'stored'}}}});
+  assert.equal((await a.pdfStorage.snapshot()).records.same.title,'A only');
+  await f.raw.set({[ACCOUNT_KEY]:{...f.data[ACCOUNT_KEY],expiresAt:0}});
+  assert.equal((await a.records.get('same')).title,'A only');
+  f.network(async()=>{throw Error('offline');});
+  await f.client.signOut();
+  await assert.rejects(a.records.list(),/scope/i);
+  await assert.rejects(a.cache.getCoverBlob('same'),/scope/i);
+  const guest=await f.open();
+  assert.deepEqual((await guest.records.list()).books,[]);
+  assert.equal(await guest.cache.getCoverBlob('same'),undefined);
+  assert.equal((await guest.cloudProgress.status()).state,'signed-out');
+  assert.deepEqual((await guest.pdfStorage.snapshot()).records,{});
+  await guest.records.replace([book('Guest')]);
+  await f.login('B','b1');const b=await f.open();
+  assert.deepEqual((await b.records.list()).books,[]);
+  await b.records.replace([book('B only')]);await b.cache.putCover('same',new Blob(['B cover']));
+  assert.equal(await (await b.cache.getCoverBlob('same')).text(),'B cover');
+  await f.login('A','a2');const again=await f.open();
+  assert.equal((await again.records.get('same')).title,'A only');
+  assert.equal(await (await again.cache.getCoverBlob('same')).text(),'A cover');
+  assert.equal((await again.storage.get(LIBRARY_KEY))[LIBRARY_KEY].pending.change,1);
+  assert.equal(f.data[libraryStorageKey('guest','book:same')].title,'Guest');
+  await assert.rejects(a.cache.putCover('same',new Blob(['late'])),/scope/i);
+  assert.equal(await (await again.cache.getCoverBlob('same')).text(),'A cover');
+  for(const service of [a,guest,b,again])service.dispose();
+});
+
+test('in-flight settings response cannot write to a new account; guarded requests are cancelled on epoch change',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  let started,release,signal;const entered=new Promise(r=>started=r),gate=new Promise(r=>release=r);
+  f.network(async(url,options)=>{signal=options.signal;started();await gate;return Response.json({user_id:'A',sync_mode:'off',updated_at:1});});
+  const a=await f.open();const pending=a.cloudProgress.status();const rejected=assert.rejects(pending,/scope|abort/i);
+  await entered;await f.login('B','b1');const b=await f.open();release();await rejected;
+  assert.equal(signal.aborted,true);
+  assert.equal((await b.storage.get(CLOUD_KEY))[CLOUD_KEY],undefined);
+  assert.equal((await b.storage.get(LIBRARY_KEY))[LIBRARY_KEY],undefined);
+  a.dispose();b.dispose();
+});
+
+test('scope-bound storage permits credential reads but never writes credentials, accesses a foreign namespace or returns a raw dump',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.open();
+  assert.equal((await a.storage.get(ACCOUNT_KEY))[ACCOUNT_KEY].user.id,'A');
+  await assert.rejects(a.storage.set({[ACCOUNT_KEY]:null}),/key/i);
+  await assert.rejects(a.storage.get(null),/key/i);
+  await assert.rejects(a.storage.get(libraryStorageKey('account:B','book:same')),/key/i);
+  a.dispose();
+});
+
+test('native Chrome acceptance reads the current epoch session and not the previous account or legacy observation',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  f.browser.runtime.getURL=path=>new URL('../'+path,import.meta.url).href;
+  const original=globalThis.chrome;globalThis.chrome=f.browser;
+  const key='chromeVisualProgressSessions';
+  const legacy={9:{bookId:'legacy',observation:{page:99}}};
+  await f.browser.storage.session.set({[key]:legacy});
+  let a,b,again;
+  try{
+    const {visualSessions}=await import('./browser-library-access.mjs');
+    a=await f.open();
+    const own={1:{bookId:'same',observation:{page:7}}};
+    await a.browser.storage.session.set({[key]:own});
+    assert.deepEqual(await visualSessions(),own);
+    await f.login('B','b1');b=await f.open();
+    assert.deepEqual(await visualSessions(),{});
+    const other={1:{bookId:'same',observation:{page:3}}};
+    await b.browser.storage.session.set({[key]:other});
+    assert.deepEqual(await visualSessions(),other);
+    await assert.rejects(a.browser.storage.session.get(key),/scope/i);
+    await f.login('A','a2');again=await f.open();
+    assert.deepEqual(await visualSessions(),{},'a new epoch cannot inherit old tab observations');
+    assert.deepEqual((await f.browser.storage.session.get(key))[key],legacy);
+  }finally{a?.dispose();b?.dispose();again?.dispose();globalThis.chrome=original;}
+});

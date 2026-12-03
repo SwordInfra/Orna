@@ -80,3 +80,26 @@ test('upgrade rejects a disabled or missing candidate and always detaches the wo
  }),/registration timed out/);
  assert.ok(detached);
 });
+
+test('Chrome all-URLs permission aliases do not change effective grants across restart',()=>{
+  const a=structuredClone(before),b=structuredClone(after);
+  a.permissions.origins.push('<all_urls>','https://example.test/*');
+  b.permissions.origins.push('<all_urls>','http://*/*','https://*/*','https://example.test/*');
+  verifyUpgradeRetention(a,b,'0.0.49');
+  verifyUpgradeRetention({...b,version:a.version}, {...a,version:b.version,reloadAttempt:b.reloadAttempt},'0.0.49');
+  // Never hide the loss of a broad grant, a named host, file access,
+  // or an API permission. A genuinely new grant must fail too.
+  for(const mutate of [
+    p=>p.origins=p.origins.filter(x=>x!=='<all_urls>'),
+    p=>p.origins=p.origins.filter(x=>x!=='https://example.test/*'),
+    p=>p.origins=p.origins.filter(x=>x!=='file:///*'),
+    p=>p.permissions=p.permissions.filter(x=>x!=='activeTab'),
+    p=>p.origins.push('https://other.test/*')
+  ]){
+    const changed=structuredClone(b);mutate(changed.permissions);
+    assert.throws(()=>verifyUpgradeRetention(a,changed,'0.0.49'),/permissions/);
+  }
+  const noBroad=structuredClone(before),expanded=structuredClone(after);
+  expanded.permissions.origins.push('http://*/*','https://*/*');
+  assert.throws(()=>verifyUpgradeRetention(noBroad,expanded,'0.0.49'),/permissions/);
+});

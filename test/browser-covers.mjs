@@ -77,10 +77,11 @@ try {
   for (const path of ['src', 'vendor', '_locales', 'manifest.json']) {
     await cp(join(root, path), join(extension, path), {recursive: true});
   }
+  await cp(join(root,'test/browser-library-access.mjs'),join(extension,'src/_test-library-access.mjs'));
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
   manifest.host_permissions.push('http://127.0.0.1/*');
   await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
-  await writeFile(join(extension, 'test.html'), '<!doctype html><title>Extension test</title>');
+  await writeFile(join(extension, 'src/test.html'), '<!doctype html><title>Extension test</title>');
   await writeFile(localFile, scanPdf);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -97,7 +98,7 @@ try {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', {timeout: 15000});
     const id = new URL(worker.url()).host;
     const page = await context.newPage();
-    await page.goto('chrome-extension://' + id + '/test.html');
+    await page.goto('chrome-extension://' + id + '/src/test.html');
     return {id, page};
   }
   let {id, page} = await launch();
@@ -269,11 +270,11 @@ try {
   await intro.close();
   console.log('PASS manual content access in Settings; no first-use modal');
 
-  const send = (type, fields = {}) => page.evaluate(message => chrome.runtime.sendMessage(message), {namespace:'weblibrary', type, ...fields});
+  const send = (type, fields = {}) => page.evaluate(message => import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send(message)), {namespace:'weblibrary', type, ...fields});
   async function waitReady(bookId) {
     let status;
     for (let i = 0; i < 100; i++) {
-      status = await page.evaluate(async id => (await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id], bookId);
+      status = await page.evaluate(async id => (await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses')))).coverStatuses?.[id], bookId);
       if (status?.state === 'ready') return;
       if (status?.state === 'error') break;
       await sleep(250);
@@ -282,7 +283,7 @@ try {
   }
   async function verifyCover(bookId) {
     const result = await page.evaluate(async id => {
-      const {getCoverBlob} = await import('/src/covers.mjs');
+      const {getCoverBlob}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.cache());
       const blob = await getCoverBlob(id);
       if (!blob) return null;
       const bitmap = await createImageBitmap(blob);
@@ -304,7 +305,7 @@ try {
   assert.equal(first.ok, true, first.error);
   await waitReady(first.book.id);
   await verifyCover(first.book.id);
-  assert.equal(await page.evaluate(async id=>(await chrome.storage.local.get('coverStatuses')).coverStatuses[id].pageCount,first.book.id),1);
+  assert.equal(await page.evaluate(async id=>(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses')))).coverStatuses[id].pageCount,first.book.id),1);
   console.log('PASS online PDF: real offscreen renderer, non-blank JPEG and cache');
 
   // In Chrome's own extension management page grant file URL access as the user can.
@@ -335,18 +336,18 @@ try {
   await verifyCover(article.book.id);
   const plain = await send('enroll-link', {url:origin + '/plain', title:'Plain Article'});
   assert.equal(plain.ok,true,plain.error);
-  await waitForAsync(page, id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'web-fallback'),plain.book.id);
+  await waitForAsync(page, id => (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses'))).then(s=>s.coverStatuses?.[id]?.state === 'web-fallback'),plain.book.id);
   const denied = await send('enroll-link', {url:'https://example.invalid/not-authorized',title:'Offline Article'});
   assert.equal(denied.ok,true,denied.error);
-  await waitForAsync(page, id => chrome.storage.local.get('coverStatuses').then(s=>s.coverStatuses?.[id]?.state === 'permission-required'),denied.book.id);
+  await waitForAsync(page, id => (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses'))).then(s=>s.coverStatuses?.[id]?.state === 'permission-required'),denied.book.id);
   console.log('PASS web cover: authorized image cached; plain and unauthorized pages fall back');
   const requestsBeforeRestart = webRequests;
 
   // Seed legacy statuses, then restart the actual persistent extension profile.
   const legacyIds = ['legacy-stuck', 'legacy-error', 'legacy-cache-missing'];
   await page.evaluate(async ({origin, legacyIds}) => {
-    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-    const store=createRecordStore(chrome.storage.local);
+    const {records:fixtureRecords,storage:fixtureStorage,cache:fixtureCache}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const store=(await fixtureRecords());
     const {books,coverStatuses}=await store.list(['coverStatuses']);
     const records = legacyIds.map((id, index) => ({
       ...books[0], id, title: id, url: origin + '/old' + index + '.pdf'
@@ -397,9 +398,9 @@ try {
   await page.locator('.record-row').filter({hasText:'Text PDF'}).locator('.record-cover img').waitFor();
   const pdfRow=page.locator('.record-row').filter({hasText:'Text PDF'});
   await pdfRow.evaluate(async row=>{
-    const {books}=await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list());
+    const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
     const book=books.find(b=>b.title==='Text PDF');
-    await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).replace(books.map(b=>b.id===book.id?{...b,progress:{version:2,page:1,updatedAt:Date.now()}}:b)));
+    await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.replace(books.map(b=>b.id===book.id?{...b,progress:{version:2,page:1,updatedAt:Date.now()}}:b)));
   });
   await pdfRow.locator('.record-progress-track').waitFor();
   const recordGeometry=await pdfRow.evaluate(row=>{
@@ -451,7 +452,7 @@ try {
 
   await articleRow.locator('.record-status-menu summary').click();
   await articleRow.locator('[data-reading-status="finished"]').click();
-  await waitForAsync(page, id => import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
+  await waitForAsync(page, id => import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
@@ -492,7 +493,7 @@ try {
   console.log('PASS reading views: status persisted and shared between popup/full page; search and type filters compose');
   // Seed a multi-page mixed-category library, keeping all prior records.
   await page.evaluate(async ({categoryId}) => {
-    const {books,coverStatuses={}} = await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['coverStatuses']));
+    const {books,coverStatuses={}} = await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['coverStatuses']));
     const base = Date.now()+100000;
     const seed = Array.from({length:22},(_,i)=>({
       id:'paging-'+i,kind:'web',type:'online',tracked:true,title:'Paging article '+String(i).padStart(2,'0'),
@@ -500,7 +501,7 @@ try {
       firstOpenedAt:base+i,lastOpenedAt:base+i,readSeconds:i%2?300:0,openCount:1
     }));
     for (const b of seed) coverStatuses[b.id]={state:'web-fallback'};
-    await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).replace([...books,...seed],{coverStatuses}));
+    await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.replace([...books,...seed],{coverStatuses}));
   },{categoryId:category.category.id});
   await page.locator('[data-reading-view="all"]').click();
   await page.locator('#category-filter .category-trigger').click();
@@ -674,8 +675,8 @@ try {
   await page.locator('[data-page="3"]').click();
   assert.equal(await rows.count(),2);
   await page.evaluate(async () => {
-    const {books}=await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list());
-    await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).replace(books.filter(b=>!['paging-0','paging-1'].includes(b.id))));
+    const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
+    await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.replace(books.filter(b=>!['paging-0','paging-1'].includes(b.id))));
   });
   await page.waitForFunction(()=>document.querySelector('[aria-current="page"]')?.textContent==='2' && document.querySelectorAll('.record-row').length===10);
   await page.locator('#category-filter .category-trigger').click();
@@ -713,7 +714,7 @@ try {
   assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-mode-toggle').click();
   await addPopup.locator('#add-current').click();
-  await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
+  await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
   await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
@@ -722,7 +723,7 @@ try {
   await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
   await addPopup.locator('#new-category-name').fill('Compact popup test');
   await addPopup.locator('#add-current').click();
-  await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['shelves'])).then(s=>{
+  await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])).then(s=>{
     const cat=s.shelves.find(c=>c.name==='Compact popup test');
     return cat && s.books.some(b=>b.url===url && b.kind==='web' && b.shelfId===cat.id);
   }),origin+'/suffixless-pdf');
@@ -739,7 +740,7 @@ try {
   const tabAId=await waitForAsync(page,async url=>(await chrome.tabs.query({})).find(t=>t.url===url&&t.title==='Full add test A')?.id,origin+'/plain-full-a');
   // Seed a named record through the retained current-tab enrollment for rename tests.
   await page.evaluate(async ({tabId,url,shelfId})=>{
-    const result=await chrome.runtime.sendMessage({namespace:'weblibrary',type:'enroll-current',tabId,expectedUrl:url,shelfId});
+    const result=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'enroll-current',tabId,expectedUrl:url,shelfId}));
     if(!result.ok) throw new Error(result.error);
   },{tabId:tabAId,url:origin+'/plain-full-a',shelfId:category.category.id});
   await page.bringToFront();
@@ -753,16 +754,16 @@ try {
   const linkChoices=page.locator('#link-add-menu [data-option-id]');
   const linkInput=page.locator('#online-url');
   const linkSubmit=page.locator('#link-submit');
-  const allCategoryIds=await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id));
+  const allCategoryIds=await page.evaluate(async()=> (await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('shelves')))).shelves.map(c=>c.id));
   await linkTrigger.click();
   await page.locator('#link-add-menu .category-popover').waitFor({state:'visible'});
   assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.optionId)),[...allCategoryIds,'__new_category__']);
   if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-online-link.png')});
-  const beforeEmpty=await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.map(b=>b.id));
+  const beforeEmpty=await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.map(b=>b.id));
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
   assert.match(await linkTrigger.textContent(),/AI/);
   assert.equal(await page.locator('#add-status').count(),0);
-  assert.deepEqual(await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.map(b=>b.id)),beforeEmpty);
+  assert.deepEqual(await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.map(b=>b.id)),beforeEmpty);
   assert.equal(await linkSubmit.isDisabled(),true);
   await linkInput.fill("invalid");
   await linkSubmit.click();
@@ -773,7 +774,7 @@ try {
   await page.locator('#link-new-category').fill('Invalid empty link category');
   await linkInput.clear();
   assert.equal(await linkSubmit.isDisabled(),true);
-  assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('shelves')).shelves.map(c=>c.id)),allCategoryIds);
+  assert.deepEqual(await page.evaluate(async()=> (await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('shelves')))).shelves.map(c=>c.id)),allCategoryIds);
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
   await linkInput.fill(origin+'/full-link.PDF?token=1');
@@ -795,7 +796,7 @@ try {
   await resultToast.waitFor({state:'hidden',timeout:3500});
   assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
 
-  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
+  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
   // Duplicate input remains intact; Enter submits the next URL.
   await linkInput.fill(origin+'/full-link.PDF?token=1');
   await linkSubmit.click();
@@ -811,7 +812,7 @@ try {
   assert.equal(await resultToast.getAttribute('data-kind'),'success');
   assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
   assert.equal(await page.locator('#add-toast').count(),1);
-  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
+  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
   // New category is created atomically with the record, and becomes selected.
   await linkTrigger.click();
   await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
@@ -822,7 +823,7 @@ try {
   assert.match(await linkTrigger.textContent(),/Link form category/);
   assert.equal(await page.locator('#link-new-category').isVisible(),false);
   await waitForAsync(page,async url=>{
-    const {books,shelves}=await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['shelves']));
+    const {books,shelves}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves']));
     const c=shelves.find(c=>c.name==='Link form category');
     return c&&books.some(b=>b.url===url&&b.shelfId===c.id);
   },origin+'/plain-new-link-category');
@@ -847,13 +848,13 @@ try {
   assert.match(await page.locator('#local-pdf-path').textContent(),/Browse selected PDF.PDF$/);
   if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-local-pdf-selected.png')});
   assert.equal(await page.locator('#add-link-fields').isVisible(),true);
-  assert.equal(await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.some(b=>b.url===url),browseUrl),false);
+  assert.equal(await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url),browseUrl),false);
   await page.locator('#link-add-menu .category-trigger').click();
   await page.locator('#link-add-menu [data-option-id="reading"]').click();
   await page.locator('#link-submit').click();
   await page.locator('#local-pdf-empty').waitFor({state:'visible'});
   assert.equal(await linkSubmit.isDisabled(),true);
-  const browsed=await waitForAsync(page,async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.url===url),browseUrl);
+  const browsed=await waitForAsync(page,async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),browseUrl);
   assert.equal(browsed.kind,'pdf');
   assert.equal(browsed.type,'local');
   await waitReady(browsed.id);
@@ -864,7 +865,7 @@ try {
   await page.locator('#search').fill('Full add test A');
   const renamedRow=page.locator('.record-row').filter({hasText:'Full add test A'});
   await renamedRow.waitFor();
-  const before=await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.url===url),origin+'/plain-full-a');
+  const before=await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),origin+'/plain-full-a');
   await renamedRow.locator('.title-edit-button').click();
   const inlineInput=renamedRow.locator('.inline-title-input');
   await inlineInput.fill('Discard this');
@@ -877,15 +878,15 @@ try {
   // A storage-driven render must not interrupt the user's draft.
   await inlineInput.fill('Renamed Full Article');
   await page.evaluate(async()=>{
-    const {coverStatuses}=await chrome.storage.local.get('coverStatuses');
-    await chrome.storage.local.set({coverStatuses:{...coverStatuses,inlineEditTest:{state:'ready'}}});
+    const {coverStatuses}=await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses')));
+    await (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage())).set({coverStatuses:{...coverStatuses,inlineEditTest:{state:'ready'}}});
   });
   assert.equal(await inlineInput.inputValue(),'Renamed Full Article');
   await inlineInput.press('Enter');
   await inlineInput.waitFor({state:'hidden'});
   await page.locator('#search').fill('Renamed Full Article');
   await page.locator('.record-title').filter({hasText:'Renamed Full Article'}).waitFor();
-  const after=await page.evaluate(async bookId=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.id===bookId),before.id);
+  const after=await page.evaluate(async bookId=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.id===bookId),before.id);
   for(const key of ['id','url','kind','shelfId','firstOpenedAt']) assert.equal(after[key],before[key]);
   assert.equal(after.title,'Renamed Full Article');
   const exported=await send('export-backup');
@@ -930,8 +931,8 @@ try {
   await newManagedRow.getByRole('button',{name:'重命名 Temporary category'}).click();
   await manager.locator('.category-name-editor').fill('Renamed category');
   await page.evaluate(async()=>{
-    const {coverStatuses}=await chrome.storage.local.get('coverStatuses');
-    await chrome.storage.local.set({coverStatuses:{...coverStatuses,categoryEditTest:{state:'ready'}}});
+    const {coverStatuses}=await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses')));
+    await (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage())).set({coverStatuses:{...coverStatuses,categoryEditTest:{state:'ready'}}});
   });
   assert.equal(await manager.locator('.category-name-editor').inputValue(),'Renamed category');
   await manager.locator('.category-name-editor').press('Enter');
@@ -954,14 +955,14 @@ try {
   assert.match(await managed.locator('.delete-category-detail').textContent(),/1 条记录/);
   await managed.getByRole('button',{name:'取消',exact:true}).click();
   assert.equal(await managed.locator('.delete-category-confirm').count(),0);
-  const beforeDelete=await page.evaluate(async id=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.id===id),article.book.id);
+  const beforeDelete=await page.evaluate(async id=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.id===id),article.book.id);
   await managed.locator('.delete-category-button').click();
   await managed.getByRole('button',{name:'确认删除'}).click();
   await managed.waitFor({state:'detached'});
   await manager.locator('.about-close').click();
   assert.equal(await page.locator('#source-filter').isVisible(),false);
   assert.match(await page.locator('#category-filter .category-trigger').textContent(),/全部类别/);
-  const afterDelete=await page.evaluate(async id=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.id===id),article.book.id);
+  const afterDelete=await page.evaluate(async id=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.id===id),article.book.id);
   assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading'});
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
@@ -1323,7 +1324,7 @@ try {
   assert.equal(await noAccess.locator('#link-kind').count(),0);
   await noAccess.locator('#add-current').click();
   await noAccess.locator('#add-current').filter({hasText:'已添加'}).waitFor();
-  await waitForAsync(noAccess, url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['coverStatuses'])).then(s=>{
+  await waitForAsync(noAccess, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['coverStatuses'])).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
   }),ungrantedUrl);
@@ -1339,14 +1340,14 @@ try {
   await page.locator('#link-add-menu [data-option-id="reading"]').click();
   await page.locator('#link-submit').click();
   await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
-  await waitForAsync(page, url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['coverStatuses'])).then(s=>{
+  await waitForAsync(page, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['coverStatuses'])).then(s=>{
     const b=s.books.find(b=>b.url===url);
     return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
   }),ungrantedPdf);
   assert.equal(await page.locator('#cover-authorization-dialog').isVisible(),false);
   assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
   console.log('PASS no permission prompts during ungranted popup and library enrollment');
-  const beforeLanguage=await page.evaluate(()=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['shelves'])));
+  const beforeLanguage=await page.evaluate(()=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])));
   await page.locator('#open-settings').click();
   await page.locator('#ui-language .category-trigger').click();
   await page.locator('#ui-language [data-option-id="en"]').click();
@@ -1367,7 +1368,7 @@ try {
   await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
   assert.match(await page.locator('.pagination-info').textContent(),/Showing/);
   assert.equal(await page.locator('.record-row .source-tag').first().textContent(),'Webpage');
-  const afterLanguage=await page.evaluate(()=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list(['shelves'])));
+  const afterLanguage=await page.evaluate(()=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])));
   assert.deepEqual(afterLanguage.shelves,beforeLanguage.shelves);
   assert.deepEqual(afterLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]),beforeLanguage.books.map(b=>[b.id,b.title,b.url,b.shelfId]));
   await page.locator('#open-settings').click();

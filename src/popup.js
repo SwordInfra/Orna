@@ -1,3 +1,4 @@
+import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
@@ -23,13 +24,16 @@ import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
+const pageLibrary=await createPageLibrary();
+const libraryApi=pageLibrary.api;
+const retryScopedPdfStorage=id=>retryPdfStorage(id,libraryApi);
 const theme = await initTheme();
 const language = await initLocale();
 installAccountEntry();
-installSettings(document, language, undefined, {theme});
+installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.storage.onChanged,theme});
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
-installLibraryConsent();
+installLibraryConsent(document,libraryApi);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
@@ -94,7 +98,7 @@ function renderAdd() {
   if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = undefined; }
   cover.textContent = display ? recordKind(display) === 'pdf' ? 'PDF' : 'WEB' : '—';
   if (display && recordKind(display) === 'web') renderWebFallback({...display,title},cover);
-  if (existing) coverObjectUrl(existing).then(url=>{
+  if (existing) coverObjectUrl(existing,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(existing.id)}).then(url=>{
     if (!url) return;
     if (version !== previewVersion || mode !== 'current') { URL.revokeObjectURL(url); return; }
     previewUrl = url;
@@ -112,7 +116,7 @@ const coverAttempts = new Set();
 function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
 function message(value) { $('#add-status').textContent = value; }
 async function command(type, params = {}) {
-  const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
+  const response = await pageLibrary.send({ namespace: 'weblibrary', type, ...params });
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
@@ -140,9 +144,10 @@ async function load() {
   const version = ++loadVersion;
   const [tabs,data,allowed,pdfStatuses] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
-    createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),
-    hasFileSchemeAccess(chrome),readPdfStorageStatuses()
+    createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses']),
+    hasFileSchemeAccess(chrome),readPdfStorageStatuses(libraryApi)
   ]);
+  await pageLibrary.assertActive();
   if (version !== loadVersion) return;
   const [tab] = tabs;
   let reader=null;
@@ -166,12 +171,12 @@ async function load() {
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
   existingIdentity = existing?.id;
   renderAdd();
-  if(iconsOnly)updatePdfCloudIcons(document,records,nextPdf,previousPdf,t,retryPdfStorage);
+  if(iconsOnly)updatePdfCloudIcons(document,records,nextPdf,previousPdf,t,retryScopedPdfStorage);
   else showRecords();
 }
 function coverFor(book, target) {
   if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))return;
-  coverObjectUrl(book).then(url => {
+  coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}).then(url => {
     if (!target.isConnected) { if (url) URL.revokeObjectURL(url); return; }
     if (!url) {
       if (shouldRecoverCover(coverStatuses[book.id], { missing: true }) && !coverAttempts.has(book.id)) {
@@ -238,7 +243,7 @@ function renderRecords() {
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
     detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
     if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))detail.textContent+=' · '+t('本地源路径不可用');
-    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryPdfStorage);
+    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryScopedPdfStorage);
     if(cloudIcon)detail.append(' ',cloudIcon);
     body.append(title, detail);
     const {coverLink,button:arrow,open}=createRecordReadActions(document,book,cover,async()=>{
@@ -289,7 +294,7 @@ async function add() {
   try {
     const result = await command(action.type,action.params);
     if (result.category) {
-      const {shelves=[]} = await chrome.storage.local.get('shelves');
+      const {shelves=[]} = await libraryApi.storage.local.get('shelves');
       picker.refresh(categoryOptions(shelves));
       picker.select(result.category.id);
       $('#new-category-name').value = '';
@@ -315,7 +320,7 @@ $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
   add().catch(error=>message(translateError(error)));
 });
-chrome.storage.onChanged.addListener((changes, area) => {
+libraryApi.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });

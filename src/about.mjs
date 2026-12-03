@@ -54,7 +54,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
 }
 
 // Shared Settings dialog for the toolbar popup and full library page.
-export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme, manifest = doc.defaultView?.chrome?.runtime?.getManifest?.()} = {}) {
+export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme, storageEvents=(doc.defaultView?.chrome||globalThis.chrome)?.storage?.onChanged, manifest = doc.defaultView?.chrome?.runtime?.getManifest?.()} = {}) {
   const existing = doc.querySelector('#settings-dialog');
   if (existing) return existing;
   const entry = doc.querySelector('#open-settings');
@@ -295,7 +295,7 @@ export function installSettings(doc = document, language, send = message => chro
   doc.defaultView?.addEventListener('focus',()=>refreshCloudMode());
   // Background progress updates are local diagnostics; snapshot requests
   // never initiate another network sync or settings fetch.
-  (doc.defaultView?.chrome||globalThis.chrome)?.storage?.onChanged?.addListener((changes,area)=>{
+  storageEvents?.addListener((changes,area)=>{
     if(area!=='local'||!dialog.open)return;
     if(changes[ACCOUNT_KEY]){
       // Remove the previous credential's mode and timestamps immediately.

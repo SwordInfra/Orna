@@ -1,3 +1,4 @@
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 import assert from 'node:assert/strict';
 // Integration acceptance against a sibling SwordLab checkout with its real
 // Worker, D1 migrations and R2 multipart binding. Only network transport is
@@ -36,6 +37,7 @@ const req=(path,method='GET',body)=>worker.fetch(new Request('https://swordlab.d
 assert.equal((await req('library/consent','POST',{version:1})).status,200);
 const ext=join(temp,'extension');await mkdir(ext);
 for(const p of ['src','vendor','_locales','manifest.json'])await cp(join(root,p),join(ext,p),{recursive:true});
+await cp(join(root,'test/browser-library-access.mjs'),join(ext,'src/_test-library-access.mjs'));
 const manifest=JSON.parse(await readFile(join(ext,'manifest.json'),'utf8'));
 manifest.host_permissions.push('https://swordlab.dev/*');await writeFile(join(ext,'manifest.json'),JSON.stringify(manifest));
 const pdf=join(temp,'本地测试文档 120页 (中文路径), 空格与标点.pdf');
@@ -89,7 +91,7 @@ assert.ok(id,'test extension installed');
 await settingsPage.evaluate(id=>chrome.developerPrivate.updateExtensionConfiguration({extensionId:id,fileAccess:true}),id);
 await settingsPage.close();await new Promise(r=>setTimeout(r,800));
 const page=await context.newPage();await page.goto('chrome-extension://'+id+'/src/welcome.html');
-await page.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+await waitForAsync(page,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
 await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
 await page.goto('chrome-extension://'+id+'/src/library.html');
 await page.waitForSelector('#category-filter .category-trigger');
@@ -99,11 +101,12 @@ assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['http
 return page;
 }
 let page=await openLibrary(ctx);
-await page.evaluate(()=>{window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.ornaPdfStorageV1)window.pdfStates.push(Object.values(changes.ornaPdfStorageV1.newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
-const command=(namespace,type,params={})=>page.evaluate(({namespace,type,params})=>chrome.runtime.sendMessage({namespace,type,...params}),{namespace,type,params});
+const command=(namespace,type,params={})=>page.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
+page=await setFixtureCredential(page,{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
+await page.evaluate(async()=>{const {openAccountLibrary,libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));const lease=await openAccountLibrary(chrome.storage.local),key=libraryStorageKey(lease.owner,'ornaPdfStorageV1');window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes[key])window.pdfStates.push(Object.values(changes[key].newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
 const added=await command('weblibrary','enroll-link',{url:fileUrl,title:'本地测试文档'});console.log('enroll',added.ok,added.book?.id,added.error);
 assert.ok(added.ok&&added.book?.type==='local');
-await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000});
+
 console.log('cloud status',await command('orna-cloud','status'));
 console.log('manual sync',await command('orna-cloud','sync'));
 // Even with full local PDF archival disabled, both metadata fields are
@@ -129,7 +132,7 @@ await setSettings(db,user,{sync_mode:'orna_cloud',sync_local_pdfs:true,store_onl
 await page.evaluate(()=>chrome.alarms.create('orna-cloud-settings',{when:Date.now()+100}));
 let enabled=false;
 for(let i=0;i<40;i++){
- enabled=await page.evaluate(()=>chrome.storage.local.get('ornaPdfStorageV1').then(s=>s.ornaPdfStorageV1?.localEnabled));
+ enabled=await page.evaluate(()=>(import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('ornaPdfStorageV1'))).then(s=>s.ornaPdfStorageV1?.localEnabled));
  if(enabled)break;
  await new Promise(r=>setTimeout(r,250));
 }
@@ -157,7 +160,7 @@ assert.equal(calls.filter(c=>c.op==='R2 PUT').length,2);
 const row=await db.prepare('SELECT payload FROM orna_library WHERE user_id=?').bind(user).first();
 const payload=JSON.parse(row.payload);assert.equal(payload.source,'local_pdf');assert.equal(payload.url,fileUrl);
 assert.ok(payload.local_id);
-assert.equal(await page.evaluate(async id=>(await chrome.storage.local.get('book:'+id))['book:'+id].url,added.book.id),fileUrl);
+assert.equal(await page.evaluate(async id=>(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('book:'+id))))['book:'+id].url,added.book.id),fileUrl);
 
 await page.waitForFunction(id=>document.querySelector('[data-record-id="'+id+'"] .pdf-cloud-icon')?.dataset.status==='stored',added.book.id);
 console.log('PASS single local PDF archived, byte-identical; UI stored');
@@ -178,7 +181,7 @@ console.log('PASS new local PDF uploaded automatically after login');
 await waitMetadata(2);
 // Seed actual progress through the authenticated service, not local cache.
 const {recordKey}=await import('../src/cloud-progress.mjs');
-const sourceBook=await page.evaluate(async id=>(await chrome.storage.local.get('book:'+id))['book:'+id],added.book.id);
+const sourceBook=await page.evaluate(async id=>(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('book:'+id))))['book:'+id],added.book.id);
 const progressKey=await recordKey(user,sourceBook);
 const progress=await req('progress/push','POST',{changes:[{key:progressKey,page:1,base_revision:0,device_id:crypto.randomUUID(),mutation_id:crypto.randomUUID()}]});
 assert.equal(progress.status,200);assert.equal((await progress.json()).results[0].status,'applied');
@@ -191,11 +194,12 @@ const restoreCallStart=calls.length;
 ctx=await launch('fresh-profile');
 await routeBackend(ctx);
 page=await openLibrary(ctx);
-assert.equal(await page.evaluate(async()=>((await chrome.storage.local.get('bookIndex')).bookIndex||[]).length),0);
-await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000});
+assert.equal(await page.evaluate(async()=>((await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('bookIndex')))).bookIndex||[]).length),0);
+
+page=await setFixtureCredential(page,{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
 const restored=await command('orna-cloud','sync');
 assert.equal(restored.syncState,'success');
-const restoredBooks=await page.evaluate(async()=>{const {bookIndex=[]}=await chrome.storage.local.get('bookIndex');return Object.values(await chrome.storage.local.get(bookIndex.map(b=>'book:'+b.id)));});
+const restoredBooks=await page.evaluate(async()=>{const {bookIndex=[]}=await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('bookIndex')));return Object.values(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get(bookIndex.map(b=>'book:'+b.id)))));});
 assert.deepEqual(restoredBooks.filter(b=>b.type==='local').map(b=>b.url).sort(),[fileUrl,fileUrl2].sort());
 assert.ok(restoredBooks.every(b=>b.cloudLocalId&&b.url===b.cloudSourceUrl));
 assert.equal(calls.filter(c=>c.op.endsWith('upload-start')).length,2,'restoring metadata does not reupload');
@@ -206,9 +210,9 @@ assert.equal(progressBook.progress.page,1);
 await page.locator('[data-record-id="'+progressBook.id+'"] .record-progress-percent').filter({hasText:'100%'}).waitFor();
 for(const b of restoredBooks){
  const blob=await waitForAsync(page,async id=>{
-   const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[id];
+   const status=(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('coverStatuses')))).coverStatuses?.[id];
    if(status?.state!=='ready')return false;
-   const cache=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
+   const cache=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.cache());
    const blob=await cache.getCoverBlob(id);
    return blob&&{size:blob.size,type:blob.type};
  },b.id,{timeout:30000});

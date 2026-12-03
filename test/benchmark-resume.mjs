@@ -1,3 +1,4 @@
+import {startDomainController} from './worker-controller-fixture.mjs';
 import {BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
 // Controlled unit-level benchmark: real background/Cloud Sync modules,
 // synthetic storage, tabs and API responses. No browser or production IO.
@@ -46,7 +47,7 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
    else throw Error('Unexpected benchmark request');
    const t=performance.now();await sleep(delay);measure(label,t);return Response.json(response);
  };
- await import('../src/background.js?benchmark='+encodeURIComponent(name));
+ startDomainController();
  const call=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type,bookId:target.id},{},resolve));
  // Prime the account-scoped settings cache independently of opening.
  if(loggedIn)assert.equal((await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type:'status'},{id:'benchmark',url:'chrome-extension://benchmark/src/library.html'},resolve))).state,'enabled');

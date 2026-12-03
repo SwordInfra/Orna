@@ -1,5 +1,8 @@
 // Only the background worker owns credentials. Reading records never enter this module.
 export const ACCOUNT_KEY='swordlabAccountCredential';
+// Changes only on actual sign-in, sign-out or confirmed revocation, never
+// on token rotation. Invalidates stale guest and account access handles.
+export const ACCOUNT_EPOCH_KEY='ornaAccountAccessEpoch';
 export const REVOCATIONS_KEY='ornaPendingDeviceRevocations';
 export const ACCOUNT_AUTH_KEY='swordlabAccountAuthorization';
 const AUTH_TTL=2*60*60*1000;
@@ -102,14 +105,18 @@ export function createAccountClient(browser,fetcher=fetch){
       previous?.deviceId&&previous.deviceId!==data.device_id||previous?.user&&previous.user.id!==data.user.id)throw accountError('invalid_response');
     return {token:data.access_token,expiresAt:data.expires_at,refreshToken:data.refresh_token,deviceId:data.device_id,user:data.user,scope:previous?.scope||'device:'+data.device_id};
   }
+  async function clearCredential(){
+    await storage.set({[ACCOUNT_KEY]:{signedOut:true},[ACCOUNT_EPOCH_KEY]:random()});
+    await storage.remove(ACCOUNT_KEY);
+  }
   async function enqueueRevocation(c,{clear=false}={}){
-    if(!c){if(clear)await storage.remove(ACCOUNT_KEY);return;}
+    if(!c){if(clear)await clearCredential();return;}
     const tokens=[c.refreshToken,c.renewal?.next_refresh_token].filter(validToken);
     const items=tokens.length?tokens.map(refreshToken=>({refreshToken})): [{token:c.token}];
     if(c.renewal&&!c.refreshToken)items.push({token:c.token});
     const old=(await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[];
     const queue=[...new Map([...old,...items].map(item=>[item.refreshToken||item.token,item])).values()];
-    await storage.set({[REVOCATIONS_KEY]:queue,...(clear?{[ACCOUNT_KEY]:{signedOut:true}}:{})});
+    await storage.set({[REVOCATIONS_KEY]:queue,...(clear?{[ACCOUNT_KEY]:{signedOut:true},[ACCOUNT_EPOCH_KEY]:random()}:{})});
     if(clear)await storage.remove(ACCOUNT_KEY);
   }
   function drainRevocations(){
@@ -154,7 +161,7 @@ export function createAccountClient(browser,fetcher=fetch){
         const response=await request(path,{...(c.refreshToken?{}:{token:c.token}),body:{...c.renewal,...(c.refreshToken?{refresh_token:c.refreshToken}:{})}});
         if(!response.ok){
           if(response.status===400&&(await readJSON(response))?.error==='invalid_grant'){
-            await serial(async()=>{if(sameCredential(await credential(),c))await storage.remove(ACCOUNT_KEY);});
+            await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
             throw accountError('invalid_grant');
           }
           throw responseError(response);
@@ -212,7 +219,7 @@ export function createAccountClient(browser,fetcher=fetch){
         response=await request('me',{token:next.token});
       }
       if(response.status===401&&!c.refreshToken){
-        await serial(async()=>{if(sameCredential(await credential(),c))await storage.remove(ACCOUNT_KEY);});
+        await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
         return {state:'signed-out'};
       }
       if(!response.ok)throw responseError(response);
@@ -239,7 +246,7 @@ export function createAccountClient(browser,fetcher=fetch){
     const result=await serial(async()=>{
       if(!await accept())return {accepted:false};
       const previous=await credential();
-      await storage.set({[ACCOUNT_KEY]:next});
+      await storage.set({[ACCOUNT_KEY]:next,[ACCOUNT_EPOCH_KEY]:random()});
       return {accepted:true,previous};
     }).catch(()=>{throw accountError('storage_error');});
     if(!result.accepted){await serial(()=>enqueueRevocation(next));await drainRevocations();return {state:'signed-out'};}

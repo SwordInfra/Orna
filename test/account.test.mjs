@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAuthorization,parseCallback,createAccountClient,ACCOUNT_AUTH_KEY,ACCOUNT_KEY} from '../src/account-client.mjs';
+import {createAuthorization,parseCallback,createAccountClient,ACCOUNT_AUTH_KEY,ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
 
 const id='a'.repeat(32), redirect='https://'+id+'.chromiumapp.org/swordlab';
 const source={id:3,windowId:7,url:'chrome-extension://'+id+'/src/account.html'};
@@ -66,10 +66,14 @@ test('callback survives background restart, saves only extension credential and 
  assert.equal(x.pending(),undefined);
  assert.equal(requests[0][1].credentials,'omit');
  assert.equal(requests[1][1].headers.Authorization,'Bearer '+token);
- assert.deepEqual(Object.keys(x.local).sort(),[ACCOUNT_KEY,'books'].sort());
+ assert.deepEqual(Object.keys(x.local).sort(),[ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,'books'].sort());
+ const signedInEpoch=x.local[ACCOUNT_EPOCH_KEY];
  assert.equal((await resumed.signOut()).state,'signed-out');
+ assert.notEqual(x.local[ACCOUNT_EPOCH_KEY],signedInEpoch);
  assert.deepEqual(requests.map(([url])=>url),['token','me','logout'].map(endpoint=>'https://swordlab.dev/api/orna/v1/account/'+endpoint));
- assert.deepEqual(x.local,{books:[{id:'original'}]});
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+ assert.equal(x.local[ACCOUNT_KEY],undefined);
+ assert.match(x.local[ACCOUNT_EPOCH_KEY],/^[A-Za-z0-9_-]{43}$/);
 });
 
 test('rejects foreign tabs, origins, changed query state and forged callbacks before exchange',async()=>{
@@ -97,7 +101,9 @@ test('logout during token exchange prevents a late credential from being retaine
  await client.signOut();release();
  assert.equal(await completion,null);
  assert.equal((await client.localStatus()).state,'signed-out');assert.equal(revoked,true);
- assert.deepEqual(x.local,{books:[{id:'original'}]});
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+ assert.equal(x.local[ACCOUNT_KEY],undefined);
+ assert.match(x.local[ACCOUNT_EPOCH_KEY],/^[A-Za-z0-9_-]{43}$/);
 });
 
 test('duplicate callback events exchange the one-time code only once',async()=>{
@@ -172,6 +178,7 @@ test('offline explicit logout clears identity and queues revocation without rest
 test('cloud requests renew once on 401, replay the original mutation, and keep stable scope',async()=>{
  const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
  x.local[ACCOUNT_KEY]=saved;
+ x.local[ACCOUNT_EPOCH_KEY]='stable-epoch';
  const mutations=[];let renewals=0;
  const client=createAccountClient(x.browser,async(url,opts)=>{
    if(url.endsWith('/refresh')){
@@ -187,6 +194,7 @@ test('cloud requests renew once on 401, replay the original mutation, and keep s
  assert.equal(renewals,1);
  assert.deepEqual(mutations.map(m=>m.body),[body,body]);
  assert.equal(x.local[ACCOUNT_KEY].scope,saved.scope);
+ assert.equal(x.local[ACCOUNT_EPOCH_KEY],'stable-epoch');
  assert.notEqual(mutations[0].auth,mutations[1].auth);
  await assert.rejects(client.authorizedFetch('https://elsewhere.test/',options,saved));
  x.local[ACCOUNT_KEY]={...saved,scope:'device:other',user:{...user,id:'other'}};

@@ -1,3 +1,5 @@
+import {installLegacyRecoveryNotice} from './legacy-recovery-ui.mjs';
+import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
@@ -29,16 +31,19 @@ import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   coverObjectUrl,
-  removeCover, canRenderCover
+  canRenderCover
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
+const pageLibrary=await createPageLibrary();
+const libraryApi=pageLibrary.api;
+const retryScopedPdfStorage=id=>retryPdfStorage(id,libraryApi);
 const theme = await initTheme();
 const language = await initLocale();
 installAccountEntry();
 const addToast = createToast(document);
 $('#open-settings').addEventListener('click', () => show('settings'));
-const settingsPage = installSettings(document, language, undefined, {inline:true,theme});
+const settingsPage = installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.storage.onChanged,inline:true,theme});
 const settingsNavigation = installSettingsNavigation(document);
 let recordsScrollTop=0;
 $('#exit-settings').addEventListener('click',event=>{
@@ -49,7 +54,8 @@ $('#exit-settings').addEventListener('click',event=>{
 });
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
-installLibraryConsent();
+installLibraryConsent(document,libraryApi);
+installLegacyRecoveryNotice(pageLibrary);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());
@@ -73,7 +79,7 @@ function text(tag, className, content) {
   return element;
 }
 async function command(type, params = {}) {
-  const response = await chrome.runtime.sendMessage({ namespace: 'weblibrary', type, ...params });
+  const response = await pageLibrary.send({ namespace: 'weblibrary', type, ...params });
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
@@ -137,7 +143,8 @@ const categoryManager = createCategoryManager(document,{
 
 async function load() {
   const version=++loadVersion;
-  const [data,pdfStatuses] = await Promise.all([createRecordStore(chrome.storage.local).list(['shelves','coverStatuses']),readPdfStorageStatuses()]);
+  const [data,pdfStatuses] = await Promise.all([createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses']),readPdfStorageStatuses(libraryApi)]);
+  await pageLibrary.assertActive();
   if(version!==loadVersion) return;
   const nextRecords=(data.books||[]).filter(book=>book.tracked===true);
   const nextCategories=data.shelves?.length?data.shelves:[{id:'reading',name:'未分类'}];
@@ -148,7 +155,7 @@ async function load() {
   const iconsOnly=loaded&&same(state.records,nextRecords)&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&!pathlessChanged;
   if(iconsOnly){
     state.pdfStorageStatuses=nextPdf;
-    updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryPdfStorage);
+    updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryScopedPdfStorage);
     return;
   }
   loaded=true;
@@ -224,6 +231,7 @@ $('#export-backup').addEventListener('click', async () => {
   clearExportError();
   try {
     const { backup,warning } = await command('export-backup');
+    await pageLibrary.assertActive();
     inspectBackup(backup);
     const data = new Blob([JSON.stringify(backup)], { type: 'application/json' });
     const url = URL.createObjectURL(data);
@@ -338,7 +346,7 @@ function recordRow(book) {
   if (isWeb) {
     renderWebFallback(book, preview);
     const token = renderToken;
-    coverObjectUrl(book).then(url => {
+    coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}).then(url => {
       if (!url) {
         if (preview.isConnected && token === renderToken && state.coverStatuses[book.id]?.state === 'ready' && !coverAttempts.has(book.id)) {
           coverAttempts.add(book.id);
@@ -364,7 +372,7 @@ function recordRow(book) {
   const category=state.categories.find(item=>item.id===book.shelfId);
   description.append(createRecordMetadata(document,book,state.coverStatuses[book.id],{
     category:category&&categoryDisplayName(category),
-    pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryPdfStorage
+    pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryScopedPdfStorage
   }));
   const status = isWeb ? undefined : state.coverStatuses[book.id];
   if (status?.state === 'permission-required') {
@@ -410,7 +418,7 @@ function recordRow(book) {
     onRemove: async () => {
       if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
       await command('remove-book', {bookId:book.id});
-      await removeCover(book.id);
+      await pageLibrary.cache.removeCover(book.id);
       await load();
     },
     onError: error => { $('#records-status').textContent = translateError(error); }
@@ -473,7 +481,7 @@ function renderCover(book, target) {
     target.append(button);
 
   };
-  coverObjectUrl(book).then(blobUrl => {
+  coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}).then(blobUrl => {
     if (blobUrl) {
       showBlob(blobUrl);
       if(isCurrent()&&status?.state==='ready'&&shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)})&&!coverAttempts.has(book.id)){
@@ -483,7 +491,7 @@ function renderCover(book, target) {
     } else fallback();
   }).catch(() => fallback());
 }
-chrome.storage.onChanged.addListener((changes, area) => {
+libraryApi.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(console.error);

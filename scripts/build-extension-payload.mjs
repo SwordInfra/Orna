@@ -39,4 +39,5 @@ async function copyRuntime(dir) {
   }
 }
 for (const dir of ['src','vendor','_locales']) { await mkdir(join(output,dir)); await copyRuntime(dir); }
+if(fixture)await cp(join(root,'test/browser-library-access.mjs'),join(output,'src/_test-library-access.mjs'));
 console.log('Built Orna extension payload',manifest.version,relative(process.cwd(),output));
