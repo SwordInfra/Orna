@@ -10,7 +10,7 @@ import {createCloudProgress,cloudPdfUrl,cloudLocalPdf,CLOUD_KEY,recordKey} from 
 import {createCloudStatus} from './cloud-status.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
 import {installAccountBackground} from './account-background.mjs';
-import {ACCOUNT_KEY} from './account-client.mjs';
+import {ACCOUNT_KEY,createAccountClient,sameCredential} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
@@ -34,11 +34,13 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
+const accountClient=createAccountClient(chrome);
+const authorizedFetch=accountClient.authorizedFetch;
 const records=createRecordStore(chrome.storage.local);
 const cloudLibrary=createCloudLibrary(chrome.storage.local);
-const pdfStorage=createPdfStorage(chrome,fetch,{onSettingsInvalidated:()=>scheduleSettingsRefresh(),onLocalEnabled:()=>scheduleLibrarySync().catch(()=>{})});
-const pdfMetadata=createCloudPdfMetadata(chrome,fetch,{getScope:()=>pdfStorage.sessionScope(),onMissingCount:book=>scheduleCover(book,{force:true}).catch(()=>{})});
-const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
+const pdfStorage=createPdfStorage(chrome,fetch,{authorizedFetch,onSettingsInvalidated:()=>scheduleSettingsRefresh(),onLocalEnabled:()=>scheduleLibrarySync().catch(()=>{})});
+const pdfMetadata=createCloudPdfMetadata(chrome,fetch,{authorizedFetch,getScope:()=>pdfStorage.sessionScope(),onMissingCount:book=>scheduleCover(book,{force:true}).catch(()=>{})});
+const cloudProgress=createCloudStatus(chrome,createCloudProgress(chrome,fetch,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated:()=>scheduleSettingsRefresh()}));
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -200,7 +202,7 @@ chrome.storage.onChanged?.addListener((changes,area)=>{
       }).catch(()=>{});
     }
   }
-  if(changes[ACCOUNT_KEY]){invalidateNativeCache();serialWrite(async()=>{
+  if(changes[ACCOUNT_KEY]&&!sameCredential(changes[ACCOUNT_KEY].oldValue,changes[ACCOUNT_KEY].newValue)){invalidateNativeCache();serialWrite(async()=>{
     const {books=[]}=await records.list();
     const scope=await pdfStorage.sessionScope();
     const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;delete out.nativeReaderKey;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
@@ -744,11 +746,12 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 });
 chrome.alarms.onAlarm.addListener(alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
-  if(alarm.name===SETTINGS_ALARM)scheduleSettingsRefresh();
+  if(alarm.name===SETTINGS_ALARM)ready.then(()=>accountClient.maintain()).then(()=>scheduleSettingsRefresh()).catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(console.error).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(console.error);
   }
 });
 
-installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});},fetch,()=>ready);
+globalThis.addEventListener?.('online',()=>{void ready.then(()=>accountClient.maintain()).then(()=>syncCloudFallback()).catch(()=>{});});
+installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});},fetch,()=>ready,accountClient);

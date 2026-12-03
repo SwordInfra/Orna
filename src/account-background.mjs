@@ -28,8 +28,7 @@ export async function finishAccountTab(browser,outcome,callbackUrl){
     await browser.tabs.remove(source.id);
   }
 }
-export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=fetch,waitUntilReady=()=>Promise.resolve()){
-  const client=createAccountClient(browser,fetcher);
+export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=fetch,waitUntilReady=()=>Promise.resolve(),client=createAccountClient(browser,fetcher)){
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='swordlab-account')return false;
     // Only bundled extension pages may request an account operation.

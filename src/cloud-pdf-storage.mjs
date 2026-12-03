@@ -1,17 +1,12 @@
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore} from './record-store.mjs';
-import {ACCOUNT_KEY} from './account-client.mjs';
+import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
 import {cloudPdfUrl,cloudLocalPdf} from './cloud-progress.mjs';
 import {cloudReaderPath,normalizePdfUrl} from './core.mjs';
 export const PDF_STORAGE_KEY='ornaPdfStorageV1';
 const API='https://swordlab.dev/api/orna/v1/pdf/';
 const LIMIT=1024**3, PART_SIZE=8*1024*1024;
-const pattern=/^[A-Za-z0-9_-]{43}$/;
-async function scopeOf(token){
-  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
-  return btoa(String.fromCharCode(...new Uint8Array(hash)));
-}
 const localPdf=cloudLocalPdf;
 const descriptor=book=>localPdf(book)?{kind:'record',source:'local_pdf',local_id:book.cloudLocalId}:cloudPdfUrl(book)?{kind:'record',source:'online_pdf',url:book.url}:null;
 const enabledFor=(cfg,book)=>localPdf(book)?cfg?.localEnabled:cfg?.enabled;
@@ -46,7 +41,7 @@ async function* readPdfParts(response,controller){
     if(used)yield buffer.subarray(0,used);
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{},onLocalEnabled=()=>{}}={}){
+export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()=>{},onLocalEnabled=()=>{},authorizedFetch=(url,opts)=>fetcher(url,opts)}={}){
   const storage=browser.storage.local;
   const recordStore=createRecordStore(storage);
   let config=null,running=null,queue=Promise.resolve(),activeBook=null;
@@ -54,9 +49,9 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   const serial=fn=>{const p=queue.then(fn,fn);queue=p.catch(()=>{});return p;};
   async function credential(){
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
-    return c&&pattern.test(c.token||'')&&c.expiresAt>Date.now()?c:null;
+    return cloudCredential(c);
   }
-  async function sessionScope(){const c=await credential();return c?scopeOf(c.token):null;}
+  async function sessionScope(){const c=await credential();return credentialScope(c);}
   async function rawSnapshot(){
     const scope=await sessionScope(),state=(await storage.get(PDF_STORAGE_KEY))[PDF_STORAGE_KEY];
     return scope&&state?.scope===scope?state:{records:{},enabled:false,preference:'source'};
@@ -72,11 +67,11 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     return {...state,records};
   }
   async function configure(remote,expectedToken){
-    const c=await credential();if(!c||expectedToken&&c.token!==expectedToken)return;
-    const scope=await scopeOf(c.token);
+    const c=await credential();if(!c||expectedToken&&(typeof expectedToken==='string'?c.token!==expectedToken:!sameCredential(c,expectedToken)))return;
+    const scope=await credentialScope(c);
     const next={scope,userId:remote.user_id,enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source'};
     await serial(async()=>{
-      if((await credential())?.token!==c.token)return;
+      if(!sameCredential(await credential(),c))return;
       const state=await rawSnapshot();
       if(config&&JSON.stringify(config)===JSON.stringify(next)&&state.scope===scope)return;
       config=next;
@@ -90,11 +85,11 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if(next.localEnabled&&!state.localEnabled)onLocalEnabled();
     });
   }
-  const active=async(c,cfg)=>config===cfg&&(await credential())?.token===c.token;
+  const active=async(c,cfg)=>config===cfg&&sameCredential(await credential(),c);
   async function request(key,c,method='GET',body,op='',signal){
     signal?.throwIfAborted();
     const deadline=AbortSignal.timeout(20000);
-    const response=await fetcher(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,deadline]):deadline});
+    const response=await authorizedFetch(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,deadline]):deadline},c);
     signal?.throwIfAborted();
     if(!response.ok){
       const code=await response.json().then(v=>v?.error).catch(()=>null);
@@ -264,7 +259,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       const {url}=await request(key,c,'POST',undefined,'/open-direct',signal);
       const u=r2Url(url,state.userId,key);
       const latest=await rawSnapshot();
-      if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||(await credential())?.token!==c.token||
+      if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||!sameCredential(await credential(),c)||
          latest.scope!==state.scope||!usable(latest))return null;
       return {url:u.href,scope:state.scope};
     }catch(error){if(error?.code==='pdf_storage_inactive')onSettingsInvalidated();return null;}

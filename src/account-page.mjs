@@ -48,7 +48,8 @@ function render(result){
   login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
   $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
   $('account-website').hidden=!signedIn;
-  if(unavailable&&result.error)showError(result.error);
+  if(signedIn&&result.offline)showError(result.error||'network_error');
+  else if(unavailable&&result.error)showError(result.error);
   else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':authorizing?'请在浏览器标签页完成登录或注册。':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
 async function action(type){
