@@ -1,3 +1,4 @@
+import { ZH_CN } from './i18n-zh-cn.mjs';
 import { EN } from './i18n-en.mjs';
 import { ZH_TW } from './i18n-zh-tw.mjs';
 import { JA } from './i18n-ja.mjs';
@@ -6,7 +7,7 @@ import { JA } from './i18n-ja.mjs';
 export const LANGUAGE_KEY = 'uiLanguage';
 export const LANGUAGES = Object.freeze(['en', 'zh-CN', 'zh-TW', 'ja']);
 const SUPPORTED = ['auto', ...LANGUAGES];
-const CATALOGS = { en: EN, 'zh-TW': ZH_TW, ja: JA };
+const CATALOGS = { en: EN, 'zh-CN': ZH_CN, 'zh-TW': ZH_TW, ja: JA };
 let locale = 'zh-CN';
 let preference = 'auto';
 
@@ -34,7 +35,6 @@ export function categoryDisplayName(category) {
 }
 export function translateError(error) {
   const message = typeof error === 'string' ? error : error?.message || '';
-  if (locale === 'zh-CN') return message;
   const status = /^文件读取失败 \((\d+)\)$/.exec(message);
   if (status) return t('文件读取失败 ({0})', status[1]);
   return t(message);
