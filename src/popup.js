@@ -1,3 +1,4 @@
+import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
@@ -27,6 +28,7 @@ const language = await initLocale();
 installAccountEntry();
 installSettings(document, language, undefined, {theme});
 installAbout(document, chrome.runtime.getManifest());
+installCrxUpdateUI();
 installLibraryConsent();
 installCoverAuthorization();
 installReadingMenuDismiss(document);

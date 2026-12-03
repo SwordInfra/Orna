@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyUpgradeRetention,replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
+import {verifyUpgradeRetention,replaceUpgradePayload,activateUnpackedUpgrade} from './upgrade-retention-evidence.mjs';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -53,4 +53,30 @@ test('signed-in Off retention requires original login and unchanged disabled set
   verifyUpgradeRetention(a,b,'0.0.49',{signedInOff:true});
   for(const mutate of [x=>x.signedOut=true,x=>x.off.credentialRetained=false,x=>x.off.account='changed',x=>x.off.disabled=false,x=>x.off.storageDisabled=false,x=>x.off.settings.sync_mode='orna_cloud',x=>x.off.settings.updated_at++]){const bad=structuredClone(b);mutate(bad);assert.throws(()=>verifyUpgradeRetention(a,bad,'0.0.49',{signedInOff:true}));}
   assert.throws(()=>verifyUpgradeRetention(a,b,'0.0.49'));
+});
+
+test('upgrade pins the historical worker through payload swap and waits for registered candidate, not worker disappearance',async()=>{
+ const events=[],versions={from:'0.0.48',to:'0.0.61'};
+ let polls=0;
+ const result=await activateUnpackedUpgrade({
+  attachWorker:async()=>{events.push('attach');return 'session';},
+  replacePayload:async()=>{events.push('replace');return versions;},
+  trigger:async()=>{events.push('alarm');},
+  registered:async()=>{events.push('registry');return ++polls===1?{state:'ENABLED',version:versions.from}:{state:'ENABLED',version:versions.to};},
+  wait:async predicate=>{assert.equal(await predicate(),false);assert.ok(await predicate());},
+  detachWorker:async session=>{assert.equal(session,'session');events.push('detach');}
+ });
+ assert.deepEqual(result,versions);
+ assert.deepEqual(events,['attach','replace','alarm','registry','registry','detach']);
+});
+
+test('upgrade rejects a disabled or missing candidate and always detaches the worker',async()=>{
+ let detached=false;
+ await assert.rejects(activateUnpackedUpgrade({
+  attachWorker:async()=>1,replacePayload:async()=>({from:'0.0.48',to:'0.0.61'}),trigger:async()=>{},
+  registered:async()=>({state:'DISABLED',version:'0.0.61'}),
+  wait:async predicate=>{assert.equal(await predicate(),false);throw Error('registration timed out');},
+  detachWorker:async()=>{detached=true;}
+ }),/registration timed out/);
+ assert.ok(detached);
 });

@@ -1,3 +1,4 @@
+import {isCrxDistribution,createCrxUpdateSection} from './crx-update-ui.mjs';
 import { extensionSettingsUrl } from './browser/identity.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
@@ -30,14 +31,21 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
       <a data-about-document href="changelog.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7M3 3v6h6M12 7v5l3 2"/></svg><span>版本更新记录</span><b aria-hidden="true">›</b></a>
     </nav>
     <p class="about-copyright">© 2026 SwordLab</p>`;
-  const version=doc.createElement('section');
-  version.className='about-version-card';
-  version.innerHTML='<div class="update-heading"><strong></strong></div><div class="update-versions"><div class="update-version"><span data-current-label></span><strong data-current-version></strong></div><span class="update-status"></span></div>';
-  version.querySelector('.update-heading strong').textContent=t('软件更新');
-  version.querySelector('[data-current-label]').textContent=t('当前版本');
-  version.querySelector('[data-current-version]').textContent=manifest.version||'—';
-  version.querySelector('.update-status').textContent=t('更新由安装渠道管理');
-  dialog.querySelector('.about-brand').after(version);
+  if(isCrxDistribution(manifest)){
+    const version=doc.createElement('p');
+    version.className='crx-about-version';
+    version.textContent=manifest.version;
+    dialog.querySelector('.about-brand').append(version);
+  }else{
+    const version=doc.createElement('section');
+    version.className='about-version-card';
+    version.innerHTML='<div class="update-heading"><strong></strong></div><div class="update-versions"><div class="update-version"><span data-current-label></span><strong data-current-version></strong></div><span class="update-status"></span></div>';
+    version.querySelector('.update-heading strong').textContent=t('软件更新');
+    version.querySelector('[data-current-label]').textContent=t('当前版本');
+    version.querySelector('[data-current-version]').textContent=manifest.version||'—';
+    version.querySelector('.update-status').textContent=t('更新由安装渠道管理');
+    dialog.querySelector('.about-brand').after(version);
+  }
   localizeStatic(dialog);
   doc.body.append(dialog);
   bindDialog(entry, dialog);
@@ -45,7 +53,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
 }
 
 // Shared Settings dialog for the toolbar popup and full library page.
-export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme} = {}) {
+export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme, manifest = doc.defaultView?.chrome?.runtime?.getManifest?.()} = {}) {
   const existing = doc.querySelector('#settings-dialog');
   if (existing) return existing;
   const entry = doc.querySelector('#open-settings');
@@ -90,6 +98,9 @@ export function installSettings(doc = document, language, send = message => chro
     ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
     <section id="settings-about" class="settings-card" aria-labelledby="open-about"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
 `;
+  if(isCrxDistribution(manifest)){
+    dialog.querySelector('#settings-about').before(createCrxUpdateSection(doc,manifest,inline));
+  }
   if (inline) {
     const general=dialog.querySelector('#settings-general');
     const appearance=doc.createElement('section');
@@ -108,7 +119,7 @@ export function installSettings(doc = document, language, send = message => chro
     permissions.querySelector('[data-cover-authorization] span').firstChild.nodeValue='网站内容访问';
     general.after(appearance,permissions);
     const backup=doc.querySelector('#settings-backup');
-    if (backup) dialog.querySelector('#settings-about').before(backup);
+    if (backup) (dialog.querySelector('#settings-update')||dialog.querySelector('#settings-about')).before(backup);
     for (const item of doc.querySelectorAll('#settings-nav [data-settings-section]')) {
       const section=dialog.querySelector('#'+item.getAttribute('aria-controls'));
       const heading=section?.querySelector('h3');
