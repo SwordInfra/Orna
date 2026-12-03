@@ -13,8 +13,8 @@ function equal(a,b){
   return keys.length===Object.keys(b).length&&keys.every(k=>own(b,k)&&equal(a[k],b[k]));
 }
 function requireValid(condition,message){if(!condition)throw new Error('Orna data schema: '+message);}
-const v1Objects=['coverStatuses','swordlabAccountCredential','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1'];
-const knownKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker','ornaDirectReloadAttempt',SCHEMA_KEY,JOURNAL_KEY]);
+const v1Objects=['coverStatuses','swordlabAccountCredential','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1','ornaDirectReloadBudget','ornaNativeUpdateState'];
+const knownKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker','ornaDirectReloadAttempt','ornaNativeActivationProfile',SCHEMA_KEY,JOURNAL_KEY]);
 export function validateV1(data,{unversioned=false}={}){
   requireValid(object(data),'invalid storage snapshot');
   requireValid(!own(data,'books'),'unsupported legacy record array');
