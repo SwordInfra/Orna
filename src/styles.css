@@ -903,7 +903,10 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .crx-update-content button { flex-shrink:0; }
 .crx-update-status { margin:10px 0 0; font-size:12px; color:var(--muted); }
 .crx-update-card[data-state="current"] .crx-update-status,
-.crx-update-card[data-state="available"] .crx-update-status { color:var(--accent-dark); }
+.crx-update-card[data-state="available"] .crx-update-status,
+.crx-update-card[data-state="ready"] .crx-update-status { color:var(--accent-dark); }
+.crx-update-card[data-state="throttled"] .crx-update-status,
+.crx-update-card[data-state="native-unavailable"] .crx-update-status,
 .crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
 .crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
 .crx-update-banner > svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:var(--accent-dark); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }

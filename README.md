@@ -156,7 +156,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Web distribution on macOS and Windows
 
-Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to check for an update on demand and apply a browser-staged version without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to discover the published version without consuming a native update check. **Update now** requests a browser-managed update and activates it when the package is ready, without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
