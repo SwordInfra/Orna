@@ -49,3 +49,5 @@ values with status OK without clicking Reload policies or restarting; the
 normal signed CRX install must then complete in that process. A successful
 gpupdate command alone is not a passing result. This experiment is on the
 disposable Windows Server runner, not a consumer Windows 11 machine.
+
+The shared native acceptance now requires five immediate consecutive signed CRX updates using one browser process and an explicit reload after each matching ready event; it verifies reading data after every upgrade and a final restart. See the [shared harness](../crx-acceptance/README.md).
