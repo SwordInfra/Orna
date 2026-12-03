@@ -1,5 +1,7 @@
 // Only the background worker owns credentials. Reading records never enter this module.
 export const ACCOUNT_KEY='swordlabAccountCredential';
+export const ACCOUNT_AUTH_KEY='swordlabAccountAuthorization';
+const AUTH_TTL=2*60*60*1000;
 const ORIGIN='https://swordlab.dev';
 const API=ORIGIN+'/api/orna/v1/account/';
 const pattern=/^[A-Za-z0-9_-]{43}$/;
@@ -32,14 +34,40 @@ export function parseCallback(value,auth){
      params.getAll('code').length!==1||!pattern.test(params.get('code')||'')||params.has('error'))throw new Error('Invalid authorization callback');
   return params.get('code');
 }
+// A callback must come from the exact initiating account URL, with the
+// original query and a single fragment. The server redirect remains bound to PKCE.
+export function tabCallback(url,auth){
+  const page=new URL(url),expected=new URL(auth.url);
+  if(page.origin!==expected.origin||page.pathname!==expected.pathname||page.search!==expected.search||
+    page.username||page.password||!page.hash.startsWith('#orna-callback='))throw Error('Invalid account tab callback');
+  const callback=decodeURIComponent(page.hash.slice('#orna-callback='.length));
+  parseCallback(callback,auth);
+  return callback;
+}
+function isAuthorizationPage(value,auth){
+  try{
+    const page=new URL(value),expected=new URL(auth.url);
+    return page.origin===expected.origin&&page.pathname===expected.pathname&&page.search===expected.search&&!page.username&&!page.password;
+  }catch{return false;}
+}
 export function createAccountClient(browser,fetcher=fetch){
   const storage=browser.storage.local;
-  let pending=null, generation=0, storageQueue=Promise.resolve();
+  const session=browser.storage.session;
+  let pending=null, storageQueue=Promise.resolve();
+  const completing=new Set();
   const serial=task=>{
     const next=storageQueue.then(task,task);
     storageQueue=next.catch(()=>{});
     return next;
   };
+  async function authorization(){
+    const flow=(await session?.get(ACCOUNT_AUTH_KEY))?.[ACCOUNT_AUTH_KEY];
+    if(!flow)return null;
+    if(flow.expiresAt<=Date.now()){
+      await session.remove(ACCOUNT_AUTH_KEY);return null;
+    }
+    return flow;
+  }
   async function credential(){
     const value=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
     if(!value)return null;
@@ -61,7 +89,7 @@ export function createAccountClient(browser,fetcher=fetch){
   }
   async function status(){
     const saved=await serial(credential);
-    if(!saved)return {state:'signed-out'};
+    if(!saved)return {state:await serial(authorization)?'authorizing':'signed-out'};
     try{
       const response=await request('me',{token:saved.token});
       if(response.status===401){
@@ -76,7 +104,7 @@ export function createAccountClient(browser,fetcher=fetch){
       return {state:'signed-in',user:{id:user.id,name:user.name,email:user.email}};
     }catch(error){return {state:'unavailable',error:accountErrorCode(error)};}
   }
-  async function exchange(auth,callback,accept,isCurrent=()=>true){
+  async function exchange(auth,callback,accept){
     let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
     const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}});
     if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
@@ -91,27 +119,80 @@ export function createAccountClient(browser,fetcher=fetch){
     if(!result.accepted){await request('logout',{token:data.access_token,body:{}}).catch(()=>{});return {state:'signed-out'};}
     const {previous}=result;
     if(previous&&previous.token!==data.access_token)await request('logout',{token:previous.token,body:{}}).catch(()=>{});
-    const resultStatus=await status();
-    if(resultStatus.state==='signed-out'&&isCurrent())throw accountError('invalid_grant');
-    return resultStatus;
+    return status();
   }
-  function signIn(){
+  function signIn(sourceTab){
     if(pending)return pending;
-    const current=++generation;
-    pending=(async()=>{
-      if (!browser.identity?.getRedirectURL || !browser.identity?.launchWebAuthFlow) throw accountError('authorization_failed');
+    pending=serial(async()=>{
+      if(!session||!browser.identity?.getRedirectURL||!Number.isInteger(sourceTab?.windowId)||!Number.isInteger(sourceTab?.id))throw accountError('authorization_failed');
+      const existing=await authorization();
+      if(existing){
+        try{
+          const tab=await browser.tabs.get(existing.tabId);
+          if(tab.windowId===sourceTab.windowId&&isAuthorizationPage(tab.pendingUrl||tab.url,existing.auth)){
+            await browser.tabs.update(tab.id,{active:true});
+            return {state:'authorizing'};
+          }
+        }catch{}
+        await session.remove(ACCOUNT_AUTH_KEY);
+      }
       const auth=await createAuthorization(browser.runtime.id,browser.identity.getRedirectURL('swordlab'));
-      let callback;
-      try{callback=await browser.identity.launchWebAuthFlow({url:auth.url,interactive:true});}
-      catch(error){throw accountError(/user did not approve|user (?:cancelled|canceled|closed)/i.test(error?.message||'')?'authorization_cancelled':'authorization_failed');}
-      if(!callback)throw accountError('authorization_cancelled');
-      return exchange(auth,callback,()=>current===generation,()=>current===generation);
-    })().finally(()=>{pending=null;});
+      const url=new URL(auth.url);url.searchParams.set('transport','tab');auth.url=url.href;
+      let tab;
+      try{
+        // Reserve the tab ID and persist the verifier before navigating. A
+        // normal tab stays in the originating browser window and survives
+        // service-worker suspension while the user registers or verifies email.
+        tab=await browser.tabs.create({windowId:sourceTab.windowId,url:'about:blank',active:true});
+        if(!Number.isInteger(tab?.id))throw Error('Missing tab ID');
+        await session.set({[ACCOUNT_AUTH_KEY]:{auth,tabId:tab.id,sourceTabId:sourceTab.id,windowId:sourceTab.windowId,expiresAt:Date.now()+AUTH_TTL}});
+        await browser.tabs.update(tab.id,{url:auth.url});
+        return {state:'authorizing'};
+      }catch{
+        await session.remove(ACCOUNT_AUTH_KEY).catch(()=>{});
+        if(Number.isInteger(tab?.id))await browser.tabs.remove?.(tab.id).catch(()=>{});
+        throw accountError('authorization_failed');
+      }
+    }).finally(()=>{pending=null;});
     return pending;
   }
+  async function completeSignIn(tabId,url){
+    if(completing.has(tabId))return null;
+    completing.add(tabId);
+    try{
+      const flow=await serial(authorization);
+      if(!flow||flow.tabId!==tabId)return null;
+      let callback;
+      try{
+        callback=tabCallback(url,flow.auth);
+        const tab=await browser.tabs.get(tabId);
+        if(tab.url!==url||tab.pendingUrl&&tab.pendingUrl!==url)return null;
+      }catch{return null;}
+      const current=async()=>{const latest=await authorization();return latest?.tabId===tabId&&latest.auth.state===flow.auth.state;};
+      let result,error;
+      try{
+        result=await exchange(flow.auth,callback,current);
+        if(result.state==='unavailable')error=result.error||'authorization_failed';
+        else if(result.state!=='signed-in')error='invalid_grant';
+      }catch(err){error=accountErrorCode(err);}
+      const accepted=await serial(async()=>{
+        if(!await current())return false;
+        await session.remove(ACCOUNT_AUTH_KEY);
+        return true;
+      });
+      if(!accepted)return null;
+      return {flow,result,error};
+    }finally{completing.delete(tabId);}
+  }
+  async function cancelSignIn(tabId){
+    await serial(async()=>{
+      const flow=await authorization();
+      if(flow?.tabId===tabId)await session.remove(ACCOUNT_AUTH_KEY);
+    });
+  }
   async function signOut(){
-    generation++;
     const saved=await serial(async()=>{
+      await session?.remove(ACCOUNT_AUTH_KEY);
       const value=await credential();
       await storage.remove(ACCOUNT_KEY);
       return value;
@@ -123,5 +204,5 @@ export function createAccountClient(browser,fetcher=fetch){
     }catch{return {state:'signed-out',revoked:false};}
   }
   const localStatus=async()=>({state:await serial(credential)?'signed-in':'signed-out'});
-  return {status,localStatus,signIn,signOut};
+  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn};
 }

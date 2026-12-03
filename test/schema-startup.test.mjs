@@ -48,3 +48,22 @@ test('page readiness calls the sole migration owner and fails closed',async()=>{
   api.runtime.sendMessage=async()=>({ok:false});await assert.rejects(requestSchemaReady(api));
   api.runtime.sendMessage=async()=>{throw Error('worker unavailable');};await assert.rejects(requestSchemaReady(api));
 });
+
+test('normal-tab account callback and cancellation wait for schema readiness',async()=>{
+  const {installAccountBackground}=await import('../src/account-background.mjs');
+  for(const fail of [false,true]){
+    let release;
+    const gate=new Promise((resolve,reject)=>release=()=>fail?reject(Error('schema unavailable')):resolve());
+    const reads=[];
+    const api={runtime:{onMessage:event()},tabs:{onUpdated:event(),onRemoved:event()},
+      storage:{local:{},session:{get:async key=>{reads.push(key);return {};}}}};
+    installAccountBackground(api,()=>{},()=>{throw Error('unexpected network');},()=>gate);
+    api.tabs.onUpdated.emit(7,{url:'https://swordlab.dev/account/?transport=tab#orna-callback=test'},{});
+    api.tabs.onRemoved.emit(7);
+    await new Promise(r=>setImmediate(r));
+    assert.deepEqual(reads,[]);
+    release();
+    await new Promise(r=>setImmediate(r));
+    assert.equal(reads.length,fail?0:2);
+  }
+});

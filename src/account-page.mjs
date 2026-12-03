@@ -3,7 +3,7 @@ await initLocale();
 const $=id=>document.getElementById(id);
 const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry'),status=$('account-status');
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
-let busy=false;
+let busy=false, authorizing=false;
 const errorMessages={
   access_redirect:'账号服务返回了访问认证跳转，请联系 SwordLab 支持。',
   access_denied:'账号服务拒绝了访问，请重试或联系支持。',
@@ -22,9 +22,9 @@ function setStatus(message,tone='info'){
   status.textContent=t(message);status.dataset.tone=tone;
 }
 function showError(code){setStatus(Object.hasOwn(errorMessages,code)?errorMessages[code]:'登录未完成，请重试。','error');}
-async function returnToRecords(signedIn=false){
+async function returnToRecords(){
   const url=chrome.runtime.getURL('src/library.html');
-  const destination=url+(signedIn?'#signed-in':'#records');
+  const destination=url+'#records';
   const current=await chrome.tabs.getCurrent();
   if(!current?.id){window.location.replace(destination);return;}
   const existing=(await chrome.tabs.query({})).find(tab=>tab.url?.split('#')[0]===url&&tab.id!==current.id);
@@ -41,6 +41,7 @@ $('account-back').addEventListener('click',event=>{
 });
 function render(result){
   const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
+  authorizing=result?.state==='authorizing';
   $('account-profile').hidden=!signedIn;
   $('account-name').textContent=signedIn?result.user.name:'';
   $('account-email').textContent=signedIn?result.user.email:'';
@@ -48,7 +49,7 @@ function render(result){
   $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
   $('account-website').hidden=!signedIn;
   if(unavailable&&result.error)showError(result.error);
-  else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':'尚未登录',unavailable?'error':signedIn?'success':'info');
+  else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':authorizing?'请在浏览器标签页完成登录或注册。':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
 async function action(type){
   if(busy)return;busy=true;
@@ -58,10 +59,6 @@ async function action(type){
     const result=await send(type);
     if(!result?.ok)throw Object.assign(new Error('Account request failed'),{code:result?.error});
     render(result);
-    if(type==='login'&&result.state==='signed-in'){
-      // Login completion returns to the library; ordinary Account visits stay here.
-      try{await returnToRecords(true);}catch{window.location.replace(chrome.runtime.getURL('src/library.html')+'#signed-in');}
-    }
     if(result.revoked===false)setStatus('已在本机退出，但远端会话撤销失败。','error');
   }catch(error){
     if(type==='login'){render({state:'signed-out'});showError(error.code);}
@@ -79,3 +76,9 @@ login.onclick=async()=>{
   }catch{showError('permission_denied');}
 };logout.onclick=()=>action('logout');retry.onclick=()=>action('status');
 await action('status');
+const loginError=new URLSearchParams(window.location.hash.slice(1)).get('login-error');
+if(loginError&&Object.hasOwn(errorMessages,loginError)){
+  showError(loginError);
+  window.history.replaceState(null,'',window.location.pathname+window.location.search);
+}
+window.addEventListener('focus',()=>{if(authorizing&&!busy)void action('status');});

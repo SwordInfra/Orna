@@ -751,4 +751,4 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }
 });
 
-installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});},()=>ready);
+installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});},fetch,()=>ready);
