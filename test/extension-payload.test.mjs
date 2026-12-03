@@ -29,6 +29,7 @@ test('test fixture has pinned ID, only runtime files and no source maps', async 
     const paths = await readdir(output, { recursive: true });
     assert.ok(paths.every(p => !/\.(map|pem|p12|key|ts)$/.test(p)));
     assert.ok(paths.includes('src/background.js') && paths.includes('vendor/wasm/openjpeg.wasm'));
+    assert.ok(paths.includes('src/_test-library-access.mjs'));
     const built = await readFile(join(output,'src/background.js'),'utf8');
     assert.ok(built.length < (await readFile('src/background.js','utf8')).length);
     assert.doesNotMatch(built, /sourceMappingURL/);
@@ -56,6 +57,6 @@ test('production payload excludes fixture identity, marker and native update cod
   assert.ok(!manifest.permissions.includes('nativeMessaging'));
   assert.deepEqual((await readdir(output)).sort(),['_locales','manifest.json','src','vendor']);
   const paths=await readdir(output,{recursive:true});
-  assert.ok(paths.every(p=>!/(native-update|installed-update|update-resume|extension-public-key)/.test(p)));
+  assert.ok(paths.every(p=>!/(native-update|installed-update|update-resume|extension-public-key|_test-library-access)/.test(p)));
  }finally{await rm(root,{recursive:true,force:true});}
 });

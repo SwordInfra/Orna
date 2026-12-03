@@ -172,10 +172,10 @@ async function openPdf(url){
   return tab;
 }
 async function command(lib,type,fields={}){
-  const result=await evaluate(lib.sessionId,'chrome.runtime.sendMessage('+JSON.stringify({namespace:'weblibrary',type,...fields})+')');
+  const result=await evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.send('+JSON.stringify({namespace:'weblibrary',type,...fields})+'))');
   assert.equal(result?.ok,true,result?.error||type);return result;
 }
-const getBooks=lib=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/record-store.mjs")).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(s=>s.books)');
+const getBooks=lib=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.records()).then(store=>store.list()).then(s=>s.books)');
 const findBook=async(lib,id)=>(await getBooks(lib)).find(b=>b.id===id);
 async function openLibrary(id){
   const lib=await newTab('chrome-extension://'+id+'/src/library.html');
@@ -337,7 +337,7 @@ try{
   await writeFile(file,bytes);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
-  if(oldPayload)await cp(oldPayload,payload,{recursive:true});
+  if(oldPayload){await cp(oldPayload,payload,{recursive:true});await cp(new URL('./browser-library-access.mjs',import.meta.url),join(payload,'src/_test-library-access.mjs'));}
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',oldPayload?candidate:payload,'--upgrade-fixture'],{stdio:'inherit'});
   if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
     const manifestPath=join(dir,'manifest.json');

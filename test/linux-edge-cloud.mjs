@@ -151,7 +151,7 @@ async function launch(home,token){
   return d;
 }
 async function call(d,namespace,type,params={}){
-  const result=await d.lib.evaluate(({namespace,type,params})=>chrome.runtime.sendMessage({namespace,type,...params}),{namespace,type,params});
+  const result=await d.lib.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
   assert.equal(result.ok,true,result.error);return result;
 }
 const command=(d,type,params)=>call(d,'weblibrary',type,params);
@@ -163,7 +163,7 @@ async function sync(d){
     return state.syncState!=='syncing'&&state;
   },'in-flight cloud batch');
 }
-const book=d=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(x=>x.books.find(b=>b.url===url)),url);
+const book=d=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>x.books.find(b=>b.url===url)),url);
 async function viewerPage(d){
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
   if(!target)return null;

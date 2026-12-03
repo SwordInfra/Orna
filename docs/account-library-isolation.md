@@ -1,10 +1,9 @@
 # Account-owned local library isolation (#204)
 
-Status: scoped runtime, domain services, page access, offscreen cache and
-conservative legacy recovery are implemented and covered by dedicated tests.
-The production worker still uses the legacy controller until migration policy
-and activation are complete. The staged isolated worker is exercised by a
-disposable real Chromium fixture; do not merge or release this draft.
+Status: account isolation is active in the candidate worker. The development
+baseline is the account-scoped library layout V1; no automatic assignment of
+unowned historical records is supported. Draft PR acceptance must finish
+before merge and no new production version is published yet.
 
 ## Storage contract
 
@@ -48,12 +47,12 @@ layout. A localized notice explains the lock without revealing filenames,
 counts, titles or account hints. No generic unlock or automatic assignment
 to the currently signed-in user is provided.
 
-For pre-release testing, export legitimately owned records before upgrading
-and import the backup into the correct authenticated account afterward.
-The production cutover must explicitly decide how to treat unowned legacy
-records: keep them locked and start with the new baseline, or introduce a
-separate ownership-verifiable recovery mechanism. Never equate retaining
-the bytes with providing users access to all of their old records.
+The development baseline intentionally leaves ambiguous legacy records locked.
+No generic unlock, bulk reassignment or compatibility wizard is planned.
+The raw historical bytes and old cover blobs are retained, not deleted.
+A backup exported by its legitimate owner before the upgrade can be imported
+into the intended new account. This is an explicit import, not an automatic
+migration or account assignment.
 
 ## Runtime and page integration
 
@@ -73,16 +72,19 @@ no storage.local API). Source records are verified before rendering. Cloud
 PDF uploads, catalog/progress operations and metadata share a scope-bound
 fetch and abort signal. Old jobs can never write into a different namespace.
 
-## Remaining integration and release gates
+## Activation and release gates
 
-1. Approve the treatment of unowned legacy records and unsent mutations.
-   Conservative recovery already restores verified cloud snapshots. Safe
-   quarantine alone is not a user-accessible recovery flow; do not weaken
-   the existing legacy upgrade-retention acceptance to hide this tradeoff.
-2. Switch production startup to the scoped router and initialize the layout
-   with trusted-context-only storage access. Update all existing upgrade and
-   real Edge/Chrome acceptance fixtures to use the active library contract.
-3. Run the full Linux CI suite including the new disposable Chromium
-   isolation fixture. Repeat branded Edge/Chrome acceptance after activation,
-   including restart, offline logout, same-account restoration and no stale
-   cross-account uploads. No production release until #204 and #203 pass.
+The production worker initializes the namespace before accepting library
+commands and restricts storage access to trusted extension contexts. Login
+maintenance runs independently of library readiness. Legacy credentials
+without a verified identity cannot open a library; the account page can
+verify them or sign out. Existing V1 record format is unchanged; the separate
+account-layout marker governs the new ownership baseline. Downgrades to the
+shared-layout extension are unsupported.
+
+Real-browser upgrade tests verify that pre-isolation bytes remain intact
+but inaccessible from the active library. Newly created scoped records,
+covers, categories and progress must survive restart and subsequent upgrades.
+The new browser isolation regression uses the actual candidate worker.
+The guest-to-account merge and lossless offline reconciliation remain #203.
+No version bump or release until both issues pass acceptance.

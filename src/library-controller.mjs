@@ -768,7 +768,7 @@ listen(chrome.runtime.onMessage,(message,sender,reply)=>{
 });
 listen(chrome.alarms.onAlarm,alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
-  if(alarm.name===SETTINGS_ALARM)ready.then(()=>accountClient.maintain()).then(()=>scheduleSettingsRefresh()).catch(()=>{});
+  if(alarm.name===SETTINGS_ALARM)ready.then(()=>services?undefined:accountClient.maintain()).then(()=>scheduleSettingsRefresh()).catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(reportError);
@@ -779,7 +779,7 @@ listen(chrome.alarms.onAlarm,alarm => {
 
 
 const onLogin=()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});};
-const online=()=>{void ready.then(()=>accountClient.maintain()).then(()=>syncCloudFallback()).catch(()=>{});};
+const online=()=>{void ready.then(()=>services?undefined:accountClient.maintain()).then(()=>syncCloudFallback()).catch(()=>{});};
 const dispose=()=>{
   services?.dispose();
   if(libraryTimer!==null)clearTimeout(libraryTimer);

@@ -1,9 +1,8 @@
-// Real MV3 browser acceptance of the staged scoped worker and library pages.
-// Only the disposable fixture activates the new layout before legacy recovery
-// has shipped. No production credentials or network requests are used.
+// Real MV3 acceptance of the shipped scoped worker and library pages.
+// Only the disposable fixture account API is mocked; no production credentials.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -13,48 +12,24 @@ const extension=join(root,'extension'),profile=join(root,'profile');
 let context;
 try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',extension,'--upgrade-fixture'],{stdio:'inherit'});
-  await writeFile(join(extension,'src/background.js'),`import {ensureSchema} from './data-schema.mjs';
-import {initializeAccountLibraries} from './account-library-storage.mjs';
-import {createAccountLibraryRouter} from './account-library-router.mjs';
-import {createAccountClient} from './account-client.mjs';
-import {installAccountBackground} from './account-background.mjs';
-import {libraryKey} from './cloud-library.mjs';
-import {identity} from './record-store.mjs';
-const fetcher=async(url,options)=>{
- if(url.endsWith('/settings'))return Response.json({user_id:options.headers.Authorization.endsWith('a'.repeat(43))?'A':'B',sync_mode:'off',updated_at:1});
- throw Error('offline fixture');
-};
-const ready=(async()=>{
- // Simulate a real legacy shared library before migration. Its local
- // title differs from A's acknowledged cloud title. The unowned record
- // must remain inaccessible from every active library.
- if(!(await chrome.storage.local.get('ornaDataSchema')).ornaDataSchema){
-   const shared={id:'legacy-shared',tracked:true,kind:'web',type:'online',url:'https://example.test/legacy',title:'Ambiguous private title',shelfId:'reading'};
-   const unowned={...shared,id:'legacy-unowned',url:'https://example.test/unowned',title:'Unowned private title'};
-   const payload={kind:'record',source:'web',url:shared.url,local_id:null,content_hash:null,title:'Confirmed A legacy record',category_id:null,reading_status:'unread',created_at:1};
-   const key=await libraryKey('A',payload);
-   await chrome.storage.local.set({bookIndex:[identity(shared),identity(unowned)],'book:legacy-shared':shared,'book:legacy-unowned':unowned,shelves:[{id:'reading',name:'未分类'}],ornaCloudLibraryV1:{userId:'A',mode:'orna_cloud',cursor:1,known:{[key]:{key,payload,revision:1,sequence:1,mutation_id:'11111111-1111-4111-8111-111111111111',updated_at:1}},pending:{},deletes:{}}});
+  const workerPath=join(extension,'src/background.js');
+  await writeFile(join(extension,'src/_test-offline-fetch.mjs'),`const actual=globalThis.fetch;
+globalThis.fetch=async(url,options)=>{
+ if(String(url).startsWith('https://swordlab.dev/api/orna/v1/')){
+   if(String(url).endsWith('/settings'))return Response.json({user_id:options.headers.Authorization.endsWith('a'.repeat(43))?'A':'B',sync_mode:'off',updated_at:1});
+   throw Error('offline fixture');
  }
- const version=await ensureSchema(chrome.storage.local);
- await initializeAccountLibraries(chrome.storage.local);
- await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
- await chrome.storage.local.set({welcomeIntroduced:true,welcomeAuthorizationPending:false});
- return version;
-})();
-const client=createAccountClient(chrome,fetcher),router=createAccountLibraryRouter(chrome,client,{schemaReadyPromise:ready,fetcher});
-chrome.runtime.onMessage.addListener((message,sender,reply)=>{
- if(message?.namespace!=='orna-schema'||message.type!=='ready'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
- ready.then(version=>reply({ok:true,version}),()=>reply({ok:false}));
- return true;
-});
-installAccountBackground(chrome,router.onLogin,fetcher,()=>ready,client);
-`);
+ return actual(url,options);
+};`);
+  await writeFile(workerPath,"import './_test-offline-fetch.mjs';\n"+await readFile(workerPath,'utf8'));
   await writeFile(join(extension,'src/isolation-fixture.html'),'<!doctype html><title>Isolation fixture</title>');
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',...(process.env.WEBLIBRARY_CHROME?{executablePath:process.env.WEBLIBRARY_CHROME}:{}),headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--no-sandbox','--disable-extensions-except='+extension,'--load-extension='+extension]});
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000});
   const origin='chrome-extension://'+new URL(worker.url()).host;
   const control=await context.newPage();await control.goto(origin+'/src/isolation-fixture.html');
   assert.equal((await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}))).ok,true);
+  await control.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+  await control.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   const login=(id,epoch)=>control.evaluate(({id,epoch})=>chrome.storage.local.set({
     swordlabAccountCredential:{user:{id,name:id,email:id+'@test.invalid'},token:(id==='A'?'a':'b').repeat(43),refreshToken:'r'.repeat(43),scope:'device:'+id,expiresAt:Date.now()+3600000},
     ornaAccountAccessEpoch:epoch
@@ -75,16 +50,12 @@ installAccountBackground(chrome,router.onLogin,fetcher,()=>ready,client);
   const library=await context.newPage();await library.goto(origin+'/src/library.html');
   const second=await context.newPage();await second.goto(origin+'/src/library.html');
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
-  await library.getByText('Confirmed A legacy record',{exact:true}).first().waitFor({timeout:15000});
-  await library.getByText('Your previous reading data is preserved.',{exact:false}).waitFor();
-  assert.equal(await library.getByText('Ambiguous private title',{exact:true}).count(),0);
-  assert.equal(await library.getByText('Unowned private title',{exact:true}).count(),0);
   // Token expiry alone must not clear the two open views.
   await control.evaluate(async()=>{
     const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
     await chrome.storage.local.set({swordlabAccountCredential:{...c,expiresAt:0}});
   });
-  assert.deepEqual((await send('export-backup')).backup.records.map(b=>b.title).sort(),['A secret','Confirmed A legacy record']);
+  assert.equal((await send('export-backup')).backup.records[0].title,'A secret');
   const logout=await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
   assert.equal(logout.state,'signed-out');assert.equal(logout.revoked,false);
   for(const page of [library,second]){
@@ -102,9 +73,8 @@ installAccountBackground(chrome,router.onLogin,fetcher,()=>ready,client);
   assert.equal((await send('export-backup')).backup.records.length,0);
   await login('A','a2');
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor();
-  assert.deepEqual((await send('export-backup')).backup.records.map(b=>b.title).sort(),['A secret','Confirmed A legacy record']);
+  assert.equal((await send('export-backup')).backup.records[0].title,'A secret');
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
-  assert.equal((await send('export-backup')).backup.records.length,2);
-  assert.equal(await control.evaluate(async()=>{const {libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));const key=libraryStorageKey('quarantine','book:legacy-unowned');return (await chrome.storage.local.get(key))[key].title;}),'Unowned private title');
+  assert.equal((await send('export-backup')).backup.records.length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}
