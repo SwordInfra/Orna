@@ -15,7 +15,7 @@ import {policyConfirmed} from '../crx-acceptance/policy-state.mjs';
 import {nativeRefreshArgs,exportedPolicyRows} from './native-refresh.mjs';
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {waitForDesktopPid} from './process.mjs';
-import {policyViewSnapshot,samePolicyView,shouldPreparePolicyTab} from './default-view.mjs';
+import {policyViewSnapshot,samePolicyView,shouldPreparePolicyTab,policyObserverArgs} from './default-view.mjs';
 
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -126,11 +126,11 @@ try{
   await writeFile(join(evidence,'startup-text.json'),JSON.stringify(lines,null,2));
   if(policyViewSnapshot(lines))return true;
   if(!preparedTab&&shouldPreparePolicyTab(lines)&&windowIds().length>0){
-   cmd(windowTool,['focus-address',String(pid)]);
-   await sleep(250);
-   cmd('cliclick',['t:edge://policy/','w:300','kp:return']);
-   preparedTab=true;result.preparedExistingTab=true;
-   console.log('Prepared the existing first-run tab before authorization');
+   const handoff=await promisify(execFile)(exe,policyObserverArgs(),{timeout:20000});
+   assert.ok(sameRoot(),'observer setup replaced the original browser process');
+   preparedTab=true;
+   result.observerPreparation={stdout:handoff.stdout,stderr:handoff.stderr};
+   console.log('Prepared observer by ordinary Edge URL handoff before authorization');
   }
   return false;
  },240000,'default Edge policy observer after ordinary app verification',2000);

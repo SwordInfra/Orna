@@ -36,3 +36,8 @@ test('recognizes the ordinary first-run new tab without treating it as the polic
  assert.equal(shouldPreparePolicyTab(blank.filter(l=>l.text!=='Edge')),false);
  assert.equal(shouldPreparePolicyTab([...blank,{text:'Are you sure you want to open it?',x:500,y:270}]),false);
 });
+
+test('prepares the observer via an ordinary URL handoff, without keyboard events',async()=>{
+ const {policyObserverArgs}=await import('./default-view.mjs');
+ assert.deepEqual(policyObserverArgs(),['edge://policy/']);
+});

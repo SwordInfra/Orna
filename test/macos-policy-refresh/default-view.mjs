@@ -25,3 +25,9 @@ export function shouldPreparePolicyTab(lines){
  return lines.some(l=>l.y>=30&&l.y<=105&&/^(?:New tab|about:blank)$/i.test(l.text.trim()))&&
   lines.some(l=>/Import favorites|Search the web|about:blank/i.test(l.text));
 }
+
+// Prepare the observer with the existing browser's ordinary URL handoff,
+// before taking the window/tab baseline or installing any authorization.
+export function policyObserverArgs(){
+ return ['edge://policy/'];
+}
