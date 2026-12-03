@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ensureSchema, createSchemaRunner, SCHEMA_KEY, JOURNAL_KEY} from '../src/data-schema.mjs';
+import {identity} from '../src/record-store.mjs';
+
+function fixture(data={}, failAt=0){
+  let writes=0;
+  const storage={
+    async get(){return structuredClone(data);},
+    async set(patch){if(++writes===failAt)throw Error('interrupted');Object.assign(data,structuredClone(patch));},
+    async remove(key){delete data[key];}
+  };
+  return {data,storage,get writes(){return writes;}};
+}
+const book={id:'a',url:'file:///tmp/a.pdf',type:'local',kind:'pdf',tracked:true,progress:{page:7},readingSeconds:31};
+test('fresh install initializes V1 once across concurrent callers',async()=>{
+  const f=fixture();
+  await Promise.all([ensureSchema(f.storage),ensureSchema(f.storage)]);
+  assert.equal(f.data[SCHEMA_KEY],1);
+  assert.equal(f.writes,1);
+  await ensureSchema(f.storage);
+  assert.equal(f.writes,1);
+});
+test('recognizes unversioned split records without touching user data',async()=>{
+  const original={bookIndex:[identity(book)],'book:a':book,shelves:[{id:'reading',name:'Reading'}],ornaCloudProgressV1:{known:{a:{page:7}}}};
+  const f=fixture(structuredClone(original));
+  await ensureSchema(f.storage);
+  assert.deepEqual(f.data,{...original,[SCHEMA_KEY]:1});
+});
+test('rejects legacy arrays, orphan records, index mismatch, malformed and newer markers without writes',async()=>{
+  for(const data of [{books:[book]},{'book:a':book},{bookIndex:[identity(book)]},{bookIndex:[{...identity(book),url:'https://example.com/a.pdf'}],'book:a':book},{[SCHEMA_KEY]:'1'},{[SCHEMA_KEY]:2}]){
+    const f=fixture(structuredClone(data));
+    await assert.rejects(ensureSchema(f.storage));
+    assert.deepEqual(f.data,data);
+    assert.equal(f.writes,0);
+  }
+});
+test('tolerates cleanup tombstones left by interrupted record deletion',async()=>{
+  const f=fixture({bookIndex:[],'book:a':null});
+  await ensureSchema(f.storage);
+  assert.equal(f.data[SCHEMA_KEY],1);
+  assert.equal(f.data['book:a'],null);
+});
+test('synthetic multi-hop migration recovers from interruption before every durable write',async()=>{
+  const migrations=new Map([[1,{prepare:d=>({counter:(d.counter||0)+1}),validate:d=>assert.equal(d.counter,1)}],[2,{prepare:d=>({counter:d.counter+1}),validate:d=>assert.equal(d.counter,2)}]]);
+  for(let failAt=1;failAt<=6;failAt++){
+    const f=fixture({[SCHEMA_KEY]:1},failAt);
+    const run=createSchemaRunner({current:3,migrations});
+    await assert.rejects(run(f.storage));
+    await run(f.storage);
+    assert.deepEqual(f.data,{[SCHEMA_KEY]:3,counter:2});
+  }
+});
+test('failed validation never advances marker or deletes original data',async()=>{
+  const f=fixture({[SCHEMA_KEY]:1,'book:a':null});
+  const run=createSchemaRunner({current:2,migrations:new Map([[1,{prepare:()=>({counter:1}),validate:()=>{throw Error('invalid');}}]])});
+  await assert.rejects(run(f.storage));
+  assert.equal(f.data[SCHEMA_KEY],1);
+  assert.equal(f.data['book:a'],null);
+  assert.equal(f.data[JOURNAL_KEY],undefined);
+});
