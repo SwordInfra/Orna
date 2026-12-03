@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {SCHEMA_KEY} from '../src/data-schema.mjs';
+import {requestSchemaReady} from '../src/schema-page.mjs';
+const event=()=>{const listeners=[];return {addListener:f=>listeners.push(f),emit:(...args)=>listeners.forEach(f=>f(...args))};};
+const sender={id:'test',url:'chrome-extension://test/src/library.html'};
+function fixture(data,hold=false){
+  let unblock;const gate=new Promise(r=>unblock=r);if(!hold)unblock();
+  const reads=[],writes=[],network=[],alarms=[];
+  const runtime={id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()};
+  globalThis.chrome={runtime,storage:{local:{
+    async get(k){reads.push(k);if(k===null){await gate;return structuredClone(data);}return Object.fromEntries((Array.isArray(k)?k:[k]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,structuredClone(data[k])]));},
+    async set(p){writes.push(p);Object.assign(data,structuredClone(p));},async remove(k){delete data[k];}
+  },onChanged:event()},permissions:{onAdded:event(),onRemoved:event(),contains:async()=>false},
+  extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async n=>alarms.push(n),onAlarm:event()},
+  tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async()=>{}}};
+  const original=globalThis.fetch;globalThis.fetch=async u=>{network.push(u);throw Error('unexpected network');};
+  const send=(namespace,type,extra={})=>new Promise(resolve=>runtime.onMessage.emit({namespace,type,...extra},sender,resolve));
+  return {send,unblock,reads,writes,network,alarms,restore:()=>{globalThis.fetch=original;delete globalThis.chrome;}};
+}
+test('worker gates concurrent page, record, account and cloud requests until schema is ready',async()=>{
+  const data={},f=fixture(data,true);
+  try{
+    await import('../src/background.js?schema-pending');
+    const requests=[f.send('orna-schema','ready'),f.send('weblibrary','create-category',{name:'Archive'}),f.send('swordlab-account','local-status'),f.send('orna-cloud','snapshot'),f.send('orna-pdf-storage','snapshot')];
+    chrome.permissions.onAdded.emit();chrome.alarms.onAlarm.emit({name:'orna-cloud-settings'});
+    await new Promise(r=>setTimeout(r,20));
+    assert.deepEqual(f.writes,[]);assert.deepEqual(f.network,[]);assert.deepEqual(f.alarms,[]);
+    assert.deepEqual(f.reads,[null]);
+    f.unblock();
+    const values=await Promise.all(requests);
+    assert.ok(values.every(v=>v.ok));assert.equal(data[SCHEMA_KEY],1);
+    assert.ok(data.shelves.some(s=>s.name==='Archive'));
+    assert.deepEqual(f.writes[0],{[SCHEMA_KEY]:1});
+  }finally{f.restore();}
+});
+test('unsupported schema fails closed for all entry points and preserves bytes',async()=>{
+  const data={[SCHEMA_KEY]:99,bookIndex:[],shelves:[{id:'reading',name:'Reading'}]},before=structuredClone(data),f=fixture(data);
+  try{
+    await import('../src/background.js?schema-newer');
+    const results=await Promise.all([f.send('orna-schema','ready'),f.send('weblibrary','create-category',{name:'Archive'}),f.send('swordlab-account','local-status'),f.send('orna-cloud','snapshot'),f.send('orna-pdf-storage','retry',{bookId:'a'})]);
+    assert.ok(results.every(r=>r.ok===false));assert.deepEqual(data,before);assert.deepEqual(f.writes,[]);assert.deepEqual(f.network,[]);assert.deepEqual(f.alarms,[]);
+  }finally{f.restore();}
+});
+test('page readiness calls the sole migration owner and fails closed',async()=>{
+  const calls=[];const api={runtime:{sendMessage:async m=>{calls.push(m);return {ok:true,version:1};}}};
+  await requestSchemaReady(api);assert.deepEqual(calls,[{namespace:'orna-schema',type:'ready'}]);
+  api.runtime.sendMessage=async()=>({ok:false});await assert.rejects(requestSchemaReady(api));
+  api.runtime.sendMessage=async()=>{throw Error('worker unavailable');};await assert.rejects(requestSchemaReady(api));
+});

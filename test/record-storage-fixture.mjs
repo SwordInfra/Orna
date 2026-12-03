@@ -5,6 +5,11 @@ import {BOOK_INDEX,BOOK_PREFIX,bookKey,identity} from '../src/record-store.mjs';
 export function fixtureStorage(data,{onRead=()=>{},onWrite=()=>{}}={}){
   return {
     get:async keys=>{
+      if(keys===null){
+        const {books=[],...rest}=data;
+        onRead([BOOK_INDEX,...Object.keys(rest),...books.map(b=>bookKey(b.id))]);
+        return structuredClone({...rest,[BOOK_INDEX]:books.map(identity),...Object.fromEntries(books.map(b=>[bookKey(b.id),b]))});
+      }
       keys=Array.isArray(keys)?keys:[keys];
       assert.ok(!keys.includes('books'),'obsolete array storage read');
       onRead(keys);
