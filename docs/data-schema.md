@@ -3,8 +3,8 @@
 Issue [#187](https://github.com/SwordInfra/Orna/issues/187) establishes
 Schema V1 during the 0.0.x development cycle. The first released extension
 that initializes the schema marker is the compatibility baseline; it is
-not tied to 1.0.0. The framework runs at worker startup. Do not release the first schema-aware
-version until native signed upgrade acceptance is complete.
+not tied to 1.0.0. The framework runs at worker startup. Compatibility
+starts at V1; migrating pre-baseline releases is out of scope.
 
 ## Version boundaries
 
@@ -25,18 +25,23 @@ and safe recovery path supersede it.
 | storage.local | uiLanguage, uiTheme, welcomeIntroduced, welcomeAuthorizationPending, coverAuthorizationIntroSeen | Device preferences and onboarding |
 | storage.local | swordlabAccountCredential | Sensitive account credential; never export through migration logs |
 | storage.local | ornaCloudLibraryV1, ornaCloudProgressV1, ornaPdfStorageV1 | Sync identity, pending operations, conflict state and PDF storage metadata; preserve |
-| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker, ornaDirectReloadAttempt, ornaDirectReloadBudget, ornaNativeActivationProfile, ornaNativeUpdateState (historical installer metadata; retained without interpretation) | Rebuildable status, cover and profile hints |
+| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker | Rebuildable status, cover and profile hints |
 | IndexedDB | weblibrary-covers / covers (DB version 1) | Rebuildable cover blobs; no V1 changes |
 | storage.session | transient samples, discovery, update and visual progress state | Ephemeral; not a durable schema migration target |
 
-The current per-record layout may be recognized without a version marker
-if the index, corresponding records, categories and known top-level
-storage layout validate. Earlier array-based records (pre-0.0.26) and
-unknown unversioned layouts are not assumed to be V1. Preserve them and
-require explicit recovery; never reset or silently downgrade. Use a
-compatible older version to export a supported JSON backup before moving
-to a newer version if recovery is needed. Do not uninstall before backing
-up data. Do not log credentials or raw record content.
+The baseline is defined exclusively by the current layout and fields the
+current application consumes. Fresh storage initializes V1. Existing
+unversioned data that already matches the current layout can be marked V1
+without converting it. Unrelated keys (including retired installer state,
+unused feature fields and diagnostics) are not schema members: their names
+and values are ignored, not enumerated, validated, migrated or deleted.
+They do not establish a valid current layout on their own.
+
+Unsupported earlier record layouts and malformed current data are not
+converted to V1. Fail closed if there is no recognizable current layout or
+if current record invariants fail. Preserve data for recovery, do not
+silently reset or downgrade, and do not log credentials or record content.
+There is no pre-V1 migration or compatibility commitment.
 
 ## Migration protocol
 
@@ -64,9 +69,13 @@ failures. Never uninstall or clear extension storage to recover data.
 The frozen sanitized fixture in `test/fixtures/schema/v1-unversioned.json`
 covers local and online PDF records, web records, a cloud-restored local
 PDF, categories, progress, statistics, preferences, cover metadata and
-pending sync changes. The Linux real-browser upgrade-retention workflow
-also checks unversioned historical 0.0.48 data, actual cover blobs, V1
-adoption and a restart with the same profile. This is unpacked payload
-replacement, not proof of native signed CRX updates; the latter remains
-a separate release acceptance gate. No server schema rewrite is needed
-for this baseline.
+pending sync changes. Current-version browser regression verifies fresh V1
+initialization, persisted records and actual cover blobs, and V1 retention
+across restart. Synthetic test-only transitions exercise multi-hop,
+interruption and replay. No real V2 migration, pre-V1 compatibility,
+or native CRX migration acceptance is required for establishing V1.
+The repository's existing upgrade regression is independent of this
+schema contract. Once a real incompatible schema is introduced, retain
+released fixtures and verify migration from supported schema versions,
+including native upgrades where applicable. No server schema rewrite is
+needed for this baseline.

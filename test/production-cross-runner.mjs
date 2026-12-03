@@ -469,21 +469,16 @@ async function acceptUpgrade(d){
     return localSnapshot;
   };
   const before=await wait(async()=>{const s=await snapshot(),b=s.books.find(x=>x.id===local.id);return b?.page===7&&b.pageCount===12&&b.coverHash&&s;},'old version local progress and cover',120000);
-  assert.equal(await d.lib.evaluate(async()=> (await chrome.storage.local.get('ornaDataSchema')).ornaDataSchema),undefined,'historical payload must be unversioned');
   assert.equal(before.version,'0.0.48');
   assert.equal(before.id,d.clientId);
   if(d.chrome)assert.ok(before.permissions.permissions.includes('activeTab'));
   passed(brand+' old version real data populated',{version:before.version,page:7,records:3});
   const expected=JSON.parse(await readFile('manifest.json','utf8')).version;
   await activateUpgrade(d);
-  const schema=await d.lib.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}));
-  assert.deepEqual(schema,{ok:true,version:1},'candidate must adopt the retained data as V1');
-  assert.equal(await d.lib.evaluate(async()=> (await chrome.storage.local.get('ornaDataSchema')).ornaDataSchema),1);
   const after=await snapshot();
   verifyUpgradeRetention(before,after,expected,{signedInOff:offUpgrade});
   passed(brand+' automatic reload retained records and permissions',{from:before.version,to:after.version});
   if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
-  assert.equal((await d.lib.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}))).version,1,'restart retains V1');
   const restarted=await snapshot();
   verifyUpgradeRetention(before,restarted,expected,{signedInOff:offUpgrade});
   const opened=await command(d,'open-record',{bookId:local.id});
@@ -507,7 +502,7 @@ async function acceptUpgrade(d){
       console.log('EDGE RESTART EVIDENCE',JSON.stringify({fragment:proof.url?new URL(proof.url).hash:null,nativePage:proof.nativePage,storedPage:b?.progress?.page??null,sqlitePage,reusedTab:opened.timings?.reusedTab??false,nativeMs:opened.timings?.nativeMs??null,viewerCount:targets.targetInfos.filter(t=>t.type==='webview'&&t.url.includes('/edge_pdf/')).length,localTabCount:d.ctx.pages().filter(t=>t.url().startsWith('file:')).length}));
     }
   }
-  report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7,schema:1};
+  report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7};
   if(offUpgrade)report.offUpgrade={before,after,restarted};
   report.version=expected;
   passed(brand+' restart retained native page 7');

@@ -13,12 +13,18 @@ function equal(a,b){
   return keys.length===Object.keys(b).length&&keys.every(k=>own(b,k)&&equal(a[k],b[k]));
 }
 function requireValid(condition,message){if(!condition)throw new Error('Orna data schema: '+message);}
-const v1Objects=['coverStatuses','swordlabAccountCredential','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1','ornaDirectReloadBudget','ornaNativeUpdateState'];
-const knownKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker','ornaDirectReloadAttempt','ornaNativeActivationProfile',SCHEMA_KEY,JOURNAL_KEY]);
+const v1Objects=['coverStatuses','swordlabAccountCredential','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1'];
+const currentKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker']);
 export function validateV1(data,{unversioned=false}={}){
   requireValid(object(data),'invalid storage snapshot');
   requireValid(!own(data,'books'),'unsupported legacy record array');
-  if(unversioned)requireValid(Object.keys(data).every(k=>knownKeys.has(k)||k.startsWith(BOOK_PREFIX)),'unknown unversioned layout');
+  // Identify the current layout, not an exhaustive inventory of everything
+  // ever written to storage. Retired keys and unrelated diagnostics are not
+  // schema fields and their values are neither inspected nor modified.
+  if(unversioned){
+    const keys=Object.keys(data);
+    requireValid(!keys.length||keys.some(k=>currentKeys.has(k)||k.startsWith(BOOK_PREFIX)),'unknown unversioned layout');
+  }
   const index=own(data,BOOK_INDEX)?data[BOOK_INDEX]:[];
   requireValid(Array.isArray(index),'invalid record index');
   const ids=new Set();
