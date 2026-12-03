@@ -1,10 +1,41 @@
-# macOS Edge native authorization refresh
+# macOS Edge silent authorization research
+
+## Current goal: no additional user action
+
+After ordinary user-approved profile installation on an unmanaged Mac, require
+both exact current-user mandatory policies within **10 seconds** (ideally
+1–3 seconds), without restarting, scripts, helpers, new tabs, or Reload Policies.
+A 15-minute periodic poll is not a product candidate.
+
+Default PR research compares two user-scoped profiles on independent macOS
+runners using the same LaunchServices/CDP fixture:
+
+- **passive-launchservices**: current ManagedClient.preferences payload.
+- **passive-direct-launchservices**: com.microsoft.Edge application-domain
+  payload with the identical two keys and ordinary user consent.
+
+Chromium's PolicyLoaderMac watches the current user's managed plist path.
+A different payload format is a hypothesis for a different notification
+path, not a confirmed solution. See
+[Chromium loader](https://github.com/chromium/chromium/blob/main/components/policy/core/common/policy_loader_mac.mm)
+and [macOS configuration profile layout](https://pages.nist.gov/macos_security/configuration-profiles/configuration-profile-layout/).
+
+The experiment observes live policies in the original Edge process, preserves
+existing tabs and tracks all CDP page targets. The budget is 10 seconds after
+detecting the installed profile; a late update cannot qualify. Two additional
+seconds check stability. The fresh observer on failure is diagnostic only.
+Workflow success means the experiment executed: inspect result.json qualified
+and readyAtMs. A profile rejection or setup failure is not a successful probe.
+Real macOS runners are necessary to exercise native profile installation and
+policy notifications. Any positive candidate also needs real CRX installation
+and a default Edge instance acceptance before production rollout.
+
+## Historical native comparator
 
 The original experiments established that installing a normal user configuration
 profile alone did not activate the policies within 30 seconds, even with Edge
 launched through LaunchServices (run 47072912320, qualified=false). The native
-handoff succeeded in run 47057893243 with a custom data directory. Stop running
-passive probes on PRs; retain the old experiment as historical evidence.
+handoff succeeded in run 47057893243 with a custom data directory. This is the negative baseline.
 
 The production candidate for the default browser is:
 
@@ -16,7 +47,7 @@ The production candidate for the default browser is:
 For an explicitly configured data directory, use that exact directory as the
 additional argument. Do not restart the browser or manually reload policies.
 
-The PR workflow runs two independent hosted macOS fixtures:
+Explicit workflow dispatch retains the historical native acceptance fixtures:
 - **native**: real Edge, isolated data directory, CDP records all newly created
   page targets and existing browser PID and pages. Both exact mandatory
   current-user platform policies must be effective after the native command.
@@ -33,3 +64,9 @@ credentials, managed-device enrollment, changes to Gatekeeper, native host,
 or permanent companion app are required. Neither test proves that a webpage
 can execute a native command. Website integration requires a separate
 user-authorized launch mechanism; no production flow is changed here.
+
+The user verified the native command on a real default Edge instance, but
+downloaded scripts and restart URIs do not meet the transparent installation
+goal. The historical native-default desktop/OCR CI remains unresolved; the
+new default research matrix is not evidence that it passed. No production
+code or security settings are changed.

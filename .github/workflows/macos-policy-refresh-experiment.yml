@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Native refresh acceptance
+        description: Passive research or historical native acceptance
         type: choice
-        default: both
-        options: [both, native, native-default, native-launchservices]
+        default: passive-pair
+        options: [passive-pair, passive-launchservices, passive-direct-launchservices, both, native, native-default, native-launchservices]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        mode: ${{ fromJSON(inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || '["native","native-default"]') }}
+        mode: ${{ fromJSON(inputs.mode == 'both' && '["native","native-default"]' || inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive-direct-launchservices' && '["passive-direct-launchservices"]' || '["passive-launchservices","passive-direct-launchservices"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,16 +32,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test test/macos-policy-refresh/*.test.mjs
+      - run: python3 test/macos-policy-refresh/prepare_test.py
       - name: Prepare disposable normal configuration profile and real Edge
         run: |
           test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
           command -v cliclick || brew install cliclick
-          python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh"
+          python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh" "${{ matrix.mode }}"
           swiftc test/macos-policy-refresh/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
           if [[ "${{ matrix.mode }}" == native-default ]]; then
             swiftc test/macos-policy-refresh/desktop-window.swift -o "$RUNNER_TEMP/macos-policy-refresh/desktop-window"
           fi
-      - name: Verify native refresh without restart
+      - name: Observe policy refresh without restart
         env:
           MODE: ${{ matrix.mode }}
         run: |

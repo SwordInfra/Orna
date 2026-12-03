@@ -7,6 +7,7 @@ import {userInfo} from 'node:os';
 import {findOwnedEdgePid,waitForDesktopPid,reserveLoopbackPort} from './process.mjs';
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {nativeRefreshArgs,nativeRefreshQualified} from './native-refresh.mjs';
+import {passiveQualified,PASSIVE_BUDGET_MS} from './passive.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -16,7 +17,7 @@ import {pollUntil,within} from '../crx-acceptance/deadline.mjs';
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const root=resolve(process.argv[2]),mode=process.argv[3],evidence=join(root,'evidence');
-assert.ok(['passive','native','passive-launchservices','native-launchservices'].includes(mode));
+assert.ok(['passive','native','passive-launchservices','passive-direct-launchservices','native-launchservices'].includes(mode));
 await mkdir(evidence,{recursive:true});
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
 const executable='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
@@ -27,10 +28,12 @@ const enrollment=cmd('profiles',['status','-type','enrollment']);
 assert.match(enrollment,/MDM enrollment:\s*No/i);
 assert.match(enrollment,/Enrolled via DEP:\s*No/i);
 assert.ok(!cmd('profiles',['list','-type','configuration']).includes(meta.profile));
-const result={mode,profileInstalled:false,qualified:false};
+const result={mode,profileFormat:meta.profileFormat,profileInstalled:false,qualified:false};
 let child,browser,observer,installed=false,desktopPid,launcher,launchError;
 const desktop=mode.endsWith('-launchservices');
 const native=mode.startsWith('native');
+result.observationBudgetMs=native?30000:PASSIVE_BUDGET_MS;
+assert.equal(meta.profileFormat,mode==='passive-direct-launchservices'?'direct':'mcx');
 const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
 const ownedPid=()=>findOwnedEdgePid(processList(),executable,profileDir);
 const isRunning=pid=>desktop ? Number.isSafeInteger(pid)&&ownedPid()===pid : child?.pid===pid&&child.exitCode===null&&child.signalCode===null;
@@ -165,7 +168,7 @@ try{
   }catch(e){result.invocation={status:e.code,signal:e.signal,stdout:e.stdout,stderr:e.stderr,message:e.message};}
  }
  // Never click Reload Policies or reload the observer page during this probe.
- const end=Date.now()+30000;
+ const end=native?Date.now()+result.observationBudgetMs:started+result.observationBudgetMs;
  let rows;
  do{
   rows=await read();
@@ -176,7 +179,8 @@ try{
  result.rows=await read();
  result.newTargets=newTargets;result.newPages=newPages;
  result.sameProcessAndTabs=isRunning(pid)&&ctx.pages().length===originalPages.size&&[...originalPages].every(p=>!p.isClosed());
- result.qualified=native?nativeRefreshQualified(result,meta):policyConfirmed(result.rows,meta)&&result.sameProcessAndTabs&&newTargets.length===0&&newPages.length===0;
+ result.qualified=native?nativeRefreshQualified(result,meta):passiveQualified(result,meta);
+ result.observedAtMs=Date.now()-started;
  await policy.screenshot({path:join(evidence,'policy.png')}).catch(()=>{});
  // Freeze the zero-page verdict before opening a diagnostic observer.
  // A fresh policy page can distinguish a stale UI from an inactive cache.
