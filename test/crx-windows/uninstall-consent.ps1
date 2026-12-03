@@ -11,7 +11,7 @@ foreach($window in $windows){
  $names += @($elements | ForEach-Object {$_.Current.Name} | Where-Object {$_})
  # Only click a normal confirmation containing a dedicated prompt for the
  # exact test title. The details page's own Remove button is not sufficient.
- $prompts=@($elements | Where-Object {$_.Current.Name -match ('^Remove\s+["“]?'+[regex]::Escape($Title)+'["”]?\??$')})
+ $prompts=@($elements | Where-Object {$_.Current.Name -match ('^Remove\s+["\u201c]?'+[regex]::Escape($Title)+'["\u201d]?(?: from (?:Microsoft )?Edge)?\??$')})
  foreach($prompt in $prompts){
   $parent=$prompt
   for($i=0;$i -lt 5 -and $null -ne $parent;$i++){

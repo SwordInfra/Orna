@@ -66,5 +66,20 @@ test('Edge detail removal accepts exactly labelled links as well as buttons and 
  const plain={text:'Remove',closest:()=>({}),ownerDocument:{defaultView:{getComputedStyle:()=>({cursor:'pointer'})}}};
  assert.equal((await findRemovalControl(fixture([],[],[plain]),label)).values[0],plain);
  const staticText={text:'Remove',closest:()=>null,ownerDocument:{defaultView:{getComputedStyle:()=>({cursor:'auto'})}}};
- assert.equal(await findRemovalControl(fixture([],[],[staticText]),label),null);
+ // Real Edge 158 exposes the action as plain accessibility text; its
+ // custom component is not an anchor/button and need not set cursor:pointer.
+ assert.equal((await findRemovalControl(fixture([],[],[staticText]),label)).values[0],staticText);
+ await assert.rejects(()=>findRemovalControl(fixture([],[],[plain,staticText]),label),/Ambiguous/);
+});
+
+
+test('closed-shadow fallback uses only a unique exact AX text node from the current page',async()=>{
+ const {uniqueAxRemovalText,removalLabel}=await import('./uninstall.mjs');
+ const label=removalLabel('OrnaCI-E');
+ const node=(name,id,role='StaticText',ignored=false)=>({name:{value:name},role:{value:role},ignored,backendDOMNodeId:id});
+ const remove=node('Remove',17);
+ assert.equal(uniqueAxRemovalText([node('Remove permissions',3),node('Remove',5,'InlineTextBox'),node('Remove',8,'StaticText',true),remove],label),17);
+ assert.equal(uniqueAxRemovalText([node('Remove all',3)],label),null);
+ assert.equal(uniqueAxRemovalText([node('Remove',undefined)],label),null);
+ assert.throws(()=>uniqueAxRemovalText([remove,node('Remove',19)],label),/Ambiguous/);
 });
