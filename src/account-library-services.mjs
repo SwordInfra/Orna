@@ -1,0 +1,112 @@
+// Build a single set of account-bound domain services per authentication
+// epoch. No asynchronous operation may follow the active account into a
+// different namespace, even when the same record ID exists in both.
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
+import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.mjs';
+import {createRecordStore} from './record-store.mjs';
+import {createCloudLibrary} from './cloud-library.mjs';
+import {createCloudProgress} from './cloud-progress.mjs';
+import {createCloudStatus} from './cloud-status.mjs';
+import {createPdfStorage} from './cloud-pdf-storage.mjs';
+import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
+import * as rawCache from './cover-cache.mjs';
+import {createScopedCoverCache} from './scoped-cover-cache.mjs';
+
+export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(url,opts)=>fetcher(url,opts),cache=rawCache,onSettingsInvalidated=()=>{},onLocalEnabled=()=>{},onMissingCount=()=>{},isOffline}={}){
+  const storage=browser.storage.local;
+  const records=createRecordStore(storage),cloudLibrary=createCloudLibrary(storage);
+  const pdfStorage=createPdfStorage(browser,fetcher,{authorizedFetch,onSettingsInvalidated,onLocalEnabled});
+  const pdfMetadata=createCloudPdfMetadata(browser,fetcher,{authorizedFetch,cache,getScope:()=>pdfStorage.sessionScope(),onMissingCount});
+  const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
+  return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cache};
+}
+
+export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,...options}={}){
+  const raw=browser.storage.local;
+  const lease=await openAccountLibrary(raw);
+  const controller=new AbortController();
+  const reason=()=>new DOMException('Account library scope changed','AbortError');
+  function invalidate(){controller.abort(reason());}
+  function onChanged(changes,area){
+    if(area!=='local')return;
+    if(changes[ACCOUNT_EPOCH_KEY]&&changes[ACCOUNT_EPOCH_KEY].oldValue!==changes[ACCOUNT_EPOCH_KEY].newValue){invalidate();return;}
+    // Renewal retains the identity; logout/re-login and account changes
+    // invalidate. Also cover legacy identity verification and revocation.
+    const change=changes[ACCOUNT_KEY];
+    if(change&&(!sameCredential(change.oldValue,change.newValue)||change.oldValue?.user?.id!==change.newValue?.user?.id))invalidate();
+  }
+  browser.storage.onChanged?.addListener(onChanged);
+  const dispose=()=>{
+    invalidate();
+    browser.storage.onChanged?.removeListener?.(onChanged);
+  };
+  const assertActive=async()=>{
+    controller.signal.throwIfAborted();
+    await lease.assertActive();
+    controller.signal.throwIfAborted();
+  };
+  // These are browser/profile preferences, not account library contents.
+  const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
+  const storage={
+    async get(keys){
+      const list=Array.isArray(keys)?keys:[keys];
+      if(!list.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)||key===ACCOUNT_KEY))throw Error('Invalid account library key');
+      await assertActive();
+      const scoped=list.filter(isLibraryStorageKey);
+      const values=scoped.length?await lease.get(scoped):{};
+      const global=list.filter(key=>key===ACCOUNT_KEY||deviceKeys.has(key));
+      if(global.length)Object.assign(values,await raw.get(global));
+      await assertActive();
+      return values;
+    },
+    async set(patch){
+      const keys=Object.keys(patch);
+      if(!keys.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)))throw Error('Invalid account library key');
+      await assertActive();
+      // Library mutations are committed together; device-only preferences do
+      // not share a mutation with account data.
+      const local=keys.filter(isLibraryStorageKey),device=keys.filter(key=>deviceKeys.has(key));
+      if(local.length&&device.length)throw Error('Mixed device and library write');
+      if(local.length)await lease.set(patch);
+      else if(device.length)await raw.set(patch);
+      await assertActive();
+    },
+    async remove(keys){await assertActive();await lease.remove(keys);await assertActive();}
+  };
+  // Supply a narrow storage facade to the existing domain services. The
+  // account client still owns its own unscoped credential storage.
+  const sessionKeys=new Set(['readingSample','chromeVisualProgressSessions','nativeProgressDiscovery']);
+  const session=browser.storage.session?{
+    async get(keys){
+      const list=Array.isArray(keys)?keys:[keys];
+      if(!list.every(key=>sessionKeys.has(key)))throw Error('Invalid session library key');
+      const scoped=key=>'ornaLibrarySession:'+lease.accessId+':'+key;
+      await assertActive();
+      const values=await browser.storage.session.get(list.map(scoped));
+      await assertActive();
+      return Object.fromEntries(list.filter(key=>Object.hasOwn(values,scoped(key))).map(key=>[key,values[scoped(key)]]));
+    },
+    async set(patch){
+      const keys=Object.keys(patch);
+      if(!keys.every(key=>sessionKeys.has(key)))throw Error('Invalid session library key');
+      await assertActive();
+      await browser.storage.session.set(Object.fromEntries(keys.map(key=>['ornaLibrarySession:'+lease.accessId+':'+key,patch[key]])));
+      await assertActive();
+    }
+  }:undefined;
+  const scopedBrowser={...browser,storage:{...browser.storage,local:storage,session}};
+  const bindFetch=fn=>async(url,opts={},...rest)=>{
+    await assertActive();
+    const signal=opts.signal?AbortSignal.any([opts.signal,controller.signal]):controller.signal;
+    signal.throwIfAborted();
+    const response=await fn(url,{...opts,signal},...rest);
+    await assertActive();
+    signal.throwIfAborted();
+    return response;
+  };
+  try{
+    await assertActive();
+    const services=createLibraryServices(scopedBrowser,{...options,fetcher:bindFetch(fetcher),authorizedFetch:bindFetch(accountClient.authorizedFetch),cache:createScopedCoverCache({owner:lease.owner,assertActive},cache)});
+    return {...services,browser:scopedBrowser,lease,assertActive,signal:controller.signal,dispose};
+  }catch(error){dispose();throw error;}
+}

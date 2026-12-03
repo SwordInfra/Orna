@@ -64,7 +64,7 @@ async function launch(name){
  return page;
 }
 async function send(page,type,params={}){
- const result=await page.evaluate(({type,params})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,...params}),{type,params});
+ const result=await page.evaluate(({type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type,...params})),{type,params});
  assert.equal(result.ok,true,result.error);return result;
 }
 async function verifyFreshDiscovery(page,name){
@@ -98,6 +98,7 @@ async function openAt(page,url,selector='.primary.small-button'){
 }
 try{
  await mkdir(extension);for(const p of ['src','vendor','_locales','manifest.json'])await cp(join(root,p),join(extension,p),{recursive:true});
+ await cp(join(root,'test/browser-library-access.mjs'),join(extension,'src/_test-library-access.mjs'));
  for(const p of [pathA]){await mkdir(join(p,'..'),{recursive:true});await writeFile(p,pdf());}
  const dbA=await dbPath('browser-a'),dbB=await dbPath('browser-b');
  updateDb(dbA,urlA,8,1234);updateDb(dbB,urlA,2,555);

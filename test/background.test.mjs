@@ -1,3 +1,4 @@
+import {startDomainController} from './worker-controller-fixture.mjs';
 import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,7 +76,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     idle: { queryState: async () => 'active' }
   };
 
-  await import('../src/background.js?integration=1');
+  startDomainController();
   const pause = () => new Promise(resolve => setTimeout(resolve, 15));
   const waitForCoverState = async (id, state) => {
     for (let i = 0; i < 40; i++) {

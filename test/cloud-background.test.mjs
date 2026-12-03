@@ -1,3 +1,4 @@
+import {startDomainController} from './worker-controller-fixture.mjs';
 import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,7 +54,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>order.push(url)}
   };
   try{
-    await import('../src/background.js?cloud-lifecycle');
+    startDomainController();
     const open=bookId=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId},{},resolve));
     const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     const refresh=()=>send('sync');
@@ -145,7 +146,7 @@ test('background exposes automatic and manual sync outcomes without duplicate re
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}
   };
   try{
-    await import('../src/background.js?cloud-status');
+    startDomainController();
     const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     assert.equal((await send('status')).syncState,'never');
     const inFlight=new Promise(r=>{entered=r;});
@@ -194,7 +195,7 @@ test('record-list refresh pulls remote progress without opening any PDF',async()
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async()=>assert.fail('opened a tab')}
   };
   try{
-    await import('../src/background.js?cloud-unopened');
+    startDomainController();
     const result=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'refresh-native-progress'},{},resolve));
     assert.equal(result.ok,true);
     assert.equal(pulls,1);
@@ -224,7 +225,7 @@ test('fresh signed-in storage restores cloud catalog before pulling the PDF page
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}
   };
   try{
-    await import('../src/background.js?restore-catalog');
+    startDomainController();
     const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     assert.equal((await send('sync')).syncState,'success');
     assert.equal(data.books.length,1);assert.equal(data.books[0].title,'Restored');
@@ -257,7 +258,7 @@ test('continue reading preempts an in-flight background full sync without waitin
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
   };
   try{
-    await import('../src/background.js?open-priority');
+    startDomainController();
     const send=(type,extra={})=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type,...extra},{},resolve));
     assert.equal((await send('refresh-native-progress')).ok,true);
     blocked=true;
@@ -295,7 +296,7 @@ test('a stale cached page uses a bounded pull and opens locally if the API is sl
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
   };
   try{
-    await import('../src/background.js?open-deadline');
+    startDomainController();
     const send=(type,extra={})=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type,...extra},{},resolve));
     assert.equal((await send('refresh-native-progress')).ok,true);
     data[CLOUD_KEY].known[key].checkedAt=Date.now()-31000;slow=true;
@@ -309,7 +310,7 @@ test('a stale cached page uses a bounded pull and opens locally if the API is sl
   }finally{globalThis.fetch=originalFetch;}
 });
 
-test('unsigned and expired sessions open online and local PDFs without entering cloud configuration or progress paths',async()=>{
+test('domain controller: guest-local PDFs open without cloud configuration or progress paths',async()=>{
   const online={id:'online',tracked:true,kind:'pdf',type:'online',url:'https://example.test/saved.pdf',progress:{version:2,page:45,updatedAt:1}};
   const local={...online,id:'local',type:'local',url:'file:///tmp/local.pdf'};
   const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[CLOUD_KEY]:{mode:'orna_cloud',settingsScope:'old'}};
@@ -323,7 +324,7 @@ test('unsigned and expired sessions open online and local PDFs without entering 
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
   };
   try{
-    await import('../src/background.js?anonymous-resume');
+    await startDomainController().ready;
     const send=(bookId)=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId},{},resolve));
     for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
       data[ACCOUNT_KEY]=credential;reads.length=0;requests.length=0;
@@ -346,7 +347,7 @@ test('settings alarm refreshes independently; stale cached off never runs progre
   globalThis.fetch=async url=>{calls.push(url.split('/').at(-1));if(url.endsWith('/settings'))return Response.json({user_id:'u',sync_mode:mode,updated_at:mode==='off'?1:2});if(url.endsWith('/pull'))return Response.json({records:[]});assert.fail('unexpected '+url);};
   globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async(n,o)=>alarms.set(n,o),onAlarm:event()},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
   try{
-    await import('../src/background.js?settings-alarm');
+    startDomainController();
     const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
     assert.equal((await send('status')).state,'disabled');
@@ -370,7 +371,7 @@ test('missing account settings opens locally without waiting for a blocked setti
   globalThis.fetch=async(url)=>{calls.push(url);assert.ok(url.endsWith('/settings'));await gate;return Response.json({user_id:'u',sync_mode:'off',updated_at:1});};
   globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
   try{
-    await import('../src/background.js?missing-settings-local-first');
+    startDomainController();
     const open=new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
     const result=await Promise.race([open,new Promise(resolve=>setTimeout(()=>resolve({timeout:true}),500))]);
     assert.equal(result.ok,true);assert.deepEqual(opened,[book.url+'#page=9']);
@@ -393,7 +394,7 @@ test('first open on a new device restores remote progress before native viewer w
   };
   globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async()=>{},onAlarm:event()},runtime:{onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>opened.push(url)}};
   try{
-    await import('../src/background.js?first-device-resume');
+    startDomainController();
     const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
     assert.equal((await open()).ok,true);
     assert.equal(opened.at(-1),book.url+'#page=7');
@@ -429,7 +430,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>urls.push(url)}
   };
   try{
-    await import('../src/background.js?restore-local-pdf');
+    startDomainController();
     const send=type=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     assert.equal((await send('sync')).syncState,'success');
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].progress.page,86);
@@ -445,8 +446,8 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(missing.error,'本地源路径和云端 PDF 均不可用。');
     assert.equal(urls.length,1);
     data[ACCOUNT_KEY]=credentialBefore;
-    // The original device retains its local file, even after a successful
-    // cloud read and a subsequent logout or expired account session.
+    // This flat domain fixture tests source fallback only. The actual
+    // worker must lock account-owned records on logout (scoped acceptance).
     const originalPath='file:///tmp/original.pdf';
     data.books[0].url=originalPath;
     for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
@@ -485,7 +486,7 @@ test('enabling local PDF storage starts upload from settings alarm without a ful
   };
   globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>true},extension:{isAllowedFileSchemeAccess:async()=>true},alarms:{create:async()=>{},onAlarm:event()},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}};
   try{
-    await import('../src/background.js?enable-local-storage-upload');
+    startDomainController();
     const status=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'orna-cloud',type:'status'},{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
     assert.equal((await status()).state,'enabled');
     assert.equal(data.ornaPdfStorageV1.localEnabled,false);

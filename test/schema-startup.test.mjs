@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SCHEMA_KEY} from '../src/data-schema.mjs';
+import {LIBRARY_LAYOUT_KEY,openAccountLibrary,libraryStorageKey} from '../src/account-library-storage.mjs';
 import {requestSchemaReady} from '../src/schema-page.mjs';
 const event=()=>{const listeners=[];return {addListener:f=>listeners.push(f),emit:(...args)=>listeners.forEach(f=>f(...args))};};
 const sender={id:'test',url:'chrome-extension://test/src/library.html'};
@@ -10,7 +11,7 @@ function fixture(data,hold=false){
   const runtime={id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()};
   globalThis.chrome={runtime,storage:{local:{
     async get(k){reads.push(k);if(k===null){await gate;return structuredClone(data);}return Object.fromEntries((Array.isArray(k)?k:[k]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,structuredClone(data[k])]));},
-    async set(p){writes.push(p);Object.assign(data,structuredClone(p));},async remove(k){delete data[k];}
+    async set(p){writes.push(p);Object.assign(data,structuredClone(p));},async remove(k){for(const key of Array.isArray(k)?k:[k])delete data[key];},async setAccessLevel({accessLevel}){assert.equal(accessLevel,'TRUSTED_CONTEXTS');}
   },onChanged:event()},permissions:{onAdded:event(),onRemoved:event(),contains:async()=>false},
   extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async n=>alarms.push(n),onAlarm:event()},
   tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async()=>{}}};
@@ -29,8 +30,16 @@ test('worker gates concurrent page, record, account and cloud requests until sch
     assert.deepEqual(f.reads,[null]);
     f.unblock();
     const values=await Promise.all(requests);
-    assert.ok(values.every(v=>v.ok));assert.equal(data[SCHEMA_KEY],1);
-    assert.ok(data.shelves.some(s=>s.name==='Archive'));
+    assert.equal(values[0].ok,true);assert.equal(values[2].ok,true);
+    for(const index of [1,3,4])assert.equal(values[index].ok,false);
+    assert.equal(data[SCHEMA_KEY],1);assert.equal(data[LIBRARY_LAYOUT_KEY].version,1);
+    const lease=await openAccountLibrary(chrome.storage.local);
+    const created=await f.send('weblibrary','create-category',{name:'Archive',accessId:lease.accessId});
+    assert.equal(created.ok,true);
+    assert.ok(data[libraryStorageKey('guest','shelves')].some(s=>s.name==='Archive'));
+    assert.equal(data.shelves,undefined);
+    assert.equal((await f.send('orna-cloud','snapshot',{accessId:lease.accessId})).ok,true);
+    assert.equal((await f.send('orna-pdf-storage','snapshot',{accessId:lease.accessId})).ok,true);
     assert.deepEqual(f.writes[0],{[SCHEMA_KEY]:1});
   }finally{f.restore();}
 });

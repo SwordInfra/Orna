@@ -38,6 +38,7 @@ let child,browser,context;
 try{
  await mkdir(extension);
  for(const path of ['src','vendor','_locales','manifest.json'])await cp(join(root,path),join(extension,path),{recursive:true});
+ await cp(join(root,'test/browser-library-access.mjs'),join(extension,'src/_test-library-access.mjs'));
  const log=openSync(join(evidence,'edge.log'),'a');
  // Edge's native developer-mode warning blocks headed CDP input. Use the
  // installed branded Edge in unified headless mode, as the existing real-Edge
@@ -71,7 +72,7 @@ try{
  await library.bringToFront();
  await library.waitForSelector('#category-filter .category-trigger');
  assert.equal(await library.evaluate(async()=> (await chrome.runtime.getPlatformInfo()).os),'win');
- assert.deepEqual(await library.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books),[]);
+ assert.deepEqual(await library.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books),[]);
  await library.locator('[data-view="add"]').click();
  await library.locator('[data-add-method="local"]').click();
  console.log('Stage: first local browse on fresh Windows library');
@@ -92,7 +93,7 @@ try{
  await library.locator('#link-add-menu .category-trigger').click();
  await library.locator('#link-add-menu [data-option-id="reading"]').click();
  await library.locator('#link-submit').click();
- const record=await waitForAsync(library,async url=>(await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books.find(b=>b.url===url),fileUrl);
+ const record=await waitForAsync(library,async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),fileUrl);
  assert.equal(record.kind,'pdf');
  assert.equal(record.type,'local');
  assert.equal(record.url,fileUrl);

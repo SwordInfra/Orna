@@ -1,3 +1,5 @@
+import {waitForAsync} from './browser-wait.mjs';
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 // One real Edge browser per independently hosted runner. Only production
 // Orna Cloud can carry page state between the hosts; no profile/backup artifact.
 import assert from 'node:assert/strict';
@@ -16,7 +18,7 @@ import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
-import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume} from './upgrade-retention-evidence.mjs';
+import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
@@ -91,7 +93,7 @@ async function launch(home,initialize=true){
     await manager.close();
   }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/welcome.html');
-  await d.lib.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+  await waitForAsync(d.lib,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
@@ -101,8 +103,12 @@ async function launch(home,initialize=true){
   assert.equal(d.clientId,fixtureId,'acceptance extension identity');
   return d;
 }
+async function setAcceptanceCredential(d,credential){
+  if(d.chrome)await d.chrome.setCredential(credential);
+  else d.lib=await setFixtureCredential(d.lib,credential);
+}
 async function call(d,namespace,type,params={}){
-  const result=await d.lib.evaluate(({namespace,type,params})=>chrome.runtime.sendMessage({namespace,type,...params}),{namespace,type,params});
+  const result=await d.lib.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
   assert.equal(result.ok,true,result.error);return result;
 }
 const command=(d,type,params)=>call(d,'weblibrary',type,params);
@@ -114,7 +120,7 @@ async function sync(d){
     return state.syncState!=='syncing'&&state;
   },'in-flight cloud batch');
 }
-const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(x=>(x.books||[]).find(b=>b.url===url)),source);
+const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>(x.books||[]).find(b=>b.url===url)),source);
 async function viewerPage(d){
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
   if(!target)return null;
@@ -244,9 +250,9 @@ async function acceptLibraryStorage(d){
     assert.equal((await book(d)).title,renamed,'local rename must persist before cloud sync');
     passed(brand+' local rename persisted');
     const renameState=()=>d.lib.evaluate(async({source,original,renamed})=>{
-      const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+      const {records:fixtureRecords,storage:fixtureStorage,cache:fixtureCache}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
       const {LIBRARY_KEY}=await import(chrome.runtime.getURL('src/cloud-library.mjs'));
-      const data=await createRecordStore(chrome.storage.local).list([LIBRARY_KEY]);
+      const data=await (await fixtureRecords()).list([LIBRARY_KEY]);
       const state=data[LIBRARY_KEY],book=data.books.find(b=>b.url===source);
       const known=Object.values(state?.known||{}).find(r=>r.payload?.url===source);
       const pending=Object.values(state?.pending||{}).find(r=>r.payload?.url===source);
@@ -271,9 +277,10 @@ async function upgradeCloudDevice(d){
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
     const local=await d.lib.evaluate(async({source,token,expiresAt})=>{
-      const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-      const {books,shelves}=await createRecordStore(chrome.storage.local).list(['shelves']);
-      const {swordlabAccountCredential:c,ornaCloudProgressV1:cfg,ornaDirectReloadAttempt}=await chrome.storage.local.get(['swordlabAccountCredential','ornaCloudProgressV1','ornaDirectReloadAttempt']);
+      const {records:fixtureRecords,storage:fixtureStorage,cache:fixtureCache}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+      const {books,shelves}=await (await fixtureRecords()).list(['shelves']);
+      const {swordlabAccountCredential:c,ornaDirectReloadAttempt}=await chrome.storage.local.get(['swordlabAccountCredential','ornaDirectReloadAttempt']);
+      const {ornaCloudProgressV1:cfg}=await (await fixtureStorage()).get('ornaCloudProgressV1');
       const matches=books.filter(b=>b.url===source),b=matches[0];
       if(!b)return null;
       return {version:chrome.runtime.getManifest().version,extensionId:chrome.runtime.id,credential:c?.token===token&&c?.expiresAt===expiresAt?'retained':null,device:cfg?.deviceId,reloadAttempt:ornaDirectReloadAttempt,record:{id:b.id,localId:b.cloudLocalId,title:b.title,category:b.shelfId,status:b.readingStatus,page:b.progress?.page,count:matches.length},categoryName:shelves.find(x=>x.id===b.shelfId)?.name};
@@ -282,7 +289,7 @@ async function upgradeCloudDevice(d){
     assert.equal(local.categoryName,'Orna upgrade '+run+'-'+attempt);
     const b=await book(d,localUrl);
     const key=await libraryKey(session.userId,{kind:'record',source:'local_pdf',local_id:b.cloudLocalId});
-    const metadata=await d.lib.evaluate(key=>chrome.storage.local.get('ornaCloudLibraryV1').then(x=>x.ornaCloudLibraryV1?.known?.[key]?.pdf_metadata),key);
+    const metadata=await d.lib.evaluate(key=>(import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('ornaCloudLibraryV1'))).then(x=>x.ornaCloudLibraryV1?.known?.[key]?.pdf_metadata),key);
     const remote=await session.pull(await recordKey(session.userId,b));
     assert.ok(remote);
     return {...local,account:digest(session.userId),settings:await session.settings(),archive:await session.archiveEvidence(key,metadata),remote:{page:remote.page,revision:remote.revision,deviceId:remote.device_id}};
@@ -419,7 +426,7 @@ async function acceptUpgrade(d){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId,expectedMode:'off'});
     report.settings=assertScenarioSettings(scenario,await session.settings());
     report.account=digest(session.userId);
-    await d.lib.evaluate(credential=>chrome.storage.local.set({swordlabAccountCredential:credential}),{token:session.token,expiresAt:session.expiresAt});
+    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
     const cloud=await call(d,'orna-cloud','status');
@@ -439,13 +446,31 @@ async function acceptUpgrade(d){
     const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
     await wait(()=>viewerPage(d),'native local upgrade PDF');await selectPage(d,tab,7);await capture(d,7,localUrl);await tab.close();
   }
-  const snapshot=async()=>{
-    const localSnapshot=await d.lib.evaluate(async()=>{
-    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-    const {getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
-    const {books,shelves}=await createRecordStore(chrome.storage.local).list(['shelves']);
+  const snapshot=async({quarantine=false}={})=>{
+    const localSnapshot=await d.lib.evaluate(async quarantine=>{
+    const {records:fixtureRecords,storage:fixtureStorage,cache:fixtureCache}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    let store=await fixtureRecords(),getCoverBlob=(await fixtureCache()).getCoverBlob;
+    if(quarantine){
+      const {libraryStorageKey,LIBRARY_LAYOUT_KEY}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+      const raw=chrome.storage.local, marker=(await raw.get(LIBRARY_LAYOUT_KEY))[LIBRARY_LAYOUT_KEY];
+      if(marker?.legacyOwner!=='quarantine')throw Error('Legacy migration marker unavailable');
+      const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+      store=createRecordStore({get:async keys=>{
+        const list=Array.isArray(keys)?keys:[keys],values=await raw.get(list.map(k=>libraryStorageKey('quarantine',k)));
+        return Object.fromEntries(list.filter(k=>Object.hasOwn(values,libraryStorageKey('quarantine',k))).map(k=>[k,values[libraryStorageKey('quarantine',k)]]));
+      }});
+      // Legacy cover blobs are intentionally retained only under raw IDs.
+      // The active library uses owner-qualified cache keys exclusively.
+      getCoverBlob=(await import(chrome.runtime.getURL('src/cover-cache.mjs'))).getCoverBlob;
+    }
+    const {books,shelves}=await store.list(['shelves']);
     const stored=await chrome.storage.local.get(['swordlabAccountCredential','ornaDirectReloadAttempt']);
     const permissions=await chrome.permissions.getAll();
+    if(permissions.origins?.includes('<all_urls>')){
+      for(const origin of ['<all_urls>','http://*/*','https://*/*']){
+        if(!await chrome.permissions.contains({origins:[origin]}))throw Error('Missing effective grant: '+origin);
+      }
+    }
     const rows=[];
     for(const b of books){
       const row={id:b.id,kind:b.kind,type:b.type,url:b.url,title:b.title,shelfId:b.shelfId,readingStatus:b.readingStatus,page:b.progress?.page,pageCount:b.pdfMetadata?.pageCount};
@@ -457,7 +482,7 @@ async function acceptUpgrade(d){
     }
     for(const row of rows)if(row.type!=='local'){delete row.pageCount;delete row.page;}
     return {version:chrome.runtime.getManifest().version,id:chrome.runtime.id,fileAccess:await chrome.extension.isAllowedFileSchemeAccess(),permissions:{permissions:[...(permissions.permissions||[])].sort(),origins:[...(permissions.origins||[])].sort()},shelves:shelves.slice().sort((a,b)=>a.id.localeCompare(b.id)),books:rows.sort((a,b)=>a.id.localeCompare(b.id)),signedOut:!stored.swordlabAccountCredential,reloadAttempt:stored.ornaDirectReloadAttempt};
-    });
+    },quarantine);
     if(offUpgrade){
       const auth=await call(d,'swordlab-account','status');
       assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
@@ -465,8 +490,8 @@ async function acceptUpgrade(d){
       const storage=await call(d,'orna-pdf-storage','snapshot');
       const credentialRetained=await d.lib.evaluate(async expected=>{
         const c=(await chrome.storage.local.get('swordlabAccountCredential')).swordlabAccountCredential;
-        return c?.token===expected.token&&c?.expiresAt===expected.expiresAt;
-      },{token:session.token,expiresAt:session.expiresAt});
+        return Boolean(c?.user?.id===expected.userId||c?.token===expected.token&&c?.expiresAt===expected.expiresAt);
+      },{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
       localSnapshot.off={account:digest(auth.user.id),credentialRetained,settings:await session.settings(),disabled:cloud.state==='disabled'&&cloud.mode==='off',storageDisabled:Object.keys(storage.records||{}).length===0};
     }
     return localSnapshot;
@@ -478,13 +503,32 @@ async function acceptUpgrade(d){
   passed(brand+' old version real data populated',{version:before.version,page:7,records:3});
   const expected=JSON.parse(await readFile('manifest.json','utf8')).version;
   await activateUpgrade(d);
-  const after=await snapshot();
+  const after=await snapshot({quarantine:true});
   verifyUpgradeRetention(before,after,expected,{signedInOff:offUpgrade});
-  passed(brand+' automatic reload retained records and permissions',{from:before.version,to:after.version});
+  assert.equal((await command(d,'export-backup')).backup.records.length,0,'legacy shared records must be locked, not silently assigned');
+  passed(brand+' automatic reload preserved the locked legacy bytes and permissions',{from:before.version,to:after.version});
+  // Establish a new active account/guest baseline through ordinary commands.
+  const baselineCategory=(await command(d,'create-category',{name:'Scoped upgrade baseline'})).category;
+  const baselineLocal=(await command(d,'enroll-link',{url:localUrl,title:'Scoped local PDF',shelfId:baselineCategory.id})).book;
+  await command(d,'set-reading-status',{bookId:baselineLocal.id,status:'reading'});
+  // Native state is independent of Orna's library; exercise normal capture
+  // and resume for the new owned record instead of unlocking legacy bytes.
+  if(d.chrome){
+    const tab=await d.chrome.open(localUrl+'#page=1',1);
+    assert.equal(await d.chrome.track(tab,baselineLocal,1,7),7);
+  }else{
+    const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
+    await wait(()=>viewerPage(d),'scoped local PDF');await selectPage(d,tab,7);await capture(d,7,localUrl);await tab.close();
+  }
+  const activeBefore=await wait(async()=>{const s=await snapshot();const b=s.books.find(x=>x.id===baselineLocal.id);return b?.page===7&&b.pageCount===12&&b.coverHash&&s;},'new scoped baseline progress, page count and cover',120000);
   if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
-  const restarted=await snapshot();
-  verifyUpgradeRetention(before,restarted,expected,{signedInOff:offUpgrade});
-  const opened=await command(d,'open-record',{bookId:local.id});
+  const restarted=await snapshot({quarantine:true});
+  verifyUpgradeRetention({...before,permissions:activeBefore.permissions},restarted,expected,{signedInOff:offUpgrade});
+  const activeAfter=await snapshot();
+  assert.deepEqual(activeAfter.books,activeBefore.books,'new scoped library survives browser restart');
+  assert.deepEqual(activeAfter.shelves,activeBefore.shelves);
+  verifyPermissionRetention(activeBefore.permissions,activeAfter.permissions);
+  const opened=await command(d,'open-record',{bookId:baselineLocal.id});
   if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
   else{
     const proof={url:null,nativePage:null,storedPage:null};
@@ -505,7 +549,7 @@ async function acceptUpgrade(d){
       console.log('EDGE RESTART EVIDENCE',JSON.stringify({fragment:proof.url?new URL(proof.url).hash:null,nativePage:proof.nativePage,storedPage:b?.progress?.page??null,sqlitePage,reusedTab:opened.timings?.reusedTab??false,nativeMs:opened.timings?.nativeMs??null,viewerCount:targets.targetInfos.filter(t=>t.type==='webview'&&t.url.includes('/edge_pdf/')).length,localTabCount:d.ctx.pages().filter(t=>t.url().startsWith('file:')).length}));
     }
   }
-  report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7};
+  report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7,legacyLocked:true,scopedRestartRetained:true};
   if(offUpgrade)report.offUpgrade={before,after,restarted};
   report.version=expected;
   passed(brand+' restart retained native page 7');
@@ -535,7 +579,7 @@ async function accept(d){
     report.settings=assertScenarioSettings(scenario,await session.settings());
     passed('production scenario settings verified');
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
-    await d.lib.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token:session.token,expiresAt:session.expiresAt});
+    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
     report.account=digest(session.userId);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
@@ -608,7 +652,7 @@ async function accept(d){
 }
 async function setupEdge(){
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
-  if(withUpgrade)await cp(oldPayload,payload,{recursive:true});
+  if(withUpgrade){await cp(oldPayload,payload,{recursive:true});await cp(new URL('./browser-library-access.mjs',import.meta.url),join(payload,'src/_test-library-access.mjs'));}
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',withUpgrade?join(temp,'candidate'):payload,'--upgrade-fixture'],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;

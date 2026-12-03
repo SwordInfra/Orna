@@ -8,7 +8,7 @@ function matches(book,tab){
 // Activate a matching tab without navigating or reloading it. A tab may
 // close or navigate between query and activation; only fall back to opening
 // a new tab if no matching tab remains, not if focusing a live tab fails.
-export async function focusOpenRecord(book,api=chrome){
+export async function focusOpenRecord(book,api=chrome,assertActive=()=>Promise.resolve()){
   const tabs=(await api.tabs.query({})).filter(tab=>matches(book,tab))
     .sort((a,b)=>(b.lastAccessed||0)-(a.lastAccessed||0)||Number(b.active)-Number(a.active)||a.id-b.id);
   for(const candidate of tabs){
@@ -16,10 +16,13 @@ export async function focusOpenRecord(book,api=chrome){
     try{tab=await api.tabs.get(candidate.id);}catch{continue;}
     if(!matches(book,tab))continue;
     try{
+      await assertActive();
       const activated=await api.tabs.update(tab.id,{active:true});
       if(!matches(book,activated))continue;
       const window=await api.windows.get(activated.windowId);
+      await assertActive();
       if(window.state==='minimized')await api.windows.update(window.id,{state:'normal'});
+      await assertActive();
       await api.windows.update(window.id,{focused:true});
       return true;
     }catch(error){

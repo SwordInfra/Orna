@@ -103,7 +103,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(!c)return null;
     const result=await request('settings',c,undefined,signal);
     if(!result)return null;
-    if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string')throw Error('Invalid sync settings');
+    if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string'||c.user?.id&&c.user.id!==result.user_id)throw Error('Invalid sync settings');
     return result;
   }
   const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});

@@ -37,6 +37,19 @@ export async function activateUnpackedUpgrade({attachWorker,replacePayload,trigg
   }
 }
 
+// Chromium may serialize a granted <all_urls> as just that pattern or
+// expand its HTTP and HTTPS aliases after restarting the profile. Those
+// two exact patterns add no authority when <all_urls> is already present.
+// Keep every other origin (including file and named hosts) and API grant
+// in the comparison; neither a lost grant nor a new grant is acceptable.
+function normalizedPermissions(value){
+  const origins=[...value.origins];
+  return {...value,permissions:[...value.permissions].sort(),origins:origins.filter(origin=>!origins.includes('<all_urls>')||!['http://*/*','https://*/*'].includes(origin)).sort()};
+}
+export function verifyPermissionRetention(before,after){
+  assert.deepEqual(normalizedPermissions(after),normalizedPermissions(before),'permissions must survive upgrade or restart');
+}
+
 export function verifyUpgradeRetention(before,after,version,{signedInOff=false}={}){
   assert.ok(newer(version,before.version),'real upgrade required');
   assert.equal(after.version,version);
@@ -66,7 +79,8 @@ export function verifyUpgradeRetention(before,after,version,{signedInOff=false}=
   assert.equal(local.readingStatus,'reading');
   assert.ok(before.books.every(b=>b.shelfId===local.shelfId));
   assert.ok(before.shelves.some(s=>s.id===local.shelfId));
-  for(const key of ['permissions','shelves','books'])assert.deepEqual(after[key],before[key],key+' must survive upgrade');
+  verifyPermissionRetention(before.permissions,after.permissions);
+  for(const key of ['shelves','books'])assert.deepEqual(after[key],before[key],key+' must survive upgrade');
 }
 
 export function verifyNativeResume(source,page,proof){

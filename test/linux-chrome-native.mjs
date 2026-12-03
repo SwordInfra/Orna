@@ -172,10 +172,10 @@ async function openPdf(url){
   return tab;
 }
 async function command(lib,type,fields={}){
-  const result=await evaluate(lib.sessionId,'chrome.runtime.sendMessage('+JSON.stringify({namespace:'weblibrary',type,...fields})+')');
+  const result=await evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.send('+JSON.stringify({namespace:'weblibrary',type,...fields})+'))');
   assert.equal(result?.ok,true,result?.error||type);return result;
 }
-const getBooks=lib=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/record-store.mjs")).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list()).then(s=>s.books)');
+const getBooks=lib=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.records()).then(store=>store.list()).then(s=>s.books)');
 const findBook=async(lib,id)=>(await getBooks(lib)).find(b=>b.id===id);
 async function openLibrary(id){
   const lib=await newTab('chrome-extension://'+id+'/src/library.html');
@@ -231,12 +231,12 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   // Registration must finish while the action popup is open, but the
   // native reader is only sampled when the browser itself has focus.
   try{
-    await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'visual opt-in registration',15000);
+    await wait(()=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.visualSessions()).then(s=>Object.values(s).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'visual opt-in registration',15000);
   }catch(error){
     console.log('VISUAL_REGISTRATION',JSON.stringify({
       expectedBook:book.id,
       popup:await evaluate(sid,`(async()=>({status:document.querySelector('#add-status')?.textContent,button:document.querySelector('#chrome-visual-progress')?.textContent,errors:window.__visualErrors,active:(await chrome.tabs.query({active:true,currentWindow:true})).map(t=>({id:t.id,status:t.status,active:t.active}))}))()`).catch(e=>({error:e.message})),
-      sessions:await evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).map(e=>({bookId:e.bookId,observation:e.observation})))'),
+      sessions:await evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.visualSessions()).then(s=>Object.values(s).map(e=>({bookId:e.bookId,observation:e.observation})))'),
       books:(await getBooks(lib)).map(b=>({id:b.id}))
     }));
     throw error;
@@ -285,7 +285,7 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   if(error)throw error;
   assert.equal(metrics.page?.page,expected);
   passed('Chrome visual capture benchmark',metrics);
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
+  await wait(()=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.visualSessions()).then(s=>Object.values(s).some(e=>e.bookId==='+JSON.stringify(book.id)+'&&e.observation?.page==='+expected+'))'),'visual capture baseline',45000);
   if(automatic)passed('Chrome automatic capture without invoking Orna action',{page:expected});
   assert.equal((await findBook(lib,book.id)).progress.page,expected);
   const turned=await scrollNativePage({
@@ -301,7 +301,7 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   }catch(error){
     console.log('VISUAL_SCROLL_DIAGNOSTIC',JSON.stringify({
       expected:turned,viewer:(await viewer())?.page,stored:(await findBook(lib,book.id))?.progress,
-      state:await evaluate(lib.sessionId,`(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60),alarm:await chrome.alarms.get("reading-tick"),observations:Object.values((await chrome.storage.session.get("chromeVisualProgressSessions")).chromeVisualProgressSessions||{}).map(e=>({bookId:e.bookId,observation:e.observation}))}))()`),
+      state:await evaluate(lib.sessionId,`(async()=>({focused:(await chrome.windows.getLastFocused()).focused,idle:await chrome.idle.queryState(60),alarm:await chrome.alarms.get("reading-tick"),observations:Object.values(await import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.visualSessions())).map(e=>({bookId:e.bookId,observation:e.observation}))}))()`),
       recognized:(await capture().catch(()=>null))?.page
     }));
     throw error;
@@ -309,7 +309,7 @@ async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   passed('Chrome actual scroll updates shared Orna record without another gesture',{initial:expected,page:turned});
   await closeTab(tab.targetId);
   await wait(async()=>!(await viewer()),'visual viewer closed');
-  await wait(()=>evaluate(lib.sessionId,'chrome.storage.session.get("chromeVisualProgressSessions").then(s=>!Object.values(s.chromeVisualProgressSessions||{}).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'closed tab observation removed');
+  await wait(()=>evaluate(lib.sessionId,'import(chrome.runtime.getURL("src/_test-library-access.mjs")).then(m=>m.visualSessions()).then(s=>!Object.values(s).some(e=>e.bookId==='+JSON.stringify(book.id)+'))'),'closed tab observation removed');
   return turned;
 }
 async function installFromManager(id){
@@ -337,7 +337,7 @@ try{
   await writeFile(file,bytes);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
-  if(oldPayload)await cp(oldPayload,payload,{recursive:true});
+  if(oldPayload){await cp(oldPayload,payload,{recursive:true});await cp(new URL('./browser-library-access.mjs',import.meta.url),join(payload,'src/_test-library-access.mjs'));}
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',oldPayload?candidate:payload,'--upgrade-fixture'],{stdio:'inherit'});
   if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
     const manifestPath=join(dir,'manifest.json');
@@ -395,6 +395,17 @@ try{
           if(call.exceptionDetails)throw Error('Chrome test page operation failed');
           return call.result.value;
         }finally{await chrome.send('Runtime.releaseObject',{objectId:result.objectId},lib.sessionId).catch(()=>{});}
+      },
+      async setCredential(credential){
+        // The library intentionally reloads on identity change. Perform the
+        // test login in a separate document, then open the active library.
+        const control=await newTab('chrome-extension://'+id+'/src/privacy.html');
+        try{
+          await wait(()=>evaluate(control.sessionId,'document.readyState==="complete"'),'credential control ready');
+          await closeTab(lib.targetId);
+          await evaluate(control.sessionId,'chrome.storage.local.set('+JSON.stringify({swordlabAccountCredential:credential})+')');
+          lib=await openLibrary(id);
+        }finally{await closeTab(control.targetId);}
       },
       async open(url,page){const tab=await openPdf(url);await visiblePage('actual Chrome opened page',page);return tab;},
       async restored(url,page){
