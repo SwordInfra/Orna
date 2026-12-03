@@ -10,6 +10,7 @@ import {markImportedProgress,armRestore,readingUrl,sampleReaderDestination} from
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
+import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-library.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
 import {
@@ -477,7 +478,10 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       // Validate entire file and build a merge before touching persistent data.
       const existing = await records.list(['shelves']);
       const merged = mergeBackup(existing, message.backup);
-      await records.replace(markImportedProgress(existing.books||[],merged.books),{shelves:merged.shelves},existing.books);
+      const prior=new Map(existing.books.map(b=>[b.id,b]));
+      // Imported historical records have unknown original operation times.
+      const restored=markImportedProgress(existing.books,merged.books).map(b=>prior.has(b.id)?stampRecordFields(b,prior.get(b.id)):b);
+      await records.replace(restored,{shelves:merged.shelves},existing.books);
       return {
         addedRecords: merged.addedRecords,
         existingRecords: merged.existingRecords,
@@ -528,14 +532,14 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const book=await records.get(message.bookId);
       const books=book?[book]:[];
       const next=renameRecord(books,message.bookId,message.title);
-      if(next!==books&&next[0])await records.update(next[0],book);
+      if(next!==books&&next[0])await records.update(stampRecordFields(next[0],book),book);
       return {updated:true};
     }
     case 'set-reading-status': {
       const book=await records.get(message.bookId);
       const books=book?[book]:[];
       const next=updateReadingStatus(books,message.bookId,message.status,Date.now());
-      if(next!==books&&next[0])await records.update(next[0],book);
+      if(next!==books&&next[0])await records.update(stampRecordFields(next[0],book),book);
       return {updated:true};
     }
     case 'move-book': {
@@ -543,27 +547,27 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       if(!shelves.some(s=>s.id===message.shelfId))throw Error('类别不存在。');
       const book=await records.get(message.bookId);
       if(!book)throw Error('书籍不存在。');
-      await records.update({...book,shelfId:message.shelfId},book);
+      await records.update(stampRecordFields({...book,shelfId:message.shelfId},book),book);
       return { moved: true };
     }
     case 'rename-category': {
       const { shelves = [] } = await chrome.storage.local.get('shelves');
       const next = renameCategory(shelves, message.shelfId, message.name);
-      if (next !== shelves) await chrome.storage.local.set({ shelves: next });
+      if (next !== shelves) await chrome.storage.local.set({ shelves: next.map(c=>stampCategoryName(c,shelves.find(old=>old.id===c.id))) });
       return { renamed: true };
     }
     case 'delete-category': {
       const { shelves = [], books = [] } = await records.list(['shelves']);
       const next = deleteCategory(shelves, books, message.shelfId);
       const deletion=await cloudLibrary.deletionPatch({shelves:shelves.filter(s=>s.id===message.shelfId)});
-      await records.replace(next.books,{shelves:next.shelves,...deletion},books);
+      await records.replace(stampRecordChanges(next.books,books),{shelves:next.shelves,...deletion},books);
       return { moved: next.moved };
     }
     case 'create-category': {
       const name = validateCategoryName(message.name);
       const { shelves = [] } = await chrome.storage.local.get('shelves');
       assertCategoryUnique(shelves, name);
-      const category = { id: crypto.randomUUID(), name };
+      const category = stampCategoryName({ id: crypto.randomUUID(), name });
       await chrome.storage.local.set({ shelves: [...shelves, category] });
       return { category };
     }
@@ -586,7 +590,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       }
       const { shelves = [], books = [] } = await records.list(['shelves']);
       assertCategoryUnique(shelves, name);
-      const category = { id: crypto.randomUUID(), name };
+      const category = stampCategoryName({ id: crypto.randomUUID(), name });
       const result = enrollBook(books, input, Date.now(), category.id);
       // Reorganizing a previously enrolled PDF must still put it into
       // the new category without inserting a duplicate record.
@@ -594,7 +598,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
         : result.books.map(book => book.id === result.book.id
           ? { ...book, shelfId: category.id }
           : book);
-      await records.replace(nextBooks,{shelves:[...shelves,category]},books);
+      await records.replace(stampRecordChanges(nextBooks,books),{shelves:[...shelves,category]},books);
       return {
         category,
         book: nextBooks.find(book => book.id === result.book.id),
@@ -611,7 +615,9 @@ async function addBook(input, shelfId) {
   const targetShelf = shelves.some(s => s.id === shelfId) ? shelfId : DEFAULT_SHELF;
   const result = enrollBook(books, input, Date.now(), targetShelf);
   if (result.added || result.books.length !== books.length) {
-    await records.replace(result.books,{},books);
+    const next=stampRecordChanges(result.books,books);
+    await records.replace(next,{},books);
+    result.book=next.find(b=>b.id===result.book.id);
   }
   return { added: result.added, book: result.book };
 }
@@ -704,7 +710,7 @@ async function readingTick() {
   await serialWrite(async () => {
     const { books: latest = [] } = await records.list();
     const next = addReadingSeconds(latest, url, elapsed);
-    if (next !== latest) await records.replace(next,{},latest);
+    if (next !== latest) await records.replace(stampRecordChanges(next,latest),{},latest);
   });
 }
 

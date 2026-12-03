@@ -29,9 +29,19 @@ the authenticated account ID and canonical record identity to compute the
 backend library key. It tracks the account, sequence cursor, confirmed
 revisions/payloads, explicit deletion intents and in-flight mutation IDs in
 `ornaCloudLibraryV1`. Category UUID migration preserves local assignments.
-The backend is authoritative for concurrent edits to the same metadata field.
-Independent local title, category and reading-status edits survive a newer
-remote revision or CAS conflict and are retried against the confirmed baseline.
+Each local mutation records UTC Unix milliseconds independently for title,
+category assignment, reading status and category name, persisted in the
+same storage commit as the changed value. The server carries these times
+in `field_times` (website migration 0019) alongside existing CAS revisions.
+The later operation wins each field independently; equal timestamps retain
+the committed remote value. A later change back to the original value is
+still a change. On unknown historical timestamps the previous baseline
+policy applies: independent local edits survive, concurrent edits to the
+same field use the confirmed remote value. Downloads do not manufacture
+operation timestamps, and unrelated metadata or reading-statistic updates
+do not change field times. An effective automatic reading-status transition
+is timestamped like an explicit edit. Imported historical records remain
+untimed. No clock calibration is performed.
 Pull pages
 are committed together with their cursor; a push response never advances the
 pull cursor. A fresh or locally cleared catalog pulls/restores instead of
@@ -42,9 +52,8 @@ PDF local IDs, native page state and linked local paths survive remote
 metadata updates.
 
 On a confirmed mode change, pending mutations/deletion intents are discarded;
-Off never contacts library endpoints. An explicit account attachment is
-required to associate an existing device's local records and progress with
-a different account; no automatic cross-account upload occurs. Account
+Off never contacts library endpoints. Guest and each authenticated account use separate local libraries; no
+account attachment or cross-account data transfer occurs. Account
 credentials are rechecked before requests and storage commits.
 
 Full catalog pulls happen on login, startup, installation/update, periodic
