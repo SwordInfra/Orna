@@ -1,3 +1,4 @@
+import {installLegacyRecoveryNotice} from './legacy-recovery-ui.mjs';
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
@@ -34,6 +35,7 @@ installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
+void installLegacyRecoveryNotice(pageLibrary);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];

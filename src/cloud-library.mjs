@@ -54,7 +54,7 @@ function canonical(p){
   }
   return {kind:'record',source:p.source,url:p.url,local_id:p.local_id,content_hash:p.content_hash,title:p.title,category_id:p.category_id,reading_status:p.reading_status,created_at:p.created_at};
 }
-async function validateRow(user,row){
+export async function validateRow(user,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
   if(p&&await libraryKey(user,p)!==row.key)throw Error('Invalid library identity');

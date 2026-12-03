@@ -2,7 +2,9 @@
 // Dispatch through a controller bound to one epoch, never dynamically
 // register a second set of browser listeners after login.
 import {createScopedLibraryController} from './library-controller.mjs';
-const namespaces=new Set(['weblibrary','orna-cloud','orna-pdf-storage','orna-cover-progress','orna-cover-access']);
+import {recoverLegacyAccount,legacyRecoveryStatus} from './legacy-account-recovery.mjs';
+import {openAccountLibrary} from './account-library-storage.mjs';
+const namespaces=new Set(['weblibrary','orna-cloud','orna-pdf-storage','orna-cover-progress','orna-cover-access','orna-legacy-recovery']);
 export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPromise,fetcher=fetch,cache}={}){
   let active=null,opening=null,closed=false;
   const registered=[];
@@ -20,10 +22,15 @@ export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPro
     }
     if(!opening){
       opening=(async()=>{
+        // Recovery is committed before a new controller reads or mutates
+        // this account. Opening a page cannot claim old shared data.
+        const lease=await openAccountLibrary(browser.storage.local);
+        await recoverLegacyAccount(browser.storage.local,lease);
+        await lease.assertActive();
         const handlers=new Map();
         const register=(event,fn)=>{if(event)handlers.set(event,[...(handlers.get(event)||[]),fn]);};
         const controller=await createScopedLibraryController(browser,accountClient,{schemaReadyPromise,fetcher,cache,register});
-        try{await controller.ready;await controller.assertActive();if(closed)throw Error('Library router closed');}
+        try{await controller.ready;await controller.assertActive();if(controller.accessId!==lease.accessId)throw Error('Account library scope changed');if(closed)throw Error('Library router closed');}
         catch(error){controller.dispose();throw error;}
         return active={controller,handlers};
       })().finally(()=>{opening=null;});
@@ -42,6 +49,12 @@ export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPro
     if(message.namespace==='orna-cover-progress'){void dispatch(onMessage,[message,sender]).catch(()=>{});return false;}
     void current().then(async context=>{
       await context.controller.assertActive();
+      if(message.namespace==='orna-legacy-recovery'){
+        if(message.type!=='status'||message.accessId!==context.controller.accessId){reply({ok:false});return;}
+        const status=await legacyRecoveryStatus(browser.storage.local);
+        await context.controller.assertActive();
+        reply({ok:true,...status});return;
+      }
       let answered=false;
       const respond=value=>{if(!answered){answered=true;reply(value);}};
       let pending=false;

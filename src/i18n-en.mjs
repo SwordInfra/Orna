@@ -1,5 +1,6 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "旧版阅读数据已保留。归属明确的云端记录可自动恢复，其余数据保持锁定，不会自动合并或上传。": "Your previous reading data is preserved. Cloud records with verified ownership can be restored automatically. Other data stays locked and will not be merged or uploaded.",
   "Orna 已成功更新至 {0}。": "Orna was successfully updated to {0}.",
   "发现新版本。": "A new version is available.",
   "正在下载更新…": "Downloading update…",

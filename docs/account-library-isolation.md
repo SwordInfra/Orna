@@ -1,10 +1,10 @@
 # Account-owned local library isolation (#204)
 
-Status: scoped runtime, domain services, page access and offscreen cache
-paths are implemented and covered by dedicated tests. The production worker
-still uses the legacy controller until the recovery flow and activation
-are complete. The staged isolated worker is exercised by a disposable
-real Chromium fixture; do not merge or release this draft.
+Status: scoped runtime, domain services, page access, offscreen cache and
+conservative legacy recovery are implemented and covered by dedicated tests.
+The production worker still uses the legacy controller until migration policy
+and activation are complete. The staged isolated worker is exercised by a
+disposable real Chromium fixture; do not merge or release this draft.
 
 ## Storage contract
 
@@ -34,11 +34,26 @@ to a locked quarantine namespace; it does not assign them to the current
 account or guest. Copy plus layout marker is committed before cleanup. A
 failed cleanup is retried without re-importing obsolete root data.
 
-Before activation, implement a reviewed recovery experience for ambiguous
-legacy records, including local-only records and pending changes. Do not
-silently expose them to a different account or discard them. Legacy cover
-blobs also need safe migration or regeneration. The current production
-library layout is unchanged until this cutover is complete.
+The scoped router now recovers only acknowledged cloud catalog rows whose
+owner matches the active authenticated account and whose key, payload and
+revision validate. Categories and the last confirmed cloud progress are
+restored from that snapshot, not the potentially mixed raw record. The
+recovery commits its per-owner marker together with the records and does
+not overwrite an already populated scoped library. Known delete intents
+are not restored; legacy pending mutations, unconfirmed edits, raw records,
+and old cover blobs are retained but never replayed or exposed. Cloud
+metadata can restore covers or generate new owner-scoped thumbnails. There
+is no way to prove ownership of local-only records from the old shared
+layout. A localized notice explains the lock without revealing filenames,
+counts, titles or account hints. No generic unlock or automatic assignment
+to the currently signed-in user is provided.
+
+For pre-release testing, export legitimately owned records before upgrading
+and import the backup into the correct authenticated account afterward.
+The production cutover must explicitly decide how to treat unowned legacy
+records: keep them locked and start with the new baseline, or introduce a
+separate ownership-verifiable recovery mechanism. Never equate retaining
+the bytes with providing users access to all of their old records.
 
 ## Runtime and page integration
 
@@ -60,9 +75,10 @@ fetch and abort signal. Old jobs can never write into a different namespace.
 
 ## Remaining integration and release gates
 
-1. Implement a reviewed legacy recovery flow, including ambiguous local-only
-   records and pending mutations. Safe quarantine is not recovery. Validate
-   migration and user experience before activation.
+1. Approve the treatment of unowned legacy records and unsent mutations.
+   Conservative recovery already restores verified cloud snapshots. Safe
+   quarantine alone is not a user-accessible recovery flow; do not weaken
+   the existing legacy upgrade-retention acceptance to hide this tradeoff.
 2. Switch production startup to the scoped router and initialize the layout
    with trusted-context-only storage access. Update all existing upgrade and
    real Edge/Chrome acceptance fixtures to use the active library contract.

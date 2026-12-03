@@ -6,7 +6,7 @@ import {LIBRARY_LAYOUT_KEY,openAccountLibrary,libraryStorageKey} from './account
 import {createScopedCoverCache} from './scoped-cover-cache.mjs';
 import * as rawCache from './cover-cache.mjs';
 
-const scopedMessages=new Set(['weblibrary','orna-cloud','orna-pdf-storage']);
+const scopedMessages=new Set(['weblibrary','orna-cloud','orna-pdf-storage','orna-legacy-recovery']);
 export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   document.body.replaceChildren();
   location.reload();
@@ -48,5 +48,5 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   const events={addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)};
   const api={...browser,runtime:{...browser.runtime,sendMessage:send},storage:{...browser.storage,local:lease||raw,onChanged:events}};
   try{await assertActive();}catch(error){browser.storage.onChanged.removeListener?.(onChanged);throw error;}
-  return {api,send,assertActive,cache:lease?createScopedCoverCache(lease,cache):cache,cacheIdentity:id=>lease?lease.accessId+':'+id:id,dispose:()=>{dead=true;browser.storage.onChanged.removeListener?.(onChanged);}};
+  return {api,send,assertActive,scoped:Boolean(lease),cache:lease?createScopedCoverCache(lease,cache):cache,cacheIdentity:id=>lease?lease.accessId+':'+id:id,dispose:()=>{dead=true;browser.storage.onChanged.removeListener?.(onChanged);}};
 }

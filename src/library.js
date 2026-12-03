@@ -1,3 +1,4 @@
+import {installLegacyRecoveryNotice} from './legacy-recovery-ui.mjs';
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
@@ -54,6 +55,7 @@ $('#exit-settings').addEventListener('click',event=>{
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
+void installLegacyRecoveryNotice(pageLibrary);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());
