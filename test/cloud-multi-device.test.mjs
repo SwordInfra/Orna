@@ -43,7 +43,7 @@ function setup(){
     const data={books:[book],[ACCOUNT_KEY]:credential(token.repeat(43))};
     const local=fixtureStorage(data);
     const fault={offline:false,before:null,after:null};
-    const client=createCloudProgress({storage:{local}},async(path,opts)=>{
+    const createClient=()=>createCloudProgress({storage:{local}},async(path,opts)=>{
       if(fault.offline)throw Error('offline');
       await fault.before?.(path,opts);
       const res=await server(path,opts);
@@ -52,7 +52,7 @@ function setup(){
     });
     const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]));};
     const open=()=>{const b=data.books[0];data.books=[armRestore(b)];return readingUrl(b);};
-    return {data,client,fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:n=>{data.books[0].progress=page(n);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
+    return {data,client:createClient(),restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:n=>{data.books[0].progress=page(n);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
   }
   const A=device('A','a',10), B=device('B','b');
   return {A,B,rows,mutations,requests,setMode,tokens,device,latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
@@ -170,4 +170,39 @@ test('credential change during pull prevents old response applying or pushing',a
   assert.equal((await B.client.sync()).state,'account-changed');
   assert.equal(s.mutations.length,1);
   assert.equal(await s.latest('v'),undefined);
+});
+
+test('lost committed response followed by offline backward reading survives worker restart and reconnect',async()=>{
+  const s=setup(),{A,B}=s;
+  await A.client.sync();await B.client.sync();
+  A.setPage(40);
+  A.fault.after=async path=>{if(path.endsWith('/push'))throw Error('lost response');};
+  await assert.rejects(A.client.sync(),/lost response/);
+  assert.equal((await s.latest()).page,40);
+  A.fault.after=null;A.fault.offline=true;A.setPage(5);
+  A.restart();
+  await assert.rejects(A.client.sync(),/offline/);
+  assert.equal(A.page,5);
+  A.fault.offline=false;
+  await A.client.sync({bookIds:['A'],pullOnly:true});
+  assert.equal(A.page,5,'own acknowledged prior write must not overwrite later offline reading');
+  await A.client.sync();await B.client.sync();
+  assert.equal(B.page,5);
+  assert.deepEqual(s.mutations.map(r=>r.page),[10,40,5]);
+});
+
+test('a failed uncommitted push retries the exact durable CAS mutation after restart',async()=>{
+  const s=setup(),{A}=s;
+  await A.client.sync();
+  A.setPage(40);
+  A.fault.before=async path=>{if(path.endsWith('/push'))throw Error('connection dropped before commit');};
+  await assert.rejects(A.client.sync(),/connection dropped/);
+  const key=await recordKey('u',A.data.books[0]);
+  const queued=A.data[CLOUD_KEY].pending?.[key];
+  assert.ok(queued,'persist the mutation before network transmission');
+  A.restart();A.fault.before=null;
+  await A.client.sync();
+  assert.equal((await s.latest()).mutation_id,queued.mutation_id);
+  assert.equal((await s.latest()).page,40);
+  assert.equal(A.data[CLOUD_KEY].pending[key],undefined);
 });

@@ -106,7 +106,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(typeof result.user_id!=='string'||!result.user_id||typeof result.sync_mode!=='string'||c.user?.id&&c.user.id!==result.user_id)throw Error('Invalid sync settings');
     return result;
   }
-  const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},cursor:0});
+  const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},pending:{},cursor:0});
   async function prepare({attach=false,signal,useCachedSettings=false,cacheOnly=false}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
@@ -149,7 +149,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         });
         if(next.some((b,i)=>b!==books[i])){previousBooks=books;nextBooks=next;}
       }
-      cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},cursor:0,lastSyncAt:null};
+      cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},pending:{},cursor:0,lastSyncAt:null};
       if(nextBooks)await records.replace(nextBooks,{[CLOUD_KEY]:cfg},previousBooks);else await storage.set({[CLOUD_KEY]:cfg});
     }else if(cfg.settingsUpdatedAt!==updatedAt){
       // Product preferences (including the preferred PDF URL) are not a
@@ -219,7 +219,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       if(error.code!=='mode-changed')throw error;
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
       if(cfg?.userId===prepared.userId&&sameCredential(await credential(),prepared.c)){
-        await storage.set({[CLOUD_KEY]:{...cfg,mode:null,known:{},cursor:0,lastSyncAt:null}});
+        await storage.set({[CLOUD_KEY]:{...cfg,mode:null,known:{},pending:{},cursor:0,lastSyncAt:null}});
         onSettingsInvalidated();
       }
       return {state:'mode-changed',mode:prepared.mode};
@@ -257,6 +257,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
     const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(Object.entries(cfg.known||{}).filter(([key,value])=>{const entry=index.byKey.get(key);return entry&&entry.id===value?.bookId;}));
+    // Persist exact CAS mutations before sending. A lost response may mean
+    // the server committed our old page; distinguish that acknowledgement
+    // from a competing device's revision so subsequent reading is preserved.
+    const pending=Object.fromEntries(Object.entries(cfg.pending||{}).filter(([key,value])=>index.byKey.get(key)?.id===value?.bookId));
     const replacements=new Map(), changes=[];
     const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
@@ -271,24 +275,45 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         replacements.set(book.id,{...book,nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'});
       }
       known[key]={bookId:book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
+      delete pending[key];
     };
     for(const entry of batch){
-      const {book,key}=entry,r=remote.get(key),previous=known[key],page=book.progress?.page;
-      // Initial attach or a newer cloud version: server wins. Only actual
-      // local page changes against the observed revision are candidates.
+      const {book,key}=entry,r=remote.get(key),page=book.progress?.page;
+      let previous=known[key],queued=pending[key];
+      if(r&&queued&&r.device_id===queued.device_id&&r.mutation_id===queued.mutation_id&&
+         r.revision===queued.base_revision+1&&r.page===queued.page){
+        // Acknowledge only the exact operation. Do not apply its page to
+        // the book: the user may have continued reading while offline.
+        previous=known[key]={bookId:book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
+        delete pending[key];queued=undefined;
+      }
+      // Preserve the existing policy for genuine concurrent remote changes.
+      // Cross-device operation ordering is a separate reconciliation step.
       if(r&&(!previous||previous.revision!==r.revision||previous.page!==r.page)){accept(entry,r,{authoritative:true});continue;}
       if(r&&(!validPage(page)||page===r.page)){accept(entry,r);continue;}
-      if(!validPage(page)){if(!r)known[key]={bookId:book.id,page:null,revision:0,checkedAt:Date.now()};continue;}
+      if(!validPage(page)){if(!r)known[key]={bookId:book.id,page:null,revision:0,checkedAt:Date.now()};delete pending[key];continue;}
       if(pullOnly){
-        // Keep an unsent local page and its observed CAS baseline; normal
-        // background sync will push it. A new remote revision still wins.
         known[key]={bookId:book.id,page:r?.page??null,revision:r?.revision||0,checkedAt:Date.now()};
         continue;
       }
-      changes.push({key,page,base_revision:r?.revision||0,device_id:cfg.deviceId,mutation_id:crypto.randomUUID()});
+      const base_revision=r?.revision||0;
+      const change={key,page,base_revision,device_id:cfg.deviceId,
+        mutation_id:queued?.page===page&&queued.base_revision===base_revision&&queued.device_id===cfg.deviceId?queued.mutation_id:crypto.randomUUID()};
+      pending[key]={...change,bookId:book.id};
+      changes.push(change);
     }
     if(changes.length){
       if(!await active())return {state:'signed-out'};
+      signal?.throwIfAborted();
+      // Commit the observed baseline and outgoing mutations atomically.
+      // This is also the recovery state if the worker is suspended during
+      // the request. Remote book replacements are committed with the baseline
+      // only after the response; keep their original baselines until then.
+      const durableKnown={...cfg.known};
+      for(const change of changes)if(known[change.key])durableKnown[change.key]=known[change.key];
+      const durablePending={...cfg.pending};
+      for(const change of changes)durablePending[change.key]=pending[change.key];
+      await storage.set({[CLOUD_KEY]:{...cfg,known:durableKnown,pending:durablePending}});
       const pushed=await request('progress/push',c,{changes},signal);
       if(!pushed)return {state:'signed-out'};
       if(!Array.isArray(pushed.results)||pushed.results.length!==changes.length||new Set(pushed.results.map(r=>r.key)).size!==changes.length)throw Error('Invalid cloud response');
@@ -303,7 +328,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(!await active())return {state:'signed-out'};
     signal?.throwIfAborted();
     const lastSyncAt=Date.now();
-    await storage.set({[CLOUD_KEY]:{...cfg,known,cursor:targets?cfg.cursor:(start+batch.length)%index.byKey.size,lastSyncAt},...Object.fromEntries([...replacements].map(([id,book])=>[bookKey(id),book]))});
+    await storage.set({[CLOUD_KEY]:{...cfg,known,pending,cursor:targets?cfg.cursor:(start+batch.length)%index.byKey.size,lastSyncAt},...Object.fromEntries([...replacements].map(([id,book])=>[bookKey(id),book]))});
     return {state:'enabled',lastSyncAt,batchSize:batch.length};
   }
   return {status,refreshSettings:signal=>status(signal,{refresh:true}),attach,sync};
