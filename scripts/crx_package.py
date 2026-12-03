@@ -193,7 +193,7 @@ def pinned_identity():
     public=base64.b64decode(os.environ.get('ORNA_CRX_PUBLIC_KEY',''),validate=True)
     validate_public(public)
     if extension_id(public)!=os.environ.get('ORNA_CRX_EXTENSION_ID'): raise ValueError('Pinned ID mismatch')
-    if extension_id(public)==(ROOT/'installer/macos/extension-id.txt').read_text().strip(): raise ValueError('CRX must use a new distribution identity')
+    if extension_id(public)==(ROOT/'test/fixtures/upgrade/extension-id.txt').read_text().strip(): raise ValueError('CRX must use a new distribution identity')
     return public
 
 def main():

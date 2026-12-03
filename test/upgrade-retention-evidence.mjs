@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile,rename} from 'node:fs/promises';
 import {join} from 'node:path';
-import {newer} from '../src/installed-update.mjs';
+import {releaseDecision} from '../scripts/release-version.mjs';
+const newer=(next,current)=>releaseDecision(next,current)==='publish';
 
 export async function replaceUpgradePayload(installed,next,backup){
   async function inspect(path){

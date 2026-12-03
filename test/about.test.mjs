@@ -27,10 +27,10 @@ test('about appears in both interfaces, uses the runtime version and provides re
     assert.equal(doc.querySelector('[data-about-version]'),null);
     assert.equal(dialog.querySelector('.about-brand .about-version'),null);
     assert.equal(dialog.querySelector('[data-current-version]').textContent,'9.8.7');
-    assert.equal(dialog.querySelector('.about-brand').nextElementSibling.className,'native-update-about');
+    assert.equal(dialog.querySelector('.about-brand').nextElementSibling.className,'about-version-card');
     assert.equal(dialog.querySelector('.about-details'),null);
     assert.equal(dialog.querySelectorAll('[data-current-version]').length,1);
-    assert.equal(dialog.querySelector('[data-check]').hidden,true);
+    assert.equal(dialog.querySelector('[data-check]'),null);
     assert.match(dialog.textContent,/SwordLab/);
     assert.equal(dialog.querySelector('[data-cover-authorization]'),null);
     assert.equal(dialog.querySelector('#ui-language'),null);

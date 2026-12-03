@@ -6,25 +6,25 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, createHash } from 'node:crypto';
 
-test('installer payload has pinned ID, only runtime files and no source maps', async () => {
+test('test fixture has pinned ID, only runtime files and no source maps', async () => {
   const root = await mkdtemp(join(tmpdir(), 'orna-payload-'));
   try {
     const output = join(root, 'extension');
-    execFileSync(process.execPath, ['scripts/build-installer-payload.mjs', output]);
+    execFileSync(process.execPath, ['scripts/build-extension-payload.mjs', output, '--upgrade-fixture']);
     assert.deepEqual((await readdir(output)).sort(), ['_locales', 'installed-version.json', 'manifest.json', 'src', 'vendor']);
     const manifest = JSON.parse(await readFile(join(output, 'manifest.json')));
     const original = JSON.parse(await readFile('manifest.json'));
     assert.equal(manifest.version, original.version);
     assert.deepEqual(JSON.parse(await readFile(join(output, 'installed-version.json'))),{version:manifest.version});
     assert.equal(original.key, undefined, 'store builds must not use direct distribution ID');
-    assert.ok(manifest.permissions.includes('nativeMessaging'));
-    assert.deepEqual(manifest.externally_connectable,{matches:['https://swordlab.dev/products/orna/download/*']});
+    assert.ok(!manifest.permissions.includes('nativeMessaging'));
+    assert.equal(manifest.externally_connectable,undefined);
     assert.equal(original.externally_connectable,undefined);
-    assert.ok(!original.permissions.includes('nativeMessaging'), 'native host is direct-distribution only');
+    assert.ok(!original.permissions.includes('nativeMessaging'), 'native host permission is retired');
     const key = Buffer.from(manifest.key, 'base64');
     assert.equal(createPublicKey({key, format:'der', type:'spki'}).asymmetricKeyType, 'rsa');
     const id = createHash('sha256').update(key).digest('hex').slice(0, 32).replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c,16)));
-    assert.equal(id, (await readFile('installer/macos/extension-id.txt', 'utf8')).trim());
+    assert.equal(id, (await readFile('test/fixtures/upgrade/extension-id.txt', 'utf8')).trim());
     const paths = await readdir(output, { recursive: true });
     assert.ok(paths.every(p => !/\.(map|pem|p12|key|ts)$/.test(p)));
     assert.ok(paths.includes('src/background.js') && paths.includes('vendor/wasm/openjpeg.wasm'));
@@ -33,4 +33,20 @@ test('installer payload has pinned ID, only runtime files and no source maps', a
     assert.doesNotMatch(built, /sourceMappingURL/);
     execFileSync(process.execPath,['--input-type=module','--check'],{input:built});
   } finally { await rm(root, {recursive:true, force:true}); }
+});
+
+test('production payload excludes fixture identity, marker and native update code',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'orna-production-payload-'));
+ try{
+  const output=join(root,'extension');
+  execFileSync(process.execPath,['scripts/build-extension-payload.mjs',output]);
+  const manifest=JSON.parse(await readFile(join(output,'manifest.json')));
+  assert.equal(manifest.key,undefined);
+  assert.equal(manifest.update_url,undefined);
+  assert.equal(manifest.externally_connectable,undefined);
+  assert.ok(!manifest.permissions.includes('nativeMessaging'));
+  assert.deepEqual((await readdir(output)).sort(),['_locales','manifest.json','src','vendor']);
+  const paths=await readdir(output,{recursive:true});
+  assert.ok(paths.every(p=>!/(native-update|installed-update|update-resume|extension-public-key)/.test(p)));
+ }finally{await rm(root,{recursive:true,force:true});}
 });

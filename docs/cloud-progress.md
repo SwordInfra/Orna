@@ -92,7 +92,7 @@ in released builds; verify real two-device restoration and offline behavior.
 The [Linux Edge Cloud acceptance workflow](../.github/workflows/linux-edge-cloud.yml)
 runs on a GitHub-hosted Ubuntu runner with Microsoft Edge stable, two distinct
 standard Linux home/profile directories and a shared local HTTP service that
-implements the cloud CAS contract. The production installer payload is built
+implements the cloud CAS contract. An isolated browser test payload is built
 and a disposable copy points only the sync API at that test service. Synthetic
 credentials are test-only; the browser's native PDF UI writes its real database,
 and the extension discovers and reads it normally. The test never writes
