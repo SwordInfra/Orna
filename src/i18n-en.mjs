@@ -250,6 +250,8 @@ export const EN = Object.freeze({
   "正在恢复阅读记录…": "Restoring reading records…",
   "导入失败：{0}": "Import failed: {0}",
   "没有符合当前筛选条件的记录。": "No records match these filters.",
+  "暂无阅读记录": "No reading records yet",
+  "收藏你喜爱的网页或 PDF，开启阅读之旅。": "Save your favorite webpages or PDFs and start reading.",
   "这里还没有记录。点击「添加记录」收藏网页或 PDF。": "No records yet. Select Add record to save a webpage or PDF.",
   "封面尚未授权，点击左侧「授权生成」": "Cover access not granted. Select Authorize on the cover.",
   "封面失败：{0}": "Cover failed: {0}",

@@ -12,7 +12,12 @@ export function renderReadingViews(target, books, selected, onSelect) {
     button.dataset.readingView = id;
     button.className = 'reading-view' + (id === selected ? ' active' : '');
     button.setAttribute('aria-pressed', String(id === selected));
-    button.textContent = t(READING_LABELS[id]) + ' · ' + counts[id];
+    const separator=doc.createElement('span');
+    separator.className='reading-view-separator';separator.textContent=' · ';
+    const count=doc.createElement('span');
+    count.className='reading-view-count';count.textContent=String(counts[id]);
+    button.append(doc.createTextNode(t(READING_LABELS[id])),separator,count);
+    button.setAttribute('aria-label',t(READING_LABELS[id])+' · '+counts[id]);
     button.addEventListener('click', () => onSelect(id));
     target.append(button);
   }

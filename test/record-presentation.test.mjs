@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {createRecordMetadata} from '../src/record-presentation.mjs';
+import {createRecordMetadata,createRecordEmptyState} from '../src/record-presentation.mjs';
 import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
 import {setLocale} from '../src/i18n.mjs';
 
@@ -67,4 +67,24 @@ test('local PDF keeps its source type and local path independently of cloud stor
   assert.equal(restored.querySelector('.source-tag').textContent,'本地 PDF');
   assert.equal(restored.querySelector('.file-origin').textContent,'Orna Cloud');
   assert.equal(restored.querySelector('.pdf-cloud-icon').dataset.status,'stored');
+});
+
+
+test('fresh library has a localized actionable empty state; filtered results never show the add action',()=>{
+  const d=doc();let adds=0;
+  for(const [locale,title,action] of [['zh-CN','暂无阅读记录','添加记录'],['en','No reading records yet','Add record'],['zh-TW','暫無閱讀記錄','新增記錄'],['ja','読書記録はまだありません','記録を追加']]){
+    setLocale(locale);
+    try{
+      const empty=createRecordEmptyState(d,{hasRecords:false,onAdd:()=>adds++});
+      assert.equal(empty.querySelector('.empty-state-title').textContent,title);
+      assert.equal(empty.querySelector('button').getAttribute('aria-label'),action);
+      assert.equal(empty.querySelector('svg').getAttribute('aria-hidden'),'true');
+      assert.ok(empty.querySelector('.empty-state-legacy').textContent);
+      empty.querySelector('button').click();
+      const filtered=createRecordEmptyState(d,{hasRecords:true,onAdd:()=>adds++});
+      assert.equal(filtered.querySelector('button'),null);
+      assert.ok(filtered.textContent);
+    }finally{setLocale('zh-CN');}
+  }
+  assert.equal(adds,4);
 });

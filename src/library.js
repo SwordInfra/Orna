@@ -20,7 +20,7 @@ import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
-import {createRecordMetadata} from './record-presentation.mjs';
+import {createRecordMetadata,createRecordEmptyState} from './record-presentation.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { recordKind } from './core.mjs';
@@ -320,7 +320,9 @@ function renderRecords() {
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
-    area.append(text('div', 'empty-state', state.records.length ? t('没有符合当前筛选条件的记录。') : t('这里还没有记录。点击「添加记录」收藏网页或 PDF。')));
+    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0,onAdd:()=>{
+      show('add');$('#view-add .add-method.active')?.focus();
+    }}));
     return;
   }
   // One list, globally ordered by last reading time, regardless of category.

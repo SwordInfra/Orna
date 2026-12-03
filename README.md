@@ -18,6 +18,8 @@ These documents ship with the extension and work without a network connection. T
 
 Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
+The light theme separates the lavender canvas, white content surfaces and violet selected navigation. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+
 ## Two entry points
 
 The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation. Online PDF storage status icons sit immediately before the URL; long URLs are truncated without hiding the status or retry action.
