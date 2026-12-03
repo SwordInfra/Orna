@@ -125,6 +125,7 @@ export const EN = Object.freeze({
   "允许 Orna 读取已收藏的网页及在线 PDF 内容。需授权所有 HTTP/HTTPS 网站访问权限。": "Allow Orna to read saved webpages and online PDFs. This requires optional access to all HTTP/HTTPS websites.",
   "授权": "Grant access",
   "已授权": "Granted",
+  "未授权": "Not granted",
   "本地文件访问权限": "Local file access",
   "允许 Orna 读取已收藏的本地 PDF 内容，并在 Edge 中记录已收藏 PDF 的页码。需在浏览器扩展设置中开启「允许访问文件网址」。": "Allow Orna to read the contents of saved local PDFs and record the pages of saved PDFs in Edge. Enable “Allow access to file URLs” in the browser extension settings.",
   "去设置": "Settings",

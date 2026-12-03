@@ -29,6 +29,8 @@ test('Settings opens explicit global authorization dialog; denial remains option
   assert.equal(dialog.querySelector('h2').textContent,'内容访问授权');
   assert.equal(dialog.querySelector('[data-cover-enable]').textContent,'允许访问');
   assert.equal(dialog.querySelector('[data-cover-skip]').textContent,'暂不授权');
+  assert.ok(dialog.querySelector('.cover-auth-note'));
+  assert.equal(dialog.querySelector('[data-cover-done]').hidden,true);
   assert.match(dialog.querySelector('.cover-auth-description').textContent,/所有 HTTP\/HTTPS 网站/);
   assert.match(dialog.querySelector('.cover-auth-description').textContent,/网页及 PDF 内容/);
   assert.doesNotMatch(dialog.querySelector('.cover-auth-description').textContent,/封面/);
@@ -53,4 +55,13 @@ test('Settings opens explicit global authorization dialog; denial remains option
   await controller.open();
   assert.equal(dialog.querySelector('[data-cover-enable]').hidden,true);
   assert.match(dialog.querySelector('[data-cover-status]').textContent,/已授权/);
+  const done=dialog.querySelector('[data-cover-done]');
+  assert.equal(done.hidden,false);
+  assert.ok(done.classList.contains('primary'));
+  assert.equal(done.textContent,'完成');
+  assert.equal(dialog.querySelector('[data-cover-skip]').hidden,true);
+  done.click();assert.equal(dialog.open,false);
+  allowed=false;await controller.open();
+  assert.equal(done.hidden,true);
+  assert.equal(dialog.querySelector('[data-cover-skip]').hidden,false);
 });
