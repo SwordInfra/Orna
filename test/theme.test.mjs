@@ -46,8 +46,10 @@ test('light palette separates the lavender canvas, white cards and stronger bran
   assert.equal(tokens['primary-fill'],'#7952c8');
   assert.equal(tokens['primary-fill'],tokens.accent);
   const contrast=(a,b)=>{const [x,y]=[luminance(rgb(a.slice(1))),luminance(rgb(b.slice(1)))].sort((x,y)=>y-x);return (x+.05)/(y+.05);};
-  assert.ok(contrast(tokens.bg,tokens.card)>=1.3,'canvas must be visibly separated from white cards');
-  assert.ok(contrast(tokens['popup-bg'],tokens.card)>=1.18,'secondary surfaces must not look white');
+  assert.ok(contrast(tokens.bg,tokens.card)>=1.12 && contrast(tokens.bg,tokens.card)<=1.22,'canvas should be subtly separated from white cards, not a saturated purple field');
+  const canvas=rgb(tokens.bg.slice(1));
+  assert.ok(Math.max(...canvas)-Math.min(...canvas)<=10,'large canvas must be a near-neutral gray-violet');
+  assert.ok(contrast(tokens['popup-bg'],tokens.card)>=1.07 && contrast(tokens['popup-bg'],tokens.card)<=1.16,'secondary surfaces should retain a soft tint');
   assert.ok(contrast(tokens.muted,tokens.bg)>=4.5,'muted text on the deeper canvas');
   assert.ok(contrast(tokens['accent-dark'],tokens['accent-soft'])>=4.5);
   assert.ok(contrast(tokens['primary-fill'],tokens.card)>=4.5);
