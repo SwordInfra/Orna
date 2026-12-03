@@ -73,3 +73,7 @@ slower desktop ARM64 system queries. The independent consent/cleanup commands
 retain their original 25-second budget. Each enrollment check and policy
 mutation stage is recorded in `policy-apply-stages.txt`; unknown registration
 status or conflicting policy still fails the test.
+
+## Separate uninstall qualification
+
+See [Windows uninstall acceptance](../crx-windows-uninstall/README.md). It is independent of the mandatory installation and upgrade gate.
