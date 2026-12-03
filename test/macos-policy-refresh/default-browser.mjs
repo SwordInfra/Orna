@@ -15,7 +15,7 @@ import {policyConfirmed} from '../crx-acceptance/policy-state.mjs';
 import {nativeRefreshArgs,exportedPolicyRows} from './native-refresh.mjs';
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {waitForDesktopPid} from './process.mjs';
-import {policyViewSnapshot,samePolicyView,newTabAddressPoint,policyAddressTyped} from './default-view.mjs';
+import {policyViewSnapshot,samePolicyView,newTabAddressPoint,preparePolicyObserver} from './default-view.mjs';
 
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -129,18 +129,19 @@ try{
   return false;
  },240000,'default Edge window after ordinary app verification',2000);
  if(!initialView.ready){
-  const address=initialView.address;
-  cmd(windowTool,['frontmost',String(pid)]);
-  click(address);
-  await sleep(300);
-  cmd('cliclick',['t:edge://policy/']);
-  const typed=await pollUntil(()=>{
-   const lines=readScreen('observer-address-typed');
-   return policyAddressTyped(lines,address.y)?lines:false;
-  },8000,'exact policy URL in address bar',500);
-  await writeFile(join(evidence,'observer-address-typed.json'),JSON.stringify(typed,null,2));
-  cmd(windowTool,['frontmost',String(pid)]);
-  cmd('cliclick',['kp:return']);
+  await preparePolicyObserver({
+   address:initialView.address,
+   assertForeground:()=>cmd(windowTool,['frontmost',String(pid)]),
+   click,
+   type:async value=>{await sleep(300);cmd('cliclick',['t:'+value]);},
+   capture:async()=>{
+    try{
+     const lines=readScreen('observer-address-typed');
+     await writeFile(join(evidence,'observer-address-typed.json'),JSON.stringify(lines,null,2));
+    }catch(e){console.log('Address OCR diagnostic:',e.message);}
+   },
+   submit:()=>cmd('cliclick',['kp:return'])
+  });
   result.preparedExistingTab=true;
   console.log('Navigated the existing first-run tab before authorization');
   await pollUntil(()=>policyViewSnapshot(readScreen('observer-page-ready')),20000,'policy observer navigation',1000);

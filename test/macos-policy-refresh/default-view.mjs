@@ -37,6 +37,14 @@ export function newTabAddressPoint(lines){
  if(!chat)return null;
  return {x:tab.x+160,y:chat.y};
 }
-export function policyAddressTyped(lines,y){
- return lines.some(l=>Math.abs(l.y-y)<=12&&/^edge:\/\/policy\/?$/i.test(l.text.replace(/\s+/g,'')));
+// The fixed URL is typed only into the confirmed foreground fixture. OCR
+// before Return is diagnostic evidence, not a second source of truth. The
+// actual policy page must still be observed after submitting the URL.
+export async function preparePolicyObserver({address,assertForeground,click,type,capture,submit}){
+ await assertForeground();
+ await click(address);
+ await type('edge://policy/');
+ await capture();
+ await assertForeground();
+ await submit();
 }

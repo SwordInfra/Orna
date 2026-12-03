@@ -38,7 +38,7 @@ test('recognizes the ordinary first-run new tab without treating it as the polic
 });
 
 test('locates the actual blank address bar in both observed window positions',async()=>{
- const {newTabAddressPoint,policyAddressTyped}=await import('./default-view.mjs');
+ const {newTabAddressPoint}=await import('./default-view.mjs');
  const firstRun=[
   {text:'Edge',x:70,y:13},
   {text:'New Tab',x:227,y:89},
@@ -51,6 +51,19 @@ test('locates the actual blank address bar in both observed window positions',as
  assert.equal(newTabAddressPoint(firstRun.filter(l=>l.text!=='Chat')),null);
  assert.equal(newTabAddressPoint([...firstRun,{text:'Cancel',x:133,y:626},{text:'Open',x:856,y:559}]),null);
  assert.equal(newTabAddressPoint(lines),null);
- assert.equal(policyAddressTyped([{text:'edge://policy/',x:250,y:129}],129),true);
- assert.equal(policyAddressTyped([{text:'edge://policy/',x:250,y:180}],129),false);
+});
+
+test('observer navigation submits the fixed URL even when address OCR is incomplete',async()=>{
+ const {preparePolicyObserver}=await import('./default-view.mjs');
+ const actions=[];
+ const address={x:365,y:108};
+ await preparePolicyObserver({
+  address,
+  assertForeground:()=>actions.push('foreground'),
+  click:point=>actions.push(point),
+  type:value=>actions.push(value),
+  capture:async()=>{actions.push('capture');return [{text:'edge://policy/|',x:193,y:108}];},
+  submit:()=>actions.push('return')
+ });
+ assert.deepEqual(actions,['foreground',address,'edge://policy/','capture','foreground','return']);
 });
