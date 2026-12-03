@@ -62,8 +62,8 @@ export function installSettingsNavigation(doc=document) {
 }
 
 export function openSettingsRoute(hash,showSettings,navigation){
-  if(hash!=='#settings'&&hash!=='#settings-update')return false;
+  if(!['#settings','#settings-update','#settings-update-success'].includes(hash))return false;
   showSettings();
-  if(hash==='#settings-update')navigation.open('update');
+  if(hash!=='#settings')navigation.open('update');
   return true;
 }

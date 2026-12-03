@@ -5,6 +5,11 @@ export const RELEASE_ORIGIN='https://swordlab.dev/*';
 export const RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/install/crx';
 export const UPDATE_STATE_KEY='ornaCrxUpdateStateV2';
 export const UPDATE_NAMESPACE='orna-crx-update';
+// Session storage is cleared when an extension updates or reloads. Only the
+// explicit activation intent crosses that boundary in durable local storage.
+export const UPDATE_INTENT_KEY='ornaCrxUpdateActivationIntent';
+export const UPDATE_SUCCESS_KEY='ornaCrxUpdateSuccess';
+const SUCCESS_TTL=10*60*1000;
 const CACHE_MS=5*60*1000,INSTALL_MS=90*1000;
 export const isCrxDistribution=manifest=>manifest?.update_url===UPDATE_URL;
 const valid=v=>typeof v==='string'&&/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(v)&&v.split('.').every(n=>Number(n)<=65535);
@@ -37,7 +42,7 @@ export async function fetchPublishedVersion(id,fetcher=fetch,timeout=5000){
 }
 
 export function createNativeUpdateController(api,{fetcher=fetch,now=Date.now}={}){
- const runtime=api.runtime,installed=runtime.getManifest().version,session=api.storage.session;
+ const runtime=api.runtime,installed=runtime.getManifest().version,session=api.storage.session,local=api.storage.local;
  let queue=Promise.resolve();
  const serial=fn=>{const result=queue.then(fn);queue=result.catch(()=>{});return result;};
  const initial=()=>({installed,latest:'',ready:'',phase:'idle',checkedAt:0,deadline:0,attempt:0,dismissed:'',revision:0});
@@ -55,8 +60,13 @@ export function createNativeUpdateController(api,{fetcher=fetch,now=Date.now}={}
  async function activate(s){
   if(!newer(s.ready,installed))return s;
   s=await save(s,{phase:'restarting',deadline:now()+INSTALL_MS});
-  try{runtime.reload();return s;}
-  catch{return save(s,{phase:'install-error',deadline:0});}
+  try{
+   await local.set({[UPDATE_INTENT_KEY]:{from:installed,to:s.ready,createdAt:now()}});
+   runtime.reload();return s;
+  }catch{
+   await local.remove(UPDATE_INTENT_KEY).catch(()=>{});
+   return save(s,{phase:'install-error',deadline:0});
+  }
  }
  function complete(attempt,result,details,error){
   // Capture lastError synchronously in the native callback.
@@ -74,7 +84,43 @@ export function createNativeUpdateController(api,{fetcher=fetch,now=Date.now}={}
    return save(s,{phase:error?'install-error':status==='throttled'?'throttled':status==='no_update'?'native-unavailable':'install-error',deadline:0});
   });
  }
+ async function openCompletion(){
+  const base=runtime.getURL('src/library.html');
+  // A versioned query forces a fresh document even when an old library tab
+  // was invalidated by reload. The UI removes the query after routing.
+  const url=base+'?updated='+encodeURIComponent(installed)+'#settings-update-success';
+  let tab;
+  try{
+   const tabs=await api.tabs.query({});
+   const candidates=tabs.filter(t=>{
+    try{const u=new URL(t.url);return u.origin===new URL(base).origin&&u.protocol==='chrome-extension:'&&u.hostname===runtime.id&&u.pathname==='/src/library.html';}
+    catch{return false;}
+   });
+   const existing=candidates.find(t=>t.active)||candidates[0];
+   if(existing)tab=await api.tabs.update(existing.id,{url,active:true});
+  }catch{/* Existing tab may have disappeared. */}
+  if(!tab)tab=await api.tabs.create({url,active:true});
+  if(Number.isInteger(tab?.windowId))await api.windows?.update(tab.windowId,{focused:true}).catch(()=>{});
+ }
  return {
+  onInstalled:details=>serial(async()=>{
+   if(details?.reason!=='update')return false;
+   const intent=(await local.get(UPDATE_INTENT_KEY))[UPDATE_INTENT_KEY];
+   if(!intent)return false;
+   // Consume once, even if an unrelated automatic update invalidates it.
+   await local.remove(UPDATE_INTENT_KEY);
+   if(intent.from!==details.previousVersion||intent.to!==installed||!newer(installed,intent.from)||
+      !Number.isFinite(intent.createdAt)||now()<intent.createdAt||now()-intent.createdAt>SUCCESS_TTL)return false;
+   await session.set({[UPDATE_SUCCESS_KEY]:{version:installed}});
+   await openCompletion();
+   return true;
+  }),
+  consumeSuccess:()=>serial(async()=>{
+   const receipt=(await session.get(UPDATE_SUCCESS_KEY))[UPDATE_SUCCESS_KEY];
+   if(!receipt)return {version:null};
+   await session.remove(UPDATE_SUCCESS_KEY);
+   return {version:receipt.version===installed?installed:null};
+  }),
   snapshot:()=>serial(read),
   discover:({force=false}={})=>serial(async()=>{
    let s=await read();
@@ -126,13 +172,15 @@ export function registerNativeUpdate(api,options){
  if(!isCrxDistribution(runtime.getManifest?.()))return null;
  const controller=createNativeUpdateController(api,options);
  runtime.onUpdateAvailable?.addListener(({version})=>{void controller.onReady(version).catch(()=>{});});
+ runtime.onInstalled?.addListener(details=>{void controller.onInstalled(details).catch(()=>{});});
  runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!==UPDATE_NAMESPACE||sender?.id!==runtime.id)return;
   // Only our own popup and library can trigger a manual native check/reload.
   let url;try{url=new URL(sender.url);}catch{return;}
   if(url.protocol!=='chrome-extension:'||url.hostname!==runtime.id||!['/src/popup.html','/src/library.html'].includes(url.pathname))return;
   const action=message.action;
-  if(!['snapshot','discover','install','dismiss'].includes(action))return;
+  if(action==='consumeSuccess'&&url.pathname!=='/src/library.html')return;
+  if(!['snapshot','discover','install','dismiss','consumeSuccess'].includes(action))return;
   controller[action](action==='discover'?{force:message.force===true}:undefined).then(reply,()=>reply({error:true}));
   return true;
  });
