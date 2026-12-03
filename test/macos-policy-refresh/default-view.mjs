@@ -14,3 +14,14 @@ export function samePolicyView(before,after){
  return !!before?.view&&!!after?.view&&JSON.stringify(before.view.tabs)===JSON.stringify(after.view.tabs)&&
   Array.isArray(before.windows)&&before.windows.length>0&&JSON.stringify(before.windows)===JSON.stringify(after.windows);
 }
+
+// A clean default profile may ignore the requested startup URL and show
+// its ordinary first-run new tab instead. Prepare that existing tab before
+// authorization; never navigate during the native refresh measurement.
+export function shouldPreparePolicyTab(lines){
+ if(policyViewSnapshot(lines))return false;
+ if(!lines.some(l=>l.y<30&&/\bEdge\b/i.test(l.text)))return false;
+ if(lines.some(l=>/Are you sure you want to open it|Verifying.*Microsoft Edge|allow.*control/i.test(l.text)))return false;
+ return lines.some(l=>l.y>=30&&l.y<=105&&/^(?:New tab|about:blank)$/i.test(l.text.trim()))&&
+  lines.some(l=>/Import favorites|Search the web|about:blank/i.test(l.text));
+}

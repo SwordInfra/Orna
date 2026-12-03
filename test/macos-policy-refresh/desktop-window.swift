@@ -11,6 +11,18 @@ if mode == "activate" {
     _ = app.activate(options: [.activateIgnoringOtherApps])
     exit(0)
 }
+if mode == "focus-address" {
+    // Send the ordinary Command-L shortcut only to the currently foreground
+    // fixture browser. This is setup, not part of the native refresh.
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let down = CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: false) else { exit(1) }
+    down.flags = .maskCommand
+    up.flags = .maskCommand
+    down.post(tap: .cghidEventTap)
+    up.post(tap: .cghidEventTap)
+    exit(0)
+}
 let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
 let ids = windows.compactMap { window -> Int? in
     guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,

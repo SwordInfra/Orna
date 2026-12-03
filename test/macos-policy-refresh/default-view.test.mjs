@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {policyViewSnapshot, samePolicyView} from './default-view.mjs';
+import {policyViewSnapshot, samePolicyView, shouldPreparePolicyTab} from './default-view.mjs';
 
 const lines=[
  {text:'Edge',x:60,y:12},
@@ -22,4 +22,17 @@ test('rejects changed visible tabs or native windows',()=>{
  assert.equal(samePolicyView(before,{...before,windows:[1,2]}),false);
  assert.equal(samePolicyView(before,{...before,view:null}),false);
  assert.equal(samePolicyView(before,{...before,windows:[1]}),true);
+});
+
+test('recognizes the ordinary first-run new tab without treating it as the policy observer',()=>{
+ const blank=[
+  {text:'Edge',x:60,y:12},
+  {text:'New tab',x:200,y:67},
+  {text:'Import favorites',x:90,y:142},
+  {text:'Search the web',x:450,y:250}
+ ];
+ assert.equal(shouldPreparePolicyTab(blank),true);
+ assert.equal(shouldPreparePolicyTab(lines),false);
+ assert.equal(shouldPreparePolicyTab(blank.filter(l=>l.text!=='Edge')),false);
+ assert.equal(shouldPreparePolicyTab([...blank,{text:'Are you sure you want to open it?',x:500,y:270}]),false);
 });
