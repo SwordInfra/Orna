@@ -11,6 +11,10 @@ if mode == "activate" {
     _ = app.activate(options: [.activateIgnoringOtherApps])
     exit(0)
 }
+if mode == "frontmost" {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(1) }
+    exit(0)
+}
 let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
 let ids = windows.compactMap { window -> Int? in
     guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,

@@ -26,8 +26,17 @@ export function shouldPreparePolicyTab(lines){
   lines.some(l=>/Import favorites|Search the web|about:blank/i.test(l.text));
 }
 
-// Prepare the observer with the existing browser's ordinary URL handoff,
-// before taking the window/tab baseline or installing any authorization.
-export function policyObserverArgs(){
- return ['edge://policy/'];
+// The current New Tab screenshot has the Chat button on the same
+// horizontal row as the empty omnibox, 40 points below its tab title.
+// Use those two observed anchors instead of keyboard modifiers.
+export function newTabAddressPoint(lines){
+ if(!shouldPreparePolicyTab(lines))return null;
+ if(lines.some(l=>/^Cancel$/i.test(l.text.trim()))&&lines.some(l=>/^(?:Open|Save|Print)$/i.test(l.text.trim())))return null;
+ const tab=lines.find(l=>l.y>=30&&l.y<=105&&/^New tab$/i.test(l.text.trim()));
+ const chat=tab&&lines.find(l=>/^Chat$/i.test(l.text.trim())&&l.y-tab.y>=32&&l.y-tab.y<=48&&l.x-tab.x>=400);
+ if(!chat)return null;
+ return {x:tab.x+160,y:chat.y};
+}
+export function policyAddressTyped(lines,y){
+ return lines.some(l=>Math.abs(l.y-y)<=12&&/^edge:\/\/policy\/?$/i.test(l.text.replace(/\s+/g,'')));
 }

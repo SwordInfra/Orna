@@ -15,7 +15,7 @@ import {policyConfirmed} from '../crx-acceptance/policy-state.mjs';
 import {nativeRefreshArgs,exportedPolicyRows} from './native-refresh.mjs';
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {waitForDesktopPid} from './process.mjs';
-import {policyViewSnapshot,samePolicyView,shouldPreparePolicyTab,policyObserverArgs} from './default-view.mjs';
+import {policyViewSnapshot,samePolicyView,newTabAddressPoint,policyAddressTyped} from './default-view.mjs';
 
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -107,8 +107,7 @@ try{
  result.pid=pid;
  const sameRoot=()=>roots().some(row=>Number(row.trim().split(/\s+/)[0])===pid);
  console.log('Default Edge started, PID',pid);
- let preparedTab=false;
- await pollUntil(async()=>{
+ const initialView=await pollUntil(async()=>{
   assert.ok(sameRoot(),'original browser process not running');
   let lines=readScreen('startup-latest');
   if(!result.firstOpenConsent){
@@ -124,16 +123,28 @@ try{
   }
   // Record the most recent OCR evidence even after first-open consent.
   await writeFile(join(evidence,'startup-text.json'),JSON.stringify(lines,null,2));
-  if(policyViewSnapshot(lines))return true;
-  if(!preparedTab&&shouldPreparePolicyTab(lines)&&windowIds().length>0){
-   const handoff=await promisify(execFile)(exe,policyObserverArgs(),{timeout:20000});
-   assert.ok(sameRoot(),'observer setup replaced the original browser process');
-   preparedTab=true;
-   result.observerPreparation={stdout:handoff.stdout,stderr:handoff.stderr};
-   console.log('Prepared observer by ordinary Edge URL handoff before authorization');
-  }
+  if(policyViewSnapshot(lines))return {ready:true};
+  const address=newTabAddressPoint(lines);
+  if(address&&windowIds().length>0)return {address};
   return false;
- },240000,'default Edge policy observer after ordinary app verification',2000);
+ },240000,'default Edge window after ordinary app verification',2000);
+ if(!initialView.ready){
+  const address=initialView.address;
+  cmd(windowTool,['frontmost',String(pid)]);
+  click(address);
+  await sleep(300);
+  cmd('cliclick',['t:edge://policy/']);
+  const typed=await pollUntil(()=>{
+   const lines=readScreen('observer-address-typed');
+   return policyAddressTyped(lines,address.y)?lines:false;
+  },8000,'exact policy URL in address bar',500);
+  await writeFile(join(evidence,'observer-address-typed.json'),JSON.stringify(typed,null,2));
+  cmd(windowTool,['frontmost',String(pid)]);
+  cmd('cliclick',['kp:return']);
+  result.preparedExistingTab=true;
+  console.log('Navigated the existing first-run tab before authorization');
+  await pollUntil(()=>policyViewSnapshot(readScreen('observer-page-ready')),20000,'policy observer navigation',1000);
+ }
  result.before=await exportPolicies('policy-before');
  assert.equal(policyConfirmed(result.before,meta),false);
  assert.equal(result.before.length,0,'test authorization unexpectedly present');
