@@ -46,11 +46,30 @@ export function uniqueAxRemovalText(nodes,label){
  if(matches.size>1)throw Error('Ambiguous removal text in accessibility tree');
  return matches.values().next().value??null;
 }
-async function findAxRemovalControl(page,label){
+// The installed list exposes each extension as an AX listitem. Restrict
+// Remove to the one card identified by the exact disposable icon/title.
+export function uniqueAxCardRemovalText(nodes,title,label){
+ const byId=new Map(nodes.map(n=>[n.nodeId,n]));
+ function descendants(root){
+  const seen=new Set(),stack=[root],result=[];
+  while(stack.length){
+   const node=stack.pop();
+   if(!node||seen.has(node.nodeId))continue;
+   seen.add(node.nodeId);result.push(node);
+   for(const id of node.childIds||[])stack.push(byId.get(id));
+  }
+  return result;
+ }
+ const cards=nodes.filter(n=>!n.ignored&&n.role?.value==='listitem').map(descendants)
+  .filter(card=>card.some(n=>!n.ignored&&['image','img'].includes(n.role?.value)&&n.name?.value===title+' extension icon'));
+ if(cards.length>1)throw Error('Ambiguous disposable extension cards');
+ return cards.length===1?uniqueAxRemovalText(cards[0],label):null;
+}
+async function findAxRemovalControl(page,label,title){
  const session=await page.context().newCDPSession(page);
  try{
   const {nodes}=await session.send('Accessibility.getFullAXTree');
-  const backendNodeId=uniqueAxRemovalText(nodes,label);
+  const backendNodeId=title?uniqueAxCardRemovalText(nodes,title,label):uniqueAxRemovalText(nodes,label);
   if(!backendNodeId)return null;
   return {async click(){
    const group='orna-ci-removal';
@@ -76,20 +95,22 @@ async function findAxRemovalControl(page,label){
   }};
  }finally{await session.detach();}
 }
-export async function removeFromEdge({details,meta,nativeConsent}){
+export async function removeFromEdge({details,meta,nativeConsent,record=async()=>{}}){
  if(details.url()!==extensionDetailsUrl(meta.id))throw Error('Unexpected extension details page');
  await details.getByText(meta.title,{exact:true}).first().waitFor({state:'visible',timeout:15000});
+ // Verify the identity on its details page first, then use the actual
+ // per-extension Remove control on the installed list. The details-page
+ // control sometimes leaves the extension disabled instead of removed.
+ const listUrl='edge://extensions/';
+ await details.goto(listUrl,{waitUntil:'domcontentloaded'});
  const label=removalLabel(meta.title);
- const remove=await pollUntil(async()=>{
-  const control=await findRemovalControl(details,label);
-  if(control)return {kind:'locator',control};
-  const ax=await findAxRemovalControl(details,label);
-  return ax&&{kind:'accessibility',control:ax};
- },15000,'No exact removal control on test extension details');
- if(details.url()!==extensionDetailsUrl(meta.id))throw Error('Extension details changed before removal');
- if(remove.kind==='locator')await remove.control.scrollIntoViewIfNeeded({timeout:5000});
- console.log('Native Remove control:',remove.kind);
- await remove.control.click({timeout:5000,noWaitAfter:true});
+ const remove=await pollUntil(()=>findAxRemovalControl(details,label,meta.title),
+  15000,'No exact removal control in disposable extension card');
+ if(details.url()!==listUrl)throw Error('Extension list changed before removal');
+ await record('before-remove',details);
+ console.log('Native Remove control: exact extension list card');
+ await remove.click();
+ await record('after-remove',details);
  return async()=>{
   let dialog=details.getByRole('dialog').filter({hasText:meta.title,visible:true});
   if(await dialog.count()===0)dialog=details.getByRole('alertdialog').filter({hasText:meta.title,visible:true});
@@ -97,9 +118,20 @@ export async function removeFromEdge({details,meta,nativeConsent}){
    const cancel=dialog.getByText('Cancel',{exact:true}).filter({visible:true});
    if(await cancel.count()===1){
     const confirm=await findRemovalControl(dialog,label);
-    if(confirm){await confirm.click({timeout:5000});return true;}
+    if(confirm){
+     await record('before-confirm',details);
+     await confirm.click({timeout:5000});
+     console.log('Native removal confirmation: extension-specific dialog');
+     await record('after-confirm',details);
+     return true;
+    }
    }
   }
-  return nativeConsent();
+  if(await nativeConsent()){
+   console.log('Native removal confirmation: Windows UI Automation');
+   await record('after-confirm',details);
+   return true;
+  }
+  return false;
  };
 }

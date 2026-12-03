@@ -21,6 +21,7 @@ foreach($window in $windows){
    $buttons=@($children | Where-Object {$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(Remove|Remove extension)$' -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen})
    $cancel=@($children | Where-Object {$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -eq 'Cancel'})
    if($buttons.Count -eq 1 -and $cancel.Count -eq 1){
+    ($names -join "`n") -replace '(https://[^\s?]+\.r2\.cloudflarestorage\.com/[^\s?]+)\?[^\s]+','$1?[redacted]' | Set-Content (Join-Path $Evidence 'windows-uninstall-confirmation-ui.txt')
     $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     'Native Remove extension clicked'
     return

@@ -83,3 +83,21 @@ test('closed-shadow fallback uses only a unique exact AX text node from the curr
  assert.equal(uniqueAxRemovalText([node('Remove',undefined)],label),null);
  assert.throws(()=>uniqueAxRemovalText([remove,node('Remove',19)],label),/Ambiguous/);
 });
+
+test('extension list removal is scoped to the exact disposable card, never another extension',async()=>{
+ const {uniqueAxCardRemovalText,removalLabel}=await import('./uninstall.mjs');
+ const ax=(nodeId,role,name,backendDOMNodeId,childIds=[])=>({nodeId,role:{value:role},name:{value:name},backendDOMNodeId,childIds});
+ const nodes=[
+  ax('1','listitem','',1,['2','3']),
+  ax('2','image','Google Docs Offline extension icon',2),
+  ax('3','StaticText','Remove',3),
+  ax('4','listitem','',4,['5','6','7']),
+  ax('5','image','OrnaCI-E extension icon',5),
+  ax('6','StaticText','OrnaCI-E',6),
+  ax('7','StaticText','Remove',7)
+ ];
+ assert.equal(uniqueAxCardRemovalText(nodes,'OrnaCI-E',removalLabel('OrnaCI-E')),7);
+ assert.equal(uniqueAxCardRemovalText(nodes,'Not installed',removalLabel('Not installed')),null);
+ assert.throws(()=>uniqueAxCardRemovalText([...nodes,ax('8','listitem','',8,['9','10']),ax('9','image','OrnaCI-E extension icon',9),ax('10','StaticText','Remove',10)],'OrnaCI-E',removalLabel('OrnaCI-E')),/Ambiguous/);
+ assert.throws(()=>uniqueAxCardRemovalText(nodes.map(n=>n.nodeId==='4'?{...n,childIds:[...n.childIds,'3']}:n),'OrnaCI-E',removalLabel('OrnaCI-E')),/Ambiguous/);
+});

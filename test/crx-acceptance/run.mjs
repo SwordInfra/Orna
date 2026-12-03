@@ -403,8 +403,22 @@ try{
 
   let confirm,restartedList;
   await windows.verifyNativeRemoval({
-   installed:async()=>await details.getByText(meta.title,{exact:true}).first().isVisible(),
-   clickRemove:async()=>{confirm=await windows.removeFromEdge({details,meta,nativeConsent:()=>windows.uninstallConsent(child.pid,meta.title,evidence)});},
+   installed:async()=>{
+    if(details.url()===windows.extensionDetailsUrl(meta.id))return await details.getByText(meta.title,{exact:true}).first().isVisible();
+    assert.equal(details.url(),scheme+'://extensions/','unexpected extension removal page');
+    const aria=await details.locator('body').ariaSnapshot({timeout:5000});
+    const status=extensionListStatus(aria,meta.title);
+    assert.ok(status.ready,'extension list not hydrated');
+    return status.present;
+   },
+   clickRemove:async()=>{confirm=await windows.removeFromEdge({
+    details,meta,nativeConsent:()=>windows.uninstallConsent(child.pid,meta.title,evidence),
+    record:async(name,p)=>{
+     const aria=await p.locator('body').ariaSnapshot({timeout:5000}).catch(()=>null);
+     if(aria!==null)await writeFile(join(evidence,'windows-uninstall-'+name+'-aria.txt'),aria);
+     await p.screenshot({path:join(evidence,'windows-uninstall-'+name+'.png'),timeout:5000}).catch(()=>{});
+    }
+   });},
    confirmRemove:()=>confirm(),
    wait:until,
    seedUnrelated:()=>windows.unrelatedPolicy('seed',evidence),
