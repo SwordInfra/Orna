@@ -2,9 +2,12 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {windowsPolicy,silentRefreshArgs} from './policy.mjs';
+import {windowsPolicy,silentRefreshArgs,policyCommandTimeout} from './policy.mjs';
 export {verifyAutomaticPolicyRefresh} from './policy.mjs';
-const ps=(file,args)=>execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('test/crx-windows',file),...args],{encoding:'utf8',timeout:25000}).trim();
+const ps=(file,args)=>{
+ const {ORNA_CRX_CI_R2_WRITE_TOKEN,...env}=process.env;
+ return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('test/crx-windows',file),...args],{encoding:'utf8',timeout:policyCommandTimeout(file,args),env}).trim();
+};
 export function executable(kind){
  const relative=kind==='edge'?'Microsoft/Edge/Application/msedge.exe':'Google/Chrome/Application/chrome.exe';
  const paths=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean).map(p=>join(p,relative));

@@ -34,3 +34,9 @@ export async function verifyAutomaticPolicyRefresh({meta,processId,read,apply,re
  },60000,'automatic Windows policy refresh did not activate exact policy values');
  sameProcess();
 }
+
+// ARM64 hosted desktop enrollment queries can take longer than the registry
+// operations or consent probes. Keep a finite, operation-specific budget.
+export function policyCommandTimeout(file,args){
+ return file==='policy.ps1'&&args[0]==='apply'?120000:25000;
+}
