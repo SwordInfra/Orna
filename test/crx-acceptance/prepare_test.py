@@ -42,7 +42,7 @@ class FullPayload(unittest.TestCase):
             r2_source = 'https://'+account+'.r2.cloudflarestorage.com/swordlab-downloads/orna/crx-ci/'+'a'*32+'/*'
             subprocess.run([sys.executable, str(HERE/'prepare.py'), str(out), 'chrome', url, str(payload), account], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             meta = json.loads((out/'metadata.json').read_text())
-            self.assertEqual(meta['versions'], ['0.0.55', '0.0.56'])
+            self.assertEqual(meta['versions'], ['0.0.55', '0.0.56', '0.0.57', '0.0.58', '0.0.59', '0.0.60'])
             self.assertEqual(meta['url'], url)
             for v in meta['versions']:
                 with unpack(out/f'Orna-{v}.crx') as z:
@@ -55,6 +55,9 @@ class FullPayload(unittest.TestCase):
                     self.assertEqual(z.read('src/background.js'), b'console.log("runtime")')
                     self.assertIn('vendor/library.js', z.namelist())
                     self.assertIn('status.js', z.namelist())
+                    self.assertIn(b'onUpdateAvailable.addListener', z.read('status.js'))
+                    self.assertIn(b'runtime.reload()', z.read('status.js'))
+                    self.assertIn(b'ornaCiNativeReload:staged', z.read('status.js'))
                     raw = hashlib.sha256(base64.b64decode(manifest['key'])).hexdigest()[:32]
                     self.assertEqual(''.join(chr(97+int(c,16)) for c in raw), meta['id'])
             profile = plistlib.loads((out/'Orna-chrome.mobileconfig').read_bytes())

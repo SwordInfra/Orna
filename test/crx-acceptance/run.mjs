@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import {offerUpdate} from './r2-fixture.mjs';
 import {readPolicyRows,policyConfirmed,refreshLivePolicy} from './policy-state.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
-import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
+import {updatePackagePresent} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
 import * as windows from '../crx-windows/platform.mjs';
+import {within,pollUntil} from './deadline.mjs';
+import {verifyNativeSeries} from './native-series.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
@@ -25,18 +27,17 @@ const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,platform:process.platform,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
+let stageStarted=Date.now();
+function enterStage(next){console.log('Stage:',stage,'elapsed ms:',Date.now()-stageStarted,'->',next);stage=next;stageStarted=Date.now();}
+const result={browser:kind,platform:process.platform,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false,continuousUpgradeVerified:false,continuousUpgrades:[],continuousRestartConfirmed:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
 const profileReviewState={};
-const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
+const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:mode==='profile'?meta.profileTitle:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
 const screenshot=async name=>{if(win)return;try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
-async function until(fn,ms,label){
- const end=Date.now()+ms;let last;
- do{try{const value=await fn();if(value)return value;}catch(e){last=e;}await sleep(1000);}while(Date.now()<end);
- throw Error(label+(last?': '+last.message:''));
-}
+const until=pollUntil;
+const bounded=(fn,label,ms=15000)=>within(fn,ms,label);
 async function launch(){
  await mkdir(profileDir,{recursive:true});
  await rm(join(profileDir,'DevToolsActivePort'),{force:true});
@@ -56,37 +57,32 @@ async function connect(){
  },30000,'browser CDP not ready');
  // Playwright ordinarily sets Browser.setDownloadBehavior=allowAndName.
  // CRX downloads must instead use the real browser's normal install path.
- browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{noDefaults:true});
+ browser=await bounded(()=>chromium.connectOverCDP('http://127.0.0.1:'+port,{noDefaults:true,timeout:12000}),'connect browser');
  result.browserVersion=browser.version();
  context=browser.contexts()[0];
-}
-async function disconnect(){
- if(!browser)return;
- await browser.close();
- browser=null;context=null;
- assert.equal(child.exitCode,null,'CDP disconnect unexpectedly closed browser');
- assert.equal(child.signalCode,null,'CDP disconnect unexpectedly signalled browser');
+ context.setDefaultTimeout(10000);
+ context.setDefaultNavigationTimeout(10000);
 }
 async function stop(){
  if(!child)return;
  if(child.exitCode===null&&child.signalCode===null){
   if(!browser)await connect();
   // Normal browser shutdown, not an extension reload or a file replacement.
-  const session=await browser.newBrowserCDPSession();
-  await session.send('Browser.close').catch(()=>{});
+  const session=await bounded(()=>browser.newBrowserCDPSession(),'open shutdown CDP',5000);
+  await bounded(()=>session.send('Browser.close'),'normal browser close',10000).catch(error=>console.log('Browser.close ended:',error.message));
   await until(()=>child.exitCode!==null||child.signalCode!==null,15000,'browser did not exit normally');
  }
- if(browser)await browser.close().catch(()=>{});
+ if(browser)await bounded(()=>browser.close(),'release CDP connection',5000);
  child=null;browser=null;context=null;
 }
-async function page(url){const p=await context.newPage();await p.goto(url,{waitUntil:'domcontentloaded'});return p;}
+async function page(url){const p=await bounded(()=>context.newPage(),'create browser page');await bounded(()=>p.goto(url,{waitUntil:'domcontentloaded',timeout:10000}),'navigate browser page');return p;}
 async function snapshot(p,name){
- const content=await p.evaluate(()=>{
+ const content=await bounded(()=>p.evaluate(()=>{
   function text(node){return Array.from(node.childNodes||[]).map(x=>x.nodeType===3?x.textContent:(x.shadowRoot?text(x.shadowRoot):text(x))).join(' ')}
   return text(document.body).replace(/\s+/g,' ');
- });
+ }),'inspect page');
  await writeFile(join(evidence,name+'.txt'),content);
- await p.screenshot({path:join(evidence,name+'.png')}).catch(()=>{});
+ await bounded(()=>p.screenshot({path:join(evidence,name+'.png'),timeout:5000}),'page screenshot',6000).catch(()=>{});
  return content;
 }
 async function updateEvidence(){
@@ -106,20 +102,37 @@ async function checkVersion(version){
  // an extension URL before the package is actually present.
  const entries=await readdir(join(profileDir,'Default','Extensions',meta.id)).catch(()=>[]);
  if(!entries.some(name=>name===version||name.startsWith(version+'_')))return false;
- const p=await context.newPage();
+ const p=await bounded(()=>context.newPage(),'create browser page');
  try{
   await p.goto('chrome-extension://'+meta.id+'/status.html',{waitUntil:'domcontentloaded',timeout:5000});
   await p.locator('#version').waitFor({timeout:3000});
-  const runtime=await p.evaluate(async()=>{
+  const runtime=await bounded(()=>p.evaluate(async()=>{
    const manifest=chrome.runtime.getManifest();
    return {id:chrome.runtime.id,version:manifest.version,background:manifest.background?.service_worker,nativeMessaging:manifest.permissions?.includes('nativeMessaging')||false,sentinel:(await chrome.storage.local.get('ornaCrxAcceptanceSentinel')).ornaCrxAcceptanceSentinel};
-  });
+  }),'read runtime version');
   if(runtime.version!==version||runtime.id!==meta.id||runtime.nativeMessaging)return false;
   if(meta.fullPayload&&runtime.background!=='src/background.js')return false;
   if(sentinelWritten&&runtime.sentinel!==sentinel)return false;
   return (await p.locator('#version').textContent())===version;
  }
- finally{await p.close();}
+ finally{await bounded(()=>p.close(),'close browser page',5000);}
+}
+
+// Verify a real record and cover via the product persistence modules, not
+// only a generic chrome.storage sentinel. No account or real PDF is needed.
+async function readingData(write=false){
+ const p=await page('chrome-extension://'+meta.id+'/status.html');
+ try{
+  return await bounded(()=>p.evaluate(async({write,token})=>{
+   const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+   const {putCover,getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
+   const store=createRecordStore(chrome.storage.local),id='crx-series-'+token;
+   const expected={id,kind:'pdf',type:'local',tracked:true,title:'CRX retention PDF',url:'file:///orna-ci-test.pdf',progress:{version:2,page:37},openCount:4,readSeconds:120};
+   if(write){await store.replace([expected]);await putCover(id,new Blob([token],{type:'image/jpeg'}));}
+   const record=await store.get(id),cover=await getCoverBlob(id);
+   return !!record&&record.id===id&&record.url===expected.url&&record.title===expected.title&&record.progress?.page===37&&record.openCount===4&&record.readSeconds===120&&cover?.type==='image/jpeg'&&await cover.text()===token;
+  },{write,token:sentinel}),'verify reading data');
+ }finally{await bounded(()=>p.close(),'close browser page',5000);}
 }
 try{
  assert.ok(win||process.platform==='darwin','native acceptance requires Windows or macOS');
@@ -133,7 +146,7 @@ try{
  try{domain=command('dsconfigad',['-show']);}catch{}
  assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
  }
- stage='pre-authorization-browser';
+ enterStage('pre-authorization-browser');
  await launch();
  const originalPid=child.pid;
  const policy=await page(scheme+'://policy/');
@@ -144,7 +157,7 @@ try{
  await writeFile(join(evidence,'policy-before-authorization.json'),JSON.stringify(beforePolicy,null,2));
  result.browserStartedBeforeAuthorization=true;
  if(!win){
- stage='ordinary-profile';
+ enterStage('ordinary-profile');
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
  command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
@@ -161,7 +174,7 @@ try{
  assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
  await screenshot('installed-profile');
  }
- stage='policy';
+ enterStage('policy');
  const readPolicy=async()=>{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
@@ -190,7 +203,7 @@ try{
   return rows;
  };
  if(win){
-  stage='automatic-windows-policy';
+  enterStage('automatic-windows-policy');
   let before=true;
   await windows.verifyAutomaticPolicyRefresh({
    meta,processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
@@ -217,7 +230,7 @@ try{
  assert.equal(child.pid,originalPid);
  result.livePolicyRefreshConfirmed=true;
  result.policyConfirmed=true;
- stage='website-install';
+ enterStage('website-install');
  const install=await context.newPage();
  const response=await install.goto(meta.installUrl,{waitUntil:'domcontentloaded'});
  assert.ok(response?.ok(),'install page unavailable');
@@ -245,75 +258,108 @@ try{
  result.nativeHostFree=true;
  const seed=await page('chrome-extension://'+meta.id+'/status.html');
  try{
-  await seed.evaluate(async token=>chrome.storage.local.set({ornaCrxAcceptanceSentinel:token}),sentinel);
+  await bounded(()=>seed.evaluate(async token=>chrome.storage.local.set({ornaCrxAcceptanceSentinel:token}),sentinel),'seed local storage');
   sentinelWritten=true;
- }finally{await seed.close();}
+ }finally{await bounded(()=>seed.close(),'close seed page',5000);}
  assert.ok(await checkVersion(initialVersion),'initial storage sentinel mismatch');
  await screenshot('browser-install');
- stage='restart';
+ enterStage('restart');
  await stop();await launch();
  await until(()=>checkVersion(initialVersion),25000,'extension did not remain enabled after restart');
  result.restartConfirmed=true;
- await closeExtensionViews(context,meta.id);
- stage='native-update';
- await offerUpdate(root,nextVersion);
- const status=await page('chrome-extension://'+meta.id+'/status.html');
+ await bounded(()=>closeExtensionViews(context,meta.id),'close initial extension views');
+ enterStage('continuous-native-update');
+ assert.ok(meta.fullPayload,'continuous upgrades require complete product payload');
+ assert.ok(await readingData(true),'could not seed record and IndexedDB cover');
+ const seriesPid=child.pid;
+ result.continuousBrowserPid=seriesPid;
+ let checkPage;
+ const statusUrl='chrome-extension://'+meta.id+'/status.html';
  try{
-  await status.locator('#check').click();
-  // Observe the real native update result, then release the extension page.
-  // Open extension pages prevent Chromium from applying pending updates.
-  const response=await until(async()=>await status.locator('#result').textContent({timeout:2000}),30000,'native update check callback missing');
-  await writeFile(join(evidence,'update-check.json'),response);
-  console.log('Native update check:',response);
-  result.updateCheck=JSON.parse(response);
- }finally{
-  await status.close().catch(()=>{});
- }
- await closeExtensionViews(context,meta.id);
- await writeFile(join(evidence,'update-before-idle.json'),JSON.stringify(await updateEvidence(),null,2));
- // Verify the browser actually staged the signed package before testing activation.
- const staged=await until(async()=>{
-  const state=await updateEvidence();
-  return updatePackagePresent(state,nextVersion)&&state;
- },45000,'native update package was not staged');
- result.updateDownloaded=true;
- await writeFile(join(evidence,'update-staged.json'),JSON.stringify(staged,null,2));
- // Playwright attaches extension service-worker targets. Remove that possible
- // source of keepalive while allowing the normal browser process to run.
- await disconnect();
- const deadline=Date.now()+90000;
- let activated=false;
- do{
-  const state=await updateEvidence();
-  await writeFile(join(evidence,'update-state.json'),JSON.stringify(state,null,2));
-  if(activeVersionRecorded(state,nextVersion)){activated=true;break;}
-  await sleep(1500);
- }while(Date.now()<deadline);
- if(activated){
-  await connect();
-  await until(()=>checkVersion(nextVersion),25000,'active update failed runtime verification');
-  result.idleActivationVerified=true;
-  result.activationMode='idle';
-  result.updated=true;
-  stage='updated-restart';
-  await stop();await launch();
- }else{
-  // Chromium may defer a staged update while a background worker is active.
-  // Record the distinction, then verify its documented normal-restart path.
-  result.activationMode='browser-restart';
-  stage='updated-restart';
-  await stop();await launch();
- }
- await until(()=>checkVersion(nextVersion),45000,'staged native update did not activate after normal browser restart');
+  await verifyNativeSeries({
+   versions:meta.versions,
+   processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
+   verify:async version=>{
+    await until(()=>checkVersion(version),25000,'running version '+version+' not verified');
+    if(version!==initialVersion){
+     const p=await page(statusUrl);
+     try{assert.equal(await bounded(()=>p.evaluate(async()=> (await chrome.storage.local.get('ornaCiNativeReload')).ornaCiNativeReload),'read reload marker'),version,'reload handler was not executed for running version');}
+     finally{await bounded(()=>p.close(),'close verification view',5000);}
+    }
+    return true;
+   },
+   publish:async version=>{
+    await bounded(()=>closeExtensionViews(context,meta.id),'close old extension views');
+    assert.ok(!updatePackagePresent(await updateEvidence(),version),'target was already staged before publication');
+    await offerUpdate(root,version);
+    console.log('Published native update target:',version);
+   },
+   request:async version=>{
+    checkPage=await page(statusUrl);
+    assert.equal(await checkPage.locator('#ready').textContent(),'','unexpected preexisting ready event');
+    await checkPage.locator('#check').click({timeout:5000});
+    const raw=await until(()=>checkPage.locator('#result').textContent({timeout:1000}),30000,'native update callback missing');
+    console.log('Native update check:',version,raw);
+    const observed=JSON.parse(raw);
+    await writeFile(join(evidence,'update-check-'+version+'.json'),JSON.stringify(observed,null,2));
+    if(observed.error)throw Error('native update error: '+observed.error);
+    return observed;
+   },
+   ready:async version=>{
+    const ready=await until(()=>checkPage.locator('#ready').textContent({timeout:1000}),90000,'onUpdateAvailable missing for '+version);
+    const staged=await updateEvidence();
+    await writeFile(join(evidence,'update-staged-'+version+'.json'),JSON.stringify(staged,null,2));
+    assert.ok(updatePackagePresent(staged,version),'ready event did not correspond to staged package');
+    return ready;
+   },
+   activate:async version=>{
+    assert.equal(await checkPage.locator('#ready').textContent(),version);
+    // This is the real extension's runtime.reload(), not browser restart,
+    // installation, preference editing, or a second requestUpdateCheck.
+    // Await the async handler before closing the view: the reload marker
+    // must be committed, then the native reload invoked. Chromium may
+    // destroy this execution context before the evaluation returns.
+    try{await bounded(()=>checkPage.evaluate(()=>document.querySelector('#activate').onclick()),'activate ready version',8000);}
+    catch(e){
+     if(!checkPage.isClosed()&&!/Execution context was destroyed|Target page, context or browser has been closed/.test(e.message))throw e;
+     console.log('Reload ended the old extension context:',e.message);
+    }
+    finally{
+     if(!checkPage.isClosed())await bounded(()=>checkPage.close(),'close old status view',5000);
+     checkPage=null;
+    }
+   },
+   retain:()=>readingData(),
+   record:async round=>{
+    result.continuousUpgrades.push(round);
+    await writeFile(join(evidence,'continuous-upgrades.json'),JSON.stringify(result.continuousUpgrades,null,2));
+    await writeFile(join(evidence,'update-state-'+round.to+'.json'),JSON.stringify(await updateEvidence(),null,2));
+    console.log('Continuous native upgrade round:',JSON.stringify(round));
+   }
+  });
+ }finally{if(checkPage&&!checkPage.isClosed())await bounded(()=>checkPage.close(),'close check page',5000).catch(()=>{});}
+ assert.equal(result.continuousUpgrades.length,5);
+ assert.equal(child.pid,seriesPid,'continuous upgrade changed browser process');
+ result.continuousUpgradeVerified=true;
  result.updated=true;
- result.updatedRestartConfirmed=true;
+ result.updateDownloaded=true;
+ result.updateCheck=result.continuousUpgrades[0].nativeCheck;
+ result.activationMode='extension-reload';
  result.dataRetained=true;
- stage='passed';
+ enterStage('updated-restart');
+ await stop();await launch();
+ const finalVersion=meta.versions.at(-1);
+ await until(()=>checkVersion(finalVersion),45000,'final version did not survive restart');
+ assert.ok(await readingData(),'record and cover did not survive restart');
+ result.updatedRestartConfirmed=true;
+ result.continuousRestartConfirmed=true;
+ result.finalVersion=finalVersion;
+ enterStage('passed');
 }catch(error){
  result.error=error.message;
  console.error('Stage failed:',stage,error);
  await screenshot('failure');
- if(context&&['native-update','updated-restart'].includes(stage)){
+ if(context&&['continuous-native-update','updated-restart'].includes(stage)){
   try{await writeFile(join(evidence,'update-failure-state.json'),JSON.stringify(await updateEvidence(),null,2));}catch{}
   try{const p=await page(scheme+'://extensions/');await sleep(1000);await snapshot(p,'extensions');}catch(e){console.error('extensions',e.message);}
  }
@@ -329,14 +375,30 @@ try{
  }
  process.exitCode=1;
 }finally{
- if(!win)await report();
- await stop().catch(e=>console.error('cleanup browser:',e.message));
+ // Close only the disposable process this harness started; never wait for
+ // a modal-blocked Browser.close forever or silently accept forced cleanup.
+ const spawned=child;
+ try{await bounded(stop,'final browser cleanup',30000);}
+ catch(e){
+  result.browserCleanupError=e.message;
+  console.error('cleanup browser:',e.message);
+  if(spawned?.exitCode===null&&spawned?.signalCode===null){
+   spawned.kill('SIGKILL');
+   try{await until(()=>spawned.exitCode!==null||spawned.signalCode!==null,5000,'force stop test browser');}catch(error){console.error(error.message);}
+  }
+  if(stage==='passed')enterStage('cleanup');
+  process.exitCode=1;
+ }
  try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
  if(win){
   try{windows.removePolicy(evidence);result.windowsPolicyCleaned=true;}
-  catch(e){result.windowsPolicyCleaned=false;result.cleanupError=e.message;if(stage==='passed')stage='cleanup';console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}
-  await report();
+  catch(e){result.windowsPolicyCleaned=false;result.cleanupError=e.message;if(stage==='passed')enterStage('cleanup');console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}
  }
- if(!win&&result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
+ if(!win&&result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){result.profileCleanupError=e.message;console.error('test profile removal:',e.message);if(stage==='passed')enterStage('cleanup');process.exitCode=1;}
+ await report();
+ // A detached Playwright transport may still own an event-loop handle.
+ // All evidence is persisted; exit explicitly so R2 cleanup can run.
+ await bounded(()=>new Promise(resolve=>process.stdout.write('',resolve)),'flush report',2000).catch(()=>{});
+ process.exit(process.exitCode??0);
 }
