@@ -79,20 +79,37 @@ test('a previously committed migration survives interruption during journal clea
   assert.deepEqual(f.data,{[SCHEMA_KEY]:2,counter:1});
 });
 
-test('historical direct installer metadata from 0.0.48 is preserved during V1 adoption',async()=>{
+test('V1 validates current data, ignoring unrelated fields regardless of their shape',async()=>{
   const original={
     bookIndex:[identity(book)],'book:a':book,
-    ornaDirectReloadAttempt:'0.0.48->0.0.66',
-    ornaDirectReloadBudget:{attempt:'0.0.48->0.0.66',generation:'',count:1,at:1700000000000},
-    ornaNativeActivationProfile:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    ornaNativeUpdateState:{supported:true,runningVersion:'0.0.48',checkedAt:1700000000000}
+    retiredFeatureState:'obsolete',
+    ornaDirectReloadBudget:42,
+    ornaNativeUpdateState:['unused'],
+    extraDiagnostic:{arbitrary:true}
   };
   const f=fixture(structuredClone(original));
   await ensureSchema(f.storage);
   assert.deepEqual(f.data,{...original,[SCHEMA_KEY]:1});
+  const restarted=fixture(structuredClone(f.data));
+  await ensureSchema(restarted.storage);
+  assert.equal(restarted.writes,0);
 });
-test('unrecognized unversioned keys still fail closed',async()=>{
-  const f=fixture({bookIndex:[],unexpectedLayout:{records:[book]}});
+test('unknown-only data is not assumed to match the current layout',async()=>{
+  const f=fixture({unexpectedLayout:{records:[book]}});
   await assert.rejects(ensureSchema(f.storage),/unknown unversioned layout/);
   assert.equal(f.writes,0);
+});
+test('malformed current data still fails even alongside unrelated fields',async()=>{
+  for(const malformed of [
+    {bookIndex:[identity(book)]},
+    {bookIndex:[],shelves:'invalid'},
+    {bookIndex:[],ornaCloudLibraryV1:[]},
+    {bookIndex:[],books:[book]}
+  ]){
+    const original={...malformed,retiredFeatureState:'obsolete'};
+    const f=fixture(structuredClone(original));
+    await assert.rejects(ensureSchema(f.storage));
+    assert.deepEqual(f.data,original);
+    assert.equal(f.writes,0);
+  }
 });
