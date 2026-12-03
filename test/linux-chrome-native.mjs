@@ -13,7 +13,7 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-export async function runChromeNative({acceptance,prepareManifest,oldPayload}={}){
+export async function runChromeNative({acceptance,prepareManifest,oldPayload,extensionIdentity}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
@@ -346,6 +346,7 @@ try{
     assert.ok(!manifest.permissions.includes('activeTab'));
     assert.ok(!manifest.host_permissions.includes('<all_urls>'));
     if(!manifest.optional_host_permissions.includes('<all_urls>'))manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    if(extensionIdentity)manifest.key=extensionIdentity.key;
     prepareManifest?.(manifest);
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.visualAcceptance='automatic current release; legacy action only on historical baseline; production permissions';
@@ -359,7 +360,7 @@ try{
     await writeFile(manifestPath,JSON.stringify(manifest));
     report.researchPermission='test-only debugger, scripting, webNavigation, sessions; loopback and local fixture';
   }
-  const id=(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim();
+  const id=extensionIdentity?.id??(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim();
   portal=spawn('/usr/bin/python3',['test/chrome-file-chooser-portal.py',payload,chooserReady,chooserReceipt],{stdio:'inherit'});
   await wait(async()=>{
     if(portal.exitCode!==null)throw Error('test portal exited: '+portal.exitCode);
