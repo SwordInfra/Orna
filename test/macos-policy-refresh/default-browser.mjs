@@ -45,12 +45,6 @@ function readScreen(name,modal=false){
  cmd('/usr/sbin/screencapture',['-x',path]);
  const recognizer=join(root,'recognize');
  const lines=JSON.parse(cmd(recognizer,modal?[path,'modal']:[path]));
- if(!modal&&/policy|observer-page|(?:original|final|during-refresh)-view/i.test(name)){
-  const focused=JSON.parse(cmd(recognizer,[path,'policy']));
-  for(const line of focused){
-   if(!lines.some(other=>other.text.trim()===line.text.trim()&&Math.abs(other.x-line.x)<12&&Math.abs(other.y-line.y)<8))lines.push(line);
-  }
- }
  // Preserve the recognizer's actual output, not just the screenshot.
  writeFileSync(join(evidence,name+'.json'),JSON.stringify(lines,null,2));
  return lines;
@@ -177,7 +171,7 @@ try{
  const sample=name=>{
   assert.ok(sameRoot(),'browser process changed');
   const view=snapshot(name);
-  if(view.view&&!samePolicyView(result.originalView,view))changed.push(view);
+  if(JSON.stringify(view.windows)!==JSON.stringify(result.originalView.windows)||view.view&&!samePolicyView(result.originalView,view))changed.push(view);
   return view;
  };
  const args=nativeRefreshArgs();
@@ -190,15 +184,15 @@ try{
  while(!finished){sample('during-refresh');await sleep(250);}
  result.invocation=await invocation;
  assert.equal(result.invocation.status,0);
- // Wait for the existing policy observer to show the active policy names.
- // The exact values and scope are verified from its exported JSON, not OCR.
- await pollUntil(()=>{
+ // Exact exported policy data is the verdict, not OCR policy names.
+ result.policySnapshots=[];
+ for(let attempt=1;attempt<=3;attempt++){
+  await sleep(2000);
   sample('native-policy-view');
-  const lines=readScreen('native-policy');
-  const text=lines.map(l=>l.text).join(' ').replace(/\s+/g,'');
-  return text.includes('ExtensionInstallAllowlist')&&text.includes('ExtensionInstallSources');
- },30000,'live policy names after native refresh');
- result.rows=await exportPolicies('policy-after');
+  result.rows=await exportPolicies('policy-after-'+attempt);
+  result.policySnapshots.push({attempt,rows:result.rows});
+  if(policyConfirmed(result.rows,meta))break;
+ }
  result.readyAtMs=Date.now()-started;
  result.finalView=await snapshotReady('final-view');
  result.changedViews=changed;

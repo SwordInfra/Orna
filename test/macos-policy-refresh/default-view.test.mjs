@@ -84,3 +84,15 @@ test('real policy page is recognizable when OCR misses the omnibox or appends it
  assert.equal(policyViewSnapshot(actual.filter(l=>l.text!=='Export to JSON')),null);
  assert.equal(policyViewSnapshot(actual.map(l=>l.text==='Policies'&&l.y===67?{...l,text:'New Tab'}:l)),null);
 });
+
+test('replays the actual failing full-screen OCR evidence from CI 47099894171',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {policyControls}=await import('./default-view.mjs');
+ const actual=JSON.parse(await readFile(new URL('./fixtures/ci-47099894171-policy-view.json',import.meta.url),'utf8'));
+ assert.deepEqual(policyViewSnapshot(actual),{tabs:['Policies']});
+ assert.deepEqual(policyControls(actual).exportButton,{text:'Export to JSON',x:269,y:249});
+ const plain=actual.map(l=>l.text==='¿ Policies'?{...l,text:'Policies'}:l);
+ assert.equal(samePolicyView({view:policyViewSnapshot(actual),windows:[11]},{view:policyViewSnapshot(plain),windows:[11]}),true);
+ const extra=[...actual,{text:'New Tab',x:485,y:67}];
+ assert.equal(samePolicyView({view:policyViewSnapshot(actual),windows:[11]},{view:policyViewSnapshot(extra),windows:[11]}),false);
+});

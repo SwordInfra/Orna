@@ -13,11 +13,6 @@ request.recognitionLanguages = ["en-US"]
 if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "modal" {
     request.regionOfInterest = CGRect(x: 0.33, y: 0.29, width: 0.34, height: 0.45)
     request.minimumTextHeight = 0.005
-} else if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "policy" {
-    // Policy observer: the tab strip and page controls are small in full-
-    // screen OCR. Limit the request to the upper part of the desktop.
-    request.regionOfInterest = CGRect(x: 0, y: 0.53, width: 1, height: 0.44)
-    request.minimumTextHeight = 0.004
 }
 try VNImageRequestHandler(url: imageURL).perform([request])
 let screen = CGDisplayBounds(CGMainDisplayID())

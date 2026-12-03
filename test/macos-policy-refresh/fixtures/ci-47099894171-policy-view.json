@@ -1,0 +1,172 @@
+[
+  {
+    "text": "Edge File Edit View History Favorites Profiles Tab Window Help",
+    "y": 12,
+    "x": 304
+  },
+  {
+    "y": 108,
+    "x": 59,
+    "text": "< C"
+  },
+  {
+    "text": "¿ Policies",
+    "x": 192,
+    "y": 67
+  },
+  {
+    "x": 162,
+    "text": "© edge://policy",
+    "y": 109
+  },
+  {
+    "text": "× +",
+    "x": 389,
+    "y": 68
+  },
+  {
+    "x": 119,
+    "text": "Policies",
+    "y": 179
+  },
+  {
+    "text": "Reload Policies",
+    "y": 249,
+    "x": 142
+  },
+  {
+    "y": 249,
+    "x": 269,
+    "text": "Export to JSON"
+  },
+  {
+    "text": "Show policies with no value",
+    "y": 249,
+    "x": 495
+  },
+  {
+    "x": 109,
+    "y": 306,
+    "text": "Status"
+  },
+  {
+    "text": "Microsoft Edge Update",
+    "y": 352,
+    "x": 173
+  },
+  {
+    "text": "Version:",
+    "x": 119,
+    "y": 378
+  },
+  {
+    "x": 173,
+    "y": 438,
+    "text": "Microsoft Edge Policies"
+  },
+  {
+    "y": 474,
+    "text": "Policy Name",
+    "x": 125
+  },
+  {
+    "x": 126,
+    "text": "No policies set",
+    "y": 496
+  },
+  {
+    "text": "Policy Precedence",
+    "x": 154,
+    "y": 549
+  },
+  {
+    "text": "Policy Name",
+    "x": 126,
+    "y": 585
+  },
+  {
+    "x": 128,
+    "y": 607,
+    "text": "No policies set"
+  },
+  {
+    "text": "Policy Value",
+    "x": 316,
+    "y": 474
+  },
+  {
+    "x": 568,
+    "y": 473,
+    "text": "Source"
+  },
+  {
+    "text": "Policy Value",
+    "y": 585,
+    "x": 317
+  },
+  {
+    "x": 568,
+    "text": "Source",
+    "y": 584
+  },
+  {
+    "text": "Extension Install Policies",
+    "x": 178,
+    "y": 658
+  },
+  {
+    "text": "3",
+    "y": 739,
+    "x": 459
+  },
+  {
+    "y": 12,
+    "x": 911,
+    "text": "Q 8• Thu Dec 3 11:53 AM"
+  },
+  {
+    "text": "Chat",
+    "x": 974,
+    "y": 108
+  },
+  {
+    "y": 181,
+    "text": "Q Filter by name",
+    "x": 795
+  },
+  {
+    "y": 473,
+    "x": 675,
+    "text": "Applies To Level"
+  },
+  {
+    "text": "Status",
+    "y": 474,
+    "x": 800
+  },
+  {
+    "y": 474,
+    "text": "Show More",
+    "x": 892
+  },
+  {
+    "text": "Applies To Level",
+    "x": 678,
+    "y": 586
+  },
+  {
+    "text": "Status",
+    "x": 798,
+    "y": 585
+  },
+  {
+    "x": 893,
+    "text": "Show More",
+    "y": 586
+  },
+  {
+    "text": "tv",
+    "y": 737,
+    "x": 678
+  }
+]

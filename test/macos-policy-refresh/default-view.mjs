@@ -7,13 +7,14 @@ export function policyControls(lines){
  if(!reload||!exportButton||reload.y<130||Math.abs(reload.y-exportButton.y)>12||reload.x>=exportButton.x)return null;
  return {reload,exportButton};
 }
+const tabText=text=>text.trim().replace(/^[^\p{L}\p{N}]+/u,'').trim().replace(/\s+/g,' ');
 export function policyViewSnapshot(lines){
  if(!policyControls(lines))return null;
  // The policy tab title is separate from the larger page heading. A
  // missing or icon-prefixed omnibox OCR result cannot invalidate it.
- const title=lines.find(l=>l.y>=30&&l.y<=105&&/^Policies$/i.test(l.text.trim()));
+ const title=lines.find(l=>l.y>=30&&l.y<=105&&/^Policies$/i.test(tabText(l.text)));
  if(!title)return null;
- const tabs=lines.filter(l=>Math.abs(l.y-title.y)<=12&&l.x>=140&&!/^[+×x]$/.test(l.text.trim())).sort((a,b)=>a.x-b.x).map(l=>l.text.trim().replace(/\s+/g,' '));
+ const tabs=lines.filter(l=>Math.abs(l.y-title.y)<=12&&l.x>=140).sort((a,b)=>a.x-b.x).map(l=>tabText(l.text)).filter(t=>t&&!/^x$/i.test(t));
  return {tabs};
 }
 export function samePolicyView(before,after){
