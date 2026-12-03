@@ -63,9 +63,8 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  if(!card||!header)return null;
  const banner=doc.createElement('section');
  banner.className='crx-update-banner crx-update-pop';banner.hidden=true;
- banner.innerHTML=icon+'<span role="status" aria-live="polite"></span><button class="primary" type="button" data-install></button><button class="icon-button" type="button" data-dismiss>×</button>';
+ banner.innerHTML=icon+'<span role="status" aria-live="polite"></span><button class="icon-button" type="button" data-dismiss>×</button>';
  banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
- banner.querySelector('[data-install]').textContent=t('立即更新');
  header.after(banner);
  const check=card.querySelector('[data-check]'),install=card.querySelector('[data-install]'),status=card.querySelector('.crx-update-status');
  let mode='idle',pending='',dismissed='',checking=false;
@@ -84,7 +83,6 @@ export function installCrxUpdateUI(doc=document,api=chrome){
   for(const badge of doc.querySelectorAll('[data-update-badge]'))badge.hidden=!pending;
   banner.hidden=!pending||dismissed===pending;
   banner.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
-  banner.querySelector('[data-install]').disabled=working;
   banner.querySelector('[data-dismiss]').disabled=working;
  }
  function offer(version,persist=false){
@@ -127,7 +125,6 @@ export function installCrxUpdateUI(doc=document,api=chrome){
   try{runtime.reload();}catch{mode='install-error';render();}
  }
  install.addEventListener('click',activate);
- banner.querySelector('[data-install]').addEventListener('click',activate);
  banner.querySelector('[data-dismiss]').addEventListener('click',()=>{dismissed=pending;render();void session?.set({[DISMISSED_KEY]:dismissed}).catch(()=>{});});
  render();
  return {card,banner};

@@ -38,3 +38,18 @@ test('register only with external messaging manifest; reject unauthorized sender
  registerWebInstall(api);assert.equal(typeof listener,'function');
  assert.deepEqual(await new Promise(resolve=>assert.equal(listener(status,{url:'https://example.com/'},resolve),true)),{ready:false});
 });
+
+
+test('official site opens only the fixed Software Update route',async()=>{
+ const x=fixture(),calls=[];
+ x.api.runtime.getURL=path=>'chrome-extension://'+x.api.runtime.id+'/'+path;
+ x.api.tabs={create:async options=>calls.push(options)};
+ const message={type:'orna-crx-open-update'},options={userAgent:'Edg/158'};
+ assert.deepEqual(await verifyWebInstall(x.api,message,sender,options),{opened:true});
+ assert.deepEqual(calls,[{url:x.api.runtime.getURL('src/library.html#settings-update'),active:true}]);
+ for(const bad of [{...sender,url:'https://evil.example/'},{...sender,url:WEB_INSTALL_URL+'#other'}])
+  assert.equal(await verifyWebInstall(x.api,message,bad,options),null);
+ assert.equal(await verifyWebInstall(x.api,{...message,url:'https://evil.example/'},sender,options),null);
+ x.api.tabs.create=async()=>{throw Error('failed');};
+ assert.deepEqual(await verifyWebInstall(x.api,message,sender,options),{ready:false});
+});
