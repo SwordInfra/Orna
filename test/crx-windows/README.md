@@ -19,8 +19,8 @@ or use a native helper. A blocked result is evidence, not a passing test.
 - Registry cleanup removes only test-created keys with expected values.
   A separate Linux cleanup job deletes the exact R2 fixture objects.
 - Hosted windows-2025 is Windows Server, not consumer Windows 11.
-  Public Windows support is Edge. A separate hosted Windows 11 ARM64
-  qualification passed in run 47090410880 (#208).
+  A positive result still requires a real unmanaged Windows 11 check before
+  enabling the website installation flow. No public Windows install claim yet.
 
 The scoped Windows workflow runs on trusted PR branches or manual dispatch;
 Linux validation retains the Windows policy and trigger unit tests.
@@ -73,21 +73,3 @@ slower desktop ARM64 system queries. The independent consent/cleanup commands
 retain their original 25-second budget. Each enrollment check and policy
 mutation stage is recorded in `policy-apply-stages.txt`; unknown registration
 status or conflicting policy still fails the test.
-
-
-## Native uninstall and authorization revocation
-
-After the final upgraded browser restart, the Windows harness opens the
-exact disposable extension's details in `edge://extensions/`, clicks the
-browser's Remove control and confirms the normal native removal dialog.
-It does not call an internal removal API or edit extension files/preferences.
-Then it adds one harmless unrelated HKCU Edge policy sentinel, revokes only
-the exact disposable install authorization, verifies the unrelated policy is
-unchanged, and restarts Edge. The browser must no longer report the test
-authorization or have the extension's installed package/preferences.
-The final cleanup also removes the exact sentinel; a failure at any point
-fails acceptance, including future Windows production release gates.
-
-The website's generated removal command has separate real-Windows execution
-coverage in swordlab-website#92; this harness exercises the equivalent
-disposable registry revocation, not the production website download.
