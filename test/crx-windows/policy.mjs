@@ -8,11 +8,17 @@ export function windowsPolicy(meta){
 }
 
 
+// Use the same browser-native silent refresh as the website authorization.
+export function silentRefreshArgs(profileDir){
+ if(typeof profileDir!=='string'||!(/^[a-z]:[\\/]/i.test(profileDir)||profileDir.startsWith('\\\\')))throw Error('Absolute Windows profile path required');
+ return ['--user-data-dir='+profileDir,'--refresh-platform-policy','--no-startup-window'];
+}
+
 // Never click Reload policies or restart the browser in this experiment.
-export async function verifyAutomaticPolicyRefresh({meta,processId,read,apply,refresh,wait}){
+export async function verifyAutomaticPolicyRefresh({meta,processId,read,apply,refresh,wait,assertQuiet=()=>{}}){
  const pid=processId();
  if(!Number.isSafeInteger(pid)||pid<=0)throw Error('No live browser process');
- const sameProcess=()=>{if(processId()!==pid)throw Error('browser process changed during automatic policy refresh');};
+ const sameProcess=()=>{if(processId()!==pid)throw Error('browser process changed during automatic policy refresh');assertQuiet();};
  const before=await read();
  sameProcess();
  if(policyConfirmed(before,meta))throw Error('test policy already active before authorization');

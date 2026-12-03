@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {windowsPolicy} from './policy.mjs';
+import {windowsPolicy,silentRefreshArgs} from './policy.mjs';
 export {verifyAutomaticPolicyRefresh} from './policy.mjs';
 const ps=(file,args)=>execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('test/crx-windows',file),...args],{encoding:'utf8',timeout:25000}).trim();
 export function executable(kind){
@@ -23,19 +23,22 @@ export function removePolicy(evidence){
 export function consent(pid,title,evidence){return ps('consent.ps1',[String(pid),title,evidence]);}
 
 
-// On the disposable Windows runner only. No computer policy refresh, browser
-// reload, process restart, or changes to the browser's security configuration.
-export async function refreshPolicy(evidence){
+// Signal the existing isolated browser process, using the same native
+// command as the official website authorization. No gpupdate, UI click or restart.
+export async function refreshPolicy(evidence,browserExecutable,profileDir){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Windows')throw Error('Disposable Windows CI runner only');
+ if(browserExecutable!==executable('edge'))throw Error('Expected branded Edge executable');
+ const args=silentRefreshArgs(profileDir);
+ const {ORNA_CRX_CI_R2_WRITE_TOKEN,...browserEnv}=process.env;
  const started=Date.now();
  let result;
  try{
-  const output=execFileSync('gpupdate.exe',['/target:user','/force','/wait:30'],{encoding:'utf8',timeout:45000,stdio:['ignore','pipe','pipe']});
-  result={exitCode:0,elapsedMs:Date.now()-started,output};
+  execFileSync(browserExecutable,args,{env:browserEnv,timeout:25000,stdio:'ignore',windowsHide:true});
+  result={method:'native-silent-refresh',exitCode:0,elapsedMs:Date.now()-started};
  }catch(e){
-  result={exitCode:e.status??null,elapsedMs:Date.now()-started,output:String(e.stdout??''),error:String(e.stderr??e.message)};
+  result={method:'native-silent-refresh',exitCode:e.status??null,elapsedMs:Date.now()-started,error:e.code||'launch_failed'};
  }
- await writeFile(join(evidence,'gpupdate.json'),JSON.stringify(result,null,2));
- if(result.exitCode!==0)throw Error('Windows user policy refresh failed');
+ await writeFile(join(evidence,'silent-refresh.json'),JSON.stringify(result,null,2));
+ if(result.exitCode!==0)throw Error('Windows native silent policy refresh failed');
  return result;
 }
