@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate two disposable CRX3 releases and one ordinary profile. No product key."""
+"""Generate six disposable CRX3 releases and one ordinary profile. No product key."""
 import json
 import re
 import pathlib
@@ -25,13 +25,13 @@ R2_SOURCE = 'https://' + ACCOUNT + '.r2.cloudflarestorage.com/swordlab-downloads
 if PAYLOAD:
     original = json.loads((PAYLOAD/'manifest.json').read_text())
     version_parts = list(map(int, original['version'].split('.')))
-    version_parts[-1] += 1
-    VERSIONS = [original['version'], '.'.join(map(str,version_parts))]
+    VERSIONS = ['.'.join(map(str,[*version_parts[:-1],version_parts[-1]+offset])) for offset in range(6)]
 else:
     original = {'manifest_version': 3, 'permissions': ['storage'], 'action': {'default_popup': 'status.html'}}
-    VERSIONS = ['1.0.0', '1.0.1']
+    VERSIONS = [f'1.0.{offset}' for offset in range(6)]
 PROFILE = 'dev.swordlab.experimental.crx.' + BROWSER
-TITLE = 'Orna CRX Test ' + BROWSER
+TITLE = 'OrnaCI-E' if BROWSER == 'edge' else 'OrnaCI-C'
+PROFILE_TITLE = 'Orna CRX Test ' + BROWSER
 ROOT.mkdir(parents=True, exist_ok=True)
 
 key = ROOT / 'disposable-key.pem'
@@ -44,16 +44,35 @@ try:
         files=load_payload(PAYLOAD) if PAYLOAD else {}
         manifest=production_manifest({**original,'name':TITLE,'version':version},public,URL)
         files['manifest.json']=json.dumps(manifest).encode()
-        files['status.html']=b'<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><script src="status.js"></script>'
+        files['status.html']=b'<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><p id="ready"></p><button id="activate" disabled>Activate staged update</button><script src="status.js"></script>'
         files['status.js']=b"""document.querySelector('#version').textContent=chrome.runtime.getManifest().version;
-document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((status,details)=>{
- document.querySelector('#result').textContent=JSON.stringify({status,details,error:chrome.runtime.lastError?.message});
-});"""
+const result=document.querySelector('#result'),ready=document.querySelector('#ready'),activate=document.querySelector('#activate');
+let staged='';
+chrome.runtime.onUpdateAvailable.addListener(({version})=>{
+ staged=version;ready.textContent=version;activate.disabled=false;
+});
+document.querySelector('#check').onclick=()=>{
+ const check=document.querySelector('#check');
+ check.disabled=true;
+ try{
+  const value=chrome.runtime.requestUpdateCheck((status,details)=>{
+   result.textContent=JSON.stringify({status:typeof status==='object'?status.status:status,details:typeof status==='object'?{version:status.version}:details,error:chrome.runtime.lastError?.message});
+  });
+  if(value?.then)value.then(v=>{if(!result.textContent)result.textContent=JSON.stringify({status:v.status,details:{version:v.version}});},e=>{result.textContent=JSON.stringify({error:String(e)});});
+ }catch(e){result.textContent=JSON.stringify({error:String(e)});}
+};
+activate.onclick=async()=>{
+ if(!staged||ready.textContent!==staged)return;
+ activate.disabled=true;
+ await chrome.storage.local.set({ornaCiNativeReload:staged});
+ chrome.runtime.reload();
+};
+"""
         package=build_crx(make_zip(files),key,public)
         if verify_crx(package,public,version,URL,experiment=True)!=eid: raise ValueError('Experiment identity mismatch')
         (ROOT / ('Orna-' + version + '.crx')).write_bytes(package)
 finally:
     key.unlink(missing_ok=True)
 (ROOT/('Orna-'+BROWSER+'.mobileconfig')).write_bytes(profile_bytes(BROWSER,eid,URL,sources=[SOURCE,URL+'*',R2_SOURCE],experiment=True))
-(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE, 'r2Source': R2_SOURCE, 'assetSource': URL+'*', 'installUrl': INSTALL_URL, 'browser': BROWSER, 'r2Account': ACCOUNT}))
+(ROOT / 'metadata.json').write_text(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE, 'profileTitle': PROFILE_TITLE, 'url': URL, 'domain': DOMAIN, 'versions': VERSIONS, 'fullPayload': bool(PAYLOAD), 'source': SOURCE, 'r2Source': R2_SOURCE, 'assetSource': URL+'*', 'installUrl': INSTALL_URL, 'browser': BROWSER, 'r2Account': ACCOUNT}))
 print(json.dumps({'id': eid, 'profile': PROFILE, 'title': TITLE}))
