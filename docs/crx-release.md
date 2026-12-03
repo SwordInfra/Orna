@@ -14,21 +14,33 @@ required.
 
 ## In-extension update
 
-Production CRX installations expose **Settings → Software Update** in both the
-toolbar popup and the full library, immediately before About in both layouts. About displays only the installed version. The user initiates
-`runtime.requestUpdateCheck()`; no periodic app-owned update polling is added.
-The browser's `onUpdateAvailable` event or a successful update-check response
-offers the newer staged version. A red count of 1 appears on Software Update
-only while a newer version is pending. A dismissible floating notification
-is shown while Orna is open; dismissal is shared across views for that version
-and does not clear the count. **Update now** calls `runtime.reload()` only when the browser has
-reported an available newer version. The installed manifest remains the
-authoritative version; an update is never reported as installed before the
-new runtime loads. Browser throttling and errors are shown separately.
-Pending-version state uses extension session storage, which is cleared by
-the browser on extension update/reload. No native messaging, file replacement,
-additional download or installation permissions are used. Automatic checks
-and idle activation remain browser-managed.
+Production CRX installations expose **Settings → Software Update** in both
+the toolbar popup and the full library, immediately before About. **Check for
+updates** reads the existing public SwordLab release metadata endpoint and
+validates the installed extension ID, version, and immutable artifact URL.
+Opening either view may reuse a five-minute discovery cache; it never invokes
+the browser's on-demand API or requests a permission automatically. If the
+existing optional SwordLab site access is absent, an explicit check may request
+that origin only. No new required permissions are added.
+
+**Update now** invokes `runtime.requestUpdateCheck()` only for a known newer
+release. Its `update_available` response does not prove the package is staged.
+Only `runtime.onUpdateAvailable` confirms readiness; an explicit pending
+update intent then calls `runtime.reload()`, or an already staged version
+can be activated without another native check. Browser throttling or a
+temporary no-update response retains the discovered version and offers a
+manual retry; no automatic native retry loop is added. A 90-second intent
+deadline bounds the waiting state. The browser's automatic update schedule and
+idle installation remain in effect; a passive readiness event does not force
+a reload.
+
+The event-driven MV3 worker shares discovery, intent, readiness, and dismissal
+state through extension session storage. Concurrent views cannot duplicate
+a native request or activation. The installed manifest is authoritative;
+the extension never reports the target as installed until the new runtime
+loads. The red count and dismissible notice indicate a newer discovered or
+staged version. No native messaging, file replacement, or direct CRX
+installation is implemented in this flow.
 
 The production artifact is independently verified for CRX3 header, pinned RSA
 public key and ID, signature, version, manifest and safe ZIP entries. Test

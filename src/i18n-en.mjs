@@ -1,5 +1,12 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "发现新版本。": "A new version is available.",
+  "正在下载更新…": "Downloading update…",
+  "浏览器正在准备更新，请稍候。": "Your browser is preparing the update.",
+  "浏览器暂时限制更新，请等待自动更新或稍后重试。": "Your browser has temporarily limited updates. Wait for an automatic update or try again later.",
+  "浏览器暂未提供新版，请稍后重试。": "Your browser has not made the new version available yet. Try again later.",
+  "检查更新需要访问 SwordLab，请授权后重试。": "Checking for updates requires access to SwordLab. Grant access and try again.",
+  "待安装版本": "Version ready to install",
   '软件更新':'Software Update',
   '有 1 个软件更新':'1 software update available',
   '当前版本':'Current version',

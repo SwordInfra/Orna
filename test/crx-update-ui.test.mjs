@@ -1,30 +1,42 @@
-import test from 'node:test';
+import test,{afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {installAbout,installSettings} from '../src/about.mjs';
 import {installCrxUpdateUI} from '../src/crx-update-ui.mjs';
-
-const manifest={version:'0.0.59',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'};
+import {registerNativeUpdate} from '../src/crx-update-controller.mjs';
+const id='a'.repeat(32),manifest={version:'0.0.59',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'};
+const windows=[];
+afterEach(()=>{for(const win of windows.splice(0))win.close();});
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
-function fixture({stored,installed=manifest}={}){
- const listeners=[],changes=[],calls=[];
- let result,fail=false,reply;
- const runtime={getManifest:()=>installed,onUpdateAvailable:{addListener:fn=>listeners.push(fn)},
+function fixture({stored,installed=manifest,granted=false}={}){
+ const listeners=[],changes=[],messages=[],calls=[],permissions=[];
+ let fail=false,reply,version=installed.version,networkError=false,denied=false;
+ const runtime={id,getManifest:()=>installed,onUpdateAvailable:{addListener:fn=>listeners.push(fn)},onMessage:{addListener:fn=>messages.push(fn)},
    requestUpdateCheck:fn=>{calls.push('check');reply=fn;},
-   reload:()=>{calls.push('reload');if(fail)throw Error('reload');}};
- const api={runtime,storage:{session:{get:async()=>stored??{},set:async value=>{stored={...stored,...value};}},onChanged:{addListener:fn=>changes.push(fn)}}};
- return {api,calls,emit:version=>listeners.forEach(fn=>fn({version})),
-   reply:(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;},
+   reload:()=>{calls.push('reload');if(fail)throw Error('reload');},
+   sendMessage:msg=>new Promise(resolve=>{for(const listener of messages)if(listener(msg,{id,url:'chrome-extension://'+id+'/src/library.html'},resolve))return;resolve(null);})};
+ const api={runtime,permissions:{contains:async()=>granted,request:async value=>{permissions.push(value);return denied?false:(granted=true);}},storage:{session:{get:async()=>stored??{},set:async patch=>{
+   const old=stored??{};stored={...old,...patch};changes.forEach(fn=>fn(Object.fromEntries(Object.entries(patch).map(([k,v])=>[k,{oldValue:old[k],newValue:v}])),'session'));
+ }},onChanged:{addListener:fn=>changes.push(fn)}}};
+ const controller=registerNativeUpdate(api,{fetcher:async()=>{if(networkError)throw Error('network');return new Response(JSON.stringify({id,version,url:'https://assets.swordlab.dev/orna/crx/releases/'+'b'.repeat(64)+'/Orna-'+version+'.crx'}));}});
+ return {api,calls,permissions,controller,setRelease:v=>version=v,networkError:()=>networkError=true,deny:()=>denied=true,
+   emit:async version=>{listeners.forEach(fn=>fn({version}));await controller.snapshot();},
+   reply:async(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;await controller.snapshot();},
    failReload:()=>{fail=true;},get stored(){return stored;}};
 }
 async function page(path,api,inline=false){
- const doc=new JSDOM(await readFile(path,'utf8')).window.document;
+ const win=new JSDOM(await readFile(path,'utf8')).window;windows.push(win);
+ const doc=win.document;
  const settings=installSettings(doc,undefined,async()=>({ok:true}),{inline,manifest:api.runtime.getManifest()});
  const about=installAbout(doc,api.runtime.getManifest());
  const ui=installCrxUpdateUI(doc,api);
+ await tick();
  return {doc,settings,about,ui};
 }
+const check=ui=>ui.card.querySelector('[data-check]');
+const install=ui=>ui.card.querySelector('[data-install]');
+const status=ui=>ui.card.dataset.state;
 test('CRX has a visible independent update section in both settings interfaces, not a nested About action',async()=>{
  for(const [path,inline] of [['src/library.html',true],['src/popup.html',false]]){
   const x=fixture(),{doc,settings,about,ui}=await page(path,x.api,inline);
@@ -39,45 +51,58 @@ test('CRX has a visible independent update section in both settings interfaces, 
   assert.deepEqual(x.calls,[]); // Never automatically call the throttled on-demand API.
  }
 });
-test('manual check handles no update, throttling and failure without reporting false success',async()=>{
+
+test('manual discovery checks server without calling native API; only update button starts native download',async()=>{
  const x=fixture(),{ui}=await page('src/popup.html',x.api);
- const check=ui.card.querySelector('[data-check]');
- const status=()=>ui.card.dataset.state;
- check.click();assert.equal(status(),'checking');assert.equal(check.disabled,true);
- x.reply('no_update');await tick();assert.equal(status(),'current');
- check.click();x.reply('throttled');await tick();assert.equal(status(),'throttled');
- check.click();x.reply(undefined,undefined,'network');await tick();assert.equal(status(),'check-error');
- assert.deepEqual(x.calls,['check','check','check']);
- assert.equal(ui.banner.hidden,true);
+ check(ui).click();assert.equal(status(ui),'checking');await tick();
+ assert.equal(status(ui),'current');assert.deepEqual(x.calls,[]);
+ x.setRelease('0.0.60');check(ui).click();await tick();
+ assert.equal(status(ui),'available');assert.equal(ui.card.querySelector('[data-target-version]').textContent,'0.0.60');
+ assert.deepEqual(x.calls,[]);assert.equal(ui.banner.hidden,false);
+ install(ui).click();await tick();assert.equal(status(ui),'installing');assert.deepEqual(x.calls,['check']);
+ await x.reply('update_available','0.0.60');assert.equal(status(ui),'installing');assert.deepEqual(x.calls,['check']);
+ await x.emit('0.0.60');assert.equal(status(ui),'restarting');assert.deepEqual(x.calls,['check','reload']);
 });
-test('only a browser-confirmed newer version offers activation; update event wins over concurrent check',async()=>{
+test('throttling preserves server version and keeps update action; no retry loop',async()=>{
+ const x=fixture(),{ui}=await page('src/popup.html',x.api);
+ x.setRelease('0.0.60');check(ui).click();await tick();install(ui).click();await tick();
+ await x.reply('throttled');assert.equal(status(ui),'throttled');assert.equal(install(ui).hidden,false);
+ assert.equal(ui.card.querySelector('[data-target-version]').textContent,'0.0.60');assert.deepEqual(x.calls,['check']);
+});
+test('ready notification skips native check, passive event does not reload',async()=>{
  const x=fixture(),{ui}=await page('src/library.html',x.api,true);
- const check=ui.card.querySelector('[data-check]');
- check.click();x.emit('0.0.58');assert.equal(ui.banner.hidden,true);
- x.emit('0.0.60');x.reply('no_update');await tick();
- assert.equal(ui.card.dataset.state,'available');
- assert.equal(ui.card.querySelector('[data-target-version]').textContent,'0.0.60');
- assert.equal(ui.banner.hidden,false);
- assert.deepEqual(x.calls,['check']);
- ui.card.querySelector('[data-install]').click();
- assert.equal(ui.card.dataset.state,'restarting');
- assert.deepEqual(x.calls,['check','reload']);
+ await x.emit('0.0.58');assert.ok(ui.banner.hidden);
+ await x.emit('0.0.60');assert.equal(status(ui),'ready');assert.deepEqual(x.calls,[]);
+ x.failReload();install(ui).click();await tick();assert.equal(status(ui),'install-error');
+ assert.equal(install(ui).hidden,false);assert.deepEqual(x.calls,['reload']);
 });
-test('requestUpdateCheck update_available is sufficient, retry after activation error',async()=>{
- const x=fixture(),{ui}=await page('src/popup.html',x.api);
- ui.card.querySelector('[data-check]').click();x.reply('update_available','0.0.60');await tick();
- assert.equal(ui.card.dataset.state,'available');
- x.failReload();ui.card.querySelector('[data-install]').click();
- assert.equal(ui.card.dataset.state,'install-error');
- assert.equal(ui.card.querySelector('[data-install]').hidden,false);
- assert.deepEqual(x.calls,['check','reload']);
+test('automatically discovers with existing grant without asking permission',async()=>{
+ const x=fixture({granted:true});x.setRelease('0.0.60');const {ui}=await page('src/popup.html',x.api);
+ assert.equal(status(ui),'available');assert.deepEqual(x.permissions,[]);assert.deepEqual(x.calls,[]);
 });
-test('pending version survives closing/reopening a UI in the same extension session',async()=>{
+test('optional permission denial and failed network do not trigger native check or claim current',async()=>{
+ const x=fixture(),{ui}=await page('src/popup.html',x.api);x.deny();
+ check(ui).click();await tick();assert.equal(status(ui),'permission-error');assert.deepEqual(x.calls,[]);
+ const y=fixture(),other=await page('src/popup.html',y.api);y.networkError();
+ check(other.ui).click();await tick();assert.equal(status(other.ui),'check-error');assert.deepEqual(y.calls,[]);
+});
+test('multiple views share discovered/ready state and dismissals',async()=>{
  const x=fixture(),first=await page('src/popup.html',x.api);
- x.emit('0.0.60');await tick();assert.equal(first.ui.card.dataset.state,'available');
+ const second=await page('src/library.html',x.api,true);
+ await x.emit('0.0.60');assert.equal(status(first.ui),'ready');assert.equal(status(second.ui),'ready');
+ first.ui.banner.querySelector('[data-dismiss]').click();await tick();
+ assert.ok(first.ui.banner.hidden&&second.ui.banner.hidden);
+ assert.equal(second.doc.querySelector('[data-update-badge]').hidden,false);
+ await x.emit('0.0.61');assert.equal(second.ui.banner.hidden,false);
+ install(second.ui).click();await tick();assert.deepEqual(x.calls,['reload']);
+});
+test('session ready state survives view reopen; installed version clears stale state',async()=>{
+ const x=fixture(),first=await page('src/popup.html',x.api);
+ await x.emit('0.0.60');first.ui.banner.querySelector('[data-dismiss]').click();await tick();
  const y=fixture({stored:x.stored}),second=await page('src/library.html',y.api,true);
- await tick();assert.equal(second.ui.card.dataset.state,'available');
- assert.deepEqual(y.calls,[]);
+ assert.equal(status(second.ui),'ready');assert.equal(second.ui.banner.hidden,true);assert.equal(install(second.ui).hidden,false);
+ const z=fixture({stored:x.stored,installed:{...manifest,version:'0.0.60'}}),updated=await page('src/library.html',z.api,true);
+ assert.ok(updated.ui.banner.hidden);assert.ok(updated.doc.querySelector('[data-update-badge]').hidden);
 });
 test('unpacked builds retain the informational About card',async()=>{
  const x=fixture();x.api.runtime.getManifest=()=>({version:'0.0.59'});
@@ -86,22 +111,6 @@ test('unpacked builds retain the informational About card',async()=>{
  assert.ok(about.querySelector('.about-version-card'));
 });
 
-test('modern callback shape, stale versions and dismissal do not lose the settings action',async()=>{
- const x=fixture(),{ui}=await page('src/popup.html',x.api);
- const check=ui.card.querySelector('[data-check]');
- check.click();x.reply('update_available','0.0.59');await tick();
- assert.equal(ui.card.dataset.state,'check-error');
- assert.equal(ui.banner.hidden,true);
- check.click();x.reply({status:'update_available',version:'0.0.60'});await tick();
- assert.equal(ui.card.dataset.state,'available');
- ui.banner.querySelector('[data-dismiss]').click();
- assert.equal(ui.banner.hidden,true);
- assert.equal(ui.card.querySelector('[data-install]').hidden,false);
- x.emit('0.0.61');await tick();
- assert.equal(ui.banner.hidden,false);
- assert.equal(ui.card.querySelector('[data-target-version]').textContent,'0.0.61');
- assert.ok(x.calls.every(call=>call==='check'));
-});
 test('full library scroll spy sees the CRX section and About remains last',async()=>{
  const {installSettingsNavigation}=await import('../src/settings-navigation.mjs');
  const x=fixture(),{doc,settings}=await page('src/library.html',x.api,true);
@@ -124,41 +133,4 @@ test('full library scroll spy sees the CRX section and About remains last',async
  assert.equal(opened,1);
  assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
-});
-
-test('show the red count only for a newer browser-confirmed release, in both settings layouts',async()=>{
- for(const [path,inline] of [['src/library.html',true],['src/popup.html',false]]){
-  const x=fixture(),{doc,ui}=await page(path,x.api,inline);
-  const badge=doc.querySelector('[data-update-badge]');
-  assert.equal(doc.querySelectorAll('[data-update-badge]').length,1);
-  assert.ok(badge.hidden);
-  assert.equal(badge.textContent,'1');
-  assert.ok(badge.closest(inline?'[data-settings-section="update"]':'#settings-update'));
-  x.emit('0.0.59');assert.ok(badge.hidden);
-  x.emit('0.0.60');assert.equal(badge.hidden,false);
-  assert.equal(ui.banner.hidden,false);
-  assert.ok(ui.banner.classList.contains('crx-update-pop'));
-  ui.banner.querySelector('[data-dismiss]').click();
-  assert.equal(ui.banner.hidden,true);
-  assert.equal(badge.hidden,false);
-  x.emit('0.0.61');assert.equal(ui.banner.hidden,false);
-  assert.equal(badge.textContent,'1');
- }
-});
-
-test('dismissed pop stays dismissed across views while pending badge remains, and installed version clears both',async()=>{
- const x=fixture(),first=await page('src/popup.html',x.api);
- x.emit('0.0.60');await tick();
- first.ui.banner.querySelector('[data-dismiss]').click();await tick();
- const y=fixture({stored:x.stored}),second=await page('src/library.html',y.api,true);
- await tick();
- assert.equal(second.ui.banner.hidden,true);
- assert.equal(second.doc.querySelector('[data-update-badge]').hidden,false);
- assert.equal(second.ui.card.querySelector('[data-install]').hidden,false);
- y.emit('0.0.61');assert.equal(second.ui.banner.hidden,false);
- const z=fixture({stored:x.stored,installed:{...manifest,version:'0.0.60'}});
- const updated=await page('src/library.html',z.api,true);
- await tick();
- assert.equal(updated.ui.banner.hidden,true);
- assert.equal(updated.doc.querySelector('[data-update-badge]').hidden,true);
 });

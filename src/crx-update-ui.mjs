@@ -1,18 +1,7 @@
 import {t} from './i18n.mjs';
-
-const UPDATE_URL='https://assets.swordlab.dev/orna/crx/update.xml';
-const PENDING_KEY='ornaCrxPendingUpdate';
-const DISMISSED_KEY='ornaCrxDismissedUpdate';
-const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 12-2L20 9M4 15l2.5 3a7 7 0 0 0 12-2"/></svg>';
-
-export const isCrxDistribution=manifest=>manifest?.update_url===UPDATE_URL;
-function newer(candidate,current){
- const valid=v=>typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(v)&&v.split('.').every(n=>Number(n)<=65535);
- if(!valid(candidate)||!valid(current))return false;
- const a=candidate.split('.').map(Number),b=current.split('.').map(Number);
- for(let i=0;i<4;i++){const diff=(a[i]||0)-(b[i]||0);if(diff)return diff>0;}
- return false;
-}
+import {isCrxDistribution,RELEASE_ORIGIN,UPDATE_STATE_KEY,UPDATE_NAMESPACE} from './crx-update-controller.mjs';
+export {isCrxDistribution};
+const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 12-2L20 9M4 15l2.5 3a7 7 0 0 0 12 2"/></svg>';
 
 // Construct the section before scroll-spy binds to the settings navigation.
 export function createCrxUpdateSection(doc,manifest,inline){
@@ -53,9 +42,8 @@ function createBadge(doc){
  return badge;
 }
 
-// Only live extension UI listens; do not keep the MV3 worker awake or override
-// the browser's idle/restart auto-update policy. Session storage shares a
-// browser-confirmed pending version across views and is cleared on update.
+// Discovery and native update decisions are shared by both views through the
+// event-driven background controller. A transient popup cannot lose intent.
 export function installCrxUpdateUI(doc=document,api=chrome){
  const runtime=api.runtime,manifest=runtime.getManifest();
  if(!isCrxDistribution(manifest))return null;
@@ -67,65 +55,70 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
  header.after(banner);
  const check=card.querySelector('[data-check]'),install=card.querySelector('[data-install]'),status=card.querySelector('.crx-update-status');
- let mode='idle',pending='',dismissed='',checking=false;
- const session=api.storage?.session;
+ let state={installed:manifest.version,latest:'',ready:'',phase:'idle',revision:-1,dismissed:'',deadline:0};
+ let localMode='',busy=false,timer;
+ const newer=(a,b)=>{if(!a)return false;const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;};
  function render(){
-  const working=mode==='checking'||mode==='restarting';
+  const pending=state.ready||(newer(state.latest,manifest.version)?state.latest:'');
+  const mode=localMode||state.phase;
+  const working=busy||['checking','installing','restarting'].includes(mode);
   card.dataset.state=mode;
-  check.hidden=Boolean(pending);check.disabled=working;
-  check.textContent=t(mode==='checking'?'检查中…':mode==='check-error'?'重新检查':'检查更新');
+  check.hidden=!!pending;check.disabled=working;
+  check.textContent=t(mode==='checking'?'检查中…':mode==='check-error'||mode==='permission-error'?'重新检查':'检查更新');
   install.hidden=!pending;install.disabled=working;
-  install.textContent=t(mode==='restarting'?'正在重新启动 Orna…':mode==='install-error'?'重新更新':'立即更新');
+  install.textContent=t(mode==='installing'?'正在下载更新…':mode==='restarting'?'正在重新启动 Orna…':['install-error','native-unavailable','throttled'].includes(mode)?'重新更新':'立即更新');
   card.querySelector('[data-target]').hidden=!pending;
+  card.querySelector('[data-target] span').textContent=t(state.ready&&state.latest&&newer(state.latest,state.ready)?'待安装版本':'最新版本');
   card.querySelector('[data-target-version]').textContent=pending;
-  const message={current:'已是最新版本',throttled:'检查更新过于频繁，请稍后再试。','check-error':'无法检查更新，请重试。',available:'新版本已准备就绪。',restarting:'正在重新启动 Orna…','install-error':'更新失败，请重试。'}[mode];
+  const message={current:'已是最新版本',available:'发现新版本。',ready:'新版本已准备就绪。',installing:'浏览器正在准备更新，请稍候。',restarting:'正在重新启动 Orna…',throttled:'浏览器暂时限制更新，请等待自动更新或稍后重试。','native-unavailable':'浏览器暂未提供新版，请稍后重试。','check-error':'无法检查更新，请重试。','permission-error':'检查更新需要访问 SwordLab，请授权后重试。','install-error':'更新失败，请重试。'}[mode];
   status.hidden=!message;status.textContent=message?t(message):'';
   for(const badge of doc.querySelectorAll('[data-update-badge]'))badge.hidden=!pending;
-  banner.hidden=!pending||dismissed===pending;
+  banner.hidden=!pending||state.dismissed===pending;
   banner.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
   banner.querySelector('[data-dismiss]').disabled=working;
  }
- function offer(version,persist=false){
-  if(!newer(version,manifest.version)||pending&&!newer(version,pending))return;
-  pending=version;mode='available';render();
-  if(persist)void session?.set({[PENDING_KEY]:version}).catch(()=>{});
+ function apply(next){
+  if(!next||next.error||next.installed!==manifest.version||next.revision<state.revision)return false;
+  state=next;
+  doc.defaultView.clearTimeout(timer);
+  // Session state expires by wall clock even if the worker or popup was closed.
+  if(['installing','restarting'].includes(state.phase)&&state.deadline)
+   timer=doc.defaultView.setTimeout(()=>{void send('snapshot').catch(()=>{});},Math.max(0,state.deadline-Date.now())+50);
+  render();return true;
  }
- runtime.onUpdateAvailable?.addListener(({version})=>offer(version,true));
- api.storage?.onChanged?.addListener((changes,area)=>{
-  if(area!=='session')return;
-  if(changes[DISMISSED_KEY]?.newValue){dismissed=changes[DISMISSED_KEY].newValue;render();}
-  offer(changes[PENDING_KEY]?.newValue);
- });
- void session?.get([PENDING_KEY,DISMISSED_KEY]).then(values=>{
-  if(!dismissed&&values[DISMISSED_KEY])dismissed=values[DISMISSED_KEY];
-  offer(values[PENDING_KEY]);render();
- }).catch(()=>{});
- check.addEventListener('click',()=>{
-  if(checking||pending)return;
-  checking=true;mode='checking';render();
-  function done(result,details){
-   if(!checking)return;
-   checking=false;
-   // Legacy callbacks return (status, details); modern bindings may return an object.
-   const error=runtime.lastError;
-   if(!error){
-    const state=typeof result==='object'?result?.status:result;
-    const version=typeof result==='object'?result?.version:details?.version;
-    if(state==='update_available')offer(version,true);
-    if(pending)return;
-    mode=state==='no_update'?'current':state==='throttled'?'throttled':'check-error';
-   }else if(!pending)mode='check-error';
-   render();
-  }
-  try{runtime.requestUpdateCheck(done);}catch{checking=false;if(!pending)mode='check-error';render();}
- });
- function activate(){
-  if(!pending||mode==='restarting')return;
-  mode='restarting';render();
-  try{runtime.reload();}catch{mode='install-error';render();}
+ async function send(action,extra={}){
+  const result=await runtime.sendMessage({namespace:UPDATE_NAMESPACE,action,...extra});
+  if(!apply(result)&&(!result||result.error))throw Error('Update service unavailable');
+  return result;
  }
- install.addEventListener('click',activate);
- banner.querySelector('[data-dismiss]').addEventListener('click',()=>{dismissed=pending;render();void session?.set({[DISMISSED_KEY]:dismissed}).catch(()=>{});});
+ api.storage.onChanged.addListener((changes,area)=>{
+  if(area==='session'&&changes[UPDATE_STATE_KEY])apply(changes[UPDATE_STATE_KEY].newValue);
+ });
+ check.addEventListener('click',async()=>{
+  if(busy)return;
+  busy=true;localMode='checking';render();
+  try{
+   // This is the only permission request; the explicit user gesture can grant
+   // the already optional SwordLab origin. Automatic discovery never prompts.
+   if(!await api.permissions.request({origins:[RELEASE_ORIGIN]})){
+    localMode='permission-error';return;
+   }
+   await send('discover',{force:true});localMode='';
+  }catch{localMode='check-error';}
+  finally{busy=false;render();}
+ });
+ install.addEventListener('click',async()=>{
+  if(busy||install.disabled)return;
+  busy=true;localMode='';render();
+  try{await send('install');}
+  catch{localMode='install-error';}
+  finally{busy=false;render();}
+ });
+ banner.querySelector('[data-dismiss]').addEventListener('click',()=>{
+  void send('dismiss').catch(()=>{});
+ });
+ // No periodic native checks, no extra permission prompts on opening Orna.
+ void send('snapshot').then(()=>send('discover')).catch(()=>{});
  render();
  return {card,banner};
 }

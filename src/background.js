@@ -1,4 +1,5 @@
 import {registerWebInstall} from './web-install.mjs';
+import {registerNativeUpdate} from './crx-update-controller.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -26,6 +27,7 @@ import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } fro
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 registerWebInstall(chrome);
+registerNativeUpdate(chrome);
 
 const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
