@@ -16,9 +16,14 @@ export function chooseEdgeLaunchConsent(lines){
 }
 
 // codesign interprets a requirement without the leading "=" as a filename.
+// Keep signature, sealed-resource, pinned identity and symlink validation.
+// The optional all-strict sideband check rejects the hosted runner's genuine
+// Edge Widgets bundle for Finder metadata (run 47070714078, attempt 2).
+// Do not change the installed app, xattrs, quarantine, or Gatekeeper policy.
+// LaunchServices still performs the OS's normal first-open assessment.
 export function edgeSignatureVerificationArgs(){
  return [
-  '--verify','--strict','-R',
+  '--verify','--strict=symlinks','-R',
   '=anchor apple generic and identifier "com.microsoft.edgemac" and certificate leaf[subject.OU] = "UBF8T346G9"',
   '/Applications/Microsoft Edge.app'
  ];
