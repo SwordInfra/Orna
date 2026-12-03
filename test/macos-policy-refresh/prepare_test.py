@@ -4,7 +4,7 @@ PREPARE = pathlib.Path(__file__).with_name('prepare.py')
 
 class ProfileFormats(unittest.TestCase):
     def test_two_formats_preserve_user_scope_and_exact_policy_values(self):
-        for mode in ('passive-launchservices', 'passive-direct-launchservices'):
+        for mode in ('passive-launchservices', 'passive-direct-launchservices', 'passive-diagnostic-launchservices'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
                 root = pathlib.Path(d)
                 subprocess.run([sys.executable, str(PREPARE), d, mode], check=True)

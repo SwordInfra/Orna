@@ -7,8 +7,8 @@ both exact current-user mandatory policies within **10 seconds** (ideally
 1–3 seconds), without restarting, scripts, helpers, new tabs, or Reload Policies.
 A 15-minute periodic poll is not a product candidate.
 
-Default PR research compares two user-scoped profiles on independent macOS
-runners using the same LaunchServices/CDP fixture:
+The first research round compared two user-scoped profiles on independent
+macOS runners using the same LaunchServices/CDP fixture:
 
 - **passive-launchservices**: current ManagedClient.preferences payload.
 - **passive-direct-launchservices**: com.microsoft.Edge application-domain
@@ -29,6 +29,28 @@ and readyAtMs. A profile rejection or setup failure is not a successful probe.
 Real macOS runners are necessary to exercise native profile installation and
 policy notifications. Any positive candidate also needs real CRX installation
 and a default Edge instance acceptance before production rollout.
+
+## Result of the payload A/B experiment and next diagnostic
+
+Run 47137393961: both profiles were installed, the current user's managed
+plist was created, but neither format activated the exact policies within
+the 10-second budget. Both remained inactive in a fresh observer. The
+original process and tabs were preserved. CI success meant execution, not
+qualification. The two runners used nearby but different Edge builds
+(158.0.4370.33 and .45); neither produced a positive result.
+
+The default PR matrix now runs one MCX profile on one real macOS runner
+(passive-diagnostic-launchservices). Record the original browser's managed
+preference file descriptors and login/console user before installation and
+after the frozen passive verdict. Descriptor presence/absence is only a
+diagnostic clue, not proof of notification delivery. After a failed passive
+probe and the fresh observer, use the already verified native command as
+a positive control in the same process, recording its separate before/after
+policy rows, process/tab preservation and latency. If policies have become
+active late, skip the native control to avoid misattribution. Never change
+the passive verdict based on this control. The control does not establish a
+web-only refresh solution and does not ship any script or helper to users.
+The prior A/B matrix is available through explicit passive-pair dispatch.
 
 ## Historical native comparator
 

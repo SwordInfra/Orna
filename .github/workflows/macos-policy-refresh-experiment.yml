@@ -9,8 +9,8 @@ on:
       mode:
         description: Passive research or historical native acceptance
         type: choice
-        default: passive-pair
-        options: [passive-pair, passive-launchservices, passive-direct-launchservices, both, native, native-default, native-launchservices]
+        default: passive-diagnostic-launchservices
+        options: [passive-diagnostic-launchservices, passive-pair, passive-launchservices, passive-direct-launchservices, both, native, native-default, native-launchservices]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        mode: ${{ fromJSON(inputs.mode == 'both' && '["native","native-default"]' || inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive-direct-launchservices' && '["passive-direct-launchservices"]' || '["passive-launchservices","passive-direct-launchservices"]') }}
+        mode: ${{ fromJSON(inputs.mode == 'both' && '["native","native-default"]' || inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive-direct-launchservices' && '["passive-direct-launchservices"]' || inputs.mode == 'passive-pair' && '["passive-launchservices","passive-direct-launchservices"]' || '["passive-diagnostic-launchservices"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -3,7 +3,7 @@ import json, pathlib, plistlib, secrets, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'scripts'))
 from crx_package import profile_bytes
 mode = sys.argv[2] if len(sys.argv) > 2 else 'native'
-if mode not in ('native', 'native-default', 'native-launchservices', 'passive', 'passive-launchservices', 'passive-direct-launchservices'):
+if mode not in ('native', 'native-default', 'native-launchservices', 'passive', 'passive-launchservices', 'passive-direct-launchservices', 'passive-diagnostic-launchservices'):
     raise ValueError('Unknown policy refresh experiment mode')
 direct = mode == 'passive-direct-launchservices'
 root = pathlib.Path(sys.argv[1])

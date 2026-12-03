@@ -8,6 +8,7 @@ import {findOwnedEdgePid,waitForDesktopPid,reserveLoopbackPort} from './process.
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {nativeRefreshArgs,nativeRefreshQualified} from './native-refresh.mjs';
 import {passiveQualified,PASSIVE_BUDGET_MS} from './passive.mjs';
+import {managedPreferenceHandles,diagnosticControlQualified} from './watcher.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -17,7 +18,7 @@ import {pollUntil,within} from '../crx-acceptance/deadline.mjs';
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const root=resolve(process.argv[2]),mode=process.argv[3],evidence=join(root,'evidence');
-assert.ok(['passive','native','passive-launchservices','passive-direct-launchservices','native-launchservices'].includes(mode));
+assert.ok(['passive','native','passive-launchservices','passive-direct-launchservices','passive-diagnostic-launchservices','native-launchservices'].includes(mode));
 await mkdir(evidence,{recursive:true});
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
 const executable='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
@@ -32,11 +33,28 @@ const result={mode,profileFormat:meta.profileFormat,profileInstalled:false,quali
 let child,browser,observer,installed=false,desktopPid,launcher,launchError;
 const desktop=mode.endsWith('-launchservices');
 const native=mode.startsWith('native');
+const diagnostic=mode==='passive-diagnostic-launchservices';
 result.observationBudgetMs=native?30000:PASSIVE_BUDGET_MS;
 assert.equal(meta.profileFormat,mode==='passive-direct-launchservices'?'direct':'mcx');
 const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
 const ownedPid=()=>findOwnedEdgePid(processList(),executable,profileDir);
 const isRunning=pid=>desktop ? Number.isSafeInteger(pid)&&ownedPid()===pid : child?.pid===pid&&child.exitCode===null&&child.signalCode===null;
+// Read-only evidence from the original browser PID. Open descriptors are
+// evidence of watched paths, not proof that a notification was delivered.
+function watcherSnapshot(pid){
+ const snapshot={};
+ for(const [key,bin,args] of [
+  ['login','/bin/ps',['-p',String(pid),'-o','login=']],
+  ['consoleUser','/usr/bin/stat',['-f','%Su','/dev/console']],
+  ['handles','/usr/sbin/lsof',['-a','-p',String(pid),'-Fn']]
+ ]){
+  try{
+   const out=execFileSync(bin,args,{encoding:'utf8',timeout:5000,maxBuffer:8*1024*1024}).trim();
+   snapshot[key]=key==='handles'?managedPreferenceHandles(out):out;
+  }catch(e){snapshot[key+'Error']=String(e.code||e.status||'unavailable');}
+ }
+ return snapshot;
+}
 async function preferenceFiles(){
  const user=userInfo().username;
  const paths=['/Library/Managed Preferences/'+user+'/com.microsoft.Edge.plist','/Library/Managed Preferences/com.microsoft.Edge.plist'];
@@ -144,6 +162,7 @@ try{
  ctx.on('page',p=>newPages.push(p.url()));
  result.edgeVersion=browser.version();
  result.pid=pid;
+ if(diagnostic)result.watcherBefore=watcherSnapshot(pid);
  cmd('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
  cmd('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
@@ -177,17 +196,17 @@ try{
  }while(Date.now()<end);
  await sleep(2000);
  result.rows=await read();
- result.newTargets=newTargets;result.newPages=newPages;
+ result.newTargets=[...newTargets];result.newPages=[...newPages];
  result.sameProcessAndTabs=isRunning(pid)&&ctx.pages().length===originalPages.size&&[...originalPages].every(p=>!p.isClosed());
  result.qualified=native?nativeRefreshQualified(result,meta):passiveQualified(result,meta);
  result.observedAtMs=Date.now()-started;
  await policy.screenshot({path:join(evidence,'policy.png')}).catch(()=>{});
+ if(diagnostic)result.watcherAfter=watcherSnapshot(pid);
  // Freeze the zero-page verdict before opening a diagnostic observer.
  // A fresh policy page can distinguish a stale UI from an inactive cache.
  // Its result cannot qualify a failed passive probe.
  if(!result.qualified&&isRunning(pid)){
-  await observer.detach();observer=null;
-  result.newTargets=[...result.newTargets];result.newPages=[...result.newPages];
+  // The passive evidence was copied before opening this diagnostic tab.
   const fresh=await ctx.newPage();
   try{
    await fresh.goto('edge://policy/');
@@ -195,6 +214,32 @@ try{
    result.freshObserverRows=await fresh.evaluate(readPolicyRows);
    result.freshObserverActive=policyConfirmed(result.freshObserverRows,meta);
   }finally{await fresh.close();}
+ }
+ // Only after the passive verdict is frozen, perform the known native
+ // positive control against the same profile and original browser. This is
+ // CI instrumentation, never a proposed user-facing command.
+ if(diagnostic&&!result.qualified&&isRunning(pid)){
+  const control={before:await read(),qualified:false};
+  result.nativeControl=control;
+  if(!result.freshObserverActive&&!policyConfirmed(control.before,meta)){
+   const targetOffset=newTargets.length,pageOffset=newPages.length,controlStart=Date.now();
+   try{
+    const r=await promisify(execFile)(executable,nativeRefreshArgs(profileDir),{timeout:20000});
+    control.invocation={status:0,stdout:r.stdout,stderr:r.stderr};
+   }catch(e){control.invocation={status:e.code,signal:e.signal,message:e.message};}
+   const end=controlStart+PASSIVE_BUDGET_MS;
+   do{
+    control.rows=await read();
+    if(policyConfirmed(control.rows,meta)){control.readyAtMs=Date.now()-controlStart;break;}
+    await sleep(500);
+   }while(Date.now()<end);
+   await sleep(2000);
+   control.rows=await read();
+   control.newTargets=newTargets.slice(targetOffset);
+   control.newPages=newPages.slice(pageOffset);
+   control.sameProcessAndTabs=isRunning(pid)&&ctx.pages().length===originalPages.size&&[...originalPages].every(p=>!p.isClosed());
+   control.qualified=diagnosticControlQualified(control,meta);
+  }else control.skipped='Policies became active only after the passive deadline';
  }
  console.log('MAC_POLICY_REFRESH_RESULT',JSON.stringify(result));
  // Native acceptance is a gate, not merely completion of an experiment.
