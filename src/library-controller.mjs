@@ -17,7 +17,7 @@ import {
   normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
 import { createBackup, mergeBackup } from './backup.mjs';
-import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
+import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 import {BOOK_PREFIX} from './record-store.mjs';
@@ -49,7 +49,14 @@ const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>p
 async function syncCloudFallback(){
   await ready;
   await cloudLifecycle.flush();
-  return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
+  const result=await serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
+  // A restored record can arrive before settings/identity are ready. Retry
+  // failed thumbnail downloads after a successful catalog synchronization.
+  if(result?.mode==='orna_cloud'){
+    const {books=[],coverStatuses={}}=await records.list(['coverStatuses']);
+    for(const book of books)if(book.cloudPdfMetadata?.coverId&&coverStatuses[book.id]?.state!=='ready')scheduleCover(book,{force:true}).catch(reportError);
+  }
+  return result;
 }
 const coverJobs = new Map();
 let offscreenOpening = null;
@@ -93,11 +100,11 @@ async function openCoverRenderer() {
   return offscreenOpening;
 }
 
-async function setCoverStatus(bookId, status, expectedUrl) {
+async function setCoverStatus(bookId, status, expectedUrl, expectedCoverId) {
   return serialWrite(async () => {
     const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
     const current=await records.get(bookId);
-    if(!current?.tracked||(expectedUrl!==undefined&&current.url!==expectedUrl))return false;
+    if(!current?.tracked||(expectedUrl!==undefined&&current.url!==expectedUrl)||(expectedCoverId&&current.cloudPdfMetadata?.coverId!==expectedCoverId))return false;
     const next = { ...status, rendererVersion: COVER_RENDERER_VERSION };
     const patch=JSON.stringify(coverStatuses[bookId])===JSON.stringify(next)?{}:{coverStatuses:{...coverStatuses,[bookId]:next}};
     const pageCount=next.pageCount;
@@ -137,25 +144,44 @@ async function renderInOffscreen(book, jobId, needPageCount, sourceUrl) {
   throw lastError;
 }
 
+// Cloud thumbnails are small independent downloads, never PDF render jobs.
+async function restoreCloudCover(book) {
+  const coverId=book.cloudPdfMetadata.coverId;
+  const count=book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:book.cloudPdfMetadata.pageCount;
+  const metadata=Number.isSafeInteger(count)&&count>0?{pageCount:count,url:book.url}:{};
+  const set=state=>setCoverStatus(book.id,{state,...metadata},book.url,coverId);
+  const cached=await services.cache.getCoverBlob(book.id).catch(()=>null);
+  if(cached?.size&&cached.type==='image/jpeg'){
+    await set('ready');return;
+  }
+  if(!await set('downloading'))return;
+  const restored=await pdfMetadata.restoreCover(book).catch(()=>false);
+  await set(restored?'ready':'download-error');
+}
+
 function scheduleCover(book, { force = false } = {}) {
-  if (!book?.tracked||(!book.url&&!cloudLocalPdf(book))) return Promise.resolve();
-  const web = recordKind(book) === 'web';
+  if (!book?.tracked||(!book.url&&!cloudLocalPdf(book)&&!book.cloudPdfMetadata?.coverId)) return Promise.resolve();
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
-  const job = coverQueue.catch(() => {}).then(async () => {
+  const job = (async()=>{
     await ready;
-    // Removed records must not be downloaded or rendered.
+    const current=await records.get(book.id);
+    if(!current?.tracked||current.url!==book.url)return;
+    const web=recordKind(current)==='web';
+    const cloudAvailable=async current=>current.cloudPdfMetadata?.coverId&&cloudCoverPresentation(current,null,(await chrome.storage.local.get(CLOUD_KEY))[CLOUD_KEY]?.mode);
+    if(await cloudAvailable(current))return restoreCloudCover(current);
+    // Serialize only PDF.js/web rendering. Recheck metadata after waiting:
+    // the catalog may have supplied a cloud cover in the meantime.
+    let restoreAfter;
+    const renderJob=coverQueue.catch(()=>{}).then(async()=>{
     const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
     const current=await records.get(book.id);
     if(!current?.tracked||current.url!==book.url)return;
+    if(await cloudAvailable(current)){restoreAfter=current;return;}
     if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)) return;
     const previous=coverStatuses[book.id];
     let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
     const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
     try {
-      if(!web&&current.cloudPdfMetadata?.coverId&&!(force&&previous?.state==='ready'&&!pageCount)&&await pdfMetadata.restoreCover(current)){
-        await setCoverStatus(book.id,{state:'ready',...metadata()},book.url);
-        return;
-      }
       const cloud=web?null:await pdfStorage.open(book,{forCover:true,signal:AbortSignal.timeout(5000)});
       if (!cloud&&(!book.url||!await mayReadCoverSource(book.url))) {
         await setCoverStatus(book.id, { state: 'permission-required',...metadata() },book.url);
@@ -193,9 +219,12 @@ function scheduleCover(book, { force = false } = {}) {
         at: Date.now(),...metadata()
       },book.url);
     }
-  }).finally(() => coverJobs.delete(book.id));
+    });
+    coverQueue=renderJob.catch(()=>{});
+    await renderJob;
+    if(restoreAfter)await restoreCloudCover(restoreAfter);
+  })().finally(() => coverJobs.delete(book.id));
   coverJobs.set(book.id, job);
-  coverQueue = job.catch(() => {});
   return job;
 }
 
@@ -219,8 +248,7 @@ listen(chrome.storage.onChanged,(changes,area)=>{
     if(key.startsWith(BOOK_PREFIX)&&book?.tracked){
       if(book.cloudPdfMetadata?.coverId&&oldValue?.cloudPdfMetadata?.coverId!==book.cloudPdfMetadata.coverId){
         Promise.resolve(coverJobs.get(book.id)).catch(()=>{}).then(async()=>{
-          const status=(await chrome.storage.local.get('coverStatuses')).coverStatuses?.[book.id];
-          if(status?.state!=='ready')await scheduleCover(book,{force:true});
+          await scheduleCover(book,{force:true});
         }).catch(()=>{});
       }else if(book.url&&oldValue?.url!==book.url)scheduleCover(book).catch(reportError);
     }
@@ -291,7 +319,7 @@ ready.then(async () => {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
-    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):shouldRecoverCover(status);
+    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status);
     if (book.tracked && recover) {
       scheduleCover(book).catch(reportError);
     }
@@ -521,7 +549,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
       const status=coverStatuses[book.id],missing=message.missing!==false;
       const recover=recordKind(book)==='web'?missing&&status?.state==='ready':
-        shouldRecoverCover(status,{missing,missingPageCount:missingCoverPageCount(book,status)});
+        (missing&&Boolean(book.cloudPdfMetadata?.coverId))||shouldRecoverCover(status,{missing,missingPageCount:missingCoverPageCount(book,status)});
       if (message.type === 'recover-cover' && !recover) {
         return { queued: false };
       }

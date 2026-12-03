@@ -79,3 +79,5 @@ mode isolation, local PDF source path restoration, backup/source restore and pos
 page pull. Independent-host production acceptance remains tracked by #64.
 
 PDF metadata is returned alongside catalog rows. Page counts are available before the cover is downloaded or PDF bytes are read. Private R2 JPEGs are cached in local IndexedDB; missing metadata is filled from existing authorized local caches or newly rendered PDFs. Metadata synchronization is independent of the full PDF archive opt-ins.
+
+Cloud PDF thumbnails with a known cover ID restore directly from the authenticated R2-backed cover endpoint, independently and concurrently with PDF rendering. The local JPEG cache wins; a missing cache displays downloading (or a download retry), never a generation prompt or source-PDF permission request. Only records without an available cloud thumbnail use the PDF renderer. Interrupted downloads retry after catalog sync.

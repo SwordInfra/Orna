@@ -27,7 +27,7 @@ import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss,
 import { renderWebFallback } from './web-covers.mjs';
 import { recordKind } from './core.mjs';
 import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
-import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
+import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
   coverObjectUrl,
@@ -143,7 +143,7 @@ const categoryManager = createCategoryManager(document,{
 
 async function load() {
   const version=++loadVersion;
-  const [data,pdfStatuses] = await Promise.all([createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses']),readPdfStorageStatuses(libraryApi)]);
+  const [data,pdfStatuses] = await Promise.all([createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses','ornaCloudProgressV1']),readPdfStorageStatuses(libraryApi)]);
   await pageLibrary.assertActive();
   if(version!==loadVersion) return;
   const nextRecords=(data.books||[]).filter(book=>book.tracked===true);
@@ -152,7 +152,7 @@ async function load() {
   const previousPdf=state.pdfStorageStatuses;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
-  const iconsOnly=loaded&&same(state.records,nextRecords)&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&!pathlessChanged;
+  const iconsOnly=loaded&&same(state.records,nextRecords)&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&state.cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
   if(iconsOnly){
     state.pdfStorageStatuses=nextPdf;
     updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryScopedPdfStorage);
@@ -162,6 +162,7 @@ async function load() {
   state.records = nextRecords;
   state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
   state.coverStatuses = data.coverStatuses || {};
+  state.cloudMode=data.ornaCloudProgressV1?.mode;
   state.pdfStorageStatuses=pdfStatuses||{};
   linkForm.refresh(state.categories);
   categoryManager.refresh();
@@ -375,9 +376,9 @@ function recordRow(book) {
     pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryScopedPdfStorage
   }));
   const status = isWeb ? undefined : state.coverStatuses[book.id];
-  if (status?.state === 'permission-required') {
+  if (!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'permission-required') {
     description.append(text('small', 'cover-info', t('封面尚未授权，点击左侧「授权生成」')));
-  } else if (status?.state === 'error') {
+  } else if (!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'error') {
     const reason = text('small', 'cover-info cover-error', t('封面失败：{0}',translateError(status.error || t('请重试'))));
     reason.title = translateError(status.error || t('封面生成失败'));
     description.append(reason);
@@ -429,9 +430,10 @@ function recordRow(book) {
   return row;
 }
 function renderCover(book, target) {
-  if(!book.url&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id]))return;
-  const token = renderToken;
   const status = state.coverStatuses[book.id];
+  const cloudCover=cloudCoverPresentation(book,status,state.cloudMode);
+  if(!book.url&&!cloudStoredLocal(book,state.pdfStorageStatuses[book.id])&&!cloudCover)return;
+  const token = renderToken;
   const isCurrent = () => target.isConnected && token === renderToken;
   const showBlob = blobUrl => {
     if (!blobUrl || !isCurrent()) {
@@ -446,9 +448,23 @@ function renderCover(book, target) {
   };
   const fallback = () => {
     if (!isCurrent()) return;
-    if (shouldRecoverCover(status, { missing: true }) && !coverAttempts.has(book.id)) {
+    if ((cloudCover||shouldRecoverCover(status, { missing: true })) && !coverAttempts.has(book.id)) {
       coverAttempts.add(book.id);
       command('recover-cover', { bookId: book.id }).catch(console.warn);
+    }
+    if(cloudCover){
+      if(cloudCover==='download-error'){
+        const retry=text('button','retry-cover',t('重试下载'));
+        retry.title=t('云端封面下载失败');
+        retry.addEventListener('click',async()=>{
+          retry.disabled=true;
+          try{await command('generate-cover',{bookId:book.id});}
+          catch(error){$('#records-status').textContent=translateError(error);}
+          finally{if(retry.isConnected)retry.disabled=false;}
+        });
+        target.append(retry);
+      }else target.append(text('span','cover-hint',t('下载中…')));
+      return;
     }
     if (status?.state === 'rendering') {
       target.append(text('span', 'cover-hint', t('生成中…')));
@@ -492,7 +508,7 @@ function renderCover(book, target) {
   }).catch(() => fallback());
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(console.error);
 

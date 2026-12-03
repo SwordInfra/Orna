@@ -156,3 +156,35 @@ test('the new baseline never replays cached legacy cloud rows, even for the same
     assert.deepEqual(f.data[libraryStorageKey('quarantine',LIBRARY_KEY)],catalog);
   }finally{router.dispose();}
 });
+
+test('cloud covers download independently, retry without reading the original PDF, and reuse cached JPEGs',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const c=await f.open(),{services:s}=c;
+  const books=['first','second'].map(id=>({id,tracked:true,kind:'pdf',type:'online',url:'https://example.test/'+id+'.pdf',title:id,
+    cloudPdfMetadata:{userId:'A',coverId:crypto.randomUUID(),pageCount:12},pdfMetadata:{url:'https://example.test/'+id+'.pdf',pageCount:12}}));
+  const jpeg=new Blob([new Uint8Array([255,216,255,217])],{type:'image/jpeg'});
+  let release,entered;const gate=new Promise(r=>release=r),both=new Promise(r=>entered=r);
+  const calls=[];let fail=true,originalReads=0;
+  s.pdfStorage.open=async()=>{originalReads++;return null;};
+  s.pdfMetadata.restoreCover=async book=>{
+    calls.push(book.id);if(calls.length===2)entered();
+    await gate;
+    if(book.id==='first'&&fail)return false;
+    await s.cache.putCover(book.id,jpeg);return true;
+  };
+  try{
+    await s.records.replace(books);
+    const jobs=books.map(book=>c.scheduleCover(book,{force:true}));
+    let timer;try{await Promise.race([both,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('cloud cover downloads must overlap')),1500))]);}finally{clearTimeout(timer);release();}
+    await Promise.all(jobs);
+    const statuses=async()=>(await s.storage.get('coverStatuses')).coverStatuses;
+    assert.equal((await statuses()).first.state,'download-error');
+    assert.equal((await statuses()).second.state,'ready');
+    assert.equal(originalReads,0);
+    fail=false;await c.scheduleCover(books[0],{force:true});
+    assert.equal((await statuses()).first.state,'ready');
+    await c.scheduleCover(books[1],{force:true});
+    assert.deepEqual(calls.sort(),['first','first','second']);
+    assert.equal(originalReads,0);
+  }finally{release();c.dispose();}
+});

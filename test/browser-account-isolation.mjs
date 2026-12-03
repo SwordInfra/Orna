@@ -5,6 +5,7 @@ import {setFixtureCredential} from './browser-fixture-login.mjs';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
+import {libraryKey} from '../src/cloud-library.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -16,8 +17,9 @@ const extension=join(root,'extension'),profile=join(root,'profile');
 let context;
 let online=true,mode='orna_cloud';
 const requests=[];
-const server=createServer((req,res)=>{
-  const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':null;
+let cloudRows=[],releaseCovers,coverGate,failedCover=false,coverAttempts=0,cloudJpeg;
+const server=createServer(async(req,res)=>{
+  const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':req.headers.authorization==='Bearer '+'c'.repeat(43)?'C':null;
   requests.push({path:req.url,user});
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   if(req.method==='OPTIONS')return json({});
@@ -25,6 +27,18 @@ const server=createServer((req,res)=>{
   if(!user)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
   if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
+  if(user==='C'&&req.url==='/api/orna/v1/library/list'){
+    let body='';for await(const part of req)body+=part;
+    const after=JSON.parse(body).after;
+    const records=cloudRows.filter(row=>row.sequence>after);
+    return json({records,next_cursor:records.at(-1)?.sequence??after,has_more:false,pdf_metadata_supported:true});
+  }
+  if(user==='C'&&req.url==='/api/orna/v1/progress/pull')return json({records:[]});
+  if(user==='C'&&req.url.startsWith('/api/orna/v1/pdf-metadata/')&&req.url.endsWith('/cover')){
+    coverAttempts++;await coverGate;
+    if(req.url.includes(cloudRows[0].key)&&!failedCover){failedCover=true;return json({error:'temporary_failure'},503);}
+    res.writeHead(200,{'content-type':'image/jpeg','cache-control':'no-store','access-control-allow-origin':'*'});return res.end(cloudJpeg);
+  }
   if(req.url==='/api/orna/v1/library/list')return json({error:'library_consent_required'},403);
   return json({error:'unavailable'},503);
 });
@@ -112,4 +126,41 @@ try{
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
   assert.equal((await send('export-backup')).backup.records.length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
-}finally{await context?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
+  await library.close();await second.close();
+  // A fresh identity has no records or cache. Hold both cloud GETs to
+  // inspect the initial UI, fail one download, then exercise its retry.
+  online=true;mode='orna_cloud';
+  coverGate=new Promise(resolve=>releaseCovers=resolve);
+  cloudJpeg=Buffer.from(await control.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=40;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#8261c5';ctx.fillRect(0,0,32,40);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }),'base64');
+  cloudRows=await Promise.all(['Alpha','Beta'].map(async(title,i)=>{
+    const payload={kind:'record',source:'online_pdf',url:apiOrigin+'/original/'+title+'.pdf',local_id:null,content_hash:null,title,category_id:null,reading_status:'unread',created_at:1};
+    return {key:await libraryKey('C',payload),payload,revision:1,sequence:i+1,mutation_id:crypto.randomUUID(),updated_at:1,pdf_metadata:{page_count:12,cover_id:crypto.randomUUID()}};
+  }));
+  let coverPage=await context.newPage();await coverPage.goto(origin+'/src/library.html');
+  coverPage=await setFixtureCredential(coverPage,{user:{id:'C',name:'C',email:'C@test.invalid'},token:'c'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:C',expiresAt:Date.now()+3600000});
+  const row=title=>coverPage.locator('.record-row').filter({hasText:title});
+  try{
+    for(const title of ['Alpha','Beta']){
+      await row(title).locator('.record-cover').getByText('Downloading…',{exact:true}).waitFor({timeout:30000});
+      assert.equal(await row(title).getByRole('button',{name:'Generate cover',exact:true}).count(),0);
+    }
+    const deadline=Date.now()+5000;
+    while(coverAttempts<2&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));
+    assert.equal(coverAttempts,2,'both cloud GETs must be in flight before either completes');
+  }finally{releaseCovers();}
+  const retry=row('Alpha').getByRole('button',{name:'Retry download',exact:true});
+  await retry.waitFor({timeout:15000});await retry.click();
+  for(const title of ['Alpha','Beta'])await row(title).locator('.record-cover img').waitFor({timeout:15000});
+  assert.equal(coverAttempts,3,'one failed GET is retried exactly once');
+  assert.equal(requests.filter(r=>r.path.startsWith('/original/')).length,0,'never fetch original PDF for a known cloud thumbnail');
+  await coverPage.reload();
+  for(const title of ['Alpha','Beta'])await row(title).locator('.record-cover img').waitFor({timeout:15000});
+  assert.equal(coverAttempts,3,'cached cloud covers survive a page reload');
+  await coverPage.close();
+  console.log('PASS first login: concurrent cloud cover GETs, download-only UI, retry, cached reload, no original PDF read');
+
+}finally{releaseCovers?.();await context?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
