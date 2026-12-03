@@ -2,16 +2,16 @@
    The darker accent keeps white button text comfortably readable. */
 :root {
   color-scheme: light;
-  --bg: #e3dbf2;
-  --popup-bg: #eee8f8;
+  --bg: #efedf2;
+  --popup-bg: #f5f3f8;
   --card: #ffffff;
   --ink: #29243b;
   --muted: #63596e;
-  --line: #d5cbe6;
+  --line: #ddd7e6;
   --accent: #7952c8;
   --accent-dark: #6542b7;
   --accent-pale: #f0eafb;
-  --accent-soft: #ded0f4;
+  --accent-soft: #e9e1f4;
   --accent-border: #d5c5ed;
   --accent-focus: #b29be5;
   --hover-surface: #f7f3fd;
@@ -165,7 +165,7 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .site-header { display: flex; justify-content: space-between; align-items: center; padding: 20px max(30px, calc((100% - 1180px)/2)); background:var(--card); border-bottom: 1px solid var(--line); }
 .header-caption { font-size: 12px; color: var(--muted); }
 .library-main { display:grid; grid-template-columns:198px minmax(0,1fr); width:100%; max-width:1180px; min-height:calc(100dvh - 78px); margin:0 auto; }
-.library-tabs { flex-direction:column; gap:6px; padding:24px 14px; border-bottom:0; border-right:1px solid var(--line); background:var(--popup-bg); }
+.library-tabs { flex-direction:column; gap:6px; padding:16px 14px; border-bottom:0; border-right:1px solid var(--line); background:var(--popup-bg); }
 .library-tabs .top-tab { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:7px; text-align:left; font-size:14px; }
 .library-tabs .top-tab svg { flex:0 0 17px; width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 .library-tabs .top-tab.active { background:var(--accent-soft); color:var(--accent-dark); }
@@ -327,7 +327,7 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .add-mode-toggle:hover { color:var(--accent-dark); }
 
 /* Full-page add: independent source modes, compact shared category form. */
-.library-add-panel { max-width:660px; padding:24px; }
+.library-add-panel { padding:24px; }
 .add-page-title { font-size:21px; margin:0 0 4px; letter-spacing:-.3px; }
 .add-page-description { font-size:12px; color:var(--muted); margin:0 0 20px; }
 .add-methods { display:flex; gap:4px; padding:4px; background:var(--hover-surface); border:1px solid var(--line); border-radius:10px; margin-bottom:18px; }
@@ -822,9 +822,13 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .library:has(#view-records:not([hidden])) .library-tabs { border-right:0; }
 .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--record-control); color:var(--accent-dark); }
 .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after { display:none; }
+/* Keep the visible cards on the same grid edges when switching views. */
+.library #view-records:not([hidden]),
+.library #view-add:not([hidden]) { margin:16px 0 16px 8px; }
+.library #view-add:not([hidden]) { padding:0; align-self:start; }
 .library #view-records:not([hidden]) {
   background:var(--record-panel); border:1px solid var(--line); border-radius:12px;
-  margin:16px 0 16px 8px; padding:12px 20px 0;
+  padding:12px 20px 0;
 }
 .library #view-records .records-header { background:var(--record-panel); }
 .library #view-records .record-rows {
@@ -858,10 +862,14 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
   .library #view-records:not([hidden]) { padding-inline:14px; }
 }
 @media(max-width:650px) {
-  .library #view-records:not([hidden]) { margin:8px 12px 12px; }
+  .library #view-records:not([hidden]),
+  .library #view-add:not([hidden]) { margin:8px 12px 12px; }
+  .library:has(#view-add:not([hidden])) .library-main { grid-template-rows:auto 1fr; }
 }
 @media(max-width:480px) {
-  .library #view-records:not([hidden]) { padding-inline:10px; margin-inline:8px; }
+  .library #view-records:not([hidden]),
+  .library #view-add:not([hidden]) { margin-inline:8px; }
+  .library #view-records:not([hidden]) { padding-inline:10px; }
   .library #view-records .record-row { min-height:0; padding:12px 0; }
 }
 
@@ -909,7 +917,9 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .crx-update-card[data-state="native-unavailable"] .crx-update-status,
 .crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
 .crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
-.crx-update-banner > svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:var(--accent-dark); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.crx-update-icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.settings-nav .crx-update-icon { stroke-width:2; }
+.crx-update-banner > .crx-update-icon { width:19px; height:19px; flex-shrink:0; color:var(--accent-dark); }
 .crx-update-banner span { flex:1; min-width:0; font-weight:600; }
 .crx-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
 .crx-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
