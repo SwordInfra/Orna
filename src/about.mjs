@@ -4,7 +4,7 @@ import { contentAccessOrigins } from './cover-authorization.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
-import { t, localizeStatic, getLanguagePreference } from './i18n.mjs';
+import { t, localizeStatic, getLanguagePreference, getLocale } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
 export function installAbout(doc = document, manifest = chrome.runtime.getManifest()) {
   const entry = doc.querySelector('#settings-dialog #open-about');
@@ -140,7 +140,7 @@ export function installSettings(doc = document, language, send = message => chro
   const error = dialog.querySelector('#language-error');
   const picker = createOptionPicker(mount, {
     initialValue:getLanguagePreference(),
-    options:[{id:'auto',name:t('跟随浏览器')},{id:'zh-CN',name:'简体中文'},{id:'en',name:'English'}],
+    options:[{id:'auto',name:t('跟随浏览器')},{id:'en',name:'English'},{id:'zh-CN',name:'简体中文'},{id:'zh-TW',name:'繁體中文'},{id:'ja',name:'日本語'}],
     async onSelect(value) {
       error.hidden = true;
       if (!language || value === getLanguagePreference()) return;
@@ -252,7 +252,7 @@ export function installSettings(doc = document, language, send = message => chro
     cloudNote.hidden=!note;
     cloudNote.dataset.state=error?'error':'';
     cloudLast.hidden=!(Number.isFinite(lastSyncAt)&&lastSyncAt>0);
-    cloudLast.textContent=cloudLast.hidden?'':t('最近成功同步：{0}',new Date(lastSyncAt).toLocaleString());
+    cloudLast.textContent=cloudLast.hidden?'':t('最近成功同步：{0}',new Date(lastSyncAt).toLocaleString(getLocale()));
     cloudAttach.hidden=!(state==='account-changed'&&mode==='orna_cloud');
     cloudConsent.hidden=!(state==='enabled'&&result.consentRequired);
     cloudSync.hidden=state!=='enabled';
