@@ -1,5 +1,6 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "Orna 已成功更新至 {0}。": "Orna was successfully updated to {0}.",
   "发现新版本。": "A new version is available.",
   "正在下载更新…": "Downloading update…",
   "浏览器正在准备更新，请稍候。": "Your browser is preparing the update.",

@@ -1,4 +1,4 @@
-import {installCrxUpdateUI} from './crx-update-ui.mjs';
+import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
@@ -492,7 +492,14 @@ window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){
   const hash=window.location.hash;
-  if(openSettingsRoute(hash,()=>$('#open-settings').click(),settingsNavigation))return;
+  if(openSettingsRoute(hash,()=>$('#open-settings').click(),settingsNavigation)){
+    if(hash==='#settings-update-success'){
+      const url=new URL(window.location.href);url.searchParams.delete('updated');url.hash='settings-update';
+      window.history.replaceState(null,'',url.href);
+      void showUpdateSuccess(chrome,addToast.success);
+    }
+    return;
+  }
   if(hash!=='#records'&&hash!=='#signed-in')return;
   show('records');
   if(hash==='#signed-in')addToast.success(t('登录成功'));
