@@ -55,6 +55,15 @@ separate and never use the account. No scenario restores the previous settings.
 | cloud_upgrade | Cloud | On | On | cloud |
 | off_upgrade | Off | Off | Off | source |
 
+Production authorization uses the repository's pinned `ORNA_CRX_PUBLIC_KEY`
+and `ORNA_CRX_EXTENSION_ID`. The preparation job checks their correspondence,
+and both disposable browser payloads use that public manifest key, including
+both sides of historical file-replacement tests. No production private key is
+used. This validates Cloud APIs under the approved client ID, not the signed
+CRX install/update transport or client-code attestation. PR smoke and isolated
+upgrade fixtures retain their separate test identity. Isolated backend fixtures
+explicitly configure their own test-only ID.
+
 The same protected environment and existing `ORNA_TEST_EMAIL` /
 `ORNA_TEST_PASSWORD` secrets are used for all scenarios. Cloud-to-Off requires
 the API's explicit disable confirmation and deletes the dedicated test account's

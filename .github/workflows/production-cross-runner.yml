@@ -111,6 +111,8 @@ jobs:
       - name: Set and verify the complete scenario settings
         env:
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
           ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
           ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
         run: node test/prepare-production-scenario.mjs
@@ -156,6 +158,8 @@ jobs:
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
           ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}
+          ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
+          ORNA_CRX_EXTENSION_ID: ${{ vars.ORNA_CRX_EXTENSION_ID }}
           ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
           ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json

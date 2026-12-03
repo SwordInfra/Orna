@@ -13,7 +13,7 @@ import {verifyCloudUpgrade} from './cloud-upgrade-evidence.mjs';
 import {recordKey} from '../src/cloud-progress.mjs';
 import {edgePdfRecordId,parseEdgeProgress} from '../src/native-progress.mjs';
 import {cloudReaderPath} from '../src/core.mjs';
-import {openProductionSession,assertScenarioSettings} from './production-cloud-auth.mjs';
+import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume} from './upgrade-retention-evidence.mjs';
@@ -22,6 +22,8 @@ const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
 assert.ok(['A','B'].includes(role)&&['smoke','production','upgrade'].includes(mode));
 const production=mode==='production',upgrade=mode==='upgrade';
+const productionIdentity=production?productionAcceptanceIdentity():null;
+const fixtureId=productionIdentity?.id??(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim();
 const oldPayload=process.env.ORNA_OLD_PAYLOAD;
 
 const pair=process.env.ORNA_ACCEPTANCE_PAIR||'edge';
@@ -77,7 +79,7 @@ async function launch(home,initialize=true){
   let id=0;const pending=new Map();
   d.ws.onmessage=e=>{const x=JSON.parse(e.data);if(pending.has(x.id)){const [r,j,t]=pending.get(x.id);clearTimeout(t);pending.delete(x.id);x.error?j(Error(x.error.message)):r(x.result);}};
   d.send=(method,params={},sessionId)=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout '+method));},5000);pending.set(n,[r,j,t]);d.ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));});
-  const ext=initialize?await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker'):{url:'chrome-extension://'+(await readFile('test/fixtures/upgrade/extension-id.txt','utf8')).trim()+'/src/background.js'};
+  const ext=initialize?await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker'):{url:'chrome-extension://'+fixtureId+'/src/background.js'};
   d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
   if(initialize){
   if(withUpgrade){
@@ -96,6 +98,7 @@ async function launch(home,initialize=true){
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
   d.clientId=new URL(ext.url).host;
+  assert.equal(d.clientId,fixtureId,'acceptance extension identity');
   return d;
 }
 async function call(d,namespace,type,params={}){
@@ -612,12 +615,14 @@ async function setupEdge(){
   if(production){
     // Equivalent to the user granting the optional SwordLab origin at login.
     // Only the disposable manifest grants it; all shipped JS/API URLs unchanged.
+    manifest.key=productionIdentity.key;
     manifest.host_permissions.push('https://swordlab.dev/*');
     if(scenario==='library_storage'&&role===uploader)manifest.host_permissions.push('https://mozilla.github.io/*');
     await writeFile(manifestPath,JSON.stringify(manifest));
     if(cloudUpgrade||offUpgrade){
       const candidatePath=join(temp,'candidate','manifest.json');
       const candidate=JSON.parse(await readFile(candidatePath,'utf8'));
+      candidate.key=productionIdentity.key;
       if(!candidate.host_permissions.includes('https://swordlab.dev/*'))candidate.host_permissions.push('https://swordlab.dev/*');
       await writeFile(candidatePath,JSON.stringify(candidate));
     }
@@ -628,6 +633,7 @@ try{
   if(mixedChrome){
     await runChromeNative({
       oldPayload:withUpgrade?oldPayload:undefined,
+      extensionIdentity:productionIdentity,
       prepareManifest(manifest){
         if(production&&!manifest.host_permissions.includes('https://swordlab.dev/*'))manifest.host_permissions.push('https://swordlab.dev/*');
         if(scenario==='library_storage'&&role===uploader)manifest.host_permissions.push('https://mozilla.github.io/*');
@@ -639,7 +645,10 @@ try{
       }
     });
   }else await accept(await setupEdge());
-  if(production)assert.deepEqual(await session.settings(),report.settings,'scenario settings changed during acceptance');
+  if(production){
+    assert.deepEqual(await session.settings(),report.settings,'scenario settings changed during acceptance');
+    report.authIdentity={id:productionIdentity.id,transport:'unpacked-public-key-fixture'};
+  }
   report.result='passed';
 }catch(e){
   // Never emit raw request headers, cookies, credentials or response bodies.

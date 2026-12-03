@@ -1,10 +1,27 @@
-import {createHash} from 'node:crypto';
+import {createHash,createPublicKey} from 'node:crypto';
 import assert from 'node:assert/strict';
 // Production acceptance uses ordinary verified-account login and the same
 // PKCE exchange as Orna. Never grant D1 admin access to a runner or log secrets.
 import {createAuthorization,parseCallback} from '../src/account-client.mjs';
 
 const origin='https://swordlab.dev';
+// Public identity only. The protected production harness uses disposable
+// unpacked profiles; it does not claim to validate signed CRX installation.
+export function productionAcceptanceIdentity(env=process.env){
+  const id=env.ORNA_CRX_EXTENSION_ID,key=env.ORNA_CRX_PUBLIC_KEY;
+  try{
+    assert.match(id,/^[a-p]{32}$/);
+    assert.equal(typeof key,'string');
+    const der=Buffer.from(key,'base64');
+    assert.equal(der.toString('base64'),key);
+    const publicKey=createPublicKey({key:der,format:'der',type:'spki'});
+    assert.equal(publicKey.asymmetricKeyType,'rsa');
+    const actual=createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
+    assert.equal(actual,id);
+    return {id,key};
+  }catch{throw Error('Invalid or missing production CRX public identity');}
+}
+
 export function scenarioSettings(scenario){
   const policies={
     progress:['orna_cloud',false,false,'source'],

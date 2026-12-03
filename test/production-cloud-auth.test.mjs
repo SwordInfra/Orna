@@ -126,3 +126,16 @@ test('Off browser acceptance only reads an already-Off account',async()=>{
   await assert.rejects(openProductionSession({email,password,clientId:id,fetcher:cloud.fetcher,expectedMode:'off'}),/must be verified/);
   assert.equal(cloud.writes.length,0);
 });
+
+test('production acceptance pins the configured public signing identity, not a legacy test ID',async()=>{
+  const {generateKeyPairSync,createHash}=await import('node:crypto');
+  const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const der=publicKey.export({format:'der',type:'spki'}),key=der.toString('base64');
+  const expected=createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
+  const {productionAcceptanceIdentity}=await import('./production-cloud-auth.mjs');
+  const env={ORNA_CRX_PUBLIC_KEY:key,ORNA_CRX_EXTENSION_ID:expected};
+  assert.deepEqual(productionAcceptanceIdentity(env),{id:expected,key});
+  assert.throws(()=>productionAcceptanceIdentity({}),/identity/i);
+  assert.throws(()=>productionAcceptanceIdentity({...env,ORNA_CRX_EXTENSION_ID:'a'.repeat(32)}),/identity/i);
+  assert.throws(()=>productionAcceptanceIdentity({...env,ORNA_CRX_PUBLIC_KEY:'not a key'}),/identity/i);
+});
