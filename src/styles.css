@@ -2,16 +2,16 @@
    The darker accent keeps white button text comfortably readable. */
 :root {
   color-scheme: light;
-  --bg: #f5f3fa;
-  --popup-bg: #faf8fd;
+  --bg: #e3dbf2;
+  --popup-bg: #eee8f8;
   --card: #ffffff;
   --ink: #29243b;
-  --muted: #756b80;
-  --line: #e5dff0;
+  --muted: #63596e;
+  --line: #d5cbe6;
   --accent: #7952c8;
   --accent-dark: #6542b7;
   --accent-pale: #f0eafb;
-  --accent-soft: #e8dff8;
+  --accent-soft: #ded0f4;
   --accent-border: #d5c5ed;
   --accent-focus: #b29be5;
   --hover-surface: #f7f3fd;
@@ -28,7 +28,7 @@
   --error-text: #a61c2f;
   --error-bg: #fff1f2;
   --error-border: #e8b8bf;
-  --shadow: 0 5px 24px rgba(66, 38, 113, .045);
+  --shadow: 0 6px 24px rgba(66, 38, 113, .10);
   --menu-shadow: 0 13px 38px rgba(66, 38, 113, .15);
   --small-shadow: 0 10px 28px rgba(66, 38, 113, .13);
   --modal-shadow: 0 18px 65px rgba(52, 37, 79, .19);
@@ -934,7 +934,15 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 :root:not([data-theme="dark"]) .library :is(.library-tabs,.settings-nav) { background:var(--bg); border-right:0; }
 :root:not([data-theme="dark"]) .library .library-tabs .top-tab.active,
 :root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--accent-soft); color:var(--accent-dark); box-shadow:inset 3px 0 var(--accent); }
+/* Paint the viewport itself, including the space below a short empty panel. */
+:root:not([data-theme="dark"]):has(> body.library),
+:root:not([data-theme="dark"]):has(> body.account-page) { background:var(--bg); }
 :root:not([data-theme="dark"]) .library #view-records:not([hidden]) { box-shadow:var(--shadow); }
+/* An empty library is a compact card, not a full-height blank white sheet.
+   Keep the populated records panel and its independent scroller unchanged. */
+:root:not([data-theme="dark"]) .library #view-records:not([hidden]):has(.empty-state-content) {
+  align-self:start; max-height:100%;
+}
 :root:not([data-theme="dark"]) .records-page-title { display:block; font-size:21px; line-height:1.35; margin:8px 0 12px; font-weight:700; }
 :root:not([data-theme="dark"]) .library .reading-view.active::after { height:3px; }
 :root:not([data-theme="dark"]) .library .reading-view.active .reading-view-count { background:var(--accent-soft); border-radius:8px; padding:2px 6px; }
@@ -944,7 +952,7 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 :root:not([data-theme="dark"]) .library .library-about-entry > .outline:hover { background:var(--accent-pale); border-color:var(--accent-border); }
 :root:not([data-theme="dark"]) :is(.library,.popup) [data-account-entry]:not([data-account-state="signed-in"]) { background:var(--primary-fill); border-color:var(--primary-fill); color:#fff; }
 :root:not([data-theme="dark"]) :is(.library,.popup) [data-account-entry]:not([data-account-state="signed-in"]):hover { background:var(--primary-hover); border-color:var(--primary-hover); }
-:root:not([data-theme="dark"]) .library #view-records .empty-state { background:var(--popup-bg); border-color:var(--accent-border); }
+:root:not([data-theme="dark"]) .library #view-records .empty-state { background:var(--popup-bg); border-color:var(--accent-border); border-style:solid; }
 :root:not([data-theme="dark"]) .library #view-records .empty-state:has(.empty-state-content) { padding:29px 16px 31px; }
 :root:not([data-theme="dark"]) .library .empty-state:has(.empty-state-content) .empty-state-legacy { display:none; }
 :root:not([data-theme="dark"]) .library .empty-state-content { display:flex; flex-direction:column; align-items:center; gap:10px; }

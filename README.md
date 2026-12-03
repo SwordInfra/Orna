@@ -18,7 +18,7 @@ These documents ship with the extension and work without a network connection. T
 
 Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
-The light theme separates the lavender canvas, white content surfaces and violet selected navigation. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+The light theme separates a visibly lavender viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
 
 ## Two entry points
 

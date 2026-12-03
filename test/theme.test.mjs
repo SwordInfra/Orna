@@ -42,12 +42,13 @@ test('light palette separates the lavender canvas, white cards and stronger bran
   const css=await readFile('src/styles.css','utf8');
   const light=css.match(/:root\s*\{([^}]+)\}/)[1];
   const tokens=Object.fromEntries([...light.matchAll(/--([\w-]+):\s*(#[a-f\d]{6})\s*;/gi)].map(m=>[m[1],m[2]]));
-  assert.equal(tokens.bg,'#f5f3fa');
   assert.equal(tokens.card,'#ffffff');
-  assert.equal(tokens['accent-soft'],'#e8dff8');
   assert.equal(tokens['primary-fill'],'#7952c8');
   assert.equal(tokens['primary-fill'],tokens.accent);
   const contrast=(a,b)=>{const [x,y]=[luminance(rgb(a.slice(1))),luminance(rgb(b.slice(1)))].sort((x,y)=>y-x);return (x+.05)/(y+.05);};
+  assert.ok(contrast(tokens.bg,tokens.card)>=1.3,'canvas must be visibly separated from white cards');
+  assert.ok(contrast(tokens['popup-bg'],tokens.card)>=1.18,'secondary surfaces must not look white');
+  assert.ok(contrast(tokens.muted,tokens.bg)>=4.5,'muted text on the deeper canvas');
   assert.ok(contrast(tokens['accent-dark'],tokens['accent-soft'])>=4.5);
   assert.ok(contrast(tokens['primary-fill'],tokens.card)>=4.5);
 });
