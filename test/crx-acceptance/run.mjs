@@ -5,7 +5,7 @@ import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {offerUpdate} from './r2-fixture.mjs';
-import {readPolicyRows,policyConfirmed} from './policy-state.mjs';
+import {readPolicyRows,policyConfirmed,refreshLivePolicy} from './policy-state.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
@@ -132,6 +132,18 @@ try{
  let domain='';
  try{domain=command('dsconfigad',['-show']);}catch{}
  assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
+ }
+ stage='pre-authorization-browser';
+ await launch();
+ const originalPid=child.pid;
+ const policy=await page(scheme+'://policy/');
+ const reloadPolicy=policy.getByRole('button',{name:/reload policies/i});
+ await reloadPolicy.waitFor({state:'visible',timeout:15000});
+ const beforePolicy=await policy.evaluate(readPolicyRows);
+ assert.equal(policyConfirmed(beforePolicy,meta),false,'test policy must not be active before authorization');
+ await writeFile(join(evidence,'policy-before-authorization.json'),JSON.stringify(beforePolicy,null,2));
+ result.browserStartedBeforeAuthorization=true;
+ if(!win){
  stage='ordinary-profile';
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
@@ -150,9 +162,6 @@ try{
  await screenshot('installed-profile');
  }
  stage='policy';
- await launch();
- const originalPid=child.pid;
- const policy=await page(scheme+'://policy/');
  const readPolicy=async()=>{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
@@ -182,11 +191,9 @@ try{
  };
  if(win){
   stage='automatic-windows-policy';
-  // Inspect the already running browser before writing the user policy.
-  await policy.getByRole('button',{name:/reload policies/i}).waitFor({state:'visible',timeout:15000});
   let before=true;
   await windows.verifyAutomaticPolicyRefresh({
-   meta,processId:()=>child.exitCode===null&&child.signalCode===null?child.pid:null,
+   meta,processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
    read:async()=>{
     const rows=await readPolicy();
     if(before){await writeFile(join(evidence,'policy-before.json'),JSON.stringify(rows,null,2));before=false;}
@@ -196,11 +203,19 @@ try{
    refresh:async()=>{result.gpupdate=await windows.refreshPolicy(evidence);},
    wait:until
   });
-  assert.equal(child.pid,originalPid);
   result.automaticPolicyRefreshConfirmed=true;
  }else{
-  await until(async()=>policyConfirmed(await readPolicy(),meta),30000,'browser policy not active');
+  await policy.bringToFront();
+  const beforeRefresh=await policy.evaluate(readPolicyRows);
+  await writeFile(join(evidence,'policy-before-refresh.json'),JSON.stringify(beforeRefresh,null,2));
+  result.policyAlreadyActiveBeforeRefresh=policyConfirmed(beforeRefresh,meta);
+  await refreshLivePolicy({
+   processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
+   reload:()=>reloadPolicy.click(),wait:until,meta,read:readPolicy
+  });
  }
+ assert.equal(child.pid,originalPid);
+ result.livePolicyRefreshConfirmed=true;
  result.policyConfirmed=true;
  stage='website-install';
  const install=await context.newPage();
@@ -224,7 +239,8 @@ try{
   try{console.log('browser UI:',win?windows.consent(child.pid,meta.title,evidence):screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
- if(win){assert.equal(child.pid,originalPid,'installation must use the original browser process');result.firstInstallWithoutRestart=true;}
+ assert.equal(child.pid,originalPid,'first install must use original browser process');
+ result.firstInstallWithoutRestart=true;
  result.installed=true;
  result.nativeHostFree=true;
  const seed=await page('chrome-extension://'+meta.id+'/status.html');

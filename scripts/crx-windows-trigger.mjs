@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {comparisonForEvent} from './crx-macos-trigger.mjs';
 
-const shared=new Set(['scripts/crx_package.py','scripts/crx-release.mjs','scripts/build-installer-payload.mjs','scripts/crx-macos-trigger.mjs','scripts/crx-windows-trigger.mjs','.github/workflows/crx-windows-acceptance.yml','test/crx-acceptance/run.mjs','test/crx-acceptance/prepare.py','test/crx-acceptance/r2-fixture.mjs','test/crx-acceptance/policy-state.mjs','test/crx-acceptance/update-state.mjs','test/crx-acceptance/views.mjs']);
+const shared=new Set(['scripts/crx_package.py','scripts/crx-release.mjs','scripts/build-extension-payload.mjs','scripts/crx-macos-trigger.mjs','scripts/crx-windows-trigger.mjs','.github/workflows/crx-windows-acceptance.yml','test/crx-acceptance/run.mjs','test/crx-acceptance/prepare.py','test/crx-acceptance/r2-fixture.mjs','test/crx-acceptance/policy-state.mjs','test/crx-acceptance/update-state.mjs','test/crx-acceptance/views.mjs']);
 export function needsWindows(paths){
  return paths.some(path=>shared.has(path)||(path.startsWith('test/crx-windows/')&&!path.endsWith('.md')));
 }

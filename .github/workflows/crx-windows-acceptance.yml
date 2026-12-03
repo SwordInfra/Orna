@@ -7,7 +7,7 @@ on:
       - 'test/crx-acceptance/**'
       - 'scripts/crx_package.py'
       - 'scripts/crx-release.mjs'
-      - 'scripts/build-installer-payload.mjs'
+      - 'scripts/build-extension-payload.mjs'
       - 'scripts/crx-windows-trigger.mjs'
       - 'scripts/crx-macos-trigger.mjs'
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          node scripts/build-installer-payload.mjs "$RUNNER_TEMP/orna-payload"
+          node scripts/build-extension-payload.mjs "$RUNNER_TEMP/orna-payload"
           nonce=$(openssl rand -hex 16)
           python3 test/crx-acceptance/prepare.py "$RUNNER_TEMP/crx-test" edge "https://assets.swordlab.dev/orna/crx-ci/$nonce/" "$RUNNER_TEMP/orna-payload" "$CLOUDFLARE_ACCOUNT_ID"
       - name: Stage real signed R2 fixture

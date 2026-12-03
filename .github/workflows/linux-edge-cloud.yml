@@ -9,8 +9,8 @@ on:
       - '.github/workflows/linux-edge-cloud.yml'
       - 'manifest.json'
       - 'package*.json'
-      - 'scripts/build-installer-payload.mjs'
-      - 'installer/macos/extension-*.txt'
+      - 'scripts/build-extension-payload.mjs'
+      - 'test/fixtures/upgrade/extension-*.txt'
   workflow_dispatch:
 permissions:
   contents: read

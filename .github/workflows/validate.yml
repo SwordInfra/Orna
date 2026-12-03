@@ -39,5 +39,3 @@ jobs:
           name: orna-record-ui-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/orna-ui-screenshots
           if-no-files-found: ignore
-      - name: Verify direct distribution payload and upgrade
-        run: node test/browser-installer.mjs

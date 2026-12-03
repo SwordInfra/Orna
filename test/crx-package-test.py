@@ -1,6 +1,6 @@
 import base64, hashlib, io, json, pathlib, plistlib, subprocess, sys, tempfile, unittest, zipfile
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
-from crx_package import (ASSET_BASE, PRODUCTION_BROWSERS, INSTALL_PAGE, build_crx, verify_crx, public_der, extension_id, profile_bytes, production_manifest, make_zip, unpack_crx)
+from crx_package import (ASSET_BASE, PRODUCTION_BROWSERS, INSTALL_PAGE, build_crx, verify_crx, public_der, extension_id, profile_bytes, production_manifest, make_zip, unpack_crx, load_payload)
 
 class CRXPackage(unittest.TestCase):
     def setUp(self):
@@ -11,7 +11,7 @@ class CRXPackage(unittest.TestCase):
         subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(self.key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.pub=public_der(self.key)
         self.eid=extension_id(self.pub)
-        self.manifest={'manifest_version':3,'name':'Orna','version':'0.0.57','permissions':['storage','nativeMessaging'],'key':'old','background':{'service_worker':'src/background.js'},'externally_connectable':{'matches':[INSTALL_PAGE+'*']}}
+        self.manifest={'manifest_version':3,'name':'Orna','version':'0.0.57','permissions':['storage'],'key':'old','background':{'service_worker':'src/background.js'},'externally_connectable':{'matches':[INSTALL_PAGE+'*']}}
         self.files={'manifest.json':json.dumps(production_manifest(self.manifest,self.pub)).encode(),'src/background.js':b'console.log("full runtime")','_locales/en/messages.json':b'{}','vendor/fixture.bin':b'\0\xff'}
     def test_identity_and_deterministic_full_crx(self):
         archive=make_zip(self.files)
@@ -42,6 +42,14 @@ class CRXPackage(unittest.TestCase):
         for change in [{'key':'wrong'},{'update_url':'https://example.test/update.xml'},{'permissions':['nativeMessaging']},{'manifest_version':2}]:
             modified={**self.files,'manifest.json':json.dumps({**production_manifest(self.manifest,self.pub),**change}).encode()}
             with self.assertRaises(ValueError): verify_crx(build_crx(make_zip(modified),self.key,self.pub),self.pub,'0.0.57')
+    def test_reject_retired_installer_payload(self):
+        for field in ('permissions', 'optional_permissions'):
+            with self.assertRaises(ValueError):
+                production_manifest({**self.manifest, field: ['nativeMessaging']}, self.pub)
+        (self.root/'payload').mkdir()
+        (self.root/'payload'/'installed-version.json').write_text('{}')
+        with self.assertRaises(ValueError): load_payload(self.root/'payload')
+        with self.assertRaises(ValueError): make_zip({**self.files, 'installed-version.json': b'{}'})
     def test_public_profile_scope(self):
         self.assertEqual(tuple(PRODUCTION_BROWSERS),('edge',))
     def test_profile_is_narrow_stable_and_removable(self):

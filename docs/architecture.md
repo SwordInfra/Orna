@@ -68,11 +68,11 @@ Both local-only and cloud-enabled reading use the same durable local record stor
 
 ## Safe upgrade and extension identity
 
-Unpacked extension IDs can change when the unpacked source directory is moved; removing a previous installation can also erase extension-specific `chrome.storage.local` and IndexedDB data. This revision deliberately retains the current unpacked extension identity (no new `manifest.key`) and documents **overwrite in the same directory → Reload** as the default safe upgrade path.
+The [official Web installation](https://swordlab.dev/products/orna/download/) uses a stable, signed CRX3 extension identity. The browser verifies and applies updates using the official update feed; updating in place retains extension-scoped storage and IndexedDB. See [CRX release operations](crx-release.md) for signing and distribution requirements.
 
-For changing installation locations or reinstalling, a user must first export a versioned JSON backup from the existing extension. The backup includes all opted-in webpage and PDF metadata, categories, reading statistics and optional progress (but **not** PDF bytes or IndexedDB JPEG covers). Import validates and merges, preserving existing record IDs to keep cached covers. This backup is a user-controlled file; no cloud endpoint or automatic upload is involved.
+Uninstalling or changing the extension identity may erase extension-local data. Before reinstalling, export a versioned JSON backup of local records, categories, reading statistics and optional progress. The backup does not include PDF bytes or IndexedDB JPEG covers. Import validates and merges records while preserving record IDs. Cloud Sync remains a separate, opt-in recovery mechanism.
 
-A stable signed distribution ID and seamless cross-ID migration will need a deliberate separate migration plan; retroactively adding a manifest key here would risk exposing the user to the very data-loss problem this change addresses.
+Disposable browser acceptance fixtures use their own test identity and are not production distribution packages. See [upgrade retention acceptance](upgrade-acceptance.md).
 
 ## Mixed web/PDF records
 

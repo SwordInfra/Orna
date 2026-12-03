@@ -81,3 +81,18 @@ export function policyConfirmed(rows,meta){
  };
  return exact('ExtensionInstallSources',[meta.source,meta.assetSource,meta.r2Source])&&exact('ExtensionInstallAllowlist',[meta.id]);
 }
+
+// Exercise the browser's own reload action in the very same live process.
+// An OS-level write or a newly started browser is not evidence of hot refresh.
+export async function refreshLivePolicy({processId,reload,wait,read,meta}){
+ const pid=processId();
+ if(!Number.isSafeInteger(pid)||pid<=0)throw Error('No live browser process');
+ await reload();
+ await wait(async()=>{
+  if(processId()!==pid)throw Error('browser process changed during policy refresh');
+  const rows=await read();
+  if(processId()!==pid)throw Error('browser process changed during policy refresh');
+  return policyConfirmed(rows,meta);
+ },45000,'live browser policy not active');
+ if(processId()!==pid)throw Error('browser process changed during policy refresh');
+}

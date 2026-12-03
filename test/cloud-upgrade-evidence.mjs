@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {newer} from '../src/installed-update.mjs';
+import {releaseDecision} from '../scripts/release-version.mjs';
+const newer=(next,current)=>releaseDecision(next,current)==='publish';
 export function verifyCloudUpgrade(before,after,version){
   assert.ok(newer(version,before.version));
   assert.equal(after.version,version);

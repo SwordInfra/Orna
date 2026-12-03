@@ -1,5 +1,6 @@
-import {createAboutUpdateCard} from './native-update-ui.mjs';
+import {isCrxDistribution,createCrxUpdateSection} from './crx-update-ui.mjs';
 import { extensionSettingsUrl } from './browser/identity.mjs';
+import { contentAccessOrigins } from './cover-authorization.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
@@ -31,7 +32,21 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
       <a data-about-document href="changelog.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7M3 3v6h6M12 7v5l3 2"/></svg><span>版本更新记录</span><b aria-hidden="true">›</b></a>
     </nav>
     <p class="about-copyright">© 2026 SwordLab</p>`;
-  dialog.querySelector('.about-brand').after(createAboutUpdateCard(doc,manifest));
+  if(isCrxDistribution(manifest)){
+    const version=doc.createElement('p');
+    version.className='crx-about-version';
+    version.textContent=manifest.version;
+    dialog.querySelector('.about-brand').append(version);
+  }else{
+    const version=doc.createElement('section');
+    version.className='about-version-card';
+    version.innerHTML='<div class="update-heading"><strong></strong></div><div class="update-versions"><div class="update-version"><span data-current-label></span><strong data-current-version></strong></div><span class="update-status"></span></div>';
+    version.querySelector('.update-heading strong').textContent=t('软件更新');
+    version.querySelector('[data-current-label]').textContent=t('当前版本');
+    version.querySelector('[data-current-version]').textContent=manifest.version||'—';
+    version.querySelector('.update-status').textContent=t('更新由安装渠道管理');
+    dialog.querySelector('.about-brand').after(version);
+  }
   localizeStatic(dialog);
   doc.body.append(dialog);
   bindDialog(entry, dialog);
@@ -39,7 +54,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
 }
 
 // Shared Settings dialog for the toolbar popup and full library page.
-export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme} = {}) {
+export function installSettings(doc = document, language, send = message => chrome.runtime.sendMessage(message), {inline = false, theme, manifest = doc.defaultView?.chrome?.runtime?.getManifest?.()} = {}) {
   const existing = doc.querySelector('#settings-dialog');
   if (existing) return existing;
   const entry = doc.querySelector('#open-settings');
@@ -59,31 +74,41 @@ export function installSettings(doc = document, language, send = message => chro
     </dl>
     <p id="theme-error" class="language-error" role="alert" hidden></p>
     <p id="language-error" class="language-error" role="alert" hidden></p>
-    <div class="settings-item settings-local-file" hidden>
-      <div><strong>本地 PDF 访问权限</strong><p>允许读取电脑中已收藏的 PDF 文件内容</p></div>
-      <button id="settings-file-access" class="outline" type="button">去设置</button>
-    </div>
-    <div class="about-links">
-      <button class="about-link-button" data-cover-authorization type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限<small>管理网站内容访问</small></span><b aria-hidden="true">›</b></button>
+    <div class="settings-permission-rows">
+      <div class="settings-item settings-permission-row settings-local-file" hidden>
+        <div><strong id="settings-file-title">本地 PDF 访问权限</strong><p>允许读取电脑中已收藏的 PDF 文件内容</p></div>
+        <div class="settings-row-actions"><span id="settings-file-status" class="permission-state" role="status">正在获取…</span><button id="settings-file-access" class="outline" type="button" aria-describedby="settings-file-title">去设置</button></div>
+      </div>
+      <div class="settings-item settings-permission-row">
+        <div><strong id="settings-web-title">网站内容访问</strong><p>管理网站内容访问</p></div>
+        <div class="settings-row-actions"><span id="settings-web-status" class="permission-state" role="status">正在获取…</span><button class="outline" data-cover-authorization type="button" aria-describedby="settings-web-title">去设置</button></div>
+      </div>
     </div>
     </section>
     <section id="settings-cloud" class="settings-card settings-cloud" aria-labelledby="settings-cloud-title">
       <div class="settings-cloud-heading"><h3 id="settings-cloud-title">Cloud Sync</h3><a id="settings-cloud-manage" href="https://swordlab.dev/console/orna/" target="_blank" rel="noopener noreferrer" aria-describedby="settings-cloud-console-note">前往 Console ↗</a></div>
       <p id="settings-cloud-console-note" class="settings-cloud-console-note">同步模式、PDF 云端存储等配置统一在 Console 中管理。</p>
-      <div class="settings-cloud-row"><span>同步模式</span><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
-      <div class="settings-cloud-row"><span>同步状态</span><strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong></div>
-      <p id="settings-cloud-last" class="settings-cloud-note" hidden></p>
-      <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
-      <div class="settings-cloud-actions">
-        <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读记录和进度</button>
-        <button id="settings-cloud-consent" class="outline" type="button" hidden>同意并同步记录</button>
-        <button id="settings-cloud-sync" class="outline" type="button" hidden>立即同步</button>
-        <button id="settings-cloud-retry" class="outline" type="button" hidden>重试</button>
+      <div class="settings-cloud-row"><strong>同步模式</strong><strong id="settings-cloud-mode" role="status" aria-live="polite">正在获取…</strong></div>
+      <div class="settings-cloud-row settings-cloud-sync-row">
+        <div class="settings-cloud-detail"><strong>同步状态</strong><p id="settings-cloud-last" class="settings-cloud-note" hidden></p></div>
+        <div class="settings-row-actions settings-cloud-controls">
+          <strong id="settings-cloud-status" role="status" aria-live="polite">正在获取…</strong>
+          <div class="settings-cloud-actions">
+            <button id="settings-cloud-attach" class="outline" type="button" hidden>关联此设备的阅读记录和进度</button>
+            <button id="settings-cloud-consent" class="outline" type="button" hidden>同意并同步记录</button>
+            <button id="settings-cloud-sync" class="outline" type="button" hidden>立即同步</button>
+            <button id="settings-cloud-retry" class="outline" type="button" hidden>重试</button>
+          </div>
+        </div>
       </div>
+      <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
     </section>
     ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
     <section id="settings-about" class="settings-card" aria-labelledby="open-about"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
 `;
+  if(isCrxDistribution(manifest)){
+    dialog.querySelector('#settings-about').before(createCrxUpdateSection(doc,manifest,inline));
+  }
   if (inline) {
     const general=dialog.querySelector('#settings-general');
     const appearance=doc.createElement('section');
@@ -98,11 +123,10 @@ export function installSettings(doc = document, language, send = message => chro
     permissions.className='settings-card';
     permissions.setAttribute('aria-labelledby','settings-permissions-title');
     permissions.innerHTML='<h3 id="settings-permissions-title">访问权限</h3>';
-    permissions.append(general.querySelector('.settings-local-file'),general.querySelector('.about-links'));
-    permissions.querySelector('[data-cover-authorization] span').firstChild.nodeValue='网站内容访问';
+    permissions.append(general.querySelector('.settings-permission-rows'));
     general.after(appearance,permissions);
     const backup=doc.querySelector('#settings-backup');
-    if (backup) dialog.querySelector('#settings-about').before(backup);
+    if (backup) (dialog.querySelector('#settings-update')||dialog.querySelector('#settings-about')).before(backup);
     for (const item of doc.querySelectorAll('#settings-nav [data-settings-section]')) {
       const section=dialog.querySelector('#'+item.getAttribute('aria-controls'));
       const heading=section?.querySelector('h3');
@@ -157,23 +181,40 @@ export function installSettings(doc = document, language, send = message => chro
   if (inline) entry.addEventListener('click', () => { if (!dialog.open) dialog.show(); });
   else bindDialog(entry, dialog);
   const fileAccess = dialog.querySelector('#settings-file-access');
+  const fileStatus = dialog.querySelector('#settings-file-status');
+  const webStatus = dialog.querySelector('#settings-web-status');
   const api = doc.defaultView?.chrome || globalThis.chrome;
-  const settingsUrl=api&&extensionSettingsUrl(api.runtime?.id,doc.defaultView.navigator.userAgent);
-  if (settingsUrl&&api?.extension?.isAllowedFileSchemeAccess) {
-    fileAccess.closest('.settings-local-file').hidden = false;
-    const refreshFileAccess = async () => {
-      try {
-        const allowed = await api.extension.isAllowedFileSchemeAccess();
-        fileAccess.textContent = t(allowed ? '已授权' : '去设置');
-        fileAccess.disabled = allowed;
-      } catch { fileAccess.disabled = false; }
+  const ua = doc.defaultView.navigator.userAgent;
+  const settingsUrl=api?.runtime?.id&&extensionSettingsUrl(api.runtime.id,ua);
+  const supportsFileAccess=Boolean(settingsUrl&&api?.extension?.isAllowedFileSchemeAccess);
+  let permissionGeneration=0;
+  function showPermission(status,allowed) {
+    status.dataset.granted=String(allowed===true);
+    status.textContent=allowed===true?'✓ '+t('已授权'):t(allowed===false?'未授权':'暂不可用');
+  }
+  async function refreshPermissions() {
+    const generation=++permissionGeneration;
+    const check=async(status,read)=>{
+      let allowed;
+      try { allowed=await read(); } catch {}
+      if(generation===permissionGeneration)showPermission(status,allowed);
     };
-    fileAccess.addEventListener('click', async () => {
+    await Promise.all([
+      supportsFileAccess?check(fileStatus,()=>api.extension.isAllowedFileSchemeAccess()):undefined,
+      check(webStatus,()=>api?.permissions?.contains({origins:contentAccessOrigins(ua)}))
+    ]);
+  }
+  if(supportsFileAccess) {
+    fileAccess.closest('.settings-local-file').hidden=false;
+    fileAccess.addEventListener('click',async()=>{
       await api.tabs.create({url:settingsUrl}).catch(console.error);
     });
-    entry.addEventListener('click',refreshFileAccess);
-    doc.defaultView?.addEventListener('focus',refreshFileAccess);
   }
+  entry.addEventListener('click',refreshPermissions);
+  doc.defaultView?.addEventListener('focus',refreshPermissions);
+  api?.permissions?.onAdded?.addListener(refreshPermissions);
+  api?.permissions?.onRemoved?.addListener(refreshPermissions);
+  void refreshPermissions();
   const cloudMode = dialog.querySelector('#settings-cloud-mode');
   const cloudState = dialog.querySelector('#settings-cloud-status');
   const cloudLast = dialog.querySelector('#settings-cloud-last');

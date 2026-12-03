@@ -1,9 +1,10 @@
+import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
-import {installSettingsNavigation} from './settings-navigation.mjs';
+import {installSettingsNavigation,openSettingsRoute} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
@@ -15,7 +16,6 @@ import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
 import { categoryCounts } from './category-management.mjs';
 import { installAbout, installSettings } from './about.mjs';
-import {installNativeUpdateUI} from './native-update-ui.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
@@ -48,7 +48,7 @@ $('#exit-settings').addEventListener('click',event=>{
   $('#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
-installNativeUpdateUI(document,chrome,{toast:addToast});
+installCrxUpdateUI();
 installLibraryConsent();
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
@@ -492,7 +492,7 @@ window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){
   const hash=window.location.hash;
-  if(hash==='#settings'){$('#open-settings').click();return;}
+  if(openSettingsRoute(hash,()=>$('#open-settings').click(),settingsNavigation))return;
   if(hash!=='#records'&&hash!=='#signed-in')return;
   show('records');
   if(hash==='#signed-in')addToast.success(t('登录成功'));

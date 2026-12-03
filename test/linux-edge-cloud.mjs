@@ -201,7 +201,7 @@ async function resume(d,p){
 }
 try{
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
-  execFileSync(process.execPath,['scripts/build-installer-payload.mjs',payload],{stdio:'inherit'});
+  execFileSync(process.execPath,['scripts/build-extension-payload.mjs',payload,'--upgrade-fixture'],{stdio:'inherit'});
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   manifest.host_permissions.push('http://127.0.0.1/*');

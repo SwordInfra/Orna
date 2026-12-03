@@ -7,7 +7,7 @@ on:
       - 'src/**'
       - 'vendor/**'
       - '_locales/**'
-      - 'scripts/build-installer-payload.mjs'
+      - 'scripts/build-extension-payload.mjs'
       - 'scripts/crx_package.py'
       - 'scripts/crx-release.mjs'
       - 'scripts/test-crx-build.py'
@@ -65,7 +65,7 @@ jobs:
           python3 test/crx-package-test.py
           node --test test/crx-release.test.mjs
       - name: Build common extension payload
-        run: node scripts/build-installer-payload.mjs "$RUNNER_TEMP/crx-payload"
+        run: node scripts/build-extension-payload.mjs "$RUNNER_TEMP/crx-payload"
       - name: Verify full production-format package with disposable identity
         run: python3 scripts/test-crx-build.py "$RUNNER_TEMP/crx-payload"
       - uses: actions/upload-artifact@v4

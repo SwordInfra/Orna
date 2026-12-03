@@ -19,7 +19,7 @@ test('Windows acceptance is change-scoped and only trusted branches stage fixtur
  assert.match(linux,/test\/crx-windows\/\*\.test\.mjs/);
 });
 test('Windows scope excludes macOS-specific, Linux-only, doc and version changes',()=>{
- for(const path of ['scripts/crx_package.py','scripts/crx-release.mjs','scripts/build-installer-payload.mjs','test/crx-acceptance/run.mjs','test/crx-acceptance/r2-fixture.mjs','test/crx-windows/policy.ps1','test/crx-windows/consent.ps1','test/crx-windows/cleanup-state.test.ps1','scripts/crx-windows-trigger.mjs','.github/workflows/crx-windows-acceptance.yml'])assert.equal(needsWindows([path]),true,path);
+ for(const path of ['scripts/crx_package.py','scripts/crx-release.mjs','scripts/build-extension-payload.mjs','test/crx-acceptance/run.mjs','test/crx-acceptance/r2-fixture.mjs','test/crx-windows/policy.ps1','test/crx-windows/consent.ps1','test/crx-windows/cleanup-state.test.ps1','scripts/crx-windows-trigger.mjs','.github/workflows/crx-windows-acceptance.yml'])assert.equal(needsWindows([path]),true,path);
  for(const path of ['test/crx-acceptance/ui.applescript','test/crx-acceptance/recognize.swift','test/crx-acceptance/profile-ui.mjs','.github/workflows/crx-acceptance.yml','test/crx-windows/README.md','manifest.json','package.json','src/background.js','test/linux-edge-cloud.mjs'])assert.equal(needsWindows([path]),false,path);
 });
 test('manual dispatch and missing history run; incremental unrelated pushes do not',()=>{

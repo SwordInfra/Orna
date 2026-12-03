@@ -408,7 +408,15 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .settings-item .outline { font-size:12px; padding:8px 13px; font-weight:500; }
 .settings-card #backup-status:empty { display:none; }
 .settings-card .about-links { margin-top:0; }
-.settings-card .settings-local-file { border-top:1px solid var(--line); }
+/* Shared permission row; keep the existing settings card geometry. */
+.settings-permission-row { border-top:0; }
+.settings-permission-row:not([hidden]) + .settings-permission-row { border-top:1px solid var(--line); }
+.settings-permission-row strong { font-size:14px; }
+.settings-permission-row p { margin-top:3px; }
+.settings-row-actions { display:flex; align-items:center; justify-content:flex-end; gap:12px; flex:none; }
+.permission-state { font-size:12px; color:var(--muted); white-space:nowrap; }
+.permission-state[data-granted="true"] { color:var(--accent-dark); }
+.settings-permission-row .outline { min-width:64px; }
 .settings-dialog:not(.settings-page) .settings-card { border:0; border-bottom:1px solid var(--line); border-radius:0; padding:12px 0; margin:0; }
 .settings-backup-link a { text-decoration:none; color:var(--accent-dark); }
 .settings-page .settings-cloud { padding:18px 23px; }
@@ -419,18 +427,25 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .settings-cloud-heading, .settings-cloud-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .settings-cloud-heading h3 { font-size:13px; font-weight:600; margin:0; }
 .settings-cloud-heading a { font-size:12px; color:var(--accent-dark); text-decoration:none; flex-shrink:0; white-space:nowrap; }
-.settings-cloud-console-note { margin:8px 0 12px; color:var(--muted); font-size:12px; }
+.settings-cloud-console-note { margin:9px 0 7px; color:var(--muted); font-size:12px; }
 .settings-cloud-heading a:hover { text-decoration:underline; }
-.settings-cloud-row { margin-top:11px; font-size:13px; color:var(--muted); }
-.settings-cloud-row strong { color:var(--ink); font-weight:500; text-align:right; overflow-wrap:anywhere; }
+.settings-cloud-row { padding:10px 0; gap:12px; font-size:13px; }
+.settings-cloud-row + .settings-cloud-row { border-top:1px solid var(--line); }
+.settings-cloud-row strong { color:var(--ink); font-weight:600; overflow-wrap:anywhere; }
+.settings-cloud-sync-row { padding-bottom:1px; flex-wrap:wrap; }
+.settings-cloud-detail { min-width:0; flex:1; }
+.settings-cloud-detail #settings-cloud-last { margin:3px 0 0; font-size:12px; }
+.settings-cloud-controls { flex:0 1 auto; min-width:0; flex-wrap:wrap; margin-left:auto; }
+#settings-cloud-mode, #settings-cloud-status { text-align:right; }
+#settings-cloud-status[data-state="success"]::before { content:"✓"; margin-right:5px; }
 .settings-cloud-note { margin:8px 0 0; font-size:11px; color:var(--muted); }
 #settings-cloud-status[data-state="syncing"] { color:var(--accent-dark); }
 #settings-cloud-status[data-state="success"] { color:var(--success); }
 #settings-cloud-status[data-state="error"], #settings-cloud-status[data-state="offline"],
 .settings-cloud-note[data-state="error"] { color:var(--danger); }
-.settings-cloud-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:10px; }
+.settings-cloud-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
 .settings-cloud-actions:not(:has(button:not([hidden]))) { display:none; }
-.settings-cloud-actions button { font-size:12px; padding:6px 10px; white-space:normal; }
+.settings-cloud-actions button { font-size:12px; padding:8px 13px; font-weight:500; white-space:normal; }
 
 .about-close { position:absolute; top:10px; right:12px; width:28px; height:28px; border:0; border-radius:6px; background:transparent; color:var(--muted); font-size:23px; line-height:1; }
 .about-close:hover { background:var(--accent-pale); color:var(--accent-dark); }
@@ -702,8 +717,11 @@ html:has(> body.library #view-settings:not([hidden])) { overflow:hidden; }
 .settings-page .settings-card h3 svg { color:var(--accent-dark); }
 .settings-page .settings-cloud-heading h3 { margin-bottom:0; }
 .settings-page .settings-card .about-details { padding:8px 0 2px; }
-.settings-page #settings-permissions .settings-local-file { border-top:0; }
-.settings-page #settings-permissions .about-links { border-top:1px solid var(--line); padding-top:7px; }
+@media (max-width:520px) {
+  .settings-permission-row, .settings-cloud-row { gap:8px; }
+  .settings-row-actions { gap:7px; }
+  .settings-permission-row .settings-row-actions { flex-wrap:wrap; }
+}
 .settings-page #settings-about .about-link-button { padding:3px 0; font-weight:650; font-size:16px; }
 @media (max-width:650px) {
   .library:has(#view-settings:not([hidden])) .library-main { grid-template-rows:auto minmax(0,1fr); }
@@ -867,33 +885,35 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 }
 
 /* Signed direct-distribution updates. Match the existing theme tokens. */
-.native-update-banner { display:flex; align-items:center; gap:8px; padding:8px 12px; margin:8px 16px; border:1px solid var(--accent-border); border-radius:9px; color:var(--accent-dark); background:var(--accent-pale); font-size:12px; }
-.native-update-banner[hidden], .native-update-about[hidden] { display:none; }
-.native-update-banner [data-status] { flex:1; min-width:0; font-weight:600; }
-.native-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
-.native-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
-.library .native-update-banner { max-width:1120px; margin:8px auto; }
-/* About owns one version card, using the same palette in light/dark themes. */
-.native-update-about { display:grid; gap:14px; background:var(--bg); border:1px solid var(--line); border-radius:11px; padding:14px; margin:0 0 10px; }
-.native-update-about svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+.about-version-card { display:grid; gap:14px; background:var(--bg); border:1px solid var(--line); border-radius:11px; padding:14px; margin:0 0 10px; }
 .update-heading { display:flex; align-items:center; gap:7px; color:var(--ink); font-size:13px; }
-.update-heading svg { color:var(--accent-dark); }
 .update-versions { display:flex; gap:10px; align-items:center; justify-content:space-between; min-width:0; }
 .update-version { display:grid; gap:2px; min-width:0; }
 .update-version span { color:var(--muted); font-size:11px; }
 .update-version strong { font-size:18px; line-height:1.35; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.update-arrow { color:var(--muted-icon); }
-.update-target { color:var(--accent-dark); }
-.update-target span { color:var(--accent-dark); }
 .update-status { display:grid; justify-items:center; gap:4px; min-width:0; color:var(--muted); text-align:right; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
-.update-status [data-status-icon] { display:grid; place-items:center; }
-.update-status svg { width:21px; height:21px; }
-.native-update-about[data-state="current"] .update-status { color:var(--accent-dark); }
-.native-update-about[data-state$="-error"] .update-versions { flex-wrap:wrap; }
-.native-update-about[data-state$="-error"] .update-status { width:100%; display:flex; align-items:center; justify-content:flex-start; gap:6px; text-align:left; color:var(--error-text); }
-.native-update-about[data-state="unsupported"] .update-status { max-width:57%; }
-.native-update-about > button { width:100%; min-height:33px; padding:7px 10px; font-size:12px; }
-.native-update-about .update-working { display:flex; gap:7px; align-items:center; justify-content:center; background:var(--accent-soft); border-color:transparent; color:var(--accent-dark); opacity:1; }
-.update-working svg { width:15px; height:15px; animation:orna-update-spin 1.4s linear infinite; }
-@keyframes orna-update-spin { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion:reduce) { .update-working svg { animation:none; } }
+
+/* Browser-managed CRX update: standalone settings section and notification. */
+.crx-update-content { display:flex; align-items:center; gap:14px; justify-content:space-between; flex-wrap:wrap; }
+.crx-update-versions { display:flex; gap:22px; align-items:center; flex-wrap:wrap; }
+.crx-update-versions > div { display:grid; gap:3px; }
+.crx-update-versions span { font-size:12px; color:var(--muted); }
+.crx-update-versions strong { font-size:18px; font-weight:650; font-variant-numeric:tabular-nums; }
+.crx-update-versions [data-target] strong { color:var(--accent-dark); }
+.crx-update-content button { flex-shrink:0; }
+.crx-update-status { margin:10px 0 0; font-size:12px; color:var(--muted); }
+.crx-update-card[data-state="current"] .crx-update-status,
+.crx-update-card[data-state="available"] .crx-update-status { color:var(--accent-dark); }
+.crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
+.crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
+.crx-update-banner > svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:var(--accent-dark); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.crx-update-banner span { flex:1; min-width:0; font-weight:600; }
+.crx-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
+.crx-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
+/* Notification count is the sole red accent and never reserves space when hidden. */
+.settings-nav [data-settings-section="update"], .popup #settings-update h3 { position:relative; }
+.settings-nav [data-settings-section="update"]:has(.crx-update-badge:not([hidden])) { padding-right:29px; }
+.crx-update-badge { position:absolute; right:5px; top:3px; display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; border-radius:999px; background:#d92d20; color:white; font-size:11px; line-height:1; font-weight:650; font-variant-numeric:tabular-nums; }
+.popup #settings-update h3 .crx-update-badge { right:0; top:0; }
+.crx-update-badge[hidden] { display:none; }
+.crx-update-banner[hidden], .crx-update-card [hidden] { display:none; }

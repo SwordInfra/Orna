@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="112" height="123" viewBox="0 0 112 123" font-family="DejaVu Sans, sans-serif">
-
-<rect x="1" y="1" width="110" height="121" rx="9" fill="#fcfaff" stroke="#9762cf" stroke-dasharray="4 3"/>
-<path d="M25 23H48L58 33H87V70H25Z" fill="#b38ae3"/>
-<rect x="25" y="39" width="62" height="36" rx="5" fill="#7541bb"/>
-<rect x="45" y="48" width="22" height="15" rx="3" fill="#e3ccf9"/>
-<text x="56" y="95" text-anchor="middle" font-size="13" font-weight="bold" fill="#57308f">Orna</text>
-<text x="56" y="112" text-anchor="middle" font-size="10" fill="#6f6779">Drag this folder</text>
-</svg>

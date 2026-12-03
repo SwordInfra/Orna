@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile,rename} from 'node:fs/promises';
 import {join} from 'node:path';
-import {newer} from '../src/installed-update.mjs';
+import {releaseDecision} from '../scripts/release-version.mjs';
+const newer=(next,current)=>releaseDecision(next,current)==='publish';
 
 export async function replaceUpgradePayload(installed,next,backup){
   async function inspect(path){
@@ -17,6 +18,23 @@ export async function replaceUpgradePayload(installed,next,backup){
   await rename(installed,backup);
   try{await rename(next,installed);}catch(error){await rename(backup,installed);throw error;}
   return {from:old.version,to:candidate.version};
+}
+
+// The historical unpacked updater must remain alive until it observes the
+// replacement. Worker target disappearance alone also occurs on MV3 idle.
+export async function activateUnpackedUpgrade({attachWorker,replacePayload,trigger,registered,wait,detachWorker}){
+  const worker=await attachWorker();
+  try{
+    const versions=await replacePayload();
+    await trigger();
+    await wait(async()=>{
+      const info=await registered();
+      return info?.state==='ENABLED'&&info.version===versions.to;
+    },'new extension version registered',45000);
+    return versions;
+  }finally{
+    await detachWorker(worker);
+  }
 }
 
 export function verifyUpgradeRetention(before,after,version,{signedInOff=false}={}){
