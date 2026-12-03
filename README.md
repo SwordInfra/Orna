@@ -140,7 +140,9 @@ The SQLite schema and record-ID hash are undocumented Edge internals, validated 
 ### Optional SwordLab account
 
 Use **Sign in** in the popup or full library page to open the account page.
-After signing in, Orna returns directly to My Records. The Account page shows
+Sign-in and registration open in a normal tab in the same browser window,
+not an independent authorization dialog. After signing in, Orna returns
+directly to My Records. The Account page shows
 only identity, account management and sign-out; all Cloud Sync controls are in
 Settings, including device attachment and manual sync.
 Registration, email verification, password recovery and login are hosted by
