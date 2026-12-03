@@ -11,6 +11,7 @@ import {updatePackagePresent} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
 import * as windows from '../crx-windows/platform.mjs';
+import {readUninstalledState,uninstalledStateConfirmed,extensionListStatus} from '../crx-windows/uninstalled-state.mjs';
 import {within,pollUntil} from './deadline.mjs';
 import {verifyNativeSeries} from './native-series.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -373,6 +374,14 @@ try{
  result.finalVersion=finalVersion;
  if(win){
   enterStage('windows-uninstall');
+  const installedList=await page(scheme+'://extensions/');
+  await until(async()=>{
+   const aria=await installedList.locator('body').ariaSnapshot({timeout:5000});
+   await writeFile(join(evidence,'windows-installed-list-aria.txt'),aria);
+   const status=extensionListStatus(aria,meta.title);
+   return status.ready&&status.present;
+  },30000,'installed extension missing from hydrated extension list');
+  await installedList.close();
   const details=await page(windows.extensionDetailsUrl(meta.id));
   await details.bringToFront();
   await details.getByText(meta.title,{exact:true}).first().waitFor({state:'visible',timeout:15000});
@@ -392,7 +401,7 @@ try{
    visit(document);return output;
   }),null,2));
 
-  let confirm;
+  let confirm,restartedList;
   await windows.verifyNativeRemoval({
    installed:async()=>await details.getByText(meta.title,{exact:true}).first().isVisible(),
    clickRemove:async()=>{confirm=await windows.removeFromEdge({details,meta,nativeConsent:()=>windows.uninstallConsent(child.pid,meta.title,evidence)});},
@@ -401,7 +410,7 @@ try{
    seedUnrelated:()=>windows.unrelatedPolicy('seed',evidence),
    revoke:()=>windows.removePolicy(evidence),
    checkRegistry:()=>windows.unrelatedPolicy('check',evidence),
-   restart:async()=>{await snapshot(details,'windows-after-uninstall');await stop();await launch();},
+   restart:async()=>{await snapshot(details,'windows-after-uninstall');await stop();await launch();restartedList=await page(scheme+'://extensions/');},
    policyAbsent:async()=>{
     const p=await page(scheme+'://policy/');
     try{
@@ -412,11 +421,16 @@ try{
     }finally{await p.close();}
    },
    verifyGone:async()=>{
-    const state=await updateEvidence();
-    await writeFile(join(evidence,'uninstalled-state.json'),JSON.stringify(state,null,2));
-    return !state.directories.length&&!state.Preferences&&!state['Secure Preferences'];
+    const state=await readUninstalledState(profileDir,meta.id);
+    const aria=await restartedList.locator('body').ariaSnapshot({timeout:5000});
+    const extensionList=extensionListStatus(aria,meta.title);
+    await writeFile(join(evidence,'windows-restarted-list-aria.txt'),aria);
+    await writeFile(join(evidence,'uninstalled-state.json'),JSON.stringify({...state,extensionList},null,2));
+    return extensionList.ready&&!extensionList.present&&uninstalledStateConfirmed(state);
    }
   });
+  await snapshot(restartedList,'windows-restarted-list');
+  await restartedList.close();
   result.uninstallConfirmed=true;
   result.authorizationRevoked=true;
   result.unrelatedPolicyRetained=true;
