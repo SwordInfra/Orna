@@ -3,7 +3,8 @@
 Issue [#187](https://github.com/SwordInfra/Orna/issues/187) establishes
 Schema V1 during the 0.0.x development cycle. The first released extension
 that initializes the schema marker is the compatibility baseline; it is
-not tied to 1.0.0. The framework runs at worker startup. Compatibility
+not tied to 1.0.0. The first schema-aware release is planned as 0.0.69.
+The framework runs at worker startup. Compatibility
 starts at V1; migrating pre-baseline releases is out of scope.
 
 ## Version boundaries
@@ -27,6 +28,7 @@ and safe recovery path supersede it.
 | storage.local | ornaCloudLibraryV1, ornaCloudProgressV1, ornaPdfStorageV1 | Sync identity, pending operations, conflict state and PDF storage metadata; preserve |
 | storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker | Rebuildable status, cover and profile hints |
 | IndexedDB | weblibrary-covers / covers (DB version 1) | Rebuildable cover blobs; no V1 changes |
+| storage.local | ornaCrxUpdateActivationIntent | Short-lived activation receipt, owned by the independent native update controller; not part of the user-data schema |
 | storage.session | transient samples, discovery, update and visual progress state | Ephemeral; not a durable schema migration target |
 
 The baseline is defined exclusively by the current layout and fields the
