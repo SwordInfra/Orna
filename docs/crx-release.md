@@ -12,6 +12,24 @@ Chrome and Edge use the same CRX3 bytes and extension ID. The browser verifies
 and installs updates itself; neither a Native Host nor filesystem updater is
 required.
 
+## In-extension update
+
+Production CRX installations expose **Settings → Software Update** in both the
+toolbar popup and the full library, immediately before About in both layouts. About displays only the installed version. The user initiates
+`runtime.requestUpdateCheck()`; no periodic app-owned update polling is added.
+The browser's `onUpdateAvailable` event or a successful update-check response
+offers the newer staged version. A red count of 1 appears on Software Update
+only while a newer version is pending. A dismissible floating notification
+is shown while Orna is open; dismissal is shared across views for that version
+and does not clear the count. **Update now** calls `runtime.reload()` only when the browser has
+reported an available newer version. The installed manifest remains the
+authoritative version; an update is never reported as installed before the
+new runtime loads. Browser throttling and errors are shown separately.
+Pending-version state uses extension session storage, which is cleared by
+the browser on extension update/reload. No native messaging, file replacement,
+additional download or installation permissions are used. Automatic checks
+and idle activation remain browser-managed.
+
 The production artifact is independently verified for CRX3 header, pinned RSA
 public key and ID, signature, version, manifest and safe ZIP entries. Test
 packages use disposable signing identities. The macOS acceptance harness shares

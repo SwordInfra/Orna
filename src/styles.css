@@ -874,3 +874,28 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .update-version span { color:var(--muted); font-size:11px; }
 .update-version strong { font-size:18px; line-height:1.35; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .update-status { display:grid; justify-items:center; gap:4px; min-width:0; color:var(--muted); text-align:right; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+
+/* Browser-managed CRX update: standalone settings section and notification. */
+.crx-update-content { display:flex; align-items:center; gap:14px; justify-content:space-between; flex-wrap:wrap; }
+.crx-update-versions { display:flex; gap:22px; align-items:center; flex-wrap:wrap; }
+.crx-update-versions > div { display:grid; gap:3px; }
+.crx-update-versions span { font-size:12px; color:var(--muted); }
+.crx-update-versions strong { font-size:18px; font-weight:650; font-variant-numeric:tabular-nums; }
+.crx-update-versions [data-target] strong { color:var(--accent-dark); }
+.crx-update-content button { flex-shrink:0; }
+.crx-update-status { margin:10px 0 0; font-size:12px; color:var(--muted); }
+.crx-update-card[data-state="current"] .crx-update-status,
+.crx-update-card[data-state="available"] .crx-update-status { color:var(--accent-dark); }
+.crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
+.crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
+.crx-update-banner > svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:var(--accent-dark); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.crx-update-banner span { flex:1; min-width:0; font-weight:600; }
+.crx-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
+.crx-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
+/* Notification count is the sole red accent and never reserves space when hidden. */
+.settings-nav [data-settings-section="update"], .popup #settings-update h3 { position:relative; }
+.settings-nav [data-settings-section="update"]:has(.crx-update-badge:not([hidden])) { padding-right:29px; }
+.crx-update-badge { position:absolute; right:5px; top:3px; display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; border-radius:999px; background:#d92d20; color:white; font-size:11px; line-height:1; font-weight:650; font-variant-numeric:tabular-nums; }
+.popup #settings-update h3 .crx-update-badge { right:0; top:0; }
+.crx-update-badge[hidden] { display:none; }
+.crx-update-banner[hidden], .crx-update-card [hidden] { display:none; }

@@ -1,6 +1,6 @@
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
-import {replaceUpgradePayload} from './upgrade-retention-evidence.mjs';
+import {replaceUpgradePayload,activateUnpackedUpgrade} from './upgrade-retention-evidence.mjs';
 // Real Google Chrome stable, using a disposable profile and the exact direct
 // distribution payload. CDP is test instrumentation, never a product API.
 import assert from 'node:assert/strict';
@@ -413,13 +413,38 @@ try{
       async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},
       async upgrade(){
         assert.ok(oldPayload,'real old payload required');
-        const worker=await wait(async()=>(await targets()).find(t=>t.type==='service_worker'&&t.url==='chrome-extension://'+id+'/src/background.js'),'old Chrome worker');
-        const versions=await replaceUpgradePayload(payload,candidate,join(temp,'old-extension'));
-        await evaluate(lib.sessionId,'chrome.alarms.create("orna-installed-update",{when:Date.now()+100})');
-        await wait(async()=>!(await targets()).some(t=>t.targetId===worker.targetId),'old Chrome worker reloaded',45000);
-        lib=await openLibrary(id);
-        assert.equal(await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),versions.to);
-        return versions;
+        const manager=await newTab('chrome://extensions/');
+        try{
+          await wait(()=>evaluate(manager.sessionId,'typeof chrome.developerPrivate?.getExtensionsInfo==="function"'),'Chrome upgrade registration API');
+          const versions=await activateUnpackedUpgrade({
+            attachWorker:async()=>{
+              const worker=await wait(async()=>(await targets()).find(t=>t.type==='service_worker'&&t.url==='chrome-extension://'+id+'/src/background.js'),'old Chrome worker');
+              // A CDP session prevents idle suspension while the historical
+              // alarm handler reads the new marker and calls runtime.reload().
+              // Do not invoke reload from the test or write reload evidence.
+              const session=await attach(worker.targetId);
+              try{
+                assert.equal(await evaluate(session,'chrome.runtime.getManifest().version'),driver.version);
+                return session;
+              }catch(error){
+                await chrome.send('Target.detachFromTarget',{sessionId:session}).catch(()=>{});
+                throw error;
+              }
+            },
+            replacePayload:()=>replaceUpgradePayload(payload,candidate,join(temp,'old-extension')),
+            trigger:()=>evaluate(lib.sessionId,'chrome.alarms.create("orna-installed-update",{when:Date.now()+100})'),
+            registered:async()=>{
+              const info=await evaluate(manager.sessionId,'chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(xs=>xs.find(x=>x.id==='+JSON.stringify(id)+'))');
+              report.upgradeRegistration=info?{state:info.state,version:info.version}:null;
+              return report.upgradeRegistration;
+            },
+            wait,
+            detachWorker:session=>chrome.send('Target.detachFromTarget',{sessionId:session}).catch(()=>{})
+          });
+          lib=await openLibrary(id);
+          assert.equal(await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),versions.to);
+          return versions;
+        }finally{await closeTab(manager.targetId).catch(()=>{});}
       },
       async restart(){
         await chrome.stop();chrome=launch();
