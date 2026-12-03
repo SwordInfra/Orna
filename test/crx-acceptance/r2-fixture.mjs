@@ -35,11 +35,36 @@ function mutate(spec,name,command,args=[]){
  const win=process.platform==='win32';
  const cli=win?process.env.ORNA_CRX_CI_WRANGLER_JS:null;
  if(win&&!cli)throw Error('Pinned Windows Wrangler entry point required');
- try{execFileSync(win?process.execPath:'npx',[...(win?[cli]:['--yes','wrangler@4.169.1']),'r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args],{env:scopedEnv(),stdio:['ignore','pipe','pipe'],timeout:120000});}
- catch{throw Error('R2 fixture '+command+' failed: '+name);}
+ execFileSync(win?process.execPath:'npx',[...(win?[cli]:['--yes','wrangler@4.169.1']),'r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args],{env:scopedEnv(),stdio:['ignore','pipe','pipe'],timeout:120000});
 }
-function put(spec,name,file){
- mutate(spec,name,'put',['--file',file,'--content-type',mime(name),'--cache-control','no-store','--content-disposition','attachment; filename='+name]);
+// PUT of the same fixed test object and bytes is idempotent even if the
+// previous process timed out after the server committed the upload.
+// Wrangler failures are not always structured. Retry opaque failures
+// within a strict bound, but stop on known permanent errors. Never emit
+// its raw stdout/stderr (which can contain credentials or signed URLs).
+function mutationFailure(error){
+ const output=[error?.stderr,error?.stdout,error?.message].map(x=>String(x??'')).join('\n');
+ const status=Number(/\b(?:HTTP(?:\s+status)?|status(?:\s+code)?|statusCode)\s*[:=]?\s*([45]\d{2})\b/i.exec(output)?.[1]);
+ if(status>=400&&status<=599)return {reason:'HTTP '+status,retry:transientStatus(status)};
+ const code=error?.code;
+ if(code==='ENOENT'||code==='EACCES'||code==='ENOSPC')return {reason:code,retry:false};
+ if(retryableCodes.has(code))return {reason:code,retry:true};
+ if(/\b(?:authentication error|invalid api token|not authorized|unauthorized|forbidden)\b/i.test(output))return {reason:'authorization rejected',retry:false};
+ return {reason:Number.isInteger(error?.status)?'CLI exit '+error.status:'unclassified CLI failure',retry:true};
+}
+export async function putFixtureObject(spec,name,file,{execute=mutate,pause=delay}={}){
+ if(!fixtureFiles(spec).includes(name))throw Error('Invalid fixture object');
+ const args=['--file',file,'--content-type',mime(name),'--cache-control','no-store','--content-disposition','attachment; filename='+name];
+ for(let attempt=1;attempt<=3;attempt++){
+  try{await execute(spec,name,'put',args);return;}
+  catch(error){
+   const {reason,retry}=mutationFailure(error);
+   if(!retry)throw Error('R2 fixture put failed: '+name+' ('+reason+')');
+   if(attempt===3)throw Error('R2 fixture put failed: '+name+' after 3 attempts ('+reason+')');
+   console.warn('R2 fixture put '+name+' ('+reason+'); retry '+(attempt+1)+'/3');
+   await pause(1000*attempt);
+  }
+ }
 }
 // Only retry transient transport failures, not signature/redirect/byte or
 // authorization errors. Labels contain only a fixed operation or fixture filename.
@@ -98,7 +123,7 @@ async function verifyDownloadOnce(spec,name,expected,fetcher){
 async function load(root){return fixtureSpec(JSON.parse(await readFile(join(root,'metadata.json'),'utf8')));}
 export async function offerUpdate(root,v){
  const spec=await load(root);
- const path=join(root,'update.xml');await writeFile(path,updateXml(spec,v));put(spec,'update.xml',path);
+ const path=join(root,'update.xml');await writeFile(path,updateXml(spec,v));await putFixtureObject(spec,'update.xml',path);
  await retryFixtureTransport('Verify fixture update XML',async()=>{
   const response=await checkedFetch(fetch,spec.url+'update.xml',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
   assert.equal(response.status,200);assert.equal(await response.text(),updateXml(spec,v));
@@ -107,9 +132,9 @@ export async function offerUpdate(root,v){
 async function stage(root){
  const spec=await load(root);
  if(process.env.CLOUDFLARE_ACCOUNT_ID!==spec.r2Account)throw Error('Fixture R2 account mismatch');
- for(const name of fixtureFiles(spec).filter(name=>/\.(crx|mobileconfig)$/.test(name)))put(spec,name,join(root,name));
+ for(const name of fixtureFiles(spec).filter(name=>/\.(crx|mobileconfig)$/.test(name)))await putFixtureObject(spec,name,join(root,name));
  await offerUpdate(root,spec.versions[0]);
- const file=join(root,'install.json');await writeFile(file,JSON.stringify({initial:spec.versions[0],browser:spec.browser}));put(spec,'install.json',file);
+ const file=join(root,'install.json');await writeFile(file,JSON.stringify({initial:spec.versions[0],browser:spec.browser}));await putFixtureObject(spec,'install.json',file);
  await retryFixtureTransport('Verify fixture installation page',async()=>{
   const response=await checkedFetch(fetch,spec.installUrl,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
   assert.equal(response.status,200,'Deploy the unified Worker fixture route before native acceptance');

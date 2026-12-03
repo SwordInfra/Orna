@@ -86,3 +86,38 @@ test('signed fixture verification reacquires a redirect after a transient R2 res
   assert.equal(first,1);assert.equal(second,1);
  }
 });
+
+test('fixture PUT retries the identical object on CLI timeout or opaque failure, and stops on success',async()=>{
+ const {putFixtureObject}=await import('./r2-fixture.mjs');
+ const spec=fixtureSpec(meta),name=fixtureFiles(spec)[2],calls=[];
+ const execute=(s,n,command,args)=>{
+  calls.push({prefix:s.prefix,n,command,args});
+  if(calls.length===1)throw Object.assign(new Error('timeout'),{code:'ETIMEDOUT'});
+  if(calls.length===2)throw Object.assign(new Error('CLI failed'),{status:1});
+ };
+ await putFixtureObject(spec,name,'/tmp/same.crx',{execute,pause:async()=>{}});
+ assert.equal(calls.length,3);
+ assert.deepEqual(calls[0],calls[1]);assert.deepEqual(calls[1],calls[2]);
+ assert.equal(calls[0].prefix,spec.prefix);assert.equal(calls[0].n,name);assert.equal(calls[0].command,'put');
+ assert.ok(calls[0].args.includes('/tmp/same.crx'));
+});
+
+test('fixture PUT rejects invalid names, never retries known authorization failures and fails after bounded transient attempts without exposing CLI output',async()=>{
+ const {putFixtureObject}=await import('./r2-fixture.mjs');
+ const spec=fixtureSpec(meta),name=fixtureFiles(spec)[0];
+ let count=0;
+ await assert.rejects(putFixtureObject(spec,'../production.crx','/tmp/file',{execute:()=>count++,pause:async()=>{}}),/Invalid fixture object/);
+ assert.equal(count,0);
+ for(const status of [401,403]){
+  count=0;
+  await assert.rejects(putFixtureObject(spec,name,'/tmp/file',{execute:()=>{
+   count++;throw Object.assign(new Error('secret raw diagnostic'),{stderr:Buffer.from('HTTP '+status+' secret credential'),status:1});
+  },pause:async()=>{}}),e=>e.message.includes('HTTP '+status)&&!e.message.includes('secret'));
+  assert.equal(count,1);
+ }
+ count=0;
+ await assert.rejects(putFixtureObject(spec,name,'/tmp/file',{execute:()=>{
+  count++;throw Object.assign(new Error('secret raw diagnostic'),{code:'ETIMEDOUT'});
+ },pause:async()=>{}}),e=>/3 attempts.*ETIMEDOUT/.test(e.message)&&!e.message.includes('secret'));
+ assert.equal(count,3);
+});
