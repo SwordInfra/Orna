@@ -62,3 +62,23 @@ export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date
   if(category)item('record-category-label',category);
   result.append(meta);return result;
 }
+
+export function createRecordEmptyState(doc,{hasRecords,onAdd}){
+  const empty=el(doc,'div','empty-state');
+  if(hasRecords){
+    empty.textContent=t('没有符合当前筛选条件的记录。');
+    return empty;
+  }
+  empty.append(el(doc,'div','empty-state-legacy',t('这里还没有记录。点击「添加记录」收藏网页或 PDF。')));
+  const content=el(doc,'div','empty-state-content');
+  const icon=el(doc,'span','empty-state-icon');
+  icon.append(recordIcon(doc,'book'));
+  const button=el(doc,'button','primary','＋ '+t('添加记录'));
+  button.type='button';
+  button.setAttribute('aria-label',t('添加记录'));
+  button.addEventListener('click',onAdd);
+  content.append(icon,el(doc,'strong','empty-state-title',t('暂无阅读记录')),
+    el(doc,'p','empty-state-description',t('收藏你喜爱的网页或 PDF，开启阅读之旅。')),button);
+  empty.append(content);
+  return empty;
+}

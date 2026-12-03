@@ -2,16 +2,16 @@
    The darker accent keeps white button text comfortably readable. */
 :root {
   color-scheme: light;
-  --bg: #f8f6fc;
-  --popup-bg: #fcfbfe;
+  --bg: #f5f3fa;
+  --popup-bg: #faf8fd;
   --card: #ffffff;
-  --ink: #34254f;
-  --muted: #726780;
-  --line: #e7e0f1;
-  --accent: #7050ca;
-  --accent-dark: #5638a8;
+  --ink: #29243b;
+  --muted: #756b80;
+  --line: #e5dff0;
+  --accent: #7952c8;
+  --accent-dark: #6542b7;
   --accent-pale: #f0eafb;
-  --accent-soft: #e9e0f8;
+  --accent-soft: #e8dff8;
   --accent-border: #d5c5ed;
   --accent-focus: #b29be5;
   --hover-surface: #f7f3fd;
@@ -21,8 +21,8 @@
   --success-bg: #e8f1eb;
   --success-line: #d8e8df;
   --danger: #a34b54;
-  --primary-fill: #7050ca;
-  --primary-hover: #5638a8;
+  --primary-fill: #7952c8;
+  --primary-hover: #6542b7;
   --primary-gradient: #8053cd;
   --danger-fill: #a34b54;
   --error-text: #a61c2f;
@@ -842,11 +842,11 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .library .library-about-entry { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; }
 .library .library-about-entry > .outline { min-width:0; height:32px; padding:6px 10px; font-size:12px; white-space:nowrap; }
 .library #view-records :is(.record-read,.reading-status-menu summary,.category-trigger),
-.library:has(#view-records:not([hidden])) .library-about-entry > .outline {
+.library:where(:has(#view-records:not([hidden]))) .library-about-entry > .outline {
   background:var(--record-control); color:var(--accent-dark); border-color:var(--accent-border); border-radius:7px;
 }
 .library #view-records :is(.record-read:hover,.reading-status-menu summary:hover,.reading-status-menu[open] summary,.category-trigger:hover,.category-trigger[aria-expanded=true]),
-.library:has(#view-records:not([hidden])) .library-about-entry > .outline:hover {
+.library:where(:has(#view-records:not([hidden]))) .library-about-entry > .outline:hover {
   background:var(--accent-soft); color:var(--accent-dark); border-color:var(--accent);
 }
 .library #view-records .record-status-menu summary :is(.reading-state,.status-chevron),
@@ -925,3 +925,32 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .schema-readiness{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;padding:24px;background:var(--bg);color:var(--ink);overflow:auto;box-sizing:border-box}
 .schema-readiness h2,.schema-readiness p{margin:0;max-width:520px}
 .schema-readiness a{font-size:13px}
+
+/* Light mode: distinct canvas and content surfaces, with stronger brand
+   emphasis. Dark mode and flat record rows retain their existing treatment. */
+.records-page-title, .empty-state-content { display:none; }
+:root:not([data-theme="dark"]) .library > .site-header,
+:root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) > .site-header { background:var(--card); }
+:root:not([data-theme="dark"]) .library :is(.library-tabs,.settings-nav) { background:var(--bg); border-right:0; }
+:root:not([data-theme="dark"]) .library .library-tabs .top-tab.active,
+:root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--accent-soft); color:var(--accent-dark); box-shadow:inset 3px 0 var(--accent); }
+:root:not([data-theme="dark"]) .library #view-records:not([hidden]) { box-shadow:var(--shadow); }
+:root:not([data-theme="dark"]) .records-page-title { display:block; font-size:21px; line-height:1.35; margin:8px 0 12px; font-weight:700; }
+:root:not([data-theme="dark"]) .library .reading-view.active::after { height:3px; }
+:root:not([data-theme="dark"]) .library .reading-view.active .reading-view-count { background:var(--accent-soft); border-radius:8px; padding:2px 6px; }
+:root:not([data-theme="dark"]) .library .reading-view.active .reading-view-separator { visibility:hidden; }
+:root:not([data-theme="dark"]) .library #view-records .toolbar-search input { background:var(--popup-bg); }
+:root:not([data-theme="dark"]) .library .library-about-entry > .outline { background:var(--card); border-color:var(--line); }
+:root:not([data-theme="dark"]) .library .library-about-entry > .outline:hover { background:var(--accent-pale); border-color:var(--accent-border); }
+:root:not([data-theme="dark"]) :is(.library,.popup) [data-account-entry]:not([data-account-state="signed-in"]) { background:var(--primary-fill); border-color:var(--primary-fill); color:#fff; }
+:root:not([data-theme="dark"]) :is(.library,.popup) [data-account-entry]:not([data-account-state="signed-in"]):hover { background:var(--primary-hover); border-color:var(--primary-hover); }
+:root:not([data-theme="dark"]) .library #view-records .empty-state { background:var(--popup-bg); border-color:var(--accent-border); }
+:root:not([data-theme="dark"]) .library #view-records .empty-state:has(.empty-state-content) { padding:29px 16px 31px; }
+:root:not([data-theme="dark"]) .library .empty-state:has(.empty-state-content) .empty-state-legacy { display:none; }
+:root:not([data-theme="dark"]) .library .empty-state-content { display:flex; flex-direction:column; align-items:center; gap:10px; }
+.empty-state-icon { display:grid; place-items:center; width:54px; height:54px; border-radius:15px; background:var(--accent-soft); color:var(--accent); margin-bottom:4px; }
+.empty-state-icon svg { width:29px; height:29px; }
+.empty-state-title { font-size:16px; font-weight:650; color:var(--ink); }
+.empty-state-description { font-size:13px; margin:0 0 8px; color:var(--muted); }
+.empty-state-content .primary { padding:9px 20px; }
+:root:not([data-theme="dark"]) .library .settings-card { box-shadow:var(--shadow); }

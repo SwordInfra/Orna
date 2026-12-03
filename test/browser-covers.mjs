@@ -144,6 +144,21 @@ try {
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
+  await localePage.locator('.empty-state-content .primary').waitFor({state:'visible'});
+  await localePage.waitForFunction(()=>document.querySelector('[data-account-entry]').dataset.accountState==='signed-out' &&
+    getComputedStyle(document.querySelector('[data-account-entry]')).backgroundColor==='rgb(121, 82, 200)');
+  assert.equal(await localePage.locator('.records-page-title').textContent(),'My records');
+  assert.equal(await localePage.locator('.empty-state-title').textContent(),'No reading records yet');
+  assert.equal(await localePage.locator('.empty-state-legacy').isVisible(),false);
+  assert.equal(await localePage.locator('.site-header').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+  assert.equal(await localePage.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 250)');
+  if(process.env.ORNA_UI_SCREENSHOTS){
+    await mkdir(process.env.ORNA_UI_SCREENSHOTS,{recursive:true});
+    await localePage.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'empty-library-light.png')});
+  }
+  await localePage.locator('.empty-state-content .primary').click();
+  assert.equal(await localePage.locator('#view-add').isVisible(),true);
+  await localePage.locator('.top-tab[data-view="records"]').click();
   // The export button spans its entire outline. Only the 16px info
   // icon overlays its hit area; surrounding padding still exports.
   await localePage.locator('#open-settings').click();
@@ -986,15 +1001,15 @@ try {
     await page.mouse.move(0,0);
     const expected=theme==='dark'
       ?{background:'rgb(57, 41, 79)',color:'rgb(208, 186, 255)',border:'rgb(111, 88, 146)'}
-      :{background:'rgb(240, 234, 251)',color:'rgb(86, 56, 168)',border:'rgb(213, 197, 237)'};
+      :{background:'rgb(240, 234, 251)',color:'rgb(101, 66, 183)',border:'rgb(213, 197, 237)'};
     await page.waitForFunction(({theme,expected})=>{
       if(document.documentElement.dataset.theme!==theme)return false;
       const controls=[...document.querySelectorAll(
         '#view-records .record-read,#view-records .record-status-menu summary,#view-records .record-more-menu summary,#category-filter .category-trigger,.library-about-entry > .outline'
-      )].filter(el=>el.getClientRects().length>0);
+      )].filter(el=>el.getClientRects().length>0 && (theme==='dark'||!el.closest('.library-about-entry')));
       const active=document.querySelector('.library-tabs .top-tab.active');
-      return controls.length>=6 && active &&
-        getComputedStyle(active).backgroundColor===expected.background &&
+      return controls.length>=(theme==='dark'?6:4) && active &&
+        getComputedStyle(active).backgroundColor===(theme==='dark'?expected.background:'rgb(232, 223, 248)') &&
         controls.every(el=>{
           const css=getComputedStyle(el);
           return css.backgroundColor===expected.background &&
@@ -1005,10 +1020,10 @@ try {
   await waitForRecordPalette('light');
   // Actual computed styles use the shared violet palette in every extension
   // view. Real thumbnails and semantic success/error states remain distinct.
-  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(248, 246, 252)');
-  assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(86, 56, 168)');
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 250)');
+  assert.equal(await page.locator('.top-tab.active').evaluate(el=>getComputedStyle(el).color),'rgb(101, 66, 183)');
   assert.equal(await page.locator('.record-row .record-read').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
-  assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(112, 80, 202)');
+  assert.equal(await page.locator('.reading-view.active').evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgb(121, 82, 200)');
   // A single search result is also the last row: no trailing divider.
   assert.equal(await page.locator('.record-row').count(),1);
   assert.equal(await page.locator('.record-row').evaluate(el=>getComputedStyle(el).borderBottomWidth),'0px');
@@ -1016,24 +1031,24 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>1);
   async function assertLayeredRecords(theme){
     await waitForRecordPalette(theme);
-    const layout=await page.evaluate(()=>{
+    const layout=await page.evaluate(theme=>{
       const style=selector=>getComputedStyle(document.querySelector(selector));
       const canvas=style('body').backgroundColor;
       const panel=style('#view-records');
       const control=style('.record-read');
       const controls=['.record-read','.record-status-menu summary','.record-more-menu summary','#category-filter .category-trigger','.library-about-entry .outline'];
-      const palette=controls.map(selector=>style(selector));
+      const palette=controls.filter(selector=>theme==='dark'||!selector.startsWith('.library-about-entry')).map(selector=>style(selector));
       const row=style('.record-row'), group=style('.record-rows');
       const rows=[...document.querySelectorAll('.record-row')];
       const buttons=rows.map(row=>['.record-read','.record-status-menu summary'].map(selector=>row.querySelector(selector).getBoundingClientRect()));
       const headerButtons=[...document.querySelectorAll('.library-about-entry > .outline')].map(el=>el.getBoundingClientRect());
       return {
-        unified:['.site-header','.library-tabs'].every(selector=>style(selector).backgroundColor===canvas),
+        unified:style('.library-tabs').backgroundColor===canvas && style('.site-header').backgroundColor===(theme==='dark'?canvas:panel.backgroundColor),
         panel:panel.backgroundColor,
         panelBorder:panel.borderTopWidth==='1px' && panel.borderRadius==='12px',
         headerMatches:style('.records-header').backgroundColor===panel.backgroundColor,
         branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color && s.borderTopColor===control.borderTopColor),
-        active:style('.library-tabs .top-tab.active').backgroundColor===control.backgroundColor,
+        active:style('.library-tabs .top-tab.active').backgroundColor===(theme==='dark'?control.backgroundColor:'rgb(232, 223, 248)'),
         control:control.backgroundColor,
         threeLayers:new Set([canvas,panel.backgroundColor,control.backgroundColor]).size===3,
         flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
@@ -1043,8 +1058,8 @@ try {
         equalButtons:headerButtons.length===2 && Math.abs(headerButtons[0].width-headerButtons[1].width)<1 && headerButtons[0].height===headerButtons[1].height,
         canvas
       };
-    });
-    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(248, 246, 252)'});
+    },theme);
+    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(245, 243, 250)'});
     const status=page.locator('.record-status-menu').first();
     await status.locator('summary').click();
     const menu=await status.locator('.reading-menu-panel').evaluate(el=>({
@@ -1061,13 +1076,13 @@ try {
 
   await page.locator('#open-settings').click();
   await page.locator('#settings-dialog #open-about').click();
-  assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(52, 37, 79)');
+  assert.equal(await page.locator('#about-dialog').evaluate(el=>getComputedStyle(el).color),'rgb(41, 36, 59)');
   await page.locator('#about-dialog .about-close').click();
   await page.locator('#exit-settings').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
-  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(252, 251, 254)');
-  assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(112, 80, 202)');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(250, 248, 253)');
+  assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(121, 82, 200)');
   await themePopup.locator('[data-view="records"]').click();
   assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
   // A real settings selection propagates to already-open pages and new documents.

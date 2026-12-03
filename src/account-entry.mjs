@@ -11,7 +11,9 @@ export function installAccountEntry(doc=document,browser=chrome){
   // No automatic network request from library pages. Only show cached signed-in
   // affordance; account page verifies the credential before displaying identity.
   const refresh=()=>browser.runtime.sendMessage({namespace:'swordlab-account',type:'local-status'}).then(value=>{
-    const label=value?.state==='signed-in'?t('账号'):t('登录');
+    const signedIn=value?.state==='signed-in';
+    button.dataset.accountState=signedIn?'signed-in':'signed-out';
+    const label=signedIn?t('账号'):t('登录');
     const caption=button.querySelector('.account-entry-label');
     if(caption){caption.textContent=label;button.setAttribute('aria-label',label);button.title=label;}
     else button.textContent=label;
