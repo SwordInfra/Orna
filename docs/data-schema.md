@@ -3,9 +3,8 @@
 Issue [#187](https://github.com/SwordInfra/Orna/issues/187) establishes
 Schema V1 during the 0.0.x development cycle. The first released extension
 that initializes the schema marker is the compatibility baseline; it is
-not tied to 1.0.0. This document describes the proposed framework while
-the issue is in development. Do not activate or release it until startup
-gating and native upgrade acceptance are complete.
+not tied to 1.0.0. The framework runs at worker startup. Do not release the first schema-aware
+version until native signed upgrade acceptance is complete.
 
 ## Version boundaries
 
@@ -26,7 +25,7 @@ and safe recovery path supersede it.
 | storage.local | uiLanguage, uiTheme, welcomeIntroduced, welcomeAuthorizationPending, coverAuthorizationIntroSeen | Device preferences and onboarding |
 | storage.local | swordlabAccountCredential | Sensitive account credential; never export through migration logs |
 | storage.local | ornaCloudLibraryV1, ornaCloudProgressV1, ornaPdfStorageV1 | Sync identity, pending operations, conflict state and PDF storage metadata; preserve |
-| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker | Rebuildable status, cover and profile hints |
+| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker, ornaDirectReloadAttempt (historical) | Rebuildable status, cover and profile hints |
 | IndexedDB | weblibrary-covers / covers (DB version 1) | Rebuildable cover blobs; no V1 changes |
 | storage.session | transient samples, discovery, update and visual progress state | Ephemeral; not a durable schema migration target |
 
@@ -52,7 +51,22 @@ explicit durable transaction or checkpoint protocol; the current runner
 does not coordinate IndexedDB writes.
 
 V1 itself introduces only a marker; there is no production V2 migration.
-Synthetic migrations are for tests only. Centralized service-worker
-readiness and page startup gates, localized recovery UX, complete
-historical fixtures and real CRX upgrade validation are required before
-activation. No server schema rewrite is needed for this baseline.
+Synthetic migrations are for tests only. The background worker owns the migration; no extension page runs a second
+migration. A readiness RPC gates popup, library, welcome, account and
+offscreen entry points. Queued mutations, permission callbacks, account
+operations, PDF storage, automatic and manual cloud synchronization all
+wait for readiness; storage events during migration are not dispatched
+as business changes. Read-only theme and language presentation hints
+are safe before readiness. On failure the user sees localized recovery
+guidance instead of an empty library; reload Orna to retry transient
+failures. Never uninstall or clear extension storage to recover data.
+
+The frozen sanitized fixture in `test/fixtures/schema/v1-unversioned.json`
+covers local and online PDF records, web records, a cloud-restored local
+PDF, categories, progress, statistics, preferences, cover metadata and
+pending sync changes. The Linux real-browser upgrade-retention workflow
+also checks unversioned historical 0.0.48 data, actual cover blobs, V1
+adoption and a restart with the same profile. This is unpacked payload
+replacement, not proof of native signed CRX updates; the latter remains
+a separate release acceptance gate. No server schema rewrite is needed
+for this baseline.

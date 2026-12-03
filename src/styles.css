@@ -920,3 +920,8 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .popup #settings-update h3 .crx-update-badge { right:0; top:0; }
 .crx-update-badge[hidden] { display:none; }
 .crx-update-banner[hidden], .crx-update-card [hidden] { display:none; }
+
+/* Visible only for slow schema initialization or fail-closed recovery. */
+.schema-readiness{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;padding:24px;background:var(--bg);color:var(--ink);overflow:auto;box-sizing:border-box}
+.schema-readiness h2,.schema-readiness p{margin:0;max-width:520px}
+.schema-readiness a{font-size:13px}

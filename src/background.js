@@ -1,3 +1,4 @@
+import {ensureSchema} from './data-schema.mjs';
 import {registerWebInstall} from './web-install.mjs';
 import {registerNativeUpdate} from './crx-update-controller.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
@@ -44,6 +45,7 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
 async function syncCloudFallback(){
+  await ready;
   await cloudLifecycle.flush();
   return serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
 }
@@ -127,6 +129,7 @@ function scheduleCover(book, { force = false } = {}) {
   const web = recordKind(book) === 'web';
   if (coverJobs.has(book.id)) return coverJobs.get(book.id);
   const job = coverQueue.catch(() => {}).then(async () => {
+    await ready;
     // Removed records must not be downloaded or rendered.
     const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
     const current=await records.get(book.id);
@@ -185,7 +188,7 @@ function scheduleCover(book, { force = false } = {}) {
 
 // Cloud-restored records need locally generated covers, just like enrollments.
 chrome.storage.onChanged?.addListener((changes,area)=>{
-  if(area!=='local')return;
+  if(area!=='local'||!schemaReady)return;
   if(changes[PDF_STORAGE_KEY]){
     const {oldValue,newValue}=changes[PDF_STORAGE_KEY];
     for(const [id,entry] of Object.entries(newValue?.records||{})){
@@ -218,7 +221,7 @@ chrome.permissions.onRemoved?.addListener(()=>visualProgress?.invalidate());
 chrome.permissions.onAdded.addListener(() => {
   // When the user explicitly enables optional website access, retry
   // previously enrolled records without depending on the popup remaining open.
-  records.list().then(({ books = [] }) => {
+  ready.then(()=>records.list()).then(({ books = [] }) => {
     for (const book of books) {
       if (!book.tracked) continue;
       // Permission can arrive while the original job is marking itself denied.
@@ -229,7 +232,7 @@ chrome.permissions.onAdded.addListener(() => {
 });
 
 const queue=createPriorityQueue();
-function serialWrite(fn,options){return queue.run(fn,options);}
+function serialWrite(fn,options){return queue.run(async signal=>{await ready;return fn(signal);},options);}
 let settingsRefresh=null;
 function scheduleSettingsRefresh({onlyMissing=false}={}){
   if(!settingsRefresh)settingsRefresh=serialWrite(async signal=>{
@@ -252,7 +255,9 @@ async function readingFreshness(book,scope){
   return {settings:true,dirty:known?.page!==book.progress?.page};
 }
 
+let schemaReady=false;
 async function init() {
+  const version=await ensureSchema(chrome.storage.local);
   const existing = await chrome.storage.local.get('shelves');
   const updates = {};
   if (!Array.isArray(existing.shelves) || !existing.shelves.length) {
@@ -266,10 +271,20 @@ async function init() {
   await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
   if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
   if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
+  schemaReady=true;
+  return version;
 }
 const ready = init().catch(error => {
   console.error('Orna initialization failed:', error);
   throw error;
+});
+
+// Only the service worker runs migrations. Pages and offscreen jobs must
+// receive readiness before touching records, credentials or cover data.
+chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.namespace!=='orna-schema'||message.type!=='ready'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
+  ready.then(version=>reply({ok:true,version}),()=>reply({ok:false,error:'schema_unavailable'}));
+  return true;
 });
 
 // Reconcile old renderer failures and jobs interrupted by an extension reload.
@@ -611,6 +626,7 @@ chrome.runtime.onInstalled.addListener(details => {
 const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup']);
 let libraryTimer=null;
 async function scheduleLibrarySync(){
+  await ready;
   if(!(await chrome.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY])return;
   if(libraryTimer!==null)clearTimeout(libraryTimer);
   libraryTimer=setTimeout(()=>{libraryTimer=null;syncCloudFallback().catch(()=>{});},500);
@@ -694,35 +710,36 @@ async function readingTick() {
 
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-pdf-storage'||!['snapshot','retry'].includes(message.type)||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  if(message.type==='retry')pdfStorage.retry(message.bookId).then(result=>reply({ok:true,...result}),()=>reply({ok:false}));
-  else pdfStorage.snapshot().then(({records})=>reply({ok:true,records}),()=>reply({ok:false}));
+  ready.then(()=>message.type==='retry'?pdfStorage.retry(message.bookId):pdfStorage.snapshot().then(({records})=>({records}))).then(result=>reply({ok:true,...result}),()=>reply({ok:false}));
   return true;
 });
 let manualCloudSync=null;
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
   if(!['status','snapshot','attach','sync','consent'].includes(message.type))return false;
-  let result;
-  if(message.type==='snapshot'||(message.type==='status'&&cloudProgress.isSyncing())){
-    result=cloudProgress.snapshot();
-  }else if(message.type==='consent'){
-    result=serialWrite(async()=>{await ready;try{return await cloudProgress.sync({all:true,consent:true,signal:AbortSignal.timeout(15000)});}catch{return cloudProgress.snapshot();}});
-  }else if(message.type==='sync'){
-    // Coalesce clicks across popup/library and do not queue a duplicate
-    // behind an active automatic batch. The monitor publishes its outcome.
-    if(!manualCloudSync){
-      if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
-      else manualCloudSync=serialWrite(async signal=>{
-        await ready;
-        try{return await cloudProgress.sync({all:true,refreshSettings:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
-        catch{return cloudProgress.snapshot();}
-      },{background:true}).finally(()=>{manualCloudSync=null;});
+  ready.then(()=>{
+    let result;
+    if(message.type==='snapshot'||(message.type==='status'&&cloudProgress.isSyncing())){
+      result=cloudProgress.snapshot();
+    }else if(message.type==='consent'){
+      result=serialWrite(async()=>{await ready;try{return await cloudProgress.sync({all:true,consent:true,signal:AbortSignal.timeout(15000)});}catch{return cloudProgress.snapshot();}});
+    }else if(message.type==='sync'){
+      // Coalesce clicks across popup/library and do not queue a duplicate
+      // behind an active automatic batch. The monitor publishes its outcome.
+      if(!manualCloudSync){
+        if(cloudProgress.isSyncing())result=cloudProgress.snapshot();
+        else manualCloudSync=serialWrite(async signal=>{
+          await ready;
+          try{return await cloudProgress.sync({all:true,refreshSettings:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});}
+          catch{return cloudProgress.snapshot();}
+        },{background:true}).finally(()=>{manualCloudSync=null;});
+      }
+      result=result||manualCloudSync;
+    }else{
+      result=serialWrite(async signal=>{await ready;return cloudProgress[message.type](signal);},{background:message.type==='status'});
     }
-    result=result||manualCloudSync;
-  }else{
-    result=serialWrite(async signal=>{await ready;return cloudProgress[message.type](signal);},{background:message.type==='status'});
-  }
-  result.then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
+    return result;
+  }).then(value=>reply({ok:true,...value}),()=>reply({ok:false}));
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
@@ -734,4 +751,4 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }
 });
 
-installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});
+installAccountBackground(chrome,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});},()=>ready);

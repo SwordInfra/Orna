@@ -14,7 +14,7 @@ function equal(a,b){
 }
 function requireValid(condition,message){if(!condition)throw new Error('Orna data schema: '+message);}
 const v1Objects=['coverStatuses','swordlabAccountCredential','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1'];
-const knownKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker',SCHEMA_KEY,JOURNAL_KEY]);
+const knownKeys=new Set([BOOK_INDEX,'shelves',...v1Objects,'uiTheme','uiLanguage','welcomeIntroduced','coverAuthorizationIntroSeen','welcomeAuthorizationPending','nativeProgressDb','nativeProgressProfileMarker','ornaDirectReloadAttempt',SCHEMA_KEY,JOURNAL_KEY]);
 export function validateV1(data,{unversioned=false}={}){
   requireValid(object(data),'invalid storage snapshot');
   requireValid(!own(data,'books'),'unsupported legacy record array');
@@ -26,7 +26,7 @@ export function validateV1(data,{unversioned=false}={}){
     requireValid(object(entry)&&typeof entry.id==='string'&&entry.id.length>0&&!ids.has(entry.id),'invalid or duplicate index identity');
     ids.add(entry.id);
     const book=data[bookKey(entry.id)];
-    requireValid(object(book)&&book.id===entry.id&&typeof book.url==='string'&&book.url.length>0&&typeof book.tracked==='boolean'&&equal(identity(book),entry),'record/index mismatch');
+    requireValid(object(book)&&book.id===entry.id&&typeof book.url==='string'&&(book.url.length>0||(book.type==='local'&&typeof book.cloudLocalId==='string'&&book.cloudLocalId.length>0))&&typeof book.tracked==='boolean'&&equal(identity(book),entry),'record/index mismatch');
   }
   for(const [key,record] of Object.entries(data)){
     if(key.startsWith(BOOK_PREFIX)&&record!==null)requireValid(ids.has(key.slice(BOOK_PREFIX.length)),'unindexed record');

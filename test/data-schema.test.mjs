@@ -59,3 +59,22 @@ test('failed validation never advances marker or deletes original data',async()=
   assert.equal(f.data['book:a'],null);
   assert.equal(f.data[JOURNAL_KEY],undefined);
 });
+
+test('frozen V1 fixture retains all identities, settings, progress and pending cloud changes',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const data=JSON.parse(await readFile(new URL('./fixtures/schema/v1-unversioned.json',import.meta.url),'utf8'));
+  const before=structuredClone(data),f=fixture(data);
+  await ensureSchema(f.storage);
+  assert.deepEqual(data,{...before,[SCHEMA_KEY]:1});
+  // A different worker instance revalidates the same schema, with no writes.
+  const restarted=fixture(structuredClone(data));
+  await ensureSchema(restarted.storage);
+  assert.deepEqual(restarted.data,data);
+  assert.equal(restarted.writes,0);
+});
+test('a previously committed migration survives interruption during journal cleanup',async()=>{
+  const step={prepare:()=>({counter:1}),validate:d=>assert.equal(d.counter,1)};
+  const f=fixture({[SCHEMA_KEY]:2,[JOURNAL_KEY]:null,counter:1});
+  await createSchemaRunner({current:2,migrations:new Map([[1,step]])})(f.storage);
+  assert.deepEqual(f.data,{[SCHEMA_KEY]:2,counter:1});
+});
