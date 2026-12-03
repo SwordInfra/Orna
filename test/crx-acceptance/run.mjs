@@ -10,6 +10,7 @@ import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
+import * as windows from '../crx-windows/platform.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
@@ -17,19 +18,20 @@ const [initialVersion,nextVersion]=meta.versions;
 const sentinel=randomUUID();
 let sentinelWritten=false;
 const app=kind==='edge'?'Microsoft Edge':'Google Chrome';
-const executable='/Applications/'+app+'.app/Contents/MacOS/'+app;
+const win=process.platform==='win32';
+const executable=win?windows.executable(kind):'/Applications/'+app+'.app/Contents/MacOS/'+app;
 const scheme=kind==='edge'?'edge':'chrome';
 const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
+const result={browser:kind,platform:process.platform,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
 const profileReviewState={};
 const screenUI=(appName,mode)=>screenAction({app:appName,mode,title:meta.title,evidence,recognizer:join(root,'recognize'),state:mode==='profile'?profileReviewState:{expectedHost:new URL(meta.installUrl).host,expectedPath:new URL(meta.installUrl).pathname}});
-const screenshot=async name=>{try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
+const screenshot=async name=>{if(win)return;try{command('screencapture',['-x',join(evidence,name+'.png')]);}catch{}};
 async function until(fn,ms,label){
  const end=Date.now()+ms;let last;
  do{try{const value=await fn();if(value)return value;}catch(e){last=e;}await sleep(1000);}while(Date.now()<end);
@@ -120,8 +122,9 @@ async function checkVersion(version){
  finally{await p.close();}
 }
 try{
- assert.equal(process.platform,'darwin');
+ assert.ok(win||process.platform==='darwin','native acceptance requires Windows or macOS');
  assert.equal(process.env.GITHUB_ACTIONS,'true','disposable hosted runner only');
+ if(!win){
  const enrollment=command('profiles',['status','-type','enrollment']);
  await writeFile(join(evidence,'enrollment.txt'),enrollment);
  assert.match(enrollment,/MDM enrollment:\s*No/i);
@@ -129,6 +132,7 @@ try{
  let domain='';
  try{domain=command('dsconfigad',['-show']);}catch{}
  assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
+ }
  stage='pre-authorization-browser';
  await launch();
  const originalPid=child.pid;
@@ -139,6 +143,7 @@ try{
  assert.equal(policyConfirmed(beforePolicy,meta),false,'test policy must not be active before authorization');
  await writeFile(join(evidence,'policy-before-authorization.json'),JSON.stringify(beforePolicy,null,2));
  result.browserStartedBeforeAuthorization=true;
+ if(!win){
  stage='ordinary-profile';
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
@@ -155,17 +160,9 @@ try{
  assert.match(afterEnrollment,/MDM enrollment:\s*No/i);
  assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
  await screenshot('installed-profile');
+ }
  stage='policy';
- await policy.bringToFront();
- const beforeRefresh=await policy.evaluate(readPolicyRows);
- await writeFile(join(evidence,'policy-before-refresh.json'),JSON.stringify(beforeRefresh,null,2));
- result.policyAlreadyActiveBeforeRefresh=policyConfirmed(beforeRefresh,meta);
- await refreshLivePolicy({
-  processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
-  reload:()=>reloadPolicy.click(),
-  wait:until,
-  meta,
-  read:async()=>{
+ const readPolicy=async()=>{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
   await snapshot(policy,'policy');
@@ -191,7 +188,32 @@ try{
    await writeFile(join(evidence,'policy-dom.json'),JSON.stringify(shape,null,2));
   }
   return rows;
- }});
+ };
+ if(win){
+  stage='automatic-windows-policy';
+  let before=true;
+  await windows.verifyAutomaticPolicyRefresh({
+   meta,processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
+   read:async()=>{
+    const rows=await readPolicy();
+    if(before){await writeFile(join(evidence,'policy-before.json'),JSON.stringify(rows,null,2));before=false;}
+    return rows;
+   },
+   apply:async()=>{await windows.applyPolicy(meta,evidence);result.windowsPolicyConfigured=true;},
+   refresh:async()=>{result.gpupdate=await windows.refreshPolicy(evidence);},
+   wait:until
+  });
+  result.automaticPolicyRefreshConfirmed=true;
+ }else{
+  await policy.bringToFront();
+  const beforeRefresh=await policy.evaluate(readPolicyRows);
+  await writeFile(join(evidence,'policy-before-refresh.json'),JSON.stringify(beforeRefresh,null,2));
+  result.policyAlreadyActiveBeforeRefresh=policyConfirmed(beforeRefresh,meta);
+  await refreshLivePolicy({
+   processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
+   reload:()=>reloadPolicy.click(),wait:until,meta,read:readPolicy
+  });
+ }
  assert.equal(child.pid,originalPid);
  result.livePolicyRefreshConfirmed=true;
  result.policyConfirmed=true;
@@ -214,7 +236,7 @@ try{
  await screenshot('after-install-click');
  await until(async()=>{
   try{if(await checkVersion(initialVersion))return true;}catch{}
-  try{console.log('browser UI:',screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
+  try{console.log('browser UI:',win?windows.consent(child.pid,meta.title,evidence):screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
  assert.equal(child.pid,originalPid,'first install must use original browser process');
@@ -302,14 +324,19 @@ try{
    try{const p=await page(scheme+'://'+name+'/');await sleep(1000);await snapshot(p,name);}catch(e){console.error(name,e.message);}
   }
  }
- for(const a of ['System Settings',app]){
+ if(!win)for(const a of ['System Settings',app]){
   try{await writeFile(join(evidence,a.replaceAll(' ','-')+'-ui.txt'),ui(a,'inspect'));}catch(e){console.error('UI inspection:',e.message);}
  }
  process.exitCode=1;
 }finally{
- await report();
+ if(!win)await report();
  await stop().catch(e=>console.error('cleanup browser:',e.message));
  try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
- if(result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
+ if(win){
+  try{windows.removePolicy(evidence);result.windowsPolicyCleaned=true;}
+  catch(e){result.windowsPolicyCleaned=false;result.cleanupError=e.message;if(stage==='passed')stage='cleanup';console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}
+  await report();
+ }
+ if(!win&&result.profileInstalled)try{command('profiles',['remove','-identifier',meta.profile]);}catch(e){console.error('test profile removal:',e.message);}
 }
