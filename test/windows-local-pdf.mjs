@@ -9,7 +9,7 @@ import {mkdtemp,mkdir,writeFile,readFile,cp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {waitForAsync} from './browser-wait.mjs';
+import {waitForAsync,waitForContextPage} from './browser-wait.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -39,7 +39,10 @@ try{
  await mkdir(extension);
  for(const path of ['src','vendor','_locales','manifest.json'])await cp(join(root,path),join(extension,path),{recursive:true});
  const log=openSync(join(evidence,'edge.log'),'a');
- try{child=spawn(exe,['--user-data-dir='+profile,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--load-extension='+extension,'--lang=en-US','about:blank'],{stdio:['ignore',log,log]});}finally{closeSync(log);}
+ // Edge's native developer-mode warning blocks headed CDP input. Use the
+ // installed branded Edge in unified headless mode, as the existing real-Edge
+ // Linux acceptance does. The Windows file loader and native PDF code are real.
+ try{child=spawn(exe,['--headless=new','--window-size=1200,850','--user-data-dir='+profile,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','--load-extension='+extension,'--lang=en-US','about:blank'],{stdio:['ignore',log,log]});}finally{closeSync(log);}
  let port;
  const deadline=Date.now()+40000;
  while(Date.now()<deadline){
@@ -57,28 +60,34 @@ try{
  const id=new URL(worker.url()).host;
  const library=await context.newPage();
  await library.goto('chrome-extension://'+id+'/src/welcome.html');
- await library.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+ await waitForAsync(library,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
  // As in the existing browser suite, bypass only the disposable fixture's
  // onboarding gate. File access itself is checked, not mocked or granted.
  assert.equal(await library.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true);
  await library.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+ // Close the separate automatically opened welcome page from installation.
+ for(const p of context.pages())if(p!==library&&p.url()==='chrome-extension://'+id+'/src/welcome.html')await p.close();
  await library.goto('chrome-extension://'+id+'/src/library.html');
+ await library.bringToFront();
  await library.waitForSelector('#category-filter .category-trigger');
  assert.equal(await library.evaluate(async()=> (await chrome.runtime.getPlatformInfo()).os),'win');
  assert.deepEqual(await library.evaluate(async()=> (await import(chrome.runtime.getURL('src/record-store.mjs')).then(({createRecordStore})=>createRecordStore(chrome.storage.local).list())).books),[]);
  await library.locator('[data-view="add"]').click();
  await library.locator('[data-add-method="local"]').click();
- const first=context.waitForEvent('page');
+ console.log('Stage: first local browse on fresh Windows library');
  await library.locator('#browse-local-pdf').click();
- const browse=await first;
- await browse.waitForURL('file:///C:/',{timeout:15000});
+ const browse=await waitForContextPage(context,'file:///C:/',{timeout:15000});
+
  await browse.waitForFunction(()=>location.href==='file:///C:/'&&!!document.querySelector('table')&&!!document.querySelector('a[href]'));
  await browse.screenshot({path:join(evidence,'drive-root.png')});
  // Navigation here represents the user's directory choice. The actual PDF
  // link is selected from Edge's native directory listing.
+ console.log('Stage: Windows drive root displayed');
  await browse.goto(dirUrl);
  await browse.getByRole('link',{name:fileName,exact:true}).click({noWaitAfter:true});
  await library.locator('#local-pdf-selection').waitFor({state:'visible'});
+ await library.bringToFront();
+ console.log('Stage: native listing selected PDF');
  assert.equal(await library.locator('#local-pdf-name').textContent(),fileName);
  await library.locator('#link-add-menu .category-trigger').click();
  await library.locator('#link-add-menu [data-option-id="reading"]').click();
@@ -88,13 +97,16 @@ try{
  assert.equal(record.type,'local');
  assert.equal(record.url,fileUrl);
  await library.locator('#local-pdf-empty').waitFor({state:'visible'});
- const again=context.waitForEvent('page');
+ console.log('Stage: persisted local PDF source path');
  await library.locator('#browse-local-pdf').click();
- const recent=await again;
- await recent.waitForURL(dirUrl);
+ const recent=await waitForContextPage(context,dirUrl,{timeout:15000});
  await recent.getByRole('link',{name:fileName,exact:true}).waitFor();
  await writeFile(join(evidence,'result.json'),JSON.stringify({edgeVersion:browser.version(),firstDirectory:'file:///C:/',recordUrl:record.url,recentDirectory:recent.url()},null,2));
  console.log('PASS real Windows Edge: first drive root, Unicode PDF selection, persisted source URL, recent folder');
+}catch(error){
+ console.error('Windows local PDF acceptance failed:',error.message);
+ if(context)await writeFile(join(evidence,'failure-pages.json'),JSON.stringify(context.pages().map(p=>({url:p.url(),closed:p.isClosed()})),null,2));
+ throw error;
 }finally{
  if(context)for(const [i,page] of context.pages().entries())await page.screenshot({path:join(evidence,'page-'+i+'.png')}).catch(()=>{});
  if(browser){const session=await browser.newBrowserCDPSession().catch(()=>null);await session?.send('Browser.close').catch(()=>{});await browser.close().catch(()=>{});}
