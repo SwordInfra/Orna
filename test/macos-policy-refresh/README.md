@@ -23,8 +23,8 @@ The PR workflow runs two independent hosted macOS fixtures:
 - **native-default**: disposable hosted runner, ordinary Edge data directory,
   no user-data-dir or remote debugging switch. The fixture prepares the
   policy observer before installing the profile, uses the browser's Export
-  to JSON for exact live policy values, and samples original window/tab IDs.
-  This checks the default command and observed window/tab stability; only the
+  to JSON for exact live policy values, and samples original window IDs and visible tab titles without AppleEvents.
+  This checks the default command and sampled visible window/tab stability; only the
   CDP fixture can observe every transient target. Test-only UI interaction is
   not part of production refresh.
 

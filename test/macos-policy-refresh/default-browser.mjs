@@ -13,6 +13,9 @@ import {pollUntil} from '../crx-acceptance/deadline.mjs';
 import {screenAction} from '../crx-acceptance/profile-ui.mjs';
 import {policyConfirmed} from '../crx-acceptance/policy-state.mjs';
 import {nativeRefreshArgs,exportedPolicyRows} from './native-refresh.mjs';
+import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
+import {waitForDesktopPid} from './process.mjs';
+import {policyViewSnapshot,samePolicyView} from './default-view.mjs';
 
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -24,11 +27,11 @@ const exe='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const cmd=(bin,args,timeout=15000)=>execFileSync(bin,args,{encoding:'utf8',timeout}).trim();
 const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
 const roots=()=>processList().split('\n').filter(row=>/^\s*\d+\s+/.test(row)&&(row.replace(/^\s*\d+\s+/,'')===exe||row.replace(/^\s*\d+\s+/,'').startsWith(exe+' '))&&!/(?:^|\s)--type(?:=|\s|$)/.test(row));
-const scripts=resolve('test/macos-policy-refresh/default-browser.applescript');
-const tabs=()=>JSON.parse(cmd('osascript',[scripts,'tabs']));
-const selectPolicy=()=>cmd('osascript',[scripts,'policy']);
-const result={mode:'native-default',profileInstalled:false,qualified:false,observation:'native-tab-snapshots'};
-let child,installed=false;
+const windowTool=join(root,'desktop-window');
+const selectPolicy=()=>cmd(windowTool,['activate',String(result.pid)]);
+const windowIds=()=>JSON.parse(cmd(windowTool,['windows',String(result.pid)]));
+const result={mode:'native-default',profileInstalled:false,qualified:false,observation:'native-window-and-visible-tab-snapshots'};
+let launcher,launchError,installed=false;
 const downloadDirs=[join(homedir(),'Downloads'),join(homedir(),'Desktop'),join(homedir(),'Documents'),homedir(),root];
 async function exportsFound(){
  const matches=[];
@@ -37,10 +40,10 @@ async function exportsFound(){
  }
  return [...new Set(matches)];
 }
-function readScreen(name){
+function readScreen(name,modal=false){
  const path=join(evidence,name+'.png');
  cmd('/usr/sbin/screencapture',['-x',path]);
- const lines=JSON.parse(cmd(join(root,'recognize'),[path]));
+ const lines=JSON.parse(cmd(join(root,'recognize'),modal?[path,'modal']:[path]));
  return lines;
 }
 function click(line){cmd('cliclick',['c:'+line.x+','+line.y]);}
@@ -77,7 +80,8 @@ async function exportPolicies(name){
  assert.ok(doc.edgePolicies||doc.chromePolicies,'not an Edge policy export');
  return exportedPolicyRows(doc);
 }
-const keys=items=>items.map(t=>t.window+':'+t.tab).sort();
+const snapshot=name=>({view:policyViewSnapshot(readScreen(name)),windows:windowIds()});
+const snapshotReady=name=>pollUntil(()=>{const state=snapshot(name);return state.view&&state.windows.length>0?state:false;},20000,'visible policy observer and original window');
 try{
  assert.equal(roots().length,0,'no existing Edge browser may be reused by default-profile test');
  assert.equal((await exportsFound()).length,0);
@@ -85,14 +89,40 @@ try{
  assert.match(enrollment,/MDM enrollment:\s*No/i);
  assert.match(enrollment,/Enrolled via DEP:\s*No/i);
  assert.ok(!cmd('profiles',['list','-type','configuration']).includes(meta.profile));
+ // Use the same verified LaunchServices startup that succeeded in run
+ // 47072912320. Never send AppleEvents to Edge or change Automation settings.
+ execFileSync('/usr/bin/codesign',edgeSignatureVerificationArgs(),{encoding:'utf8',timeout:90000});
+ result.edgeSignatureVerified=true;
  const log=openSync(join(evidence,'browser.log'),'a');
- try{child=spawn(exe,['--no-first-run','--no-default-browser-check','--enable-logging=stderr','edge://policy/','about:blank'],{stdio:['ignore',log,log]});}finally{closeSync(log);}
- const pid=child.pid;
+ try{
+  const stdout=join(evidence,'edge-stdout.log'),stderr=join(evidence,'edge-stderr.log');
+  await writeFile(stdout,'');await writeFile(stderr,'');
+  launcher=spawn('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--stdin','/dev/null','--stdout',stdout,'--stderr',stderr,'--args','--no-first-run','--no-default-browser-check','--enable-logging=stderr','edge://policy/'],{stdio:['ignore',log,log]});
+  launcher.on('error',error=>{launchError=error;});
+ }finally{closeSync(log);}
+ const pid=await waitForDesktopPid({
+  readPid:()=>{const rows=roots();assert.ok(rows.length<=1);return rows.length?Number(rows[0].trim().split(/\s+/)[0]):null;},
+  launcherState:()=>({exitCode:launcher.exitCode,signalCode:launcher.signalCode,error:launchError})
+ });
  result.pid=pid;
- const sameRoot=()=>child.exitCode===null&&child.signalCode===null&&roots().some(row=>Number(row.trim().split(/\s+/)[0])===pid);
- // Browser startup and all observer preparation take place before profile
- // install and before the original tab baseline is captured.
- await pollUntil(()=>{assert.ok(sameRoot());const items=tabs();return items.some(t=>/^edge:\/\/policy\/?$/.test(t.url))&&items.length>=1;},45000,'default Edge policy observer');
+ const sameRoot=()=>roots().some(row=>Number(row.trim().split(/\s+/)[0])===pid);
+ console.log('Default Edge started, PID',pid);
+ await pollUntil(async()=>{
+  assert.ok(sameRoot(),'original browser process not running');
+  let lines=readScreen('startup-latest');
+  if(!result.firstOpenConsent){
+   let action=chooseEdgeLaunchConsent(lines);
+   if(!action){const modal=readScreen('startup-modal',true);action=chooseEdgeLaunchConsent(modal);if(action)lines=modal;}
+   await writeFile(join(evidence,'startup-text.json'),JSON.stringify(lines,null,2));
+   if(action){
+    await writeFile(join(evidence,'launch-consent-text.json'),JSON.stringify(lines,null,2));
+    click(action);result.firstOpenConsent=true;
+    console.log('Accepted ordinary first-open confirmation for signature-verified Microsoft Edge');
+    return false;
+   }
+  }
+  return !!policyViewSnapshot(lines);
+ },240000,'default Edge policy observer after ordinary app verification',2000);
  result.before=await exportPolicies('policy-before');
  assert.equal(policyConfirmed(result.before,meta),false);
  assert.equal(result.before.length,0,'test authorization unexpectedly present');
@@ -109,9 +139,14 @@ try{
  result.afterProfile=await exportPolicies('policy-after-profile');
  result.alreadyActive=policyConfirmed(result.afterProfile,meta);
  selectPolicy();
- result.originalTabs=tabs();
- const originalKeys=new Set(keys(result.originalTabs)),seen=new Set();
- const sample=()=>{assert.ok(sameRoot(),'browser process changed');for(const key of keys(tabs()))if(!originalKeys.has(key))seen.add(key);};
+ result.originalView=await snapshotReady('original-view');
+ const changed=[];
+ const sample=name=>{
+  assert.ok(sameRoot(),'browser process changed');
+  const view=snapshot(name);
+  if(view.view&&!samePolicyView(result.originalView,view))changed.push(view);
+  return view;
+ };
  const args=nativeRefreshArgs();
  result.refreshArgs=args;
  const started=Date.now();
@@ -119,29 +154,32 @@ try{
  // default browser. Never invoke Reload Policies or restart Edge.
  let finished=false;
  const invocation=promisify(execFile)(exe,args,{timeout:20000}).then(r=>({status:0,stdout:r.stdout,stderr:r.stderr}),e=>({status:e.code,signal:e.signal,stdout:e.stdout,stderr:e.stderr,message:e.message})).finally(()=>{finished=true;});
- while(!finished){sample();await sleep(250);}
+ while(!finished){sample('during-refresh');await sleep(250);}
  result.invocation=await invocation;
  assert.equal(result.invocation.status,0);
  // Wait for the existing policy observer to show the active policy names.
  // The exact values and scope are verified from its exported JSON, not OCR.
  await pollUntil(()=>{
-  sample();
+  sample('native-policy-view');
   const lines=readScreen('native-policy');
   const text=lines.map(l=>l.text).join(' ').replace(/\s+/g,'');
   return text.includes('ExtensionInstallAllowlist')&&text.includes('ExtensionInstallSources');
  },30000,'live policy names after native refresh');
  result.rows=await exportPolicies('policy-after');
  result.readyAtMs=Date.now()-started;
- sample();
- result.newTabs=[...seen];
- result.finalTabs=tabs();
- result.sameProcessAndTabs=sameRoot()&&JSON.stringify(keys(result.originalTabs))===JSON.stringify(keys(result.finalTabs));
- result.qualified=policyConfirmed(result.rows,meta)&&result.sameProcessAndTabs&&seen.size===0&&result.invocation.status===0;
+ result.finalView=await snapshotReady('final-view');
+ result.changedViews=changed;
+ result.sameProcessAndTabs=sameRoot()&&samePolicyView(result.originalView,result.finalView)&&changed.length===0;
+ result.qualified=policyConfirmed(result.rows,meta)&&result.sameProcessAndTabs&&result.invocation.status===0;
  console.log('MAC_NATIVE_DEFAULT_RESULT',JSON.stringify(result));
  assert.equal(result.qualified,true,'default Edge native refresh must activate exact policies without changing original tabs or process');
 }catch(e){result.error=e.message;process.exitCode=1;console.error(e);try{readScreen('failure-desktop');}catch{}}
 finally{
- if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await sleep(1000);}
+ if(launcher){
+  result.launcher={exitCode:launcher.exitCode,signalCode:launcher.signalCode,error:launchError?.message};
+  if(launcher.exitCode===null&&launcher.signalCode===null)launcher.kill();
+  try{const rows=roots();if(rows.length===1){const pid=Number(rows[0].trim().split(/\s+/)[0]);if(!result.pid||pid===result.pid){process.kill(pid,'SIGTERM');await sleep(1000);}}}catch(e){result.browserCleanupError=e.message;process.exitCode=1;}
+ }
  if(installed)try{cmd('profiles',['remove','-identifier',meta.profile]);}catch(e){result.cleanupError=e.message;process.exitCode=1;}
  await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));
  process.exit(process.exitCode??0);
