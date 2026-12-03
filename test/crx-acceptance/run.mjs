@@ -377,6 +377,21 @@ try{
   await details.bringToFront();
   await details.getByText(meta.title,{exact:true}).first().waitFor({state:'visible',timeout:15000});
   await snapshot(details,'windows-before-uninstall');
+  await writeFile(join(evidence,'windows-uninstall-aria.txt'),await details.locator('body').ariaSnapshot({timeout:5000}));
+  await writeFile(join(evidence,'windows-uninstall-controls.json'),JSON.stringify(await details.evaluate(()=>{
+   const output=[];
+   function visit(root){
+    for(const el of root.querySelectorAll('*')){
+     if(el.shadowRoot)visit(el.shadowRoot);
+     if(el.matches('button,a,[role=button],[role=link]')){
+      const text=(el.innerText||el.textContent||'').trim();
+      output.push({tag:el.tagName,role:el.getAttribute('role'),text,ariaLabel:el.getAttribute('aria-label'),title:el.getAttribute('title')});
+     }
+    }
+   }
+   visit(document);return output;
+  }),null,2));
+
   let confirm;
   await windows.verifyNativeRemoval({
    installed:async()=>await details.getByText(meta.title,{exact:true}).first().isVisible(),

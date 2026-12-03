@@ -46,3 +46,25 @@ test('Windows harness uses browser UI and preserves exact foreign sentinel, not 
  assert.match(ps,/ExtensionInstallSources/);
  assert.match(ps,/ExtensionInstallAllowlist/);
 });
+
+test('Edge detail removal accepts exactly labelled links as well as buttons and ignores unrelated actions',async()=>{
+ const {removalLabel,findRemovalControl}=await import('./uninstall.mjs');
+ const label=removalLabel('OrnaCI-E');
+ for(const text of ['Remove','Remove extension','Remove from Microsoft Edge','Remove from Edge','Remove OrnaCI-E','Remove OrnaCI-E from Microsoft Edge'])assert.match(text,label);
+ for(const text of ['Remove all','Remove another extension','Remove permissions','Remove OrnaCI-E data'])assert.doesNotMatch(text,label);
+ function fixture(buttons,links,plain){
+  const loc=values=>({filter:()=>loc(values.filter(v=>v.visible!==false)),count:async()=>values.length,first:()=>loc(values.slice(0,1)),evaluate:async fn=>fn(values[0]),or:other=>loc([...values,...other.values]),values});
+  return {
+   getByRole:(role,{name})=>loc((role==='button'?buttons:links).filter(v=>name.test(v.text))),
+   getByText:pattern=>loc(plain.filter(v=>pattern.test(v.text)))
+  };
+ }
+ const link={text:'Remove from Microsoft Edge'},hidden={text:'Remove',visible:false},unrelated={text:'Remove permissions'};
+ assert.equal((await findRemovalControl(fixture([hidden,unrelated],[link],[]),label)).values[0],link);
+ await assert.rejects(()=>findRemovalControl(fixture([{text:'Remove'}],[link],[]),label),/Ambiguous/);
+ assert.equal(await findRemovalControl(fixture([],[],[unrelated]),label),null);
+ const plain={text:'Remove',closest:()=>({}),ownerDocument:{defaultView:{getComputedStyle:()=>({cursor:'pointer'})}}};
+ assert.equal((await findRemovalControl(fixture([],[],[plain]),label)).values[0],plain);
+ const staticText={text:'Remove',closest:()=>null,ownerDocument:{defaultView:{getComputedStyle:()=>({cursor:'auto'})}}};
+ assert.equal(await findRemovalControl(fixture([],[],[staticText]),label),null);
+});
