@@ -123,3 +123,90 @@ test('login exposes safe failure categories for redirects, invalid grants and ne
   assert.equal(result.error,code);assert.equal(x.pending(),undefined);
  }
 });
+
+test('persistent session survives offline expiry and restart; one durable renewal proposal is replayed',async()=>{
+ const x=fixture(),old={token,expiresAt:Date.now()-1,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ x.local[ACCOUNT_KEY]=old;
+ let online=false,proposal,attempts=0;
+ const fetcher=async(url,opts)=>{
+   if(!online)throw Error('offline');
+   if(url.endsWith('/refresh')){
+     attempts++;const body=JSON.parse(opts.body);
+     if(!proposal){proposal=body;throw Error('lost response');}
+     assert.deepEqual(body,proposal);
+     return Response.json({access_token:body.next_access_token,refresh_token:body.next_refresh_token,device_id:old.deviceId,expires_at:Date.now()+3600000,token_type:'Bearer',user});
+   }
+   if(url.endsWith('/me'))return Response.json({user});
+   throw Error('unexpected');
+ };
+ let client=createAccountClient(x.browser,fetcher);
+ assert.equal((await client.localStatus()).state,'signed-in');
+ assert.equal((await client.status()).state,'signed-in');
+ assert.equal(x.local[ACCOUNT_KEY].user.id,user.id);
+ online=true;
+ assert.equal((await client.status()).offline,true);
+ client=createAccountClient(x.browser,fetcher);
+ const results=await Promise.all([client.ensureAccess(),client.ensureAccess()]);
+ assert.equal(attempts,2);
+ assert.equal(results[0].token,proposal.next_access_token);
+ assert.deepEqual(results[0],results[1]);
+ assert.equal(x.local[ACCOUNT_KEY].scope,old.scope);
+ assert.equal(x.local[ACCOUNT_KEY].renewal,undefined);
+});
+
+test('offline explicit logout clears identity and queues revocation without restoring login',async()=>{
+ const x=fixture();x.local[ACCOUNT_KEY]={token,expiresAt:Date.now()-1,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ let online=false,revoked=[];
+ const client=createAccountClient(x.browser,async(url,opts)=>{
+   if(!online)throw Error('offline');
+   assert.ok(url.endsWith('/logout'));revoked.push(JSON.parse(opts.body).refresh_token);return Response.json({ok:true});
+ });
+ assert.equal((await client.signOut()).state,'signed-out');
+ assert.equal((await client.localStatus()).state,'signed-out');
+ online=true;
+ await createAccountClient(x.browser,async(url,opts)=>{assert.ok(url.endsWith('/logout'));revoked.push(JSON.parse(opts.body).refresh_token);return Response.json({ok:true});}).maintain();
+ assert.deepEqual(revoked,['r'.repeat(43)]);
+ assert.equal(x.local[ACCOUNT_KEY],undefined);
+});
+
+test('cloud requests renew once on 401, replay the original mutation, and keep stable scope',async()=>{
+ const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ x.local[ACCOUNT_KEY]=saved;
+ const mutations=[];let renewals=0;
+ const client=createAccountClient(x.browser,async(url,opts)=>{
+   if(url.endsWith('/refresh')){
+     renewals++;const body=JSON.parse(opts.body);
+     return Response.json({access_token:body.next_access_token,refresh_token:body.next_refresh_token,device_id:saved.deviceId,expires_at:Date.now()+3600000,token_type:'Bearer',user});
+   }
+   mutations.push({auth:opts.headers.Authorization,body:opts.body});
+   return opts.headers.Authorization==='Bearer '+token?Response.json({error:'sign_in_required'},{status:401}):Response.json({ok:true});
+ });
+ const url='https://swordlab.dev/api/orna/v1/progress/push',body=JSON.stringify({changes:[{mutation_id:'stable'}]});
+ const options={method:'POST',headers:{Authorization:'Bearer '+token},body};
+ assert.deepEqual(await (await client.authorizedFetch(url,options,saved)).json(),{ok:true});
+ assert.equal(renewals,1);
+ assert.deepEqual(mutations.map(m=>m.body),[body,body]);
+ assert.equal(x.local[ACCOUNT_KEY].scope,saved.scope);
+ assert.notEqual(mutations[0].auth,mutations[1].auth);
+ await assert.rejects(client.authorizedFetch('https://elsewhere.test/',options,saved));
+ x.local[ACCOUNT_KEY]={...saved,scope:'device:other',user:{...user,id:'other'}};
+ await assert.rejects(client.authorizedFetch(url,options,saved));
+ assert.equal(mutations.length,2);
+});
+
+test('valid legacy session upgrades without changing its cached cloud scope',async()=>{
+ const x=fixture(),old={token,expiresAt:Date.now()+3600000};
+ x.local[ACCOUNT_KEY]=old;
+ const {credentialScope}=await import('../src/account-client.mjs');
+ const scope=await credentialScope(old);
+ const client=createAccountClient(x.browser,async(url,opts)=>{
+   assert.ok(url.endsWith('/upgrade'));
+   assert.equal(opts.headers.Authorization,'Bearer '+token);
+   const body=JSON.parse(opts.body);
+   return Response.json({access_token:body.next_access_token,refresh_token:body.next_refresh_token,device_id:'device',expires_at:Date.now()+3600000,token_type:'Bearer',user});
+ });
+ const upgraded=await client.maintain();
+ assert.equal(upgraded.user.id,user.id);
+ assert.equal(await credentialScope(upgraded),scope);
+ assert.equal((await client.localStatus()).state,'signed-in');
+});

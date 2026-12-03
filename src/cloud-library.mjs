@@ -1,6 +1,6 @@
 import {createRecordStore} from './record-store.mjs';
 // Account-scoped catalog sync. All storage writes are serialized by the caller.
-import {ACCOUNT_KEY} from './account-client.mjs';
+import {ACCOUNT_KEY,storedCredential} from './account-client.mjs';
 import {recordKind,normalizePdfUrl,normalizeWebUrl} from './core.mjs';
 import {getReadingStatus} from './reading-status.mjs';
 
@@ -82,7 +82,7 @@ export function createCloudLibrary(storage){
     const state=saved[LIBRARY_KEY],credential=saved[ACCOUNT_KEY];
     const cfg=saved.ornaCloudProgressV1;
     if(cfg&&(cfg.mode!=='orna_cloud'||cfg.userId!==state?.userId))return {};
-    if(!state||state.mode!=='orna_cloud'||state.consentRequired||!credential?.token||credential.expiresAt<=Date.now())return {};
+    if(!state||state.mode!=='orna_cloud'||state.consentRequired||!storedCredential(credential)||credential.user&&credential.user.id!==state.userId)return {};
     const deletes={...state.deletes};
     for(const [key] of await entries(state.userId,books,shelves)){
       const row=state.known[key];

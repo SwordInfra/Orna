@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/**'
       - 'test/linux-edge-cloud.mjs'
+      - 'test/cloud-fixture-origin.mjs'
       - 'test/edge-startup*.mjs'
       - 'test/benchmark-resume.mjs'
       - '.github/workflows/linux-edge-cloud.yml'

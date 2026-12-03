@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {recordKey} from '../src/cloud-progress.mjs';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
+import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 
 const executable=process.env.ORNA_EDGE_EXECUTABLE||'/usr/bin/microsoft-edge-stable';
 const homes=[process.env.ORNA_EDGE_HOME_A,process.env.ORNA_EDGE_HOME_B];
@@ -138,7 +139,7 @@ async function launch(home,token){
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
   // Test identity only. Do not inject or mutate any reading progress.
-  await d.lib.evaluate(token=>chrome.storage.local.set({swordlabAccountCredential:{token,expiresAt:Date.now()+900000}}),token);
+  await d.lib.evaluate(token=>chrome.storage.local.set({swordlabAccountCredential:{token,expiresAt:Date.now()+3600000,refreshToken:(token[0]==='a'?'r':'s').repeat(43),deviceId:'fixture-'+token[0],scope:'device:fixture-'+token[0],user:{id:'u',name:'Fixture Reader',email:'reader@example.test'}}}),token);
   d.token=token;
   // The fixture injects credentials instead of running the interactive
   // sign-in callback. Initialize settings through the real settings API,
@@ -206,10 +207,7 @@ try{
   report.version=manifest.version;
   manifest.host_permissions.push('http://127.0.0.1/*');
   await writeFile(manifestPath,JSON.stringify(manifest));
-  const clientPath=join(payload,'src','cloud-progress.mjs'),client=await readFile(clientPath,'utf8');
-  const endpoint='https://swordlab.dev/api/orna/v1/';
-  assert.equal(client.split(endpoint).length,2,'only replace exact API endpoint in disposable payload');
-  await writeFile(clientPath,client.replace(endpoint,origin+'/api/orna/v1/'));
+  await configureCloudFixtureOrigin(payload,origin);
   const A=await launch(homes[0],'a'.repeat(43));
   const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
   await wait(()=>viewerPage(A),'A native reader');
