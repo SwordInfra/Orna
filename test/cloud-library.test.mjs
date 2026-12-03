@@ -25,7 +25,7 @@ function fixture(){
     const results=body.changes.map(c=>{
       const old=server.rows.get(c.key);
       if((old?.revision||0)!==c.base_revision||(!old&&c.payload===null))return {key:c.key,status:'conflict',record:old||null};
-      const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10};
+      const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10,field_times:c.field_times??null};
       server.rows.set(c.key,record);return {key:c.key,status:'applied',record};
     });
     if(lose){lose=false;throw Error('response lost');}
@@ -204,4 +204,43 @@ test('PDF metadata is restored on a fresh profile and advances independently of 
   assert.equal(b.data.books[0].cloudPdfMetadata.coverId,row.pdf_metadata.cover_id);
   assert.equal(server.rows.size,1);
   assert.equal(row.revision,1);
+});
+
+test('newer same-field offline edits win, independent fields retain their own times',async()=>{
+  const f=fixture(),pdf=book('https://example.test/field-times.pdf',{libraryFieldTimes:{title:100,category_id:100,reading_status:100}});
+  const a=f.device({books:[pdf],shelves:[...base().shelves,{...category,libraryFieldTimes:{name:100}}]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  assert.deepEqual(b.data.books[0].libraryFieldTimes,pdf.libraryFieldTimes);
+  Object.assign(a.data.books[0],{title:'Older title',readingStatus:'finished',libraryFieldTimes:{title:200,category_id:100,reading_status:400}});
+  Object.assign(b.data.books[0],{title:'Later title',shelfId:'reading',libraryFieldTimes:{title:300,category_id:500,reading_status:100}});
+  a.data.shelves[1].name='Older category';a.data.shelves[1].libraryFieldTimes={name:200};
+  b.data.shelves[1].name='Later category';b.data.shelves[1].libraryFieldTimes={name:300};
+  await a.sync();await b.sync();await a.sync();
+  for(const d of [a,b]){
+    assert.equal(d.data.books[0].title,'Later title');
+    assert.equal(d.data.books[0].readingStatus,'finished');
+    assert.equal(d.data.books[0].shelfId,'reading');
+    assert.deepEqual(d.data.books[0].libraryFieldTimes,{title:300,category_id:500,reading_status:400});
+    assert.equal(d.data.shelves[1].name,'Later category');
+  }
+  const n=f.calls.filter(c=>c.op==='push').length;
+  await a.sync();await b.sync();assert.equal(f.calls.filter(c=>c.op==='push').length,n);
+});
+
+test('same-value later edit and CAS conflict preserve actual operation time across lost response',async()=>{
+  const f=fixture(),pdf=book('https://example.test/field-race.pdf',{libraryFieldTimes:{title:100}}),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books[0].title='Earlier';a.data.books[0].libraryFieldTimes={title:200};
+  b.data.books[0].title='Book';b.data.books[0].libraryFieldTimes={title:300};
+  let raced=false;
+  await b.sync({request:async(op,body)=>{
+    if(op==='push'&&!raced){raced=true;await a.sync();}
+    return f.request('a',op,body);
+  }});
+  assert.equal(raced,true);assert.equal(b.data.books[0].title,'Book');
+  f.lose();await assert.rejects(b.sync(),/response lost/);
+  b.data.books[0].title='Newest';b.data.books[0].libraryFieldTimes={title:400};
+  await b.sync();await a.sync();
+  assert.equal(a.data.books[0].title,'Newest');
+  assert.equal(a.data.books[0].libraryFieldTimes.title,400);
 });

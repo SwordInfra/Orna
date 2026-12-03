@@ -963,7 +963,11 @@ try {
   assert.equal(await page.locator('#source-filter').isVisible(),false);
   assert.match(await page.locator('#category-filter .category-trigger').textContent(),/全部类别/);
   const afterDelete=await page.evaluate(async id=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.id===id),article.book.id);
-  assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading'});
+  // Deleting the category is a real assignment change, not a rename or
+  // reading-status edit. Only that field's operation time may advance.
+  const categoryTime=afterDelete.libraryFieldTimes.category_id;
+  assert.ok(Number.isSafeInteger(categoryTime)&&categoryTime>beforeDelete.libraryFieldTimes.category_id);
+  assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading',libraryFieldTimes:{...beforeDelete.libraryFieldTimes,category_id:categoryTime}});
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
   assert.match(await page.locator('#source-filter .category-trigger').textContent(),/全部类型/);
