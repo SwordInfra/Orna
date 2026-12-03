@@ -25,7 +25,10 @@ function fixture(){
     const results=body.changes.map(c=>{
       const old=server.rows.get(c.key);
       if((old?.revision||0)!==c.base_revision||(!old&&c.payload===null))return {key:c.key,status:'conflict',record:old||null};
-      const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10,field_times:c.field_times??null};
+      if(old?.deleted_at!==undefined&&old.payload===null&&
+        (c.payload?c.payload.kind!=='record'||c.payload.created_at<=old.deleted_at:!(c.deleted_at>old.deleted_at)))return {key:c.key,status:'conflict',record:old};
+      if(c.payload===null&&c.deleted_at!==undefined&&old?.payload?.kind==='record'&&old.payload.created_at>c.deleted_at)return {key:c.key,status:'conflict',record:old};
+      const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10,field_times:c.field_times??null,...(c.deleted_at!==undefined?{deleted_at:c.deleted_at}:{})};
       server.rows.set(c.key,record);return {key:c.key,status:'applied',record};
     });
     if(lose){lose=false;throw Error('response lost');}
@@ -36,7 +39,7 @@ function fixture(){
     const storage=fixtureStorage(data);
     const client=createCloudLibrary(storage);
     const sync=(options={})=>client.sync({userId:'a',mode:'orna_cloud',active:async()=>true,request:(op,body)=>request('a',op,body),...options});
-    async function remove(id){const books=data.books.filter(b=>b.id!==id);await createRecordStore(storage).replace(books,await client.deletionPatch({books:data.books.filter(b=>b.id===id)}));}
+    async function remove(id,now){const books=data.books.filter(b=>b.id!==id);await createRecordStore(storage).replace(books,await client.deletionPatch({books:data.books.filter(b=>b.id===id),now}));}
     return {data,client,sync,remove};
   }
   return {device,calls,accounts,request,setFail:v=>fail=v,lose:()=>lose=true};
@@ -243,4 +246,117 @@ test('same-value later edit and CAS conflict preserve actual operation time acro
   await b.sync();await a.sync();
   assert.equal(a.data.books[0].title,'Newest');
   assert.equal(a.data.books[0].libraryFieldTimes.title,400);
+});
+
+
+test('offline delete survives competing edit, expired credential and unrelated settings revision',async()=>{
+  const f=fixture(),pdf=book('https://example.test/delete-offline.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true,settingsUpdatedAt:1});await b.sync();
+  a.data[ACCOUNT_KEY].expiresAt=1;
+  await a.remove(pdf.id,300);
+  assert.equal(Object.values(a.data[LIBRARY_KEY].deletes)[0].deleted_at,300);
+  f.setFail(true);await assert.rejects(a.sync({settingsUpdatedAt:2}),/offline/);f.setFail(false);
+  b.data.books[0].title='Edited while offline';b.data.books[0].libraryFieldTimes={title:250};await b.sync();
+  // Recreate the client from its persisted state, as after worker restart.
+  const restarted=f.device(a.data);
+  await restarted.sync({settingsUpdatedAt:2});await b.sync();
+  assert.equal(restarted.data.books.length,0);assert.equal(b.data.books.length,0);
+  const row=[...f.accounts.get('a').rows.values()][0];
+  assert.equal(row.payload,null);assert.equal(row.deleted_at,300);
+  assert.deepEqual(restarted.data[LIBRARY_KEY].deletes,{});
+});
+
+test('delete CAS conflict retains durable intent, rebase and lost acknowledgement',async()=>{
+  const f=fixture(),pdf=book('https://example.test/delete-race.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await a.remove(pdf.id,300);
+  let raced=false;
+  await a.sync({request:async(op,body)=>{
+    if(op==='push'&&!raced){raced=true;b.data.books[0].title='Racing title';await b.sync();}
+    return f.request('a',op,body);
+  }});
+  assert.ok(raced);assert.equal(a.data.books.length,0);
+  assert.equal(Object.values(a.data[LIBRARY_KEY].deletes)[0].deleted_at,300);
+  f.lose();await assert.rejects(a.sync(),/response lost/);
+  const restarted=f.device(a.data);await restarted.sync();await b.sync();
+  assert.equal(b.data.books.length,0);assert.deepEqual(restarted.data[LIBRARY_KEY].deletes,{});
+  assert.equal([...f.accounts.get('a').rows.values()][0].deleted_at,300);
+});
+
+test('timed tombstone discards stale edits, accepts only later explicit enrollment',async()=>{
+  const f=fixture(),pdf=book('https://example.test/readd.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await a.remove(pdf.id,300);await a.sync();
+  b.data.books[0].title='Stale edit';b.data.books[0].libraryFieldTimes={title:400};
+  await b.sync();assert.equal(b.data.books.length,0);
+  // Even a stale local snapshot restored after seeing the tombstone is not an add.
+  b.data.books.push({...pdf,firstOpenedAt:300});await b.sync();
+  assert.equal(b.data.books.length,0);
+  const readded=book(pdf.url,{firstOpenedAt:500,title:'Explicit re-add'});
+  b.data.books.push(readded);await b.sync();await a.sync();
+  assert.equal(b.data.books[0].id,readded.id);assert.equal(a.data.books[0].title,readded.title);
+  assert.equal(a.data.books[0].firstOpenedAt,500);
+});
+
+test('lost deletion response cannot erase a subsequent enrollment; delayed old delete cannot remove a later enrollment',async()=>{
+  const f=fixture(),pdf=book('https://example.test/readd-race.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await b.remove(b.data.books[0].id,200);
+  await a.remove(pdf.id,300);f.lose();await assert.rejects(a.sync(),/response lost/);
+  const readded=book(pdf.url,{firstOpenedAt:400,title:'New enrollment'});
+  a.data.books.push(readded);await a.sync();
+  assert.equal(a.data.books[0].id,readded.id);
+  await b.sync();assert.equal(b.data.books[0].title,readded.title);
+  assert.deepEqual(b.data[LIBRARY_KEY].deletes,{});
+});
+
+test('a later deletion of the same record advances the existing tombstone fence',async()=>{
+  const f=fixture(),pdf=book('https://example.test/delete-fence.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await a.remove(pdf.id,200);await b.remove(b.data.books[0].id,400);
+  await a.sync();await b.sync();
+  assert.equal([...f.accounts.get('a').rows.values()][0].deleted_at,400);
+  const stale=f.device({books:[book(pdf.url,{firstOpenedAt:300})],shelves:base().shelves});
+  await stale.sync();assert.equal(stale.data.books.length,0);
+});
+
+test('an offline category delete survives remote rename and retains the member record',async()=>{
+  const f=fixture(),pdf=book('https://example.test/category-race.pdf'),a=f.device({books:[pdf],shelves:[...base().shelves,category]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  const patch=await a.client.deletionPatch({shelves:[category],now:300});
+  Object.assign(a.data,patch,{shelves:base().shelves,books:a.data.books.map(x=>({...x,shelfId:'reading',libraryFieldTimes:{category_id:300}}))});
+  b.data.shelves[1].name='Remote rename';await b.sync();
+  await a.sync();await b.sync();
+  for(const d of [a,b]){assert.equal(d.data.shelves.length,1);assert.equal(d.data.books.length,1);assert.equal(d.data.books[0].shelfId,'reading');}
+});
+
+test('re-enrollment survives a failed push followed by an edit to the older incarnation',async()=>{
+  const f=fixture(),pdf=book('https://example.test/readd-uncommitted.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await a.remove(pdf.id,200);
+  const added=book(pdf.url,{firstOpenedAt:300,title:'New enrollment'});
+  a.data.books.push(added);
+  await assert.rejects(a.sync({request:async(op,body)=>{
+    if(op==='push')throw Error('offline');
+    return f.request('a',op,body);
+  }}),/offline/);
+  b.data.books[0].title='Old incarnation edit';b.data.books[0].libraryFieldTimes={title:400};await b.sync();
+  await a.sync();await b.sync();
+  assert.equal(a.data.books[0].id,added.id);
+  assert.equal(b.data.books[0].title,added.title);
+  assert.equal(b.data.books[0].firstOpenedAt,300);
+});
+
+test('concurrent re-enrollments after an observed tombstone retain the later enrollment',async()=>{
+  const f=fixture(),pdf=book('https://example.test/readd-both.pdf'),a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  await a.remove(pdf.id,200);await a.sync();await b.sync();
+  a.data.books.push(book(pdf.url,{firstOpenedAt:300,title:'Earlier enrollment',libraryFieldTimes:{title:300}}));
+  const added=book(pdf.url,{firstOpenedAt:400,title:'Later enrollment',libraryFieldTimes:{title:400}});
+  b.data.books.push(added);
+  await a.sync();await b.sync();await a.sync();
+  assert.equal(b.data.books[0].id,added.id);
+  for(const d of [a,b]){
+    assert.equal(d.data.books[0].title,added.title);assert.equal(d.data.books[0].firstOpenedAt,400);
+  }
 });
