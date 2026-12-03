@@ -2,7 +2,7 @@
 // lease. When identity changes, discard the complete view before reloading;
 // old dialogs, search text, URLs and export callbacks must not survive.
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
-import {LIBRARY_LAYOUT_KEY,openAccountLibrary,libraryStorageKey} from './account-library-storage.mjs';
+import {openAccountLibrary,libraryStorageKey} from './account-library-storage.mjs';
 import {createScopedCoverCache} from './scoped-cover-cache.mjs';
 import * as rawCache from './cover-cache.mjs';
 
@@ -13,7 +13,6 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
 },cache=rawCache}={}){
   let dead=false;
   const raw=browser.storage.local;
-  const marker=(await raw.get(LIBRARY_LAYOUT_KEY))[LIBRARY_LAYOUT_KEY];
   const lease=await openAccountLibrary(raw);
   const listeners=new Set();
   const discard=()=>{if(!dead){dead=true;invalidate();}};
@@ -44,5 +43,5 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   const events={addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)};
   const api={...browser,runtime:{...browser.runtime,sendMessage:send},storage:{...browser.storage,local:lease,onChanged:events}};
   try{await assertActive();}catch(error){browser.storage.onChanged.removeListener?.(onChanged);throw error;}
-  return {api,send,assertActive,legacyLocked:marker?.legacyOwner==='quarantine',cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose:()=>{dead=true;browser.storage.onChanged.removeListener?.(onChanged);}};
+  return {api,send,assertActive,cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose:()=>{dead=true;browser.storage.onChanged.removeListener?.(onChanged);}};
 }

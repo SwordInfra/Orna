@@ -1,6 +1,5 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
-  "旧版阅读数据已保留并锁定。已同步的记录可通过云同步恢复。": "以前の読書データは保持され、ロックされています。同期済みの記録はクラウド同期で復元できます。",
   "Orna 已成功更新至 {0}。": "Orna を {0} にアップデートしました。",
   "发现新版本。": "新しいバージョンがあります。",
   "正在下载更新…": "アップデートをダウンロードしています…",
