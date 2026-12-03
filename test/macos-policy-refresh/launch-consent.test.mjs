@@ -27,3 +27,13 @@ test('never accepts verification progress, other apps, malware warnings or unrel
   [...lines,{text:'Open',x:800,y:600}]
  ])assert.equal(chooseEdgeLaunchConsent(modified),null);
 });
+
+test('codesign receives a literal inline requirement, not a path to a requirement file',async()=>{
+ const {edgeSignatureVerificationArgs}=await import('./launch-consent.mjs');
+ const args=edgeSignatureVerificationArgs();
+ assert.deepEqual(args,[
+  '--verify','--strict','-R',
+  '=anchor apple generic and identifier "com.microsoft.edgemac" and certificate leaf[subject.OU] = "UBF8T346G9"',
+  '/Applications/Microsoft Edge.app'
+ ]);
+});

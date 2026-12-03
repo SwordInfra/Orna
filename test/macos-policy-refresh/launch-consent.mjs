@@ -14,3 +14,12 @@ export function chooseEdgeLaunchConsent(lines){
  if(!message||a.y<=message.y||a.y-message.y>250||Math.abs((a.x+b.x)/2-message.x)>100)return null;
  return {x:a.x,y:a.y};
 }
+
+// codesign interprets a requirement without the leading "=" as a filename.
+export function edgeSignatureVerificationArgs(){
+ return [
+  '--verify','--strict','-R',
+  '=anchor apple generic and identifier "com.microsoft.edgemac" and certificate leaf[subject.OU] = "UBF8T346G9"',
+  '/Applications/Microsoft Edge.app'
+ ];
+}

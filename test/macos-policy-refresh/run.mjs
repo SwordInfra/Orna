@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,stat,realpath,readdir} from 'node:fs/promises';
 import {userInfo} from 'node:os';
 import {findOwnedEdgePid,waitForDesktopPid,reserveLoopbackPort} from './process.mjs';
-import {chooseEdgeLaunchConsent} from './launch-consent.mjs';
+import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -51,7 +51,8 @@ try{
   // Verify the specific Microsoft-signed application before handling its
   // ordinary first-open consent on this disposable runner. Do not change
   // quarantine, Gatekeeper, security policy, or the user's browser.
-  execFileSync('/usr/bin/codesign',['--verify','--strict','--test-requirement','anchor apple generic and identifier "com.microsoft.edgemac" and certificate leaf[subject.OU] = "UBF8T346G9"','/Applications/Microsoft Edge.app'],{encoding:'utf8',timeout:90000});
+  execFileSync('/usr/bin/codesign',edgeSignatureVerificationArgs(),{encoding:'utf8',timeout:90000});
+  console.log('Microsoft Edge signature verified against pinned bundle and team identity');
   result.edgeSignatureVerified=true;
   // Launch through LaunchServices instead of the Actions shell, preserving
   // a unique test directory. No product launch or preferences are modified.
@@ -92,6 +93,7 @@ try{
    let lines=JSON.parse(cmd(join(root,'recognize'),[screen]));
    let action=chooseEdgeLaunchConsent(lines);
    if(!action){lines=JSON.parse(cmd(join(root,'recognize'),[screen,'modal']));action=chooseEdgeLaunchConsent(lines);}
+   await writeFile(join(evidence,'launch-consent-latest.json'),JSON.stringify(lines,null,2));
    if(action){
     await writeFile(join(evidence,'launch-consent-text.json'),JSON.stringify(lines,null,2));
     await writeFile(join(evidence,'launch-consent-before.png'),await readFile(screen));
