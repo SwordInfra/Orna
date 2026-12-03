@@ -1,7 +1,7 @@
 import {createRecordStore,bookKey} from './record-store.mjs';
 import {ACCOUNT_KEY,cloudCredential,sameCredential} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
-import {validPage,pageProgress} from './pdf-progress.mjs';
+import {validPage,pageProgress,validOperationTime} from './pdf-progress.mjs';
 
 export const CLOUD_KEY='ornaCloudProgressV1';
 const API='https://swordlab.dev/api/orna/v1/';
@@ -71,7 +71,7 @@ function createProgressIndex(){
   return {get,select};
 }
 function validRemote(r){
-  return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1;
+  return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1&&(r.operation_at==null||validOperationTime(r.operation_at));
 }
 export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,onSettingsInvalidated=()=>{},authorizedFetch=(url,opts)=>fetcher(url,opts)}={}){
   const storage=browser.storage.local;
@@ -262,43 +262,56 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     // from a competing device's revision so subsequent reading is preserved.
     const pending=Object.fromEntries(Object.entries(cfg.pending||{}).filter(([key,value])=>index.byKey.get(key)?.id===value?.bookId));
     const replacements=new Map(), changes=[];
+    const localTime=book=>book.progress?.operationAt;
+    const comparable=(book,r)=>validOperationTime(localTime(book))&&validOperationTime(r?.operation_at);
+    const newer=(book,r)=>comparable(book,r)&&localTime(book)>r.operation_at;
+    const acknowledge=(entry,r)=>{
+      known[entry.key]={bookId:entry.book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
+      delete pending[entry.key];
+    };
     const accept=(entry,r,{authoritative=false}={})=>{
       const {book,key}=entry;
-      if(book.progress?.page!==r.page){
-        const next={...book,progress:pageProgress(book.progress,r.page),nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
-        delete next.nativeProgressSample;
+      // A pull is not a reading action. Keep the remote operation time
+      // (or unknown for old rows), never the time we downloaded it.
+      const {operationAt:ignored,...base}=pageProgress(book.progress,r.page);
+      const progress={...base,...(validOperationTime(r.operation_at)?{operationAt:r.operation_at}:{})};
+      const differentPage=book.progress?.page!==r.page;
+      const differentTime=book.progress?.operationAt!==progress.operationAt;
+      const guard=differentPage||authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page;
+      if(differentPage||differentTime||guard){
+        const next={...book,progress,...(guard?{nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}:{})};
+        if(differentPage)delete next.nativeProgressSample;
         replacements.set(book.id,next);
-      }else if(authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page){
-        // Equal stored pages do not prove that the local reader has
-        // observed this page. Protect against the next stale native sample.
-        // Preserve an existing pending/armed restore across repeated pulls.
-        replacements.set(book.id,{...book,nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'});
       }
-      known[key]={bookId:book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
-      delete pending[key];
+      acknowledge(entry,r);
     };
     for(const entry of batch){
       const {book,key}=entry,r=remote.get(key),page=book.progress?.page;
       let previous=known[key],queued=pending[key];
       if(r&&queued&&r.device_id===queued.device_id&&r.mutation_id===queued.mutation_id&&
-         r.revision===queued.base_revision+1&&r.page===queued.page){
+         r.revision===queued.base_revision+1&&r.page===queued.page&&(r.operation_at??null)===(queued.operation_at??null)){
         // Acknowledge only the exact operation. Do not apply its page to
         // the book: the user may have continued reading while offline.
         previous=known[key]={bookId:book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
         delete pending[key];queued=undefined;
       }
-      // Preserve the existing policy for genuine concurrent remote changes.
-      // Cross-device operation ordering is a separate reconciliation step.
-      if(r&&(!previous||previous.revision!==r.revision||previous.page!==r.page)){accept(entry,r,{authoritative:true});continue;}
-      if(r&&(!validPage(page)||page===r.page)){accept(entry,r);continue;}
+      // Compare actual reading observations in UTC, not the order requests
+      // arrived. A committed operation wins ties. Unknown timestamps use
+      // the pre-existing revision policy; never invent a historical time.
+      const remoteChanged=r&&(!previous||previous.revision!==r.revision||previous.page!==r.page);
+      const localNewer=newer(book,r);
+      if(r&&!localNewer&&(remoteChanged||!validPage(page)||page===r.page||comparable(book,r))){
+        accept(entry,r,{authoritative:!!remoteChanged});continue;
+      }
       if(!validPage(page)){if(!r)known[key]={bookId:book.id,page:null,revision:0,checkedAt:Date.now()};delete pending[key];continue;}
       if(pullOnly){
         known[key]={bookId:book.id,page:r?.page??null,revision:r?.revision||0,checkedAt:Date.now()};
         continue;
       }
       const base_revision=r?.revision||0;
-      const change={key,page,base_revision,device_id:cfg.deviceId,
-        mutation_id:queued?.page===page&&queued.base_revision===base_revision&&queued.device_id===cfg.deviceId?queued.mutation_id:crypto.randomUUID()};
+      const operation_at=validOperationTime(localTime(book))?localTime(book):undefined;
+      const change={key,page,base_revision,device_id:cfg.deviceId,...(operation_at===undefined?{}:{operation_at}),
+        mutation_id:queued?.page===page&&queued.base_revision===base_revision&&queued.device_id===cfg.deviceId&&queued.operation_at===operation_at?queued.mutation_id:crypto.randomUUID()};
       pending[key]={...change,bookId:book.id};
       changes.push(change);
     }
@@ -322,7 +335,11 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         if(!entry||!changes.some(c=>c.key===result.key)||!['applied','conflict','quota'].includes(result.status))throw Error('Invalid cloud response');
         if(result.status==='quota')throw Error('Cloud progress quota reached');
         if(!validRemote(result.record)||result.record.key!==result.key)throw Error('Invalid cloud response');
-        accept(entry,result.record,{authoritative:result.status==='conflict'});
+        if(result.status==='conflict'&&newer(entry.book,result.record)){
+          // Rebase only a genuinely newer observation, not a stale retry.
+          // The next automatic sync sends it with the confirmed CAS base.
+          acknowledge(entry,result.record);
+        }else accept(entry,result.record,{authoritative:result.status==='conflict'});
       }
     }
     if(!await active())return {state:'signed-out'};

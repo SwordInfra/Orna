@@ -42,11 +42,11 @@ test('read snapshots twice, reject inconsistent data, never fetch other paths',a
 });
 test('new page captures, unchanged native row does not advance backup timestamp; user can read backwards',()=>{
  const first=applyNativeProgress([record],sample(8,100),1000);
- assert.deepEqual(first[0].progress,{version:2,page:8,updatedAt:1000});
+ assert.deepEqual(first[0].progress,{version:2,page:8,updatedAt:1000,operationAt:1000});
  assert.equal(applyNativeProgress(first,sample(8,100),2000),first);
  assert.equal(applyNativeProgress(first,sample(8,101),2000)[0].progress.updatedAt,1000);
  const next=applyNativeProgress(first,sample(3,102),3000);
- assert.deepEqual(next[0].progress,{version:2,page:3,updatedAt:3000});
+ assert.deepEqual(next[0].progress,{version:2,page:3,updatedAt:3000,operationAt:3000});
  const web={...record,kind:'web'};
  assert.equal(applyNativeProgress([web],sample(8,100),1000)[0],web);
 });
@@ -54,7 +54,7 @@ test('backup v4 round-trips page-only progress without internal samples; imports
  const a=applyNativeProgress([record],sample(8,100),1000);
  const backup=createBackup({books:a,shelves:[{id:'reading',name:'未分类'}]});
  assert.equal(backup.schemaVersion,4);
- assert.deepEqual(backup.records[0].progress,{version:2,page:8,updatedAt:1000});
+ assert.deepEqual(backup.records[0].progress,{version:2,page:8,updatedAt:1000,operationAt:1000});
  assert.ok(!JSON.stringify(backup).includes('nativeProgress'));
  const imported=markImportedProgress([],mergeBackup({books:[],shelves:[]},backup).books);
  assert.equal(imported[0].nativeProgressRestore,'pending');
