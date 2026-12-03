@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,stat,realpath,readdir} from 'node:fs/promises';
 import {userInfo} from 'node:os';
 import {findOwnedEdgePid,waitForDesktopPid,reserveLoopbackPort} from './process.mjs';
+import {chooseEdgeLaunchConsent} from './launch-consent.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -47,6 +48,11 @@ try{
  assert.equal(ownedPid(),null,'disposable data directory must not have an existing browser');
  result.preferenceFilesBeforeLaunch=await preferenceFiles();
  if(desktop){
+  // Verify the specific Microsoft-signed application before handling its
+  // ordinary first-open consent on this disposable runner. Do not change
+  // quarantine, Gatekeeper, security policy, or the user's browser.
+  execFileSync('/usr/bin/codesign',['--verify','--strict','--test-requirement','anchor apple generic and identifier "com.microsoft.edgemac" and certificate leaf[subject.OU] = "UBF8T346G9"','/Applications/Microsoft Edge.app'],{encoding:'utf8',timeout:90000});
+  result.edgeSignatureVerified=true;
   // Launch through LaunchServices instead of the Actions shell, preserving
   // a unique test directory. No product launch or preferences are modified.
   const log=openSync(join(evidence,'browser.log'),'a');
@@ -76,9 +82,24 @@ try{
  // screenshot and process sample from run 47063345812 confirm this.
  // Allow that OS verification to finish without disabling or bypassing it.
  const cdpStartupMs=desktop?240000:30000;
- let lastStartupReport=Date.now();
+ let lastStartupReport=Date.now(),lastConsentProbe=0;
  const port=await pollUntil(async()=>{
   assert.ok(isRunning(pid),'original browser process not running');
+  if(desktop&&!result.firstOpenConsent&&Date.now()-lastConsentProbe>=5000){
+   lastConsentProbe=Date.now();
+   const screen=join(evidence,'launch-consent-latest.png');
+   cmd('/usr/sbin/screencapture',['-x',screen]);
+   let lines=JSON.parse(cmd(join(root,'recognize'),[screen]));
+   let action=chooseEdgeLaunchConsent(lines);
+   if(!action){lines=JSON.parse(cmd(join(root,'recognize'),[screen,'modal']));action=chooseEdgeLaunchConsent(lines);}
+   if(action){
+    await writeFile(join(evidence,'launch-consent-text.json'),JSON.stringify(lines,null,2));
+    await writeFile(join(evidence,'launch-consent-before.png'),await readFile(screen));
+    cmd('cliclick',['c:'+action.x+','+action.y]);
+    result.firstOpenConsent=true;
+    console.log('Accepted ordinary first-open confirmation for signature-verified Microsoft Edge');
+   }
+  }
   if(desktop&&Date.now()-lastStartupReport>=30000){
    lastStartupReport=Date.now();
    console.log('Waiting for normal macOS app verification / Edge CDP',pid);

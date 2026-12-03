@@ -31,7 +31,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test test/macos-policy-refresh/process.test.mjs
+      - run: node --test test/macos-policy-refresh/*.test.mjs
       - name: Prepare disposable normal configuration profile and real Edge
         run: |
           test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
