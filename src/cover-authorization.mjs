@@ -21,6 +21,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     <p class="cover-auth-status" data-cover-status role="status" aria-live="polite" hidden></p>
     <button class="primary wide" type="button" data-cover-enable disabled>允许访问</button>
     <button class="cover-auth-skip" type="button" data-cover-skip>暂不授权</button>
+    <button class="primary wide" type="button" data-cover-done hidden>完成</button>
     <p class="cover-auth-note">仅处理主动收藏的内容，阅读记录和封面保存在本地。<br>可在浏览器扩展设置中撤销网站访问权限。</p>`;
   const ua=doc.defaultView.navigator.userAgent;
   if(supportsVisualProgress(ua))dialog.querySelector('.cover-auth-description').textContent='授权所有网站访问后，Orna 自动记录已收藏且位于前台的 PDF 页码。截图仅在内存处理，不保存或上传。';
@@ -28,6 +29,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
   doc.body.append(dialog);
   const enable = dialog.querySelector('[data-cover-enable]');
   const skip = dialog.querySelector('[data-cover-skip]');
+  const done = dialog.querySelector('[data-cover-done]');
   const status = dialog.querySelector('[data-cover-status]');
   let busy = false, generation = 0;
   function showStatus(message) {
@@ -41,14 +43,16 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     const id = ++generation;
     enable.hidden = false;
     enable.disabled = true;
-    skip.textContent = t('暂不授权');
+    skip.hidden = false;
+    done.hidden = true;
     showStatus('');
     dialog.showModal();
     try {
       const granted = await api.permissions.contains({origins:contentAccessOrigins(ua)});
       if (id !== generation || !dialog.open) return;
       enable.hidden = granted;
-      skip.textContent = granted ? t('完成') : t('暂不授权');
+      skip.hidden = granted;
+      done.hidden = !granted;
       if (granted) showStatus(t('内容访问权限已授权。'));
     } catch (error) {
       if (id === generation && dialog.open) showStatus(t('无法检查授权状态，请重试。'));
@@ -77,6 +81,7 @@ export function installCoverAuthorization(doc = document, api = chrome) {
     }
   });
   skip.addEventListener('click', () => { if (!busy) dialog.close(); });
+  done.addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { generation++; });
   doc.querySelector('[data-cover-authorization]')?.addEventListener('click', () => { open().catch(console.error); });
