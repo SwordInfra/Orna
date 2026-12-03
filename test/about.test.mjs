@@ -36,7 +36,7 @@ test('about appears in both interfaces, uses the runtime version and provides re
     assert.equal(dialog.querySelector('#ui-language'),null);
     assert.equal(installSettings(doc),settings);
     assert.ok(settings.querySelector('#ui-language'));
-    assert.match(settings.querySelector('[data-cover-authorization]').textContent,/访问权限/);
+    assert.equal(settings.querySelector('[data-cover-authorization]').textContent,'去设置');
     assert.equal(settings.querySelector('[data-about-contact]'),null);
     assert.match(dialog.textContent,/dj@swordlab.dev/);
     assert.equal(dialog.querySelector('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
@@ -262,4 +262,45 @@ test('Cloud Sync has an explicit Console entry for server-managed preferences in
       }
     }
   } finally {setLocale('zh-CN');}
+});
+
+
+test('both permission rows share layout and report live authorization status in both settings views',async()=>{
+  for(const inline of [false,true]){
+    const doc=new JSDOM(await readFile(inline?'src/library.html':'src/popup.html','utf8')).window.document;
+    let file=true, web=false, opened;
+    const listeners=[];
+    doc.defaultView.chrome={runtime:{id:'a'.repeat(32)},extension:{isAllowedFileSchemeAccess:async()=>file},
+      tabs:{create:async details=>{opened=details.url;}},permissions:{contains:async()=>web,onAdded:{addListener:fn=>listeners.push(fn)},onRemoved:{addListener:fn=>listeners.push(fn)}}};
+    const dialog=installSettings(doc,undefined,async()=>({ok:true}),{inline});
+    const rows=[...dialog.querySelectorAll('.settings-permission-row')];
+    assert.equal(rows.length,2);
+    const buttons=rows.map(row=>row.querySelector('button'));
+    assert.deepEqual(buttons.map(b=>b.className),['outline','outline']);
+    assert.deepEqual(buttons.map(b=>b.textContent),['去设置','去设置']);
+    const status=rows.map(row=>row.querySelector('[role="status"]'));
+    await new Promise(r=>setTimeout(r,0));
+    assert.deepEqual(status.map(s=>s.textContent),['✓ 已授权','未授权']);
+    assert.equal(buttons[0].disabled,false);
+    buttons[0].click();await new Promise(r=>setTimeout(r,0));assert.match(opened,/extensions\/\?id=/);
+    file=false;web=true;
+    doc.defaultView.dispatchEvent(new doc.defaultView.Event('focus'));
+    await new Promise(r=>setTimeout(r,0));
+    assert.deepEqual(status.map(s=>s.textContent),['未授权','✓ 已授权']);
+    web=false;listeners.at(-1)();await new Promise(r=>setTimeout(r,0));
+    assert.equal(status[1].textContent,'未授权');
+  }
+});
+
+
+test('Cloud Sync groups mode and synchronization details into distinct rows',async()=>{
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  const dialog=installSettings(doc,undefined,async()=>({ok:true}),{inline:true});
+  const mode=dialog.querySelector('#settings-cloud-mode').closest('.settings-cloud-row');
+  const sync=dialog.querySelector('#settings-cloud-status').closest('.settings-cloud-row');
+  assert.notEqual(mode,sync);
+  assert.equal(mode.querySelector('strong').textContent,'同步模式');
+  assert.equal(sync.querySelector('strong').textContent,'同步状态');
+  assert.ok(sync.contains(dialog.querySelector('#settings-cloud-last')));
+  for(const id of ['sync','retry','attach','consent'])assert.ok(sync.contains(dialog.querySelector('#settings-cloud-'+id)));
 });
