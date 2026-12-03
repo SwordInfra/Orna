@@ -10,6 +10,8 @@
 - Explain any new or expanded macOS CI usage in the pull request, including why Linux is insufficient.
 - CRX macOS acceptance is change-scoped: allocate macOS only when the CRX package/profile generator, release transport, common payload builder, native harness, or its workflow/scope logic changes, or when explicitly dispatched. Ordinary extension versions, business logic, documentation and Linux-only follow-up fixes use Linux CI. Evaluate incremental PR pushes; new or reopened PRs compare the full diff. Both real branded browsers must pass when native acceptance is required. A skipped job is not fresh evidence. The native harness uses real signed R2 downloads and disposable identities; never expose the production signing key to PR jobs.
 
+- Windows native CRX acceptance is change-scoped for Edge on a real Windows runner. Shared CRX transport and harness changes run both native platforms; Windows-only changes run Windows, not macOS. Ordinary business logic and version changes use Linux. Windows Server runner acceptance does not establish unmanaged consumer Windows 11 compatibility; retain that distinction until real consumer verification. Never use production signing keys, forced install, domain enrollment or broad browser-security changes for acceptance.
+
 ## Chrome and Edge architecture
 
 - Treat Google Chrome and Microsoft Edge as first-class supported browsers. Maintain one extension codebase, manifest, distribution payload, and shared browser-managed CRX distribution workflow; do not fork product features or introduce separate browser builds without a demonstrated platform requirement.
