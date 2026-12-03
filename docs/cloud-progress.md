@@ -35,8 +35,9 @@ Edge native page capture still depends on the 30-second sampling alarm or
 explicit refresh/close; Chromium exposes no direct native PDF page-change
 event. The service worker can suspend, so the periodic alarm is retained as
 a durable fallback; local progress remains in storage. Only changed page numbers are pushed. Local PDFs require the separate local sync preference; ordinary webpages have no PDF page progress.
-An initial match, newly observed revision or conflicting push uses the server's
-confirmed page, not the maximum page or client clock. Subsequent navigation can
+An initial match, a genuinely newer remote revision or a conflicting push uses
+the server's confirmed page, not the maximum page or client clock. An exact
+acknowledgement of this device's pending mutation is not a competing revision. Subsequent navigation can
 go forward or backward. Applying a different remote page sets the native
 progress restore guard. Even an equal stored page needs this guard if a new
 authoritative revision is observed and the native reader has not sampled that
@@ -45,8 +46,16 @@ preserve an existing pending or armed restore. This prevents a stale Edge
 snapshot from undoing a cloud page. Local metadata and cloud revision
 bookkeeping are committed together. On network failure local data remains
 unchanged and later ticks retry. Offline changes can upload if the cloud
-revision is unchanged; otherwise the confirmed remote page wins. A lost push
-response is reconciled on the next pull without advancing the revision again.
+revision is unchanged; otherwise the confirmed remote page wins. Before sending
+a push, the client persists its exact CAS mutation ID, page, device and base
+revision in the account's progress state. A failed uncommitted push retries
+the same mutation across worker restarts. If a pull acknowledges that exact
+mutation after a lost response, advance the known revision without replacing
+a later local page. This preserves continued offline reading, including
+backward navigation. Pending operations are removed when acknowledged or
+superseded and cannot be replayed for another account, record or sync mode.
+This addresses lost acknowledgements; genuine cross-device operation ordering
+and guest library merge remain separate #203 acceptance gates.
 The two-device regression suite (test/cloud-multi-device.test.mjs) uses
 independent client stores and credentials against a shared CAS service model,
 including delayed writes, lost responses, offline/reconnect, native restore
