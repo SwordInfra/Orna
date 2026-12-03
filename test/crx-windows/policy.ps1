@@ -7,13 +7,23 @@ if ($policy.browser -notin @('edge','chrome')) { throw 'Invalid test browser' }
 $base = if ($policy.browser -eq 'edge') { 'SOFTWARE\Policies\Microsoft\Edge' } else { 'SOFTWARE\Policies\Google\Chrome' }
 $keys = @('ExtensionInstallSources','ExtensionInstallAllowlist')
 $marker = Join-Path $Evidence 'registry-created.json'
+function Write-Stage([string]$Stage) {
+ Add-Content -LiteralPath (Join-Path $Evidence 'policy-apply-stages.txt') -Value ("{0:o} {1}" -f [DateTime]::UtcNow,$Stage)
+}
 if ($Mode -eq 'apply') {
+ Write-Stage 'computer-system'
  $computer = Get-CimInstance Win32_ComputerSystem
+ Write-Stage 'operating-system'
  $os = Get-CimInstance Win32_OperatingSystem
+ Write-Stage 'device-registration'
  $status = (& dsregcmd.exe /status | Out-String)
+ if ($LASTEXITCODE -ne 0) { throw 'Device registration status unavailable' }
+ Write-Stage 'scheduled-tasks'
  $enrollment = [ordered]@{os=$os.Caption;version=$os.Version;productType=$os.ProductType;partOfDomain=$computer.PartOfDomain;domainJoined=($status -match '(?im)^\s*DomainJoined\s*:\s*YES');azureAdJoined=($status -match '(?im)^\s*AzureAdJoined\s*:\s*YES');workplaceJoined=($status -match '(?im)^\s*WorkplaceJoined\s*:\s*YES');mdmTasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {$_.TaskPath -like '\Microsoft\Windows\EnterpriseMgmt\*'}).Count}
+ Write-Stage 'enrollment-checked'
  $enrollment | ConvertTo-Json | Set-Content (Join-Path $Evidence 'enrollment.json')
  if ($enrollment.partOfDomain -or $enrollment.domainJoined -or $enrollment.azureAdJoined -or $enrollment.workplaceJoined -or $enrollment.mdmTasks -gt 0 -or $status -notmatch '(?im)^\s*DomainJoined\s*:\s*NO') { throw 'Runner is managed or domain status unknown' }
+ Write-Stage 'check-existing-policy'
  foreach ($key in @($keys + @('ExtensionSettings','ExtensionInstallForcelist','ExtensionInstallBlocklist'))) {
   foreach ($hive in @('HKCU','HKLM')) {
    if (Test-Path "${hive}:\$base\$key") { throw "Existing policy: $hive/$key; refuse overwrite" }
@@ -21,6 +31,7 @@ if ($Mode -eq 'apply') {
    if ($null -ne $existing -and $existing.PSObject.Properties.Name -contains $key) { throw "Existing policy value: $hive/$key" }
   }
  }
+ Write-Stage 'write-test-policy'
  Write-CleanupState $marker @()
  $created = @()
  foreach ($key in $keys) {
@@ -34,6 +45,7 @@ if ($Mode -eq 'apply') {
    $i++
   }
  }
+ Write-Stage 'complete'
 } else {
  if (-not (Test-Path $marker)) { exit 0 }
  $created = @(Read-CleanupState $marker $keys)

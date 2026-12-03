@@ -42,3 +42,14 @@ test('automatic policy acceptance rejects new browser pages even if exact policy
   wait:async probe=>assert.equal(await probe(),true)
  }),/refresh opened a page/);
 });
+
+test('Windows enrollment inspection has its own bounded budget and diagnostics before any policy mutation',async()=>{
+ const {policyCommandTimeout}=await import('./policy.mjs');
+ assert.equal(policyCommandTimeout('policy.ps1',['apply']),120000);
+ assert.equal(policyCommandTimeout('policy.ps1',['remove']),25000);
+ assert.equal(policyCommandTimeout('consent.ps1',[]),25000);
+ const {readFileSync}=await import('node:fs');
+ const ps=readFileSync('test/crx-windows/policy.ps1','utf8');
+ for(const stage of ['computer-system','operating-system','device-registration','scheduled-tasks','check-existing-policy','write-test-policy'])assert.ok(ps.includes("'"+stage+"'"),stage);
+ assert.ok(ps.indexOf("Write-Stage 'scheduled-tasks'")<ps.indexOf('Write-CleanupState $marker @()'));
+});
