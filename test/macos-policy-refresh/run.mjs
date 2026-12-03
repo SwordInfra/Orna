@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {spawn,execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,stat,realpath} from 'node:fs/promises';
+import {userInfo} from 'node:os';
+import {findOwnedEdgePid} from './process.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -12,25 +14,49 @@ import {pollUntil,within} from '../crx-acceptance/deadline.mjs';
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const root=resolve(process.argv[2]),mode=process.argv[3],evidence=join(root,'evidence');
-assert.ok(['passive','native'].includes(mode));
+assert.ok(['passive','native','passive-launchservices'].includes(mode));
 await mkdir(evidence,{recursive:true});
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
 const executable='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
-const profileDir=join(root,'browser');
+const profileDir=join(await realpath(root),'browser');
+assert.ok(!/\s/.test(profileDir),'disposable CI path must be whitespace-free for process inspection');
 const cmd=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:15000}).trim();
 const enrollment=cmd('profiles',['status','-type','enrollment']);
 assert.match(enrollment,/MDM enrollment:\s*No/i);
 assert.match(enrollment,/Enrolled via DEP:\s*No/i);
 assert.ok(!cmd('profiles',['list','-type','configuration']).includes(meta.profile));
 const result={mode,profileInstalled:false,qualified:false};
-let child,browser,observer,installed=false;
+let child,browser,observer,installed=false,desktopPid;
+const desktop=mode==='passive-launchservices';
+const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
+const ownedPid=()=>findOwnedEdgePid(processList(),executable,profileDir);
+const isRunning=pid=>desktop ? Number.isSafeInteger(pid)&&ownedPid()===pid : child?.pid===pid&&child.exitCode===null&&child.signalCode===null;
+async function preferenceFiles(){
+ const user=userInfo().username;
+ const paths=['/Library/Managed Preferences/'+user+'/com.microsoft.Edge.plist','/Library/Managed Preferences/com.microsoft.Edge.plist'];
+ return Promise.all(paths.map(async path=>{
+  try{const s=await stat(path);return {path,exists:true,mtimeMs:s.mtimeMs,size:s.size};}
+  catch(e){return {path,exists:false,error:e.code};}
+ }));
+}
 try{
  await mkdir(profileDir,{recursive:true});
- const log=openSync(join(evidence,'browser.log'),'a');
- try{child=spawn(executable,['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'],{stdio:['ignore',log,log]});}
- finally{closeSync(log);}
+ const args=['--user-data-dir='+profileDir,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--enable-logging=stderr','about:blank'];
+ assert.equal(ownedPid(),null,'disposable data directory must not have an existing browser');
+ result.preferenceFilesBeforeLaunch=await preferenceFiles();
+ if(desktop){
+  // Launch through LaunchServices instead of the Actions shell, preserving
+  // a unique test directory. No product launch or preferences are modified.
+  await promisify(execFile)('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--args',...args],{timeout:15000});
+  desktopPid=await pollUntil(()=>ownedPid(),30000,'LaunchServices browser process');
+ }else{
+  const log=openSync(join(evidence,'browser.log'),'a');
+  try{child=spawn(executable,args,{stdio:['ignore',log,log]});}
+  finally{closeSync(log);}
+ }
+ const pid=desktop?desktopPid:child.pid;
  const port=await pollUntil(async()=>{
-  assert.equal(child.exitCode,null);
+  assert.ok(isRunning(pid),'original browser process not running');
   const port=Number((await readFile(join(profileDir,'DevToolsActivePort'),'utf8')).split('\n')[0]);
   return (await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)})).ok&&port;
  },30000,'Edge ready');
@@ -44,7 +70,8 @@ try{
  const install=await ctx.newPage();
  await install.goto('about:blank');
  await install.bringToFront();
- const pid=child.pid,originalPages=new Set(ctx.pages());
+ const originalPages=new Set(ctx.pages());
+ result.processSession=cmd('/bin/ps',['-p',String(pid),'-o','pid=,ppid=,uid=,tty=,command=']);
  observer=await browser.newBrowserCDPSession();
  await observer.send('Target.setDiscoverTargets',{discover:true});
  const originalTargets=new Set((await observer.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
@@ -65,6 +92,9 @@ try{
  },65000,'ordinary profile consent');
  result.profileInstalled=true;
  const started=Date.now();
+ result.preferenceFilesAfterInstall=await preferenceFiles();
+ // Mimic returning to the installation tab, without clicking policy reload.
+ await install.bringToFront();
  result.afterProfile=await read();
  result.alreadyActive=policyConfirmed(result.afterProfile,meta);
  if(mode==='native'&&!result.alreadyActive){
@@ -84,9 +114,23 @@ try{
  await sleep(2000);
  result.rows=await read();
  result.newTargets=newTargets;result.newPages=newPages;
- result.sameProcessAndTabs=child.exitCode===null&&child.signalCode===null&&child.pid===pid&&ctx.pages().length===originalPages.size&&[...originalPages].every(p=>!p.isClosed());
+ result.sameProcessAndTabs=isRunning(pid)&&ctx.pages().length===originalPages.size&&[...originalPages].every(p=>!p.isClosed());
  result.qualified=policyConfirmed(result.rows,meta)&&result.sameProcessAndTabs&&newTargets.length===0&&newPages.length===0&&(!result.invocation||result.invocation.status===0);
  await policy.screenshot({path:join(evidence,'policy.png')}).catch(()=>{});
+ // Freeze the zero-page verdict before opening a diagnostic observer.
+ // A fresh policy page can distinguish a stale UI from an inactive cache.
+ // Its result cannot qualify a failed passive probe.
+ if(!result.qualified&&isRunning(pid)){
+  await observer.detach();observer=null;
+  result.newTargets=[...result.newTargets];result.newPages=[...result.newPages];
+  const fresh=await ctx.newPage();
+  try{
+   await fresh.goto('edge://policy/');
+   await fresh.getByRole('button',{name:/reload policies/i}).waitFor({timeout:15000});
+   result.freshObserverRows=await fresh.evaluate(readPolicyRows);
+   result.freshObserverActive=policyConfirmed(result.freshObserverRows,meta);
+  }finally{await fresh.close();}
+ }
  console.log('MAC_POLICY_REFRESH_RESULT',JSON.stringify(result));
  // A negative result is experimental evidence, not approval.
 }catch(e){result.error=e.message;process.exitCode=1;console.error(e);}
@@ -95,6 +139,7 @@ finally{
  if(browser)try{const c=await browser.newBrowserCDPSession();await within(()=>c.send('Browser.close'),5000,'browser close');}catch{}
  if(browser)await browser.close().catch(()=>{});
  if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await sleep(1000);}
+ if(desktopPid&&ownedPid()===desktopPid){process.kill(desktopPid,'SIGTERM');await sleep(1000);}
  if(installed)try{cmd('profiles',['remove','-identifier',meta.profile]);}catch(e){result.cleanupError=e.message;process.exitCode=1;}
  await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));
  process.exit(process.exitCode??0);

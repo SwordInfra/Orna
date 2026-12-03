@@ -5,6 +5,12 @@ on:
       - 'test/macos-policy-refresh/**'
       - '.github/workflows/macos-policy-refresh-experiment.yml'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Refresh candidate
+        type: choice
+        default: passive-launchservices
+        options: [passive-launchservices, passive, native]
 permissions:
   contents: read
 jobs:
@@ -15,7 +21,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        mode: [passive, native]
+        mode: ["${{ inputs.mode || 'passive-launchservices' }}"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +31,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: node --test test/macos-policy-refresh/process.test.mjs
       - name: Prepare disposable normal configuration profile and real Edge
         run: |
           test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
