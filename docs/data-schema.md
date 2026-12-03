@@ -1,0 +1,58 @@
+# Persistent data schema compatibility
+
+Issue [#187](https://github.com/SwordInfra/Orna/issues/187) establishes
+Schema V1 during the 0.0.x development cycle. The first released extension
+that initializes the schema marker is the compatibility baseline; it is
+not tied to 1.0.0. This document describes the proposed framework while
+the issue is in development. Do not activate or release it until startup
+gating and native upgrade acceptance are complete.
+
+## Version boundaries
+
+The local data schema marker `ornaDataSchema` is an integer independent
+of the manifest version, JSON backup format, cloud API and D1 migrations.
+Current and minimum supported schema are both 1. Compatible additions
+do not bump the schema; incompatible layout or semantic changes require
+a consecutive migration and frozen historical fixtures. Future releases
+must retain the migration path from V1 unless an explicit support policy
+and safe recovery path supersede it.
+
+## V1 persistence inventory
+
+| Store | Data | Ownership |
+| --- | --- | --- |
+| storage.local | bookIndex, book:<id> | Authoritative per-record metadata, progress, statistics, identity index; membership committed together with index. Null tombstones may remain after cleanup. |
+| storage.local | shelves | Authoritative categories |
+| storage.local | uiLanguage, uiTheme, welcomeIntroduced, welcomeAuthorizationPending, coverAuthorizationIntroSeen | Device preferences and onboarding |
+| storage.local | swordlabAccountCredential | Sensitive account credential; never export through migration logs |
+| storage.local | ornaCloudLibraryV1, ornaCloudProgressV1, ornaPdfStorageV1 | Sync identity, pending operations, conflict state and PDF storage metadata; preserve |
+| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker | Rebuildable status, cover and profile hints |
+| IndexedDB | weblibrary-covers / covers (DB version 1) | Rebuildable cover blobs; no V1 changes |
+| storage.session | transient samples, discovery, update and visual progress state | Ephemeral; not a durable schema migration target |
+
+The current per-record layout may be recognized without a version marker
+if the index, corresponding records, categories and known top-level
+storage layout validate. Earlier array-based records (pre-0.0.26) and
+unknown unversioned layouts are not assumed to be V1. Preserve them and
+require explicit recovery; never reset or silently downgrade. Use a
+compatible older version to export a supported JSON backup before moving
+to a newer version if recovery is needed. Do not uninstall before backing
+up data. Do not log credentials or raw record content.
+
+## Migration protocol
+
+The migration runner coalesces initialization calls per storage instance.
+A future migration prepares a replacement patch, validates it before
+writing, persists a journal (`ornaDataMigration`), applies and re-reads
+the patch, validates persisted invariants, then commits the next marker.
+An interrupted run replays the journal patch rather than recalculating
+against partially updated values. Never remove authoritative keys as
+part of an uncommitted transition. Cross-store migrations must add an
+explicit durable transaction or checkpoint protocol; the current runner
+does not coordinate IndexedDB writes.
+
+V1 itself introduces only a marker; there is no production V2 migration.
+Synthetic migrations are for tests only. Centralized service-worker
+readiness and page startup gates, localized recovery UX, complete
+historical fixtures and real CRX upgrade validation are required before
+activation. No server schema rewrite is needed for this baseline.
