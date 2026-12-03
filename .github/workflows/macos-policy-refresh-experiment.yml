@@ -9,19 +9,19 @@ on:
       mode:
         description: Refresh candidate
         type: choice
-        default: both
+        default: passive-launchservices
         options: [both, passive-launchservices, passive, native]
 permissions:
   contents: read
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        mode: ${{ fromJSON(inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive' && '["passive"]' || inputs.mode == 'native' && '["native"]' || '["passive-launchservices","passive"]') }}
+        mode: ${{ fromJSON(inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive' && '["passive"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'both' && '["passive-launchservices","passive"]' || '["passive-launchservices"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

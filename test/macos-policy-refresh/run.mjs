@@ -71,8 +71,19 @@ try{
  const pid=desktop?desktopPid:child.pid;
  result.pid=pid;
  result.processSession=cmd('/bin/ps',['-p',String(pid),'-o','pid=,ppid=,uid=,tty=,command=']);
+ // A fresh hosted runner may display Gatekeeper's normal application
+ // verification progress window before dyld initializes Edge. The captured
+ // screenshot and process sample from run 47063345812 confirm this.
+ // Allow that OS verification to finish without disabling or bypassing it.
+ const cdpStartupMs=desktop?240000:30000;
+ let lastStartupReport=Date.now();
  const port=await pollUntil(async()=>{
   assert.ok(isRunning(pid),'original browser process not running');
+  if(desktop&&Date.now()-lastStartupReport>=30000){
+   lastStartupReport=Date.now();
+   console.log('Waiting for normal macOS app verification / Edge CDP',pid);
+   try{cmd('/usr/sbin/screencapture',['-x',join(evidence,'startup-'+lastStartupReport+'.png')]);}catch{}
+  }
   // The LaunchServices path uses an explicit port rather than requiring
   // creation of DevToolsActivePort. Accept only our disposable Edge PID.
   const port=desktop?desktopPort:Number((await readFile(join(profileDir,'DevToolsActivePort'),'utf8')).split('\n')[0]);
@@ -84,7 +95,7 @@ try{
    assert.ok(listener.split(/\s+/).includes(String(pid)),'CDP listener must belong to the original browser');
   }
   return port;
- },30000,'Edge CDP endpoint ready');
+ },cdpStartupMs,'Edge CDP endpoint ready');
  browser=await chromium.connectOverCDP('http://127.0.0.1:'+port,{noDefaults:true});
  const ctx=browser.contexts()[0],policy=await ctx.newPage();
  await policy.goto('edge://policy/');
