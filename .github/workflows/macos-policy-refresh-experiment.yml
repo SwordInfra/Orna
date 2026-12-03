@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Refresh candidate
+        description: Native refresh acceptance
         type: choice
-        default: passive-launchservices
-        options: [both, passive-launchservices, passive, native]
+        default: both
+        options: [both, native, native-default, native-launchservices]
 permissions:
   contents: read
 jobs:
@@ -19,9 +19,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
-        mode: ${{ fromJSON(inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive' && '["passive"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'both' && '["passive-launchservices","passive"]' || '["passive-launchservices"]') }}
+        mode: ${{ fromJSON(inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || '["native","native-default"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +38,15 @@ jobs:
           command -v cliclick || brew install cliclick
           python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh"
           swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
-      - run: node test/macos-policy-refresh/run.mjs "$RUNNER_TEMP/macos-policy-refresh" "${{ matrix.mode }}"
+      - name: Verify native refresh without restart
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          if [[ "$MODE" == native-default ]]; then
+            node test/macos-policy-refresh/default-browser.mjs "$RUNNER_TEMP/macos-policy-refresh"
+          else
+            node test/macos-policy-refresh/run.mjs "$RUNNER_TEMP/macos-policy-refresh" "$MODE"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
