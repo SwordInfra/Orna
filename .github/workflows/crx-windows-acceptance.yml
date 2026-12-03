@@ -11,6 +11,15 @@ on:
       - 'scripts/crx-windows-trigger.mjs'
       - 'scripts/crx-macos-trigger.mjs'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_gate:
+        description: "Require fresh native acceptance for this release"
+        type: boolean
+        default: false
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -32,10 +41,17 @@ jobs:
           node-version: '22'
       - run: node --test test/crx-windows/workflow.test.mjs
       - id: scope
-        run: node scripts/crx-windows-trigger.mjs
+        env:
+          RELEASE_GATE: ${{ inputs.release_gate }}
+        run: |
+          if [[ "$RELEASE_GATE" == "true" ]]; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/crx-windows-trigger.mjs
+          fi
   fixture:
     needs: scope
-    if: needs.scope.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.scope.outputs.windows == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -132,3 +148,24 @@ jobs:
           ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: node test/crx-acceptance/r2-fixture.mjs cleanup "$RUNNER_TEMP/crx-test"
+  release-gate:
+    name: Require successful native release acceptance
+    needs: [scope, fixture, edge, cleanup]
+    if: always() && inputs.release_gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject failed, skipped, cancelled or incomplete acceptance
+        env:
+          REQUIRED: ${{ needs.scope.outputs.windows }}
+          SCOPE: ${{ needs.scope.result }}
+          FIXTURE: ${{ needs.fixture.result }}
+          NATIVE: ${{ needs.edge.result }}
+          CLEANUP: ${{ needs.cleanup.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$REQUIRED" == true && "$SCOPE" == success && "$FIXTURE" == success && "$NATIVE" == success && "$CLEANUP" == success ]]; then
+            echo "::error::Native release acceptance did not complete successfully"
+            exit 1
+          fi
+          echo "Native release acceptance passed"

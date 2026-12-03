@@ -66,7 +66,7 @@ restarted, requested and downloaded the 0.0.58 to 0.0.59 native update, activate
 it by browser restart and retained the test sentinel. Periodic background
 update scheduling and idle activation were not verified.
 
-Routine business logic and version changes use Linux CI. Changes to the
+Routine business logic and version-only PRs use Linux CI. Changes to the
 package/profile generator, release transport, common payload builder, native
 harness or its execution/scope logic trigger both real browsers. A new or
 reopened PR compares the full PR diff; synchronize events compare incremental
@@ -81,8 +81,42 @@ or Windows-specific changes, or on manual dispatch. The independent
 verified ordinary installation, restart, native on-demand update, sentinel
 retention, and cleanup using only exact current-user registry policies on
 non-domain-joined Windows Server 2025. Consumer Windows 11 acceptance remains
-outstanding; this PR does not expose a Windows production install route.
+outstanding; hosted Windows acceptance is not consumer Windows 11 acceptance.
 See [Windows native acceptance](../test/crx-windows/README.md).
+
+### Mandatory production release gate
+
+For each new publishable manifest version on main, Extension release invokes
+the independent Windows and macOS acceptance workflows via `workflow_call`.
+Both use the exact release commit, disposable signing identities, real branded
+Edge and isolated HTTPS/R2 fixture paths. On-demand updates (five consecutive
+activations), restart, reading-record/progress/cover retention and cleanup must
+succeed. The final native gate rejects failed, skipped, cancelled or incomplete
+prerequisites, even if the called workflow itself would otherwise be green.
+Only after both gates, Linux validation and package verification succeed may
+the protected `orna-production` job sign and publish the immutable CRX and
+advance update.xml. No production signing key is passed to either acceptance
+workflow. No new version means no release-triggered native runs.
+
+Standalone scoped PR and manual workflows retain their existing coverage,
+including macOS Chrome for engineering regression; Chrome is not a public
+release requirement. Native platform runners are necessary for actual policy,
+consent, installation and activation behavior. Routine PRs still use Linux
+unless their changes require native verification.
+
+To exercise the same two reusable release gates without signing, publishing
+or changing the release pointer, manually dispatch Extension release on a
+trusted branch with `native_gate_only=true`:
+
+```sh
+gh workflow run extension-release.yml --ref <branch> -f native_gate_only=true
+```
+
+Windows Server 2025 does not establish consumer Windows 11 compatibility.
+The release gate validates browser-managed on-demand activation, not periodic
+update scheduling, live-account retention or the entire official consumer
+installation wizard.
+
 
 ## Public artifacts
 

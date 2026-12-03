@@ -65,6 +65,13 @@ const server = createServer((req, res) => {
 });
 let context;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// record-entry imports popup.js asynchronously after the schema gate. The
+// initial static HTML is visible before its handlers and data are ready.
+// Reading filters are created by renderRecords, after handlers are installed.
+async function waitPopupReady(popup) {
+  await popup.locator('#reading-views .reading-view').first().waitFor({state:'attached'});
+}
+
 try {
   await mkdir(extension);
   for (const path of ['src', 'vendor', '_locales', 'manifest.json']) {
@@ -234,6 +241,7 @@ try {
   assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/English/);
   const sibling=await context.newPage();
   await sibling.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(sibling);
   await sibling.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   await localePage.locator('#ui-language .category-trigger').click();
   await localePage.locator('#ui-language [data-option-id="zh-CN"]').click();
@@ -467,7 +475,9 @@ try {
   await articleRow.waitFor();
   const popup = await context.newPage();
   await popup.goto('chrome-extension://' + id + '/src/popup.html');
+  await waitPopupReady(popup);
   await popup.locator('[data-view="records"]').click();
+  await popup.locator('#view-records').waitFor({state:'visible'});
   await popup.locator('[data-reading-view="finished"]').click();
   const popupRow = popup.locator('.compact-record').filter({hasText:'Article with image'});
   await popupRow.waitFor();
@@ -882,7 +892,9 @@ try {
   assert.equal(exported.backup.records.find(b=>b.id===before.id).title,'Renamed Full Article');
   const renamePopup=await context.newPage();
   await renamePopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(renamePopup);
   await renamePopup.locator('[data-view="records"]').click();
+  await renamePopup.locator('#view-records').waitFor({state:'visible'});
   const compact=renamePopup.locator('.compact-record').filter({hasText:'Renamed Full Article'});
   await compact.waitFor();
   const tabCount=await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length);
@@ -991,6 +1003,7 @@ try {
   const aboutPopup=await context.newPage();
   await aboutPopup.setViewportSize({width:420,height:550});
   await aboutPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(aboutPopup);
   assert.ok(await aboutPopup.locator('#expand').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
   await aboutPopup.locator('#open-settings').click();
   await aboutPopup.locator('#settings-dialog #open-about').click();
@@ -1121,9 +1134,11 @@ try {
   await page.locator('#exit-settings').click();
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(themePopup);
   assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 248)');
   assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(121, 82, 200)');
   await themePopup.locator('[data-view="records"]').click();
+  await themePopup.locator('#view-records').waitFor({state:'visible'});
   assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
   // A real settings selection propagates to already-open pages and new documents.
   await themePopup.locator('#open-settings').click();
@@ -1175,8 +1190,13 @@ try {
   const scrollPopup=await context.newPage();
   await scrollPopup.setViewportSize({width:420,height:550});
   await scrollPopup.goto('chrome-extension://'+id+'/src/popup.html');
-  await scrollPopup.locator('[data-view="records"]').click();
+  await waitPopupReady(scrollPopup);
+  // Wait for sufficient records before measuring overflow.
   await scrollPopup.waitForFunction(()=>document.querySelectorAll('.compact-record').length>=5);
+  await scrollPopup.locator('[data-view="records"]').click();
+  await scrollPopup.locator('#view-records').waitFor({state:'visible'});
+  assert.equal(await scrollPopup.locator('[data-view="records"]').getAttribute('aria-selected'),'true');
+  assert.equal(await scrollPopup.locator('#view-add').isVisible(),false);
   for(const height of [550,360]){
     await scrollPopup.setViewportSize({width:420,height});
     await scrollPopup.evaluate(()=>{document.querySelector('main').scrollTop=0;});
@@ -1296,6 +1316,7 @@ try {
   // local mutation. No browser permission request should be triggered.
   const noAccess=await context.newPage();
   await noAccess.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(noAccess);
   await noAccess.locator('#add-mode-toggle').click();
   const ungrantedUrl='https://example.invalid/no-permission-web';
   await noAccess.locator('#online-url').fill(ungrantedUrl);

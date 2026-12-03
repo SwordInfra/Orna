@@ -205,7 +205,14 @@ try{
  if(win){
   enterStage('automatic-windows-policy');
   let before=true;
-  await windows.verifyAutomaticPolicyRefresh({
+  const pages=new Set(context.pages()),newPages=[],newTargets=[];
+  const observer=await browser.newBrowserCDPSession();
+  await observer.send('Target.setDiscoverTargets',{discover:true});
+  const initialTargets=new Set((await observer.send('Target.getTargets')).targetInfos.map(t=>t.targetId));
+  const pageCreated=p=>newPages.push(p.url());
+  observer.on('Target.targetCreated',({targetInfo:t})=>{if(t.type==='page'&&!initialTargets.has(t.targetId))newTargets.push(t.targetId);});
+  context.on('page',pageCreated);
+  try{await windows.verifyAutomaticPolicyRefresh({
    meta,processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
    read:async()=>{
     const rows=await readPolicy();
@@ -213,9 +220,19 @@ try{
     return rows;
    },
    apply:async()=>{await windows.applyPolicy(meta,evidence);result.windowsPolicyConfigured=true;},
-   refresh:async()=>{result.gpupdate=await windows.refreshPolicy(evidence);},
+   refresh:async()=>{result.silentRefresh=await windows.refreshPolicy(evidence,executable,profileDir);},
+   assertQuiet:()=>{
+    assert.equal(newPages.length,0,'silent authorization opened a new page');
+    assert.equal(newTargets.length,0,'silent authorization opened a transient page target');
+    assert.equal(context.pages().length,pages.size,'silent authorization changed page count');
+    assert.ok([...pages].every(p=>!p.isClosed()),'silent authorization closed an existing page');
+   },
    wait:until
-  });
+  });}finally{
+   context.off('page',pageCreated);
+   await writeFile(join(evidence,'silent-refresh-pages.json'),JSON.stringify({newPages,newTargets},null,2));
+   await observer.detach();
+  }
   result.automaticPolicyRefreshConfirmed=true;
  }else{
   await policy.bringToFront();

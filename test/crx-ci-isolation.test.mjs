@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const workflow=readFileSync('.github/workflows/crx-acceptance.yml','utf8');
 const validate=readFileSync('.github/workflows/validate.yml','utf8');
-test('native CRX acceptance runs only for scoped PR changes or manual dispatch',()=>{
+test('native CRX acceptance runs for scoped PR changes, manual dispatch or release calls',()=>{
  assert.match(workflow,/^  pull_request:/m);
  assert.match(workflow,/^  workflow_dispatch:/m);
- assert.doesNotMatch(workflow,/^  (push|pull_request_target|workflow_call):/m);
+ assert.doesNotMatch(workflow,/^  (push|pull_request_target):/m);
+ assert.match(workflow,/^  workflow_call:/m);
  assert.match(workflow,/node scripts\/crx-macos-trigger\.mjs/);
  assert.match(workflow,/needs\.scope\.outputs\.macos == 'true'/);
  assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
  assert.match(workflow,/runs-on: macos-15/);
- assert.match(workflow,/browser: \[edge, chrome\]/);
+ assert.match(workflow,/browser: .*fromJSON\(inputs\.release_gate/);
  assert.doesNotMatch(workflow,/continue-on-error:\s*true/);
  assert.match(workflow,/run\.mjs/);
 });
