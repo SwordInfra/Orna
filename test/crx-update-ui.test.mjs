@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {installAbout,installSettings} from '../src/about.mjs';
 import {installCrxUpdateUI} from '../src/crx-update-ui.mjs';
-import {registerNativeUpdate} from '../src/crx-native-update.mjs';
+import {registerNativeUpdate} from '../src/crx-update-controller.mjs';
 const id='a'.repeat(32),manifest={version:'0.0.59',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'};
 const windows=[];
 afterEach(()=>{for(const win of windows.splice(0))win.close();});
@@ -134,4 +134,3 @@ test('full library scroll spy sees the CRX section and About remains last',async
  assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
 });
-

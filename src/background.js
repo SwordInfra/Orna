@@ -1,5 +1,5 @@
 import {registerWebInstall} from './web-install.mjs';
-import {registerNativeUpdate} from './crx-native-update.mjs';
+import {registerNativeUpdate} from './crx-update-controller.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore,BOOK_PREFIX} from './record-store.mjs';
 import {createPdfStorage,PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';

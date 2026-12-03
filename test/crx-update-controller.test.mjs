@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNativeUpdateController,fetchPublishedVersion,registerNativeUpdate,UPDATE_STATE_KEY} from '../src/crx-native-update.mjs';
+import {createNativeUpdateController,fetchPublishedVersion,registerNativeUpdate,UPDATE_STATE_KEY} from '../src/crx-update-controller.mjs';
 
 const id='a'.repeat(32),version='0.0.64',feed='https://assets.swordlab.dev/orna/crx/update.xml';
 const manifest={version,update_url:feed};
