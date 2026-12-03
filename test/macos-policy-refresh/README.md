@@ -39,7 +39,7 @@ original process and tabs were preserved. CI success meant execution, not
 qualification. The two runners used nearby but different Edge builds
 (158.0.4370.33 and .45); neither produced a positive result.
 
-The default PR matrix now runs one MCX profile on one real macOS runner
+The completed diagnostic round ran one MCX profile on one real macOS runner
 (passive-diagnostic-launchservices). Record the original browser's managed
 preference file descriptors and login/console user before installation and
 after the frozen passive verdict. Descriptor presence/absence is only a
@@ -51,6 +51,40 @@ active late, skip the native control to avoid misattribution. Never change
 the passive verdict based on this control. The control does not establish a
 web-only refresh solution and does not ship any script or helper to users.
 The prior A/B matrix is available through explicit passive-pair dispatch.
+
+## Diagnostic result and direct-install candidate
+
+Run 47139991894: both before and after profile installation, the only
+observed managed preference descriptor was /Library/Managed Preferences.
+The profile file was created; passive refresh remained inactive. The
+separate native control activated both exact policies in 1,238 ms without
+new targets or a process change. This supports a watcher/notification
+problem, but does not prove which browser component is responsible.
+
+The new default research mode is direct-install-launchservices. Instead of
+assuming an inactive policy observer rules out installation, test the actual
+user journey: preload the normal HTTPS fixture website, install the ordinary
+user profile, then click its genuine signed CRX link without a reload or
+helper. Use the existing scoped R2 staging/cleanup and disposable signing
+identity, with a minimal inert extension payload. Require the normal Add
+extension consent within 10 seconds of clicking, exact effective policies,
+verified extension ID and version, and survival of the original browser and
+tabs. The test may spend up to 30 seconds verifying runtime after the prompt;
+that is not a user-facing policy wait. The diagnostic runtime observer tab
+exists only in CI and is opened after the native installer creates its files.
+If the first attempt never reached consent or runtime, freeze its negative
+result and run a separate native refresh/installation control. The control
+cannot qualify the candidate. A successful direct-install test would still
+need full Orna and default-profile validation before production.
+
+Chromium's off-store install check reads cached allowed sources:
+[ExtensionManagement::IsOffstoreInstallAllowed](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/extensions/extension_management.cc).
+Edge might differ; this experiment measures its real installation behavior.
+No production installation path changes, broad permission grants, or
+security setting changes are included. R2 credentials are restricted to the
+existing staging/cleanup steps of same-repository PRs; never pass them to
+the browser. This replaces the default diagnostic matrix with one macOS
+runner; the previous modes remain explicitly dispatchable.
 
 ## Historical native comparator
 

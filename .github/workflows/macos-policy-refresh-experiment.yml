@@ -9,19 +9,20 @@ on:
       mode:
         description: Passive research or historical native acceptance
         type: choice
-        default: passive-diagnostic-launchservices
-        options: [passive-diagnostic-launchservices, passive-pair, passive-launchservices, passive-direct-launchservices, both, native, native-default, native-launchservices]
+        default: direct-install-launchservices
+        options: [direct-install-launchservices, passive-diagnostic-launchservices, passive-pair, passive-launchservices, passive-direct-launchservices, both, native, native-default, native-launchservices]
 permissions:
   contents: read
 jobs:
   probe:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        mode: ${{ fromJSON(inputs.mode == 'both' && '["native","native-default"]' || inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive-direct-launchservices' && '["passive-direct-launchservices"]' || inputs.mode == 'passive-pair' && '["passive-launchservices","passive-direct-launchservices"]' || '["passive-diagnostic-launchservices"]') }}
+        mode: ${{ fromJSON(inputs.mode == 'both' && '["native","native-default"]' || inputs.mode == 'native-default' && '["native-default"]' || inputs.mode == 'native-launchservices' && '["native-launchservices"]' || inputs.mode == 'native' && '["native"]' || inputs.mode == 'passive-launchservices' && '["passive-launchservices"]' || inputs.mode == 'passive-direct-launchservices' && '["passive-direct-launchservices"]' || inputs.mode == 'passive-pair' && '["passive-launchservices","passive-direct-launchservices"]' || inputs.mode == 'passive-diagnostic-launchservices' && '["passive-diagnostic-launchservices"]' || '["direct-install-launchservices"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,11 +38,29 @@ jobs:
         run: |
           test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
           command -v cliclick || brew install cliclick
-          python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh" "${{ matrix.mode }}"
+          if [[ "${{ matrix.mode }}" != direct-install-launchservices ]]; then
+            python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh" "${{ matrix.mode }}"
+          fi
+          mkdir -p "$RUNNER_TEMP/macos-policy-refresh"
           swiftc test/macos-policy-refresh/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
           if [[ "${{ matrix.mode }}" == native-default ]]; then
             swiftc test/macos-policy-refresh/desktop-window.swift -o "$RUNNER_TEMP/macos-policy-refresh/desktop-window"
           fi
+      - name: Stage disposable CRX through existing signed HTTPS fixture
+        if: matrix.mode == 'direct-install-launchservices'
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/macos-policy-refresh"
+          mkdir -p "$RUNNER_TEMP/direct-install-payload" "$root/evidence"
+          printf '%s\n' '{"manifest_version":3,"name":"Orna CI","version":"1.0.0","permissions":["storage"]}' > "$RUNNER_TEMP/direct-install-payload/manifest.json"
+          nonce=$(openssl rand -hex 16)
+          python3 test/crx-acceptance/prepare.py "$root" edge "https://assets.swordlab.dev/orna/crx-ci/$nonce/" "$RUNNER_TEMP/direct-install-payload" "$CLOUDFLARE_ACCOUNT_ID"
+          python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1]); m=json.loads(p.read_text()); m["profileFormat"]="mcx"; p.write_text(json.dumps(m))' "$root/metadata.json"
+          node test/crx-acceptance/r2-fixture.mjs stage "$root"
       - name: Observe policy refresh without restart
         env:
           MODE: ${{ matrix.mode }}
@@ -50,6 +69,16 @@ jobs:
             node test/macos-policy-refresh/default-browser.mjs "$RUNNER_TEMP/macos-policy-refresh"
           else
             node test/macos-policy-refresh/run.mjs "$RUNNER_TEMP/macos-policy-refresh" "$MODE"
+          fi
+      - name: Clean up isolated CRX fixtures
+        if: always() && matrix.mode == 'direct-install-launchservices'
+        env:
+          ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/macos-policy-refresh/metadata.json" ]]; then
+            node test/crx-acceptance/r2-fixture.mjs cleanup "$RUNNER_TEMP/macos-policy-refresh"
           fi
       - uses: actions/upload-artifact@v4
         if: always()

@@ -9,6 +9,8 @@ import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-co
 import {nativeRefreshArgs,nativeRefreshQualified} from './native-refresh.mjs';
 import {passiveQualified,PASSIVE_BUDGET_MS} from './passive.mjs';
 import {managedPreferenceHandles,diagnosticControlQualified} from './watcher.mjs';
+import {probeDirectInstall} from './direct-install.mjs';
+import {fixtureSpec} from '../crx-acceptance/r2-fixture.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -18,7 +20,7 @@ import {pollUntil,within} from '../crx-acceptance/deadline.mjs';
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 const root=resolve(process.argv[2]),mode=process.argv[3],evidence=join(root,'evidence');
-assert.ok(['passive','native','passive-launchservices','passive-direct-launchservices','passive-diagnostic-launchservices','native-launchservices'].includes(mode));
+assert.ok(['passive','native','passive-launchservices','passive-direct-launchservices','passive-diagnostic-launchservices','direct-install-launchservices','native-launchservices'].includes(mode));
 await mkdir(evidence,{recursive:true});
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
 const executable='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
@@ -34,6 +36,8 @@ let child,browser,observer,installed=false,desktopPid,launcher,launchError;
 const desktop=mode.endsWith('-launchservices');
 const native=mode.startsWith('native');
 const diagnostic=mode==='passive-diagnostic-launchservices';
+const directInstall=mode==='direct-install-launchservices';
+if(directInstall)fixtureSpec(meta);
 result.observationBudgetMs=native?30000:PASSIVE_BUDGET_MS;
 assert.equal(meta.profileFormat,mode==='passive-direct-launchservices'?'direct':'mcx');
 const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
@@ -150,7 +154,14 @@ try{
  result.before=await read();
  assert.equal(policyConfirmed(result.before,meta),false);
  const install=await ctx.newPage();
- await install.goto('about:blank');
+ if(directInstall){
+  const response=await install.goto(meta.installUrl,{waitUntil:'domcontentloaded',timeout:15000});
+  assert.ok(response?.ok()&&response.url()===meta.installUrl);
+  assert.equal(new URL(response.url()).protocol,'https:');
+  assert.ok((await response.securityDetails())?.issuer,'trusted HTTPS fixture required');
+  await install.locator('#install').waitFor({state:'visible',timeout:10000});
+  result.https=true;
+ }else await install.goto('about:blank');
  await install.bringToFront();
  const originalPages=new Set(ctx.pages());
  result.processSession=cmd('/bin/ps',['-p',String(pid),'-o','pid=,ppid=,uid=,tty=,command=']);
@@ -180,6 +191,33 @@ try{
  await install.bringToFront();
  result.afterProfile=await read();
  result.alreadyActive=policyConfirmed(result.afterProfile,meta);
+ if(directInstall){
+  const probe=()=>probeDirectInstall({ctx,install,meta,profileDir,started,read,https:result.https,
+   isOriginal:()=>isRunning(pid)&&[...originalPages].every(p=>!p.isClosed()),
+   consent:()=>screenAction({app:'Microsoft Edge',mode:'browser',title:meta.title,evidence,recognizer:join(root,'recognize')}).startsWith('clicked ')
+  });
+  result.directInstall=await probe();
+  // Freeze the no-refresh verdict before a separate, known native positive control.
+  result.qualified=result.directInstall.qualified;
+  result.newTargets=[...newTargets];result.newPages=[...newPages];
+  result.sameProcessAndTabs=isRunning(pid)&&[...originalPages].every(p=>!p.isClosed());
+  if(!result.qualified&&!result.directInstall.runtime&&result.directInstall.consentAtMs===undefined&&result.sameProcessAndTabs){
+   const control={before:await read()};
+   result.nativeControl=control;
+   if(!policyConfirmed(control.before,meta)){
+    const r=await promisify(execFile)(executable,nativeRefreshArgs(profileDir),{timeout:20000});
+    control.invocation={status:0,stdout:r.stdout,stderr:r.stderr};
+    await pollUntil(async()=>policyConfirmed(await read(),meta),10000,'native control policy activation');
+    // The first failed download must not be mistaken for passive success.
+    const controlStarted=Date.now();
+    control.install=await probeDirectInstall({ctx,install,meta,profileDir,started:controlStarted,read,https:result.https,
+     isOriginal:()=>isRunning(pid)&&[...originalPages].every(p=>!p.isClosed()),
+     consent:()=>screenAction({app:'Microsoft Edge',mode:'browser',title:meta.title,evidence,recognizer:join(root,'recognize')}).startsWith('clicked ')
+    });
+   }else control.skipped='Policies active after initial attempt';
+  }
+  console.log('MAC_POLICY_REFRESH_RESULT',JSON.stringify(result));
+ }else{
  if(native){
   try{
    const r=await promisify(execFile)(executable,nativeRefreshArgs(profileDir),{timeout:20000});
@@ -244,6 +282,7 @@ try{
  console.log('MAC_POLICY_REFRESH_RESULT',JSON.stringify(result));
  // Native acceptance is a gate, not merely completion of an experiment.
  if(native)assert.equal(result.qualified,true,'Native refresh must activate both exact policies without changing the original process or tabs');
+ }
 }catch(e){
  result.error=e.message;process.exitCode=1;console.error(e);
  // Preserve the real desktop before closing the browser or removing the
@@ -272,6 +311,12 @@ finally{
   catch(e){result.browserCleanupError=e.message;process.exitCode=1;}
  }
  if(installed)try{cmd('profiles',['remove','-identifier',meta.profile]);}catch(e){result.cleanupError=e.message;process.exitCode=1;}
+ if(directInstall)for(const name of ['browser.log','edge-stdout.log','edge-stderr.log']){
+  try{
+   const file=join(evidence,name),raw=await readFile(file,'utf8');
+   await writeFile(file,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));
+  }catch{}
+ }
  await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));
  process.exit(process.exitCode??0);
 }
