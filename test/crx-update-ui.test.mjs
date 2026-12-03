@@ -35,6 +35,7 @@ test('CRX has a visible independent update section in both settings interfaces, 
   assert.match(about.textContent,/0\.0\.59/);
   if(inline)assert.equal(doc.querySelector('[data-settings-section="about"]').previousElementSibling.getAttribute('aria-controls'),'settings-update');
   assert.equal(ui.banner.hidden,true);
+  assert.equal(ui.banner.querySelector('[data-install]'),null);
   assert.deepEqual(x.calls,[]); // Never automatically call the throttled on-demand API.
  }
 });
@@ -66,7 +67,7 @@ test('requestUpdateCheck update_available is sufficient, retry after activation 
  const x=fixture(),{ui}=await page('src/popup.html',x.api);
  ui.card.querySelector('[data-check]').click();x.reply('update_available','0.0.60');await tick();
  assert.equal(ui.card.dataset.state,'available');
- x.failReload();ui.banner.querySelector('[data-install]').click();
+ x.failReload();ui.card.querySelector('[data-install]').click();
  assert.equal(ui.card.dataset.state,'install-error');
  assert.equal(ui.card.querySelector('[data-install]').hidden,false);
  assert.deepEqual(x.calls,['check','reload']);
@@ -118,7 +119,9 @@ test('full library scroll spy sees the CRX section and About remains last',async
  scroll.scrollTo=({top})=>{scroll.scrollTop=top;scroll.dispatchEvent(new doc.defaultView.Event('scrollend'));};
  const nav=installSettingsNavigation(doc);
  nav.reset();
- doc.querySelector('[data-settings-section="update"]').click();
+ const {openSettingsRoute}=await import('../src/settings-navigation.mjs');
+ let opened=0;assert.equal(openSettingsRoute('#settings-update',()=>{opened++;nav.reset();},nav),true);
+ assert.equal(opened,1);
  assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
 });

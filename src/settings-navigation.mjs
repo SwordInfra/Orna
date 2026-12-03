@@ -35,7 +35,7 @@ export function installSettingsNavigation(doc=document) {
     if (scroll.hidden || destination!==null) return;
     select(sectionAtScroll(positions(),scroll.scrollTop,maxScroll(),scroll.clientHeight));
   }
-  buttons.forEach((button,index)=>button.addEventListener('click',()=>{
+  function navigate(index,instant=false){
     select(index);
     const target=Math.max(0,Math.min(maxScroll(),positions()[index]-24));
     if (Math.abs(target-scroll.scrollTop)<=1) {
@@ -44,9 +44,10 @@ export function installSettingsNavigation(doc=document) {
       return;
     }
     destination=target;
-    const reduced=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced=instant||doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
     scroll.scrollTo({top:target,behavior:reduced?'instant':'smooth'});
-  }));
+  }
+  buttons.forEach((button,index)=>button.addEventListener('click',()=>navigate(index)));
   scroll.addEventListener('scroll',()=>{
     if (destination!==null) return;
     update();
@@ -57,5 +58,12 @@ export function installSettingsNavigation(doc=document) {
     scroll.addEventListener(event,()=>{destination=null;},{passive:true});
   }
   doc.defaultView.addEventListener('resize',update);
-  return {reset(){destination=null;scroll.scrollTop=0;select(0);}};
+  return {reset(){destination=null;scroll.scrollTop=0;select(0);},open(section){const index=buttons.findIndex(button=>button.dataset.settingsSection===section);if(index>=0)navigate(index,true);}};
+}
+
+export function openSettingsRoute(hash,showSettings,navigation){
+  if(hash!=='#settings'&&hash!=='#settings-update')return false;
+  showSettings();
+  if(hash==='#settings-update')navigation.open('update');
+  return true;
 }

@@ -4,7 +4,7 @@ import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
-import {installSettingsNavigation} from './settings-navigation.mjs';
+import {installSettingsNavigation,openSettingsRoute} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
@@ -492,7 +492,7 @@ window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){
   const hash=window.location.hash;
-  if(hash==='#settings'){$('#open-settings').click();return;}
+  if(openSettingsRoute(hash,()=>$('#open-settings').click(),settingsNavigation))return;
   if(hash!=='#records'&&hash!=='#signed-in')return;
   show('records');
   if(hash==='#signed-in')addToast.success(t('登录成功'));
