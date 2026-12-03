@@ -551,7 +551,7 @@ try {
   await page.locator('[data-view="records"]').click();
   await page.setViewportSize({width:1280,height:720});
   const headerRects=()=>page.evaluate(()=>Object.fromEntries(
-    ['.site-header','.library-tabs','#reading-views','#category-filter','#search'].map(selector=>{
+    ['.site-header','.library-tabs','.records-page-title','#reading-views','#category-filter','#search'].map(selector=>{
       const r=document.querySelector(selector).getBoundingClientRect();
       return [selector,[r.top,r.bottom,r.left,r.right]];
     })));
@@ -560,13 +560,15 @@ try {
   const layout=await page.evaluate(()=>{
     const nav=document.querySelector('.library-tabs').getBoundingClientRect();
     const content=document.querySelector('#view-records').getBoundingClientRect();
+    const title=document.querySelector('.records-page-title').getBoundingClientRect();
     const filter=document.querySelector('#reading-views').getBoundingClientRect();
     const tabs=[...document.querySelectorAll('.library-tabs .top-tab')].map(el=>el.getBoundingClientRect());
-    return {sidebar:nav.right<=content.left, vertical:tabs[0].bottom<=tabs[1].top, topGap:filter.top-content.top};
+    return {sidebar:nav.right<=content.left, vertical:tabs[0].bottom<=tabs[1].top, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
   });
   assert.equal(layout.sidebar,true);
   assert.equal(layout.vertical,true);
-  assert.ok(layout.topGap<32,JSON.stringify(layout));
+  assert.ok(layout.titleHeight>0 && layout.topGap>=0 && layout.topGap<32,JSON.stringify(layout));
+  assert.ok(layout.filterGap>=0 && layout.filterGap<=16,JSON.stringify(layout));
   const scrollBounds=await scroller.boundingBox();
   assert.ok(scrollBounds.height>180);
   await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);
