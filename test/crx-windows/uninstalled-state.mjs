@@ -41,3 +41,17 @@ export function extensionListStatus(aria,title){
   /Installed extensions/.test(aria)&&/Explore new extensions/.test(aria);
  return {ready,present:typeof title==='string'&&title.length>0&&aria.includes(title)};
 }
+
+// The browser's removal toast may arrive before its original list view
+// updates. Observe an independently loaded browser-owned page instead;
+// a fresh list still containing the extension is not a successful removal.
+export async function observeFreshExtensionList({open,read,close,record,title}){
+ const page=await open();
+ try{
+  const aria=await read(page);
+  const status=extensionListStatus(aria,title);
+  await record(aria,status);
+  if(!status.ready)throw Error('fresh extension list not hydrated');
+  return status.present;
+ }finally{await close(page);}
+}

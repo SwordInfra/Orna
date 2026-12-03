@@ -43,3 +43,22 @@ test('extension list must be hydrated and exact same test title must be absent a
  assert.deepEqual(extensionListStatus(list+'\n- text: OrnaCI-E','OrnaCI-E'),{ready:true,present:true});
  assert.deepEqual(extensionListStatus('- heading "Extensions" [level=1]','OrnaCI-E'),{ready:false,present:false});
 });
+
+test('post-consent observer uses a fresh hydrated page on every probe and rejects a retained card',async()=>{
+ const {observeFreshExtensionList}=await import('./uninstalled-state.mjs');
+ const list='- heading "Extensions" [level=1]\n- banner: Installed extensions\n- text: Explore new extensions';
+ const samples=[list+'\n- text: OrnaCI-E',list,'- heading "Extensions" [level=1]'];
+ const opened=[],closed=[],observed=[];
+ const fixture={
+  open:async()=>{const p={i:opened.length};opened.push(p);return p;},
+  read:async p=>samples[p.i],
+  close:async p=>closed.push(p),
+  record:async (aria,status)=>observed.push(status),
+  title:'OrnaCI-E'
+ };
+ assert.equal(await observeFreshExtensionList(fixture),true);
+ assert.equal(await observeFreshExtensionList(fixture),false);
+ await assert.rejects(()=>observeFreshExtensionList(fixture),/not hydrated/);
+ assert.deepEqual(opened,closed);
+ assert.deepEqual(observed,[{ready:true,present:true},{ready:true,present:false},{ready:false,present:false}]);
+});
