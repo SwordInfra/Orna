@@ -371,6 +371,42 @@ try{
  result.updatedRestartConfirmed=true;
  result.continuousRestartConfirmed=true;
  result.finalVersion=finalVersion;
+ if(win){
+  enterStage('windows-uninstall');
+  const details=await page(windows.extensionDetailsUrl(meta.id));
+  await details.bringToFront();
+  await details.getByText(meta.title,{exact:true}).first().waitFor({state:'visible',timeout:15000});
+  await snapshot(details,'windows-before-uninstall');
+  let confirm;
+  await windows.verifyNativeRemoval({
+   installed:async()=>await details.getByText(meta.title,{exact:true}).first().isVisible(),
+   clickRemove:async()=>{confirm=await windows.removeFromEdge({details,meta,nativeConsent:()=>windows.uninstallConsent(child.pid,meta.title,evidence)});},
+   confirmRemove:()=>confirm(),
+   wait:until,
+   seedUnrelated:()=>windows.unrelatedPolicy('seed',evidence),
+   revoke:()=>windows.removePolicy(evidence),
+   checkRegistry:()=>windows.unrelatedPolicy('check',evidence),
+   restart:async()=>{await snapshot(details,'windows-after-uninstall');await stop();await launch();},
+   policyAbsent:async()=>{
+    const p=await page(scheme+'://policy/');
+    try{
+     await p.getByRole('button',{name:/reload policies/i}).waitFor({state:'visible',timeout:15000});
+     const rows=await p.evaluate(readPolicyRows);
+     await writeFile(join(evidence,'policy-after-revoke.json'),JSON.stringify(rows,null,2));
+     return rows.length===0;
+    }finally{await p.close();}
+   },
+   verifyGone:async()=>{
+    const state=await updateEvidence();
+    await writeFile(join(evidence,'uninstalled-state.json'),JSON.stringify(state,null,2));
+    return !state.directories.length&&!state.Preferences&&!state['Secure Preferences'];
+   }
+  });
+  result.uninstallConfirmed=true;
+  result.authorizationRevoked=true;
+  result.unrelatedPolicyRetained=true;
+  result.uninstallRestartConfirmed=true;
+ }
  enterStage('passed');
 }catch(error){
  result.error=error.message;
@@ -379,6 +415,9 @@ try{
  if(context&&['continuous-native-update','updated-restart'].includes(stage)){
   try{await writeFile(join(evidence,'update-failure-state.json'),JSON.stringify(await updateEvidence(),null,2));}catch{}
   try{const p=await page(scheme+'://extensions/');await sleep(1000);await snapshot(p,'extensions');}catch(e){console.error('extensions',e.message);}
+ }
+ if(context&&stage==='windows-uninstall'){
+  try{const p=context.pages().find(p=>p.url().startsWith('edge://extensions/'));if(p)await snapshot(p,'windows-uninstall-failure');}catch(e){console.error('uninstall evidence',e.message);}
  }
  if(context&&stage==='website-install'){
   // Read browser-owned downloads and extensions UI for a concrete rejection
@@ -409,6 +448,8 @@ try{
  try{const log=join(evidence,'browser.log');const raw=await readFile(log,'utf8');await writeFile(log,raw.replace(/(https:\/\/[^\s"'<>]+\.r2\.cloudflarestorage\.com\/[^\s"'<>?]+)\?[^\s"'<>]+/g,'$1?[redacted]'));}catch{}
  // Remove only the test profile, if it was actually installed.
  if(win){
+  try{windows.unrelatedPolicy('cleanup',evidence);result.unrelatedPolicyCleaned=true;}
+  catch(e){result.unrelatedPolicyCleaned=false;result.unrelatedPolicyCleanupError=e.message;if(stage==='passed')enterStage('cleanup');console.error('Windows unrelated policy cleanup:',e.message);process.exitCode=1;}
   try{windows.removePolicy(evidence);result.windowsPolicyCleaned=true;}
   catch(e){result.windowsPolicyCleaned=false;result.cleanupError=e.message;if(stage==='passed')enterStage('cleanup');console.error('Windows test policy cleanup:',e.message);process.exitCode=1;}
  }
