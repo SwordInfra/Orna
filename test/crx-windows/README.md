@@ -52,3 +52,18 @@ a passing result. This experiment is on the
 disposable Windows Server runner, not a consumer Windows 11 machine.
 
 The shared native acceptance now requires five immediate consecutive signed CRX updates using one browser process and an explicit reload after each matching ready event; it verifies reading data after every upgrade and a final restart. See the [shared harness](../crx-acceptance/README.md).
+
+
+## Windows 11 desktop qualification
+
+Dispatch the same Windows workflow with `windows11=true` to use GitHub's
+`windows-11-arm` hosted client-OS runner. The workflow checks the actual OS
+caption, workstation product type and runner architecture and retains
+`runner-identity.json` alongside the same real Edge acceptance evidence.
+The standard x64 Server 2025 release gate and scoped PR coverage are unchanged.
+This qualification covers Windows 11 ARM64, not a separate Windows 11 x64
+desktop; it must pass the native test and cleanup without exceptions.
+
+```sh
+gh workflow run crx-windows-acceptance.yml --ref main -f windows11=true
+```

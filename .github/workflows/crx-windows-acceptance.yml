@@ -11,6 +11,11 @@ on:
       - 'scripts/crx-windows-trigger.mjs'
       - 'scripts/crx-macos-trigger.mjs'
   workflow_dispatch:
+    inputs:
+      windows11:
+        description: "Qualify Windows 11 ARM64 on a hosted desktop runner"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       release_gate:
@@ -89,7 +94,7 @@ jobs:
           retention-days: 1
   edge:
     needs: fixture
-    runs-on: windows-2025
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_gate && inputs.windows11 && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -115,6 +120,21 @@ jobs:
         with:
           name: windows-crx-fixture
           path: ${{ runner.temp }}/crx-test
+      - name: Record and verify Windows runner identity
+        shell: pwsh
+        env:
+          ORNA_EXPECT_WINDOWS_11: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_gate && inputs.windows11 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $os = Get-CimInstance Win32_OperatingSystem
+          $evidence = Join-Path $env:RUNNER_TEMP 'crx-test/evidence'
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          [ordered]@{os=$os.Caption;version=$os.Version;build=$os.BuildNumber;productType=$os.ProductType;runnerArch=$env:RUNNER_ARCH;nodeArch=(node -p 'process.arch');expectWindows11=$env:ORNA_EXPECT_WINDOWS_11} | ConvertTo-Json | Set-Content (Join-Path $evidence 'runner-identity.json')
+          if ($env:ORNA_EXPECT_WINDOWS_11 -eq 'true') {
+            if ($os.ProductType -ne 1 -or $os.Caption -notmatch 'Windows 11' -or $env:RUNNER_ARCH -ne 'ARM64') {
+              throw 'Expected an actual Windows 11 ARM64 client OS'
+            }
+          }
       - name: Verify normal Edge installation and five consecutive native updates on unmanaged Windows
         timeout-minutes: 15
         shell: pwsh
