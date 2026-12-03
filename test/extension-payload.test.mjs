@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, createHash } from 'node:crypto';
+import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 
 test('test fixture has pinned ID, only runtime files and no source maps', async () => {
   const root = await mkdtemp(join(tmpdir(), 'orna-payload-'));
@@ -32,6 +33,14 @@ test('test fixture has pinned ID, only runtime files and no source maps', async 
     assert.ok(built.length < (await readFile('src/background.js','utf8')).length);
     assert.doesNotMatch(built, /sourceMappingURL/);
     execFileSync(process.execPath,['--input-type=module','--check'],{input:built});
+    const fixtureOrigin='http://127.0.0.1:54321';
+    await configureCloudFixtureOrigin(output,fixtureOrigin);
+    for(const [name,suffix] of [['cloud-progress.mjs','/api/orna/v1/'],['account-client.mjs','']]){
+      const client=await readFile(join(output,'src',name),'utf8');
+      assert.ok(client.includes(JSON.stringify(fixtureOrigin+suffix)));
+      assert.ok(!client.includes(JSON.stringify('https://swordlab.dev'+suffix)));
+      execFileSync(process.execPath,['--input-type=module','--check'],{input:client});
+    }
   } finally { await rm(root, {recursive:true, force:true}); }
 });
 
