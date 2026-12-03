@@ -83,7 +83,9 @@ test('language uses the shared option picker, persists selection and rolls back 
   assert.match(trigger.textContent,/Browser default/);
   trigger.click();
   assert.equal(mount.querySelector('.category-popover').hidden,false);
-  assert.equal(mount.querySelectorAll('[role="option"]').length,3);
+  assert.equal(mount.querySelectorAll('[role="option"]').length,5);
+  assert.equal(mount.querySelector('[data-option-id="zh-TW"]').textContent.trim(),'繁體中文');
+  assert.equal(mount.querySelector('[data-option-id="ja"]').textContent.trim(),'日本語');
   assert.match(mount.querySelector('[aria-selected="true"]').textContent,/Browser default/);
   trigger.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   assert.equal(mount.querySelector('.category-popover').hidden,true);
