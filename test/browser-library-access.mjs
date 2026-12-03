@@ -13,7 +13,7 @@ export async function records(){
 }
 export async function send(message){
   const access=await lease();
-  return chrome.runtime.sendMessage(access&&['weblibrary','orna-cloud','orna-pdf-storage','orna-legacy-recovery'].includes(message.namespace)?{...message,accessId:access.accessId}:message);
+  return chrome.runtime.sendMessage(access&&['weblibrary','orna-cloud','orna-pdf-storage'].includes(message.namespace)?{...message,accessId:access.accessId}:message);
 }
 export async function cache(){
   const base=await import(chrome.runtime.getURL('src/cover-cache.mjs')),access=await lease();

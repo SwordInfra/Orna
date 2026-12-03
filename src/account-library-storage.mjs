@@ -22,11 +22,6 @@ function currentIdentity(value,epoch){
   if(!validUserId(c.user?.id))throw Error('Account identity not yet verified');
   return {owner:accountOwner(c.user.id),session:epoch||credentialIdentity(c)};
 }
-function legacyHints(data){
-  const c=storedCredential(data[ACCOUNT_KEY]);
-  return [...new Set([c?.user?.id,...['ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1'].map(k=>data[k]?.userId)].filter(validUserId))];
-}
-
 const initializing=new WeakMap();
 // Only the worker may initialize this layout, before opening any handle.
 // Copy all existing library keys and the layout marker in one durable set.
@@ -44,7 +39,7 @@ export function initializeAccountLibraries(raw){
       // cached cloud user ID is a hint, not proof that every legacy record
       // belongs to that account. Preserve all bytes in a locked partition.
       const owner='quarantine';
-      const patch={[LIBRARY_LAYOUT_KEY]:{version:VERSION,legacyOwner:keys.length?owner:null,legacyAccountHints:legacyHints(data)}};
+      const patch={[LIBRARY_LAYOUT_KEY]:{version:VERSION,legacyOwner:keys.length?owner:null}};
       for(const key of keys){
         const target=libraryStorageKey(owner,key);
         if(own(data,target))throw Error('Conflicting account library migration');

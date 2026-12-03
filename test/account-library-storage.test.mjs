@@ -53,7 +53,7 @@ test('legacy account hints are not proof of ownership; a mixed shared library ne
   await initializeAccountLibraries(f.raw);
   assert.equal(f.data[BOOK_INDEX],undefined);
   assert.equal(f.data[bookKey(secret.id)],undefined);
-  assert.deepEqual(f.data[LIBRARY_LAYOUT_KEY].legacyAccountHints,['A']);
+  assert.deepEqual(f.data[LIBRARY_LAYOUT_KEY],{version:1,legacyOwner:'quarantine'});
   assert.deepEqual(f.data[libraryStorageKey('quarantine',bookKey(secret.id))],secret);
   assert.deepEqual((await createRecordStore(await openAccountLibrary(f.raw)).list()).books,[]);
   delete f.data[ACCOUNT_KEY];

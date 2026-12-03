@@ -1,9 +1,8 @@
-import {ensureSchema} from './data-schema.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {cloudPdfUrl,cloudLocalPdf,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
 import {changedOnlineIds,createCloudLifecycle} from './cloud-lifecycle.mjs';
-import {ACCOUNT_KEY,sameCredential} from './account-client.mjs';
+import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
@@ -21,17 +20,17 @@ import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount } fro
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
 import {BOOK_PREFIX} from './record-store.mjs';
-import {createLibraryServices,createAccountLibraryServices} from './account-library-services.mjs';
+import {createAccountLibraryServices} from './account-library-services.mjs';
 import {libraryStorageKey} from './account-library-storage.mjs';
 import {validateCoverJob} from './cover-job-access.mjs';
 
 // One independent controller owns a library's queues, native reader cache,
 // cover jobs, and cloud clients. A scoped controller cannot follow a login
-// change into the next account; the worker cutover will replace it instead.
-export function createLibraryController(browser,accountClient,{services=null,schemaReadyPromise=Promise.resolve(1),register}={}){
-const chrome=services?.browser||browser;
-const assertActive=services?.assertActive||(()=>Promise.resolve());
-const reportError=error=>{if(error?.name!=='AbortError'&&!services?.signal.aborted)console.error(error);};
+// change into the next account; the router replaces it instead.
+export function createLibraryController(services,{schemaReadyPromise=Promise.resolve(1),register}={}){
+const chrome=services.browser;
+const assertActive=services.assertActive;
+const reportError=error=>{if(error?.name!=='AbortError'&&!services.signal.aborted)console.error(error);};
 const removers=[];
 const listen=register||((event,fn)=>{event?.addListener(fn);removers.push(()=>event?.removeListener?.(fn));});
 const trustedScopedMessage=(message,sender)=>sender?.id===chrome.runtime.id&&sender.url?.startsWith(chrome.runtime.getURL('src/'))&&message.accessId===services.lease.accessId;
@@ -40,11 +39,7 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
-const authorizedFetch=accountClient.authorizedFetch;
-const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress}=services||createLibraryServices(chrome,{
-  authorizedFetch,onSettingsInvalidated:()=>scheduleSettingsRefresh(),onLocalEnabled:()=>scheduleLibrarySync().catch(()=>{}),
-  onMissingCount:book=>scheduleCover(book,{force:true}).catch(()=>{})
-});
+const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress}=services;
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -65,10 +60,6 @@ listen(chrome.runtime.onMessage,(message,sender,reply)=>{
   if(message?.namespace!=='orna-cover-access'||sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('src/offscreen.html'))return false;
   ready.then(async()=>{
     await assertActive();
-    if(!services){
-      if(message.accessId!==undefined)throw Error('Account library scope changed');
-      return {ok:true,scoped:false};
-    }
     return validateCoverJob(services.lease,records,message);
   }).then(reply,()=>reply({ok:false}));
   return true;
@@ -128,7 +119,7 @@ async function renderInOffscreen(book, jobId, needPageCount, sourceUrl) {
       const response = await chrome.runtime.sendMessage({
         namespace: 'weblibrary-offscreen',
         type: 'render-cover',
-        book, jobId, needPageCount, sourceUrl,...(services?{accessId:services.lease.accessId}:{})
+        book, jobId, needPageCount, sourceUrl,accessId:services.lease.accessId
       });
       if (!response) throw new Error('封面渲染进程尚未就绪');
       if (!response.ok) throw Object.assign(new Error(response.error || '第一页封面渲染失败'),{pageCount:response.pageCount});
@@ -192,7 +183,7 @@ function scheduleCover(book, { force = false } = {}) {
       const retained = await setCoverStatus(book.id, { state: web && !result.rich ? 'web-fallback' : 'ready',...metadata() },book.url);
       // A removal during rendering must not resurrect a cached webpage cover.
       if (!retained && web && result.rich) {
-        await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id,...(services?{accessId:services.lease.accessId}:{})});
+        await chrome.runtime.sendMessage({namespace:'weblibrary-offscreen', type:'remove-cover', bookId:book.id,accessId:services.lease.accessId});
       }
     } catch (error) {
       await setCoverStatus(book.id, {
@@ -210,10 +201,8 @@ function scheduleCover(book, { force = false } = {}) {
 // Cloud-restored records need locally generated covers, just like enrollments.
 listen(chrome.storage.onChanged,(changes,area)=>{
   if(area!=='local'||!schemaReady)return;
-  if(services){
-    const prefix=libraryStorageKey(services.lease.owner,'');
-    changes=Object.fromEntries(Object.entries(changes).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value]));
-  }
+  const prefix=libraryStorageKey(services.lease.owner,'');
+  changes=Object.fromEntries(Object.entries(changes).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value]));
   if(changes[PDF_STORAGE_KEY]){
     const {oldValue,newValue}=changes[PDF_STORAGE_KEY];
     for(const [id,entry] of Object.entries(newValue?.records||{})){
@@ -225,12 +214,6 @@ listen(chrome.storage.onChanged,(changes,area)=>{
       }).catch(()=>{});
     }
   }
-  if(changes[ACCOUNT_KEY]&&!sameCredential(changes[ACCOUNT_KEY].oldValue,changes[ACCOUNT_KEY].newValue)){invalidateNativeCache();serialWrite(async()=>{
-    const {books=[]}=await records.list();
-    const scope=await pdfStorage.sessionScope();
-    const next=books.map(b=>{if(!b.cloudReader||b.cloudReader.scope===scope)return b;const out={...b};delete out.cloudReader;delete out.nativeReaderKey;if(out.progress){out.nativeProgressRestore='pending';delete out.nativeProgressSample;}return out;});
-    if(next.some((b,i)=>b!==books[i]))await records.replace(next,{},books);
-  }).catch(()=>{});}
   for(const [key,{oldValue,newValue:book}] of Object.entries(changes)){
     if(key.startsWith(BOOK_PREFIX)&&book?.tracked){
       if(book.cloudPdfMetadata?.coverId&&oldValue?.cloudPdfMetadata?.coverId!==book.cloudPdfMetadata.coverId){
@@ -257,7 +240,7 @@ listen(chrome.permissions.onAdded,() => {
 });
 
 const queue=createPriorityQueue();
-function serialWrite(fn,options){return queue.run(async signal=>{await ready;await assertActive();const result=await fn(services?AbortSignal.any([signal,services.signal]):signal);await assertActive();return result;},options);}
+function serialWrite(fn,options){return queue.run(async signal=>{await ready;await assertActive();const result=await fn(AbortSignal.any([signal,services.signal]));await assertActive();return result;},options);}
 let settingsRefresh=null;
 function scheduleSettingsRefresh({onlyMissing=false}={}){
   if(!settingsRefresh)settingsRefresh=serialWrite(async signal=>{
@@ -282,7 +265,7 @@ async function readingFreshness(book,scope){
 
 let schemaReady=false;
 async function init() {
-  const version=services?await schemaReadyPromise:await ensureSchema(chrome.storage.local);
+  const version=await schemaReadyPromise;
   await assertActive();
   const existing = await chrome.storage.local.get('shelves');
   const updates = {};
@@ -294,11 +277,6 @@ async function init() {
     updates.shelves = existing.shelves.map(s => s.id === DEFAULT_SHELF && s.name === 'Reading' ? { ...s, name: '未分类' } : s);
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
-  if(!services){
-  await chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
-  if(!await chrome.alarms.get?.(CLOUD_ALARM))await chrome.alarms.create(CLOUD_ALARM, { periodInMinutes: 2 });
-  if((await chrome.alarms.get?.(SETTINGS_ALARM))?.periodInMinutes!==0.5)await chrome.alarms.create(SETTINGS_ALARM,{periodInMinutes:0.5});
-  }
   schemaReady=true;
   return version;
 }
@@ -653,7 +631,7 @@ async function scheduleLibrarySync(){
 }
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
-  if(services&&!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
+  if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   serialWrite(signal=>handleAction(message,signal,receivedAt),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
@@ -732,7 +710,7 @@ async function readingTick() {
 
 listen(chrome.runtime.onMessage,(message,sender,reply)=>{
   if(message?.namespace!=='orna-pdf-storage'||!['snapshot','retry'].includes(message.type)||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  if(services&&!trustedScopedMessage(message,sender)){reply({ok:false});return false;}
+  if(!trustedScopedMessage(message,sender)){reply({ok:false});return false;}
   ready.then(()=>assertActive()).then(()=>message.type==='retry'?pdfStorage.retry(message.bookId):pdfStorage.snapshot().then(({records})=>({records}))).then(async result=>{await assertActive();reply({ok:true,...result});}).catch(()=>reply({ok:false}));
   return true;
 });
@@ -740,7 +718,7 @@ let manualCloudSync=null;
 listen(chrome.runtime.onMessage,(message,sender,reply)=>{
   if(message?.namespace!=='orna-cloud'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
   if(!['status','snapshot','attach','sync','consent'].includes(message.type))return false;
-  if(services&&!trustedScopedMessage(message,sender)){reply({ok:false});return false;}
+  if(!trustedScopedMessage(message,sender)){reply({ok:false});return false;}
   ready.then(()=>assertActive()).then(()=>{
     let result;
     if(message.type==='snapshot'||(message.type==='status'&&cloudProgress.isSyncing())){
@@ -768,7 +746,7 @@ listen(chrome.runtime.onMessage,(message,sender,reply)=>{
 });
 listen(chrome.alarms.onAlarm,alarm => {
   if(alarm.name===CLOUD_ALARM)syncCloudFallback().catch(()=>{});
-  if(alarm.name===SETTINGS_ALARM)ready.then(()=>services?undefined:accountClient.maintain()).then(()=>scheduleSettingsRefresh()).catch(()=>{});
+  if(alarm.name===SETTINGS_ALARM)ready.then(()=>scheduleSettingsRefresh()).catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
     readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(reportError);
@@ -779,13 +757,13 @@ listen(chrome.alarms.onAlarm,alarm => {
 
 
 const onLogin=()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});};
-const online=()=>{void ready.then(()=>services?undefined:accountClient.maintain()).then(()=>syncCloudFallback()).catch(()=>{});};
+const online=()=>{void ready.then(()=>syncCloudFallback()).catch(()=>{});};
 const dispose=()=>{
-  services?.dispose();
+  services.dispose();
   if(libraryTimer!==null)clearTimeout(libraryTimer);
   for(const remove of removers)remove();
 };
-return {ready,onLogin,online,dispose,assertActive,accessId:services?.lease.accessId,scheduleSettingsRefresh,scheduleLibrarySync,scheduleCover};
+return {ready,onLogin,online,dispose,assertActive,accessId:services.lease.accessId,scheduleSettingsRefresh,scheduleLibrarySync,scheduleCover};
 }
 
 export async function createScopedLibraryController(browser,accountClient,{schemaReadyPromise=Promise.resolve(1),register,fetcher=fetch,cache}={}){
@@ -796,6 +774,6 @@ export async function createScopedLibraryController(browser,accountClient,{schem
     onLocalEnabled:()=>controller?.scheduleLibrarySync().catch(()=>{}),
     onMissingCount:book=>controller?.scheduleCover(book,{force:true}).catch(()=>{})
   });
-  controller=createLibraryController(browser,accountClient,{services,schemaReadyPromise,register});
+  controller=createLibraryController(services,{schemaReadyPromise,register});
   return {...controller,services};
 }

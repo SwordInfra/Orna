@@ -55,7 +55,7 @@ $('#exit-settings').addEventListener('click',event=>{
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
-void installLegacyRecoveryNotice(pageLibrary);
+installLegacyRecoveryNotice(pageLibrary);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());

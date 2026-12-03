@@ -132,3 +132,27 @@ test('page discards an in-flight response when logout occurs after dispatch',asy
   await started;await f.client.signOut();release();await rejected;
   assert.equal(cleared,1);page.dispose();
 });
+
+test('page access fails closed before account layout initialization',async()=>{
+  const f=fixture();
+  await assert.rejects(createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache}),/layout not initialized/i);
+});
+
+test('the new baseline never replays cached legacy cloud rows, even for the same account',async()=>{
+  const f=fixture();await f.login('A','a1');
+  const {libraryKey,LIBRARY_KEY}=await import('../src/cloud-library.mjs');
+  const {libraryStorageKey}=await import('../src/account-library-storage.mjs');
+  const payload={kind:'record',source:'web',url:'https://example.test/old',local_id:null,content_hash:null,title:'Old cloud record',category_id:null,reading_status:'unread',created_at:1};
+  const key=await libraryKey('A',payload);
+  const catalog={userId:'A',mode:'orna_cloud',cursor:1,known:{[key]:{key,payload,revision:1,sequence:1,mutation_id:'11111111-1111-4111-8111-111111111111',updated_at:1}},pending:{},deletes:{}};
+  await f.raw.set({[LIBRARY_KEY]:catalog});
+  await initializeAccountLibraries(f.raw);
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache});
+  try{
+    const lease=await openAccountLibrary(f.raw);
+    const result=await f.send(lease,'export-backup');
+    assert.equal(result.ok,true);
+    assert.deepEqual(result.backup.records,[]);
+    assert.deepEqual(f.data[libraryStorageKey('quarantine',LIBRARY_KEY)],catalog);
+  }finally{router.dispose();}
+});

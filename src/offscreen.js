@@ -1,13 +1,13 @@
 /* Chromium MV3 offscreen document. Permission checks and queue ownership
  * remain in the background worker. Only runtime messaging is available here. */
 import {requestSchemaReady} from './schema-page.mjs';
-import {renderCoverJob,removeCover,scopedCoverRenderer} from './cover-document.mjs';
+import {scopedCoverRenderer} from './cover-document.mjs';
 import {createScopedCoverCache} from './scoped-cover-cache.mjs';
 
 async function coverAccess(message){
   const reply=await chrome.runtime.sendMessage({...message,namespace:'orna-cover-access'});
   if(!reply?.ok)throw Error('Account library scope changed');
-  if(!reply.scoped)return null;
+  if(!reply.scoped)throw Error('Account library scope changed');
   const {owner,accessId}=reply;
   if(accessId!==message.accessId||typeof owner!=='string')throw Error('Account library scope changed');
   const lease={owner,accessId,assertActive:async()=>{
@@ -24,12 +24,12 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   requestSchemaReady().then(async()=>{
     const access=await coverAccess(message);
     if(message.type==='remove-cover'){
-      await (access?.cache.removeCover||removeCover)(message.bookId);
+      await access.cache.removeCover(message.bookId);
       return {ok:true};
     }
-    const render=access?scopedCoverRenderer(access.lease,access.cache):renderCoverJob;
+    const render=scopedCoverRenderer(access.lease,access.cache);
     const result=await render(message,{report});
-    await access?.lease.assertActive();
+    await access.lease.assertActive();
     return result;
   }).then(sendResponse).catch(error=>sendResponse({ok:false,error:error?.message||String(error)}));
   return true;

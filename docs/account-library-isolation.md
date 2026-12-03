@@ -2,7 +2,7 @@
 
 Status: account isolation is active in the candidate worker. The development
 baseline is the account-scoped library layout V1; no automatic assignment of
-unowned historical records is supported. Draft PR acceptance must finish
+unowned historical records is supported. PR acceptance must finish
 before merge and no new production version is published yet.
 
 ## Storage contract
@@ -33,31 +33,19 @@ to a locked quarantine namespace; it does not assign them to the current
 account or guest. Copy plus layout marker is committed before cleanup. A
 failed cleanup is retried without re-importing obsolete root data.
 
-The scoped router now recovers only acknowledged cloud catalog rows whose
-owner matches the active authenticated account and whose key, payload and
-revision validate. Categories and the last confirmed cloud progress are
-restored from that snapshot, not the potentially mixed raw record. The
-recovery commits its per-owner marker together with the records and does
-not overwrite an already populated scoped library. Known delete intents
-are not restored; legacy pending mutations, unconfirmed edits, raw records,
-and old cover blobs are retained but never replayed or exposed. Cloud
-metadata can restore covers or generate new owner-scoped thumbnails. There
-is no way to prove ownership of local-only records from the old shared
-layout. A localized notice explains the lock without revealing filenames,
-counts, titles or account hints. No generic unlock or automatic assignment
-to the currently signed-in user is provided.
-
-The development baseline intentionally leaves ambiguous legacy records locked.
-No generic unlock, bulk reassignment or compatibility wizard is planned.
-The raw historical bytes and old cover blobs are retained, not deleted.
-A backup exported by its legitimate owner before the upgrade can be imported
-into the intended new account. This is an explicit import, not an automatic
-migration or account assignment.
+No legacy records, cache rows, progress or pending mutations are replayed,
+even when the old cache names the current account. Cloud Sync fetches the
+account's existing server data through its normal path. The old shared
+bytes and cover blobs remain locked, not deleted; a short localized notice
+explains the new baseline. No bulk reassignment or compatibility wizard is
+provided. A backup exported by its legitimate owner before the upgrade can
+be explicitly imported into the intended account.
 
 ## Runtime and page integration
 
-The library controller is shared by the current worker and the new scoped
-router. The router registers MV3 event listeners once and binds each controller
+The library controller requires bound account services; the production worker
+has no shared-storage or unscoped cover fallback. The router registers MV3
+event listeners once and binds each controller
 to a verified access epoch. Account transitions invalidate network requests,
 native/session caches and stale messages. Cloud services may read the active
 credential but cannot mutate it; scoped storage cannot enumerate raw data.
