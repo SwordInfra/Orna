@@ -4,7 +4,7 @@ import {openSync,closeSync} from 'node:fs';
 import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
-import {offerUpdate} from './r2-fixture.mjs';
+import {offerUpdate,publishInstallLink,assertOfferedVersion} from './r2-fixture.mjs';
 import {readPolicyRows,policyConfirmed,refreshLivePolicy} from './policy-state.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
@@ -13,9 +13,9 @@ import {screenAction} from './profile-ui.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const [kind,rootArg]=process.argv.slice(2),root=resolve(rootArg);
 const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
-const [initialVersion,nextVersion]=meta.versions;
+const [initialVersion,nextVersion,directVersion]=meta.versions;
 const sentinel=randomUUID();
-let sentinelWritten=false;
+let sentinelWritten=false,directDataWritten=false;
 const app=kind==='edge'?'Microsoft Edge':'Google Chrome';
 const executable='/Applications/'+app+'.app/Contents/MacOS/'+app;
 const scheme=kind==='edge'?'edge':'chrome';
@@ -23,7 +23,7 @@ const profileDir=join(root,'browser');
 const evidence=join(root,'evidence');
 await mkdir(evidence,{recursive:true});
 let stage='preflight',browser,child,context;
-const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false};
+const result={browser:kind,stage,profileInstalled:false,policyConfirmed:false,installed:false,restartConfirmed:false,updated:false,fullPayload:meta.fullPayload,initialVersion,nextVersion,extensionId:meta.id,https:false,dataRetained:false,nativeHostFree:false,updateMode:'on-demand',periodicUpdateVerified:false,updateDownloaded:false,activationMode:null,idleActivationVerified:false,directVersion,directOverwriteVerified:false,directDataRetained:false,directRestartConfirmed:false};
 const command=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',timeout:15000,...options}).trim();
 const report=async()=>{result.stage=stage;await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));};
 const ui=(appName,mode)=>command('osascript',[resolve('test/crx-acceptance/ui.applescript'),appName,mode,meta.title]);
@@ -118,6 +118,22 @@ async function checkVersion(version){
   return (await p.locator('#version').textContent())===version;
  }
  finally{await p.close();}
+}
+// Verify a real record and cover via the product persistence modules, not
+// only a generic chrome.storage sentinel. No account or real PDF is needed.
+async function directData(write=false){
+ const p=await page('chrome-extension://'+meta.id+'/status.html');
+ try{
+  return await p.evaluate(async({write,token})=>{
+   const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+   const {putCover,getCoverBlob}=await import(chrome.runtime.getURL('src/cover-cache.mjs'));
+   const store=createRecordStore(chrome.storage.local),id='crx-direct-'+token;
+   const expected={id,kind:'pdf',type:'local',tracked:true,title:'CRX retention PDF',url:'file:///orna-ci-test.pdf',progress:{version:2,page:37},openCount:4,readSeconds:120};
+   if(write){await store.replace([expected]);await putCover(id,new Blob([token],{type:'image/jpeg'}));}
+   const record=await store.get(id),cover=await getCoverBlob(id);
+   return !!record&&record.id===id&&record.url===expected.url&&record.title===expected.title&&record.progress?.page===37&&record.openCount===4&&record.readSeconds===120&&cover?.type==='image/jpeg'&&await cover.text()===token;
+  },{write,token:sentinel});
+ }finally{await p.close();}
 }
 try{
  assert.equal(process.platform,'darwin');
@@ -286,16 +302,68 @@ try{
  result.updated=true;
  result.updatedRestartConfirmed=true;
  result.dataRetained=true;
+ // A third signed version is intentionally NOT advertised by update.xml.
+ // The only upgrade path to it is the normal HTTPS CRX installation link.
+ stage='direct-overwrite';
+ assert.ok(await checkVersion(nextVersion));
+ if(meta.fullPayload){
+  assert.ok(await directData(true),'could not seed record and IndexedDB cover');
+  directDataWritten=true;
+ }
+ // Observe actual browser throttling if it occurs. The direct test must not
+ // rely on requestUpdateCheck to stage the third version.
+ const checks=[];
+ const checkPage=await page('chrome-extension://'+meta.id+'/status.html');
+ try{
+  for(let attempt=0;attempt<2;attempt++){
+   await checkPage.locator('#result').evaluate(el=>el.textContent='');
+   await checkPage.locator('#check').click();
+   const response=await until(async()=>await checkPage.locator('#result').textContent({timeout:1000}),12000,'check callback missing').catch(()=>null);
+   if(!response){checks.push({status:'callback-timeout'});break;}
+   const observed=JSON.parse(response);checks.push(observed);
+   if(observed.status==='throttled'||observed.status?.status==='throttled')break;
+  }
+ }finally{await checkPage.close().catch(()=>{});}
+ result.directPreflightChecks=checks;
+ result.directThrottleObserved=checks.some(x=>x.status==='throttled'||x.status?.status==='throttled');
+ await writeFile(join(evidence,'direct-preflight-checks.json'),JSON.stringify(checks,null,2));
+ await closeExtensionViews(context,meta.id);
+ await assertOfferedVersion(root,nextVersion);
+ assert.ok(!updatePackagePresent(await updateEvidence(),directVersion),'direct package already staged');
+ await publishInstallLink(root,directVersion);
+ const overwrite=await page(meta.installUrl);
+ assert.equal(await overwrite.locator('#install').getAttribute('href'),meta.url+'Orna-'+directVersion+'.crx');
+ const overwritePid=child.pid;
+ await overwrite.bringToFront();
+ await clickInstallLink(overwrite,meta.installUrl);
+ await screenshot('direct-overwrite-click');
+ await until(async()=>{
+  try{if(await checkVersion(directVersion))return true;}catch{}
+  try{console.log('direct overwrite UI:',screenUI(app,'browser-update'));}catch(e){console.log('browser UI unavailable:',e.message);}
+  return false;
+ },90000,'signed CRX did not overwrite existing extension in the same browser process');
+ assert.equal(child.pid,overwritePid);
+ await assertOfferedVersion(root,nextVersion);
+ result.directOverwriteVerified=true;
+ if(directDataWritten)assert.ok(await directData(),'record or IndexedDB cover lost on direct overwrite');
+ result.directDataRetained=true;
+ await writeFile(join(evidence,'direct-overwrite-state.json'),JSON.stringify(await updateEvidence(),null,2));
+ await screenshot('direct-overwrite-confirmed');
+ stage='direct-overwrite-restart';
+ await stop();await launch();
+ await until(()=>checkVersion(directVersion),45000,'direct overwrite did not survive restart');
+ if(directDataWritten)assert.ok(await directData(),'record or IndexedDB cover lost after restart');
+ result.directRestartConfirmed=true;
  stage='passed';
 }catch(error){
  result.error=error.message;
  console.error('Stage failed:',stage,error);
  await screenshot('failure');
- if(context&&['native-update','updated-restart'].includes(stage)){
+ if(context&&['native-update','updated-restart','direct-overwrite','direct-overwrite-restart'].includes(stage)){
   try{await writeFile(join(evidence,'update-failure-state.json'),JSON.stringify(await updateEvidence(),null,2));}catch{}
   try{const p=await page(scheme+'://extensions/');await sleep(1000);await snapshot(p,'extensions');}catch(e){console.error('extensions',e.message);}
  }
- if(context&&stage==='website-install'){
+ if(context&&['website-install','direct-overwrite'].includes(stage)){
   // Read browser-owned downloads and extensions UI for a concrete rejection
   // reason after saving the original native confirmation screenshot.
   for(const name of ['downloads','extensions']){

@@ -42,7 +42,7 @@ class FullPayload(unittest.TestCase):
             r2_source = 'https://'+account+'.r2.cloudflarestorage.com/swordlab-downloads/orna/crx-ci/'+'a'*32+'/*'
             subprocess.run([sys.executable, str(HERE/'prepare.py'), str(out), 'chrome', url, str(payload), account], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             meta = json.loads((out/'metadata.json').read_text())
-            self.assertEqual(meta['versions'], ['0.0.55', '0.0.56'])
+            self.assertEqual(meta['versions'], ['0.0.55', '0.0.56', '0.0.57'])
             self.assertEqual(meta['url'], url)
             for v in meta['versions']:
                 with unpack(out/f'Orna-{v}.crx') as z:

@@ -6,10 +6,11 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const bucket='swordlab-downloads';
 const version=v=>typeof v==='string'&&/^\d{1,5}(?:\.\d{1,5}){2}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
+const compareVersions=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;};
 const accountID=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
 export function fixtureSpec(meta){
  const match=/^https:\/\/assets\.swordlab\.dev\/(orna\/crx-ci\/[a-f0-9]{32}\/)$/ .exec(meta.url);
- if(!match||!accountID(meta.r2Account)||!/^[a-p]{32}$/.test(meta.id)||!['edge','chrome'].includes(meta.browser)||!Array.isArray(meta.versions)||meta.versions.length!==2||!meta.versions.every(version)||meta.versions[0]===meta.versions[1])throw Error('Invalid CI fixture identity');
+ if(!match||!accountID(meta.r2Account)||!/^[a-p]{32}$/.test(meta.id)||!['edge','chrome'].includes(meta.browser)||!Array.isArray(meta.versions)||meta.versions.length!==3||!meta.versions.every(version)||meta.versions.some((v,i)=>i>0&&compareVersions(meta.versions[i-1],v)>=0))throw Error('Invalid CI fixture identity');
  const installUrl='https://swordlab.dev/products/orna/download/ci/'+match[1].split('/')[2]+'/';
  if(meta.installUrl!==installUrl)throw Error('Invalid CI install origin');
  return {...meta,prefix:match[1],installUrl};
@@ -18,6 +19,10 @@ export const fixtureFiles=spec=>[...spec.versions.map(v=>'Orna-'+v+'.crx'),'Orna
 export function updateXml(spec,v){
  if(!spec.versions.includes(v))throw Error('Invalid fixture version');
  return '<?xml version="1.0" encoding="UTF-8"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0"><app appid="'+spec.id+'"><updatecheck codebase="'+spec.url+'Orna-'+v+'.crx" version="'+v+'"/></app></gupdate>';
+}
+export function installDescriptor(spec,v){
+ if(!spec.versions.includes(v))throw Error('Invalid fixture install version');
+ return {initial:v,browser:spec.browser};
 }
 const mime=name=>name.endsWith('.crx')?'application/x-chrome-extension':name.endsWith('.mobileconfig')?'application/x-apple-aspen-config':name==='update.xml'?'text/xml':'application/json';
 function scopedEnv(){
@@ -63,16 +68,25 @@ export async function offerUpdate(root,v){
  const response=await fetch(spec.url+'update.xml',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.equal(response.status,200);assert.equal(await response.text(),updateXml(spec,v));
 }
+export async function publishInstallLink(root,v){
+ const spec=await load(root);
+ const file=join(root,'install.json');await writeFile(file,JSON.stringify(installDescriptor(spec,v)));put(spec,'install.json',file);
+ const response=await fetch(spec.installUrl,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+ assert.equal(response.status,200,'Deploy the unified Worker fixture route before native acceptance');
+ assert.ok((await response.text()).includes('href="'+spec.url+'Orna-'+v+'.crx"'),'Unexpected fixture install link');
+}
+export async function assertOfferedVersion(root,v){
+ const spec=await load(root);
+ const response=await fetch(spec.url+'update.xml',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+ assert.equal(response.status,200);assert.equal(await response.text(),updateXml(spec,v));
+}
 async function stage(root){
  const spec=await load(root);
  if(process.env.CLOUDFLARE_ACCOUNT_ID!==spec.r2Account)throw Error('Fixture R2 account mismatch');
- for(const name of fixtureFiles(spec).slice(0,3))put(spec,name,join(root,name));
+ for(const name of fixtureFiles(spec).slice(0,spec.versions.length+1))put(spec,name,join(root,name));
  await offerUpdate(root,spec.versions[0]);
- const file=join(root,'install.json');await writeFile(file,JSON.stringify({initial:spec.versions[0],browser:spec.browser}));put(spec,'install.json',file);
- const response=await fetch(spec.installUrl,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
- assert.equal(response.status,200,'Deploy the unified Worker fixture route before native acceptance');
- assert.ok((await response.text()).includes('id="install"'));
- for(const name of fixtureFiles(spec).slice(0,3)){
+ await publishInstallLink(root,spec.versions[0]);
+ for(const name of fixtureFiles(spec).slice(0,spec.versions.length+1)){
   const bytes=await verifyDownload(spec,name,await readFile(join(root,name)));
   if(name.endsWith('.mobileconfig'))await writeFile(join(root,'test.mobileconfig'),bytes);
  }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate two disposable CRX3 releases and one ordinary profile. No product key."""
+"""Generate three disposable CRX3 releases and one ordinary profile. No product key."""
 import json
 import re
 import pathlib
@@ -25,11 +25,10 @@ R2_SOURCE = 'https://' + ACCOUNT + '.r2.cloudflarestorage.com/swordlab-downloads
 if PAYLOAD:
     original = json.loads((PAYLOAD/'manifest.json').read_text())
     version_parts = list(map(int, original['version'].split('.')))
-    version_parts[-1] += 1
-    VERSIONS = [original['version'], '.'.join(map(str,version_parts))]
+    VERSIONS = [original['version'], '.'.join(map(str,[*version_parts[:-1],version_parts[-1]+1])), '.'.join(map(str,[*version_parts[:-1],version_parts[-1]+2]))]
 else:
     original = {'manifest_version': 3, 'permissions': ['storage'], 'action': {'default_popup': 'status.html'}}
-    VERSIONS = ['1.0.0', '1.0.1']
+    VERSIONS = ['1.0.0', '1.0.1', '1.0.2']
 PROFILE = 'dev.swordlab.experimental.crx.' + BROWSER
 TITLE = 'Orna CRX Test ' + BROWSER
 ROOT.mkdir(parents=True, exist_ok=True)

@@ -32,14 +32,14 @@ See [release operations](../../docs/crx-release.md#native-acceptance-cadence).
 ## Real transport
 
 No Quick Tunnel, local HTTP server, or separate Worker is used. Each trusted
-same-repository CI job stages two disposable CRX versions, a removable profile,
+same-repository CI job stages three disposable CRX versions, a removable profile,
 an install descriptor and update XML under `swordlab-downloads/orna/crx-ci/<random-128-bit-id>/`.
 The existing swordlab-website Worker generates the fixed HTML install page,
 serves update XML, and redirects profile/CRX downloads to the exact private R2
 object with a short-lived signature. Preflight validates the actual response
 MIME, filename, account, key and downloaded bytes before opening the profile.
 The browser itself follows the same signed redirects during native installation
-and update. Only this run's five known object names are deleted on completion;
+and update. Only this run's six known object names are deleted on completion;
 configure an R2 lifecycle expiration for the CI prefix to cover cancelled jobs.
 
 The GitHub workflow uses the existing trusted repository Cloudflare API token
@@ -49,3 +49,13 @@ a trusted same-repository branch before cutover. The browser subprocess never
 inherits the R2 write credential. Deploy the website CI routes and configure
 its read-only R2 download signing secrets first. Missing routes/credentials
 fail preflight, not a fake success or fallback to a tunnel.
+
+## Direct signed CRX overwrite experiment
+
+After native-update verification, the third version is published only through the
+fixture install link. The update feed remains pinned to the second version before
+and after the click. The same browser process and signing identity must report the
+third version without uninstalling; the local storage sentinel, a real Orna record
+with PDF progress, and an IndexedDB cover must survive activation and restart.
+Preflight records whether the browser actually returned throttled; a successful
+direct overwrite alone does not imply that throttling was observed.

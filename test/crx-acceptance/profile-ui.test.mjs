@@ -48,3 +48,9 @@ test('only the exact CI fixture HTTPS origin can trigger the install click',()=>
  assert.equal(chooseAction(lines(origin+path,'Install test extension'),title,'install-link',state)?.text,'Install test extension');
  for(const wrong of ['example.com'+path,origin+'/products/orna/download/ci/'+'b'.repeat(32)+'/',origin+'.evil.example'+path])assert.equal(chooseAction(lines(wrong,'Install test extension'),title,'install-link',state),null);
 });
+
+test('direct overwrite can confirm a named Update extension prompt, never an unrelated one',()=>{
+ assert.equal(chooseAction(lines(title,'Update extension'),title,'browser-update')?.text,'Update extension');
+ assert.equal(chooseAction(lines('Other extension','Update extension'),title,'browser-update'),null);
+ assert.equal(chooseAction(lines(title,'Update extension'),title,'browser'),null);
+});

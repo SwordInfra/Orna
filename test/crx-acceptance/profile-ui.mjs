@@ -43,8 +43,8 @@ export function chooseAction(lines,title,mode,state={}){
   const link=button(['install test extension']);
   if(link)return {type:'c',...link};
  }
- if(mode==='browser'&&has(title)){
-  const add=button(['add extension','add']);
+ if((mode==='browser'||mode==='browser-update')&&has(title)){
+  const add=button(mode==='browser-update'?['add extension','add','update extension']:['add extension','add']);
   if(add)return {type:'c',...add};
  }
  return null;
