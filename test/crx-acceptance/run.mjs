@@ -124,11 +124,7 @@ async function checkVersion(version){
 try{
  assert.ok(win||process.platform==='darwin','native acceptance requires Windows or macOS');
  assert.equal(process.env.GITHUB_ACTIONS,'true','disposable hosted runner only');
- if(win){
-  stage='ordinary-windows-policy';
-  await windows.applyPolicy(meta,evidence);
-  result.windowsPolicyConfigured=true;
- }else{
+ if(!win){
  const enrollment=command('profiles',['status','-type','enrollment']);
  await writeFile(join(evidence,'enrollment.txt'),enrollment);
  assert.match(enrollment,/MDM enrollment:\s*No/i);
@@ -155,8 +151,9 @@ try{
  }
  stage='policy';
  await launch();
+ const originalPid=child.pid;
  const policy=await page(scheme+'://policy/');
- await until(async()=>{
+ const readPolicy=async()=>{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
   await snapshot(policy,'policy');
@@ -181,8 +178,29 @@ try{
    });
    await writeFile(join(evidence,'policy-dom.json'),JSON.stringify(shape,null,2));
   }
-  return policyConfirmed(rows,meta);
- },30000,'browser policy not active');
+  return rows;
+ };
+ if(win){
+  stage='automatic-windows-policy';
+  // Inspect the already running browser before writing the user policy.
+  await policy.getByRole('button',{name:/reload policies/i}).waitFor({state:'visible',timeout:15000});
+  let before=true;
+  await windows.verifyAutomaticPolicyRefresh({
+   meta,processId:()=>child.exitCode===null&&child.signalCode===null?child.pid:null,
+   read:async()=>{
+    const rows=await readPolicy();
+    if(before){await writeFile(join(evidence,'policy-before.json'),JSON.stringify(rows,null,2));before=false;}
+    return rows;
+   },
+   apply:async()=>{await windows.applyPolicy(meta,evidence);result.windowsPolicyConfigured=true;},
+   refresh:async()=>{result.gpupdate=await windows.refreshPolicy(evidence);},
+   wait:until
+  });
+  assert.equal(child.pid,originalPid);
+  result.automaticPolicyRefreshConfirmed=true;
+ }else{
+  await until(async()=>policyConfirmed(await readPolicy(),meta),30000,'browser policy not active');
+ }
  result.policyConfirmed=true;
  stage='website-install';
  const install=await context.newPage();
@@ -206,6 +224,7 @@ try{
   try{console.log('browser UI:',win?windows.consent(child.pid,meta.title,evidence):screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
+ if(win){assert.equal(child.pid,originalPid,'installation must use the original browser process');result.firstInstallWithoutRestart=true;}
  result.installed=true;
  result.nativeHostFree=true;
  const seed=await page('chrome-extension://'+meta.id+'/status.html');

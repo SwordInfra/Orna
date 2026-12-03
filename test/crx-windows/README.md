@@ -38,3 +38,14 @@ The job failed only in registry cleanup due to Windows PowerShell 5.1
 top-level JSON array handling. The [second run 46902998618](https://github.com/SwordInfra/Orna/actions/runs/46902998618)
 passed every job, including registry cleanup and R2 fixture deletion.
 This does not establish unmanaged consumer Windows 11 or periodic updates.
+
+## Automatic user-policy refresh experiment
+
+Launch Edge before writing the disposable HKCU policies. Record the original
+browser PID and initial policy rows, apply the exact allowlist and sources,
+then execute `gpupdate.exe /target:user /force /wait:30`. Record exit status,
+elapsed time and output. The same running Edge must report the exact policy
+values with status OK without clicking Reload policies or restarting; the
+normal signed CRX install must then complete in that process. A successful
+gpupdate command alone is not a passing result. This experiment is on the
+disposable Windows Server runner, not a consumer Windows 11 machine.
