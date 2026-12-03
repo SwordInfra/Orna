@@ -86,3 +86,24 @@ test('actual Edge rows reject wrong status, extra source and unexpanded values',
   const doc=edgeTable(opts);readPolicyRows(doc);assert.equal(policyConfirmed(readPolicyRows(doc),meta),false);
  }
 });
+
+test('live reload requires the same browser process and only accepts the expected effective policies',async()=>{
+ const {refreshLivePolicy}=await import('./policy-state.mjs');
+ const calls=[];
+ const pid=321;
+ let count=0;
+ await refreshLivePolicy({
+  processId:()=>pid,
+  reload:async()=>calls.push('reload'),
+  wait:async predicate=>{assert.equal(await predicate(),false);assert.equal(await predicate(),true);},
+  read:async()=>++count===1?[]:readPolicyRows(fixture({raw:true})),
+  meta
+ });
+ assert.deepEqual(calls,['reload']);
+ await assert.rejects(refreshLivePolicy({
+  processId:(()=>{let n=0;return ()=>++n===1?pid:pid+1;})(),
+  reload:async()=>{},
+  wait:async predicate=>{await predicate();},
+  read:async()=>readPolicyRows(fixture({raw:true})),meta
+ }),/browser process/);
+});

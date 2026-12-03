@@ -5,7 +5,7 @@ import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {offerUpdate} from './r2-fixture.mjs';
-import {readPolicyRows,policyConfirmed} from './policy-state.mjs';
+import {readPolicyRows,policyConfirmed,refreshLivePolicy} from './policy-state.mjs';
 import {closeExtensionViews,clickInstallLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
@@ -129,6 +129,16 @@ try{
  let domain='';
  try{domain=command('dsconfigad',['-show']);}catch{}
  assert.ok(!/Active Directory Domain\s*=/i.test(domain),'AD-joined runner is not a valid personal Mac');
+ stage='pre-authorization-browser';
+ await launch();
+ const originalPid=child.pid;
+ const policy=await page(scheme+'://policy/');
+ const reloadPolicy=policy.getByRole('button',{name:/reload policies/i});
+ await reloadPolicy.waitFor({state:'visible',timeout:15000});
+ const beforePolicy=await policy.evaluate(readPolicyRows);
+ assert.equal(policyConfirmed(beforePolicy,meta),false,'test policy must not be active before authorization');
+ await writeFile(join(evidence,'policy-before-authorization.json'),JSON.stringify(beforePolicy,null,2));
+ result.browserStartedBeforeAuthorization=true;
  stage='ordinary-profile';
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
@@ -146,9 +156,16 @@ try{
  assert.match(afterEnrollment,/Enrolled via DEP:\s*No/i);
  await screenshot('installed-profile');
  stage='policy';
- await launch();
- const policy=await page(scheme+'://policy/');
- await until(async()=>{
+ await policy.bringToFront();
+ const beforeRefresh=await policy.evaluate(readPolicyRows);
+ await writeFile(join(evidence,'policy-before-refresh.json'),JSON.stringify(beforeRefresh,null,2));
+ result.policyAlreadyActiveBeforeRefresh=policyConfirmed(beforeRefresh,meta);
+ await refreshLivePolicy({
+  processId:()=>child?.exitCode===null&&child?.signalCode===null?child.pid:null,
+  reload:()=>reloadPolicy.click(),
+  wait:until,
+  meta,
+  read:async()=>{
   const rows=await policy.evaluate(readPolicyRows);
   await writeFile(join(evidence,'policy-values.json'),JSON.stringify(rows,null,2));
   await snapshot(policy,'policy');
@@ -173,8 +190,10 @@ try{
    });
    await writeFile(join(evidence,'policy-dom.json'),JSON.stringify(shape,null,2));
   }
-  return policyConfirmed(rows,meta);
- },30000,'browser policy not active');
+  return rows;
+ }});
+ assert.equal(child.pid,originalPid);
+ result.livePolicyRefreshConfirmed=true;
  result.policyConfirmed=true;
  stage='website-install';
  const install=await context.newPage();
@@ -198,6 +217,8 @@ try{
   try{console.log('browser UI:',screenUI(app,'browser'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
  },60000,'ordinary link did not install the CRX via native browser confirmation');
+ assert.equal(child.pid,originalPid,'first install must use original browser process');
+ result.firstInstallWithoutRestart=true;
  result.installed=true;
  result.nativeHostFree=true;
  const seed=await page('chrome-extension://'+meta.id+'/status.html');
