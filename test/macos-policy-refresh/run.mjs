@@ -4,7 +4,7 @@ import {spawn,execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,stat,realpath} from 'node:fs/promises';
 import {userInfo} from 'node:os';
-import {findOwnedEdgePid} from './process.mjs';
+import {findOwnedEdgePid,waitForDesktopPid} from './process.mjs';
 import {openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -26,7 +26,7 @@ assert.match(enrollment,/MDM enrollment:\s*No/i);
 assert.match(enrollment,/Enrolled via DEP:\s*No/i);
 assert.ok(!cmd('profiles',['list','-type','configuration']).includes(meta.profile));
 const result={mode,profileInstalled:false,qualified:false};
-let child,browser,observer,installed=false,desktopPid;
+let child,browser,observer,installed=false,desktopPid,launcher,launchError;
 const desktop=mode==='passive-launchservices';
 const processList=()=>cmd('/bin/ps',['-axww','-o','pid=,command=']);
 const ownedPid=()=>findOwnedEdgePid(processList(),executable,profileDir);
@@ -47,8 +47,16 @@ try{
  if(desktop){
   // Launch through LaunchServices instead of the Actions shell, preserving
   // a unique test directory. No product launch or preferences are modified.
-  await promisify(execFile)('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--args',...args],{timeout:15000});
-  desktopPid=await pollUntil(()=>ownedPid(),30000,'LaunchServices browser process');
+  const log=openSync(join(evidence,'browser.log'),'a');
+  try{
+   launcher=spawn('/usr/bin/open',['-n','-a','/Applications/Microsoft Edge.app','--args',...args],{stdio:['ignore',log,log]});
+   launcher.on('error',error=>{launchError=error;});
+  }finally{closeSync(log);}
+  desktopPid=await waitForDesktopPid({
+   readPid:ownedPid,
+   launcherState:()=>({exitCode:launcher.exitCode,signalCode:launcher.signalCode,error:launchError})
+  });
+  console.log('LaunchServices started owned Edge PID',desktopPid);
  }else{
   const log=openSync(join(evidence,'browser.log'),'a');
   try{child=spawn(executable,args,{stdio:['ignore',log,log]});}
@@ -139,7 +147,13 @@ finally{
  if(browser)try{const c=await browser.newBrowserCDPSession();await within(()=>c.send('Browser.close'),5000,'browser close');}catch{}
  if(browser)await browser.close().catch(()=>{});
  if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await sleep(1000);}
- if(desktopPid&&ownedPid()===desktopPid){process.kill(desktopPid,'SIGTERM');await sleep(1000);}
+ if(launcher){
+  result.launcher={exitCode:launcher.exitCode,signalCode:launcher.signalCode,error:launchError?.message};
+  if(launcher.exitCode===null&&launcher.signalCode===null)launcher.kill();
+  // Even if readiness timed out, remove only this experiment's browser root.
+  try{const remaining=ownedPid();if(remaining&&(!desktopPid||remaining===desktopPid)){process.kill(remaining,'SIGTERM');await sleep(1000);}}
+  catch(e){result.browserCleanupError=e.message;process.exitCode=1;}
+ }
  if(installed)try{cmd('profiles',['remove','-identifier',meta.profile]);}catch(e){result.cleanupError=e.message;process.exitCode=1;}
  await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));
  process.exit(process.exitCode??0);

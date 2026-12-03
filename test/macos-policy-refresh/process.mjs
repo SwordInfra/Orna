@@ -15,3 +15,22 @@ export function findOwnedEdgePid(list,executable,profileDir){
  if(pids.length>1)throw Error('Multiple browser roots for disposable data directory');
  return pids[0]??null;
 }
+
+// LaunchServices may return before or after the app starts. In particular,
+// waiting for inherited stdio pipes to close can block on the app itself.
+// Wait for the owned browser PID, not the launcher's completion.
+export async function waitForDesktopPid({readPid,launcherState,timeout=45000,interval=250}){
+ const deadline=Date.now()+timeout;
+ do{
+  const pid=await readPid();
+  if(Number.isSafeInteger(pid)&&pid>0)return pid;
+  const {exitCode,signalCode,error}=launcherState();
+  if(error)throw error;
+  if(exitCode!==null&&exitCode!==0)throw Error('LaunchServices launcher exited with code '+exitCode);
+  if(signalCode)throw Error('LaunchServices launcher terminated with '+signalCode);
+  const remaining=deadline-Date.now();
+  if(remaining<=0)break;
+  await new Promise(resolve=>setTimeout(resolve,Math.min(interval,remaining)));
+ }while(Date.now()<deadline);
+ throw Error('LaunchServices browser process timed out');
+}

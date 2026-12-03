@@ -15,3 +15,26 @@ test('selects only the browser root owning the exact disposable directory',()=>{
  assert.equal(findOwnedEdgePid(rows.slice(0,4).join('\n'),exe,dir),null);
  assert.throws(()=>findOwnedEdgePid([rows[4],rows[4].replace('42','43')].join('\n'),exe,dir),/Multiple/);
 });
+
+test('desktop readiness depends on the actual browser and not launcher completion',async()=>{
+ const {waitForDesktopPid}=await import('./process.mjs');
+ let calls=0;
+ const pid=await waitForDesktopPid({
+  readPid:()=>++calls>=3?42:null,
+  launcherState:()=>({exitCode:null,signalCode:null}),
+  timeout:1000,interval:1
+ });
+ assert.equal(pid,42);
+ assert.equal(calls,3);
+});
+test('desktop readiness reports a launcher failure and never claims a missing browser is ready',async()=>{
+ const {waitForDesktopPid}=await import('./process.mjs');
+ await assert.rejects(waitForDesktopPid({
+  readPid:()=>null,launcherState:()=>({exitCode:1,signalCode:null}),
+  timeout:1000,interval:1
+ }),/launcher exited with code 1/);
+ await assert.rejects(waitForDesktopPid({
+  readPid:()=>null,launcherState:()=>({exitCode:0,signalCode:null}),
+  timeout:15,interval:1
+ }),/LaunchServices browser process timed out/);
+});
