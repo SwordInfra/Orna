@@ -1,0 +1,41 @@
+name: macOS silent policy refresh experiment
+on:
+  pull_request:
+    paths:
+      - 'test/macos-policy-refresh/**'
+      - '.github/workflows/macos-policy-refresh-experiment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        mode: [passive, native]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Prepare disposable normal configuration profile and real Edge
+        run: |
+          test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
+          command -v cliclick || brew install cliclick
+          python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh"
+          swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
+      - run: node test/macos-policy-refresh/run.mjs "$RUNNER_TEMP/macos-policy-refresh" "${{ matrix.mode }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-policy-refresh-${{ matrix.mode }}
+          path: ${{ runner.temp }}/macos-policy-refresh/evidence/
+          if-no-files-found: warn
+          retention-days: 7
