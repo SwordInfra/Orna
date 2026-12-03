@@ -1,3 +1,4 @@
+import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real Edge, independent browser profiles and actual native PDF writer.
 // Only the disposable test payload's API URL/host permission are changed;
@@ -41,7 +42,7 @@ function pdf(){
   const pos=content.length;content+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+pos+'\n%%EOF\n';
   return Buffer.from(content);
 }
-const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set();
+const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set(), apiRequests=[];
 const tokens=new Map([['a'.repeat(43),'u'],['b'.repeat(43),'u']]);
 let mode='orna_cloud',modeRevision=1;
 const server=createServer(async(req,res)=>{
@@ -50,6 +51,7 @@ const server=createServer(async(req,res)=>{
     if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':fixture.length,'cache-control':'no-store'});return res.end(fixture);}
     if(req.method==='OPTIONS')return json({});
     const token=req.headers.authorization?.slice(7),user=tokens.get(token);
+    apiRequests.push({path:req.url,authenticated:Boolean(user),device:token==='a'.repeat(43)?'A':token==='b'.repeat(43)?'B':null});
     if(!user)return json({error:'sign_in_required'},401);
     if(offline.has(token))return json({error:'unavailable'},503);
     if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:modeRevision});
@@ -134,7 +136,7 @@ async function launch(home,token){
   const ext=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker');
   d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/welcome.html');
-  await d.lib.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+  await waitForAsync(d.lib,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
   await d.lib.waitForSelector('#category-filter .category-trigger');
@@ -146,7 +148,14 @@ async function launch(home,token){
   // sign-in callback. Initialize settings through the real settings API,
   // exactly as the account lifecycle does. Do not pre-pull PDF progress:
   // the subsequent Continue reading must perform its own fresh pull.
-  const status=await call(d,'orna-cloud','status');
+  let lastStatus;
+  const status=await wait(async()=>{
+    lastStatus=await call(d,'orna-cloud','status');
+    return lastStatus.state==='enabled'&&lastStatus.syncState!=='syncing'&&lastStatus;
+  },'fixture account settings ready',45000).catch(error=>{
+    console.error('SETTINGS_DIAGNOSTIC',JSON.stringify({status:lastStatus,requests:apiRequests.slice(-20),contractErrors:errors}));
+    throw error;
+  });
   assert.equal(status.state,'enabled','fixture account settings must be ready');
   assert.equal(status.mode,'orna_cloud');
   return d;

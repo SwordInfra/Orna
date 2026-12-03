@@ -91,7 +91,7 @@ assert.ok(id,'test extension installed');
 await settingsPage.evaluate(id=>chrome.developerPrivate.updateExtensionConfiguration({extensionId:id,fileAccess:true}),id);
 await settingsPage.close();await new Promise(r=>setTimeout(r,800));
 const page=await context.newPage();await page.goto('chrome-extension://'+id+'/src/welcome.html');
-await page.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+await waitForAsync(page,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
 await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
 await page.goto('chrome-extension://'+id+'/src/library.html');
 await page.waitForSelector('#category-filter .category-trigger');

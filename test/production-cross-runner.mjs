@@ -1,3 +1,4 @@
+import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // One real Edge browser per independently hosted runner. Only production
 // Orna Cloud can carry page state between the hosts; no profile/backup artifact.
@@ -92,7 +93,7 @@ async function launch(home,initialize=true){
     await manager.close();
   }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/welcome.html');
-  await d.lib.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+  await waitForAsync(d.lib,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
@@ -514,13 +515,14 @@ async function acceptUpgrade(d){
     const tab=await d.ctx.newPage();await tab.goto(localUrl,{waitUntil:'domcontentloaded'});
     await wait(()=>viewerPage(d),'scoped local PDF');await selectPage(d,tab,7);await capture(d,7,localUrl);await tab.close();
   }
-  const activeBefore=await wait(async()=>{const s=await snapshot();const b=s.books.find(x=>x.id===baselineLocal.id);return b?.page===7&&b?.coverHash&&s;},'new scoped baseline progress and cover',120000);
+  const activeBefore=await wait(async()=>{const s=await snapshot();const b=s.books.find(x=>x.id===baselineLocal.id);return b?.page===7&&b.pageCount===12&&b.coverHash&&s;},'new scoped baseline progress, page count and cover',120000);
   if(d.chrome)await d.chrome.restart();else{await d.stop();d=await launch(home,false);}
   const restarted=await snapshot({quarantine:true});
-  verifyUpgradeRetention(before,restarted,expected,{signedInOff:offUpgrade});
+  verifyUpgradeRetention({...before,permissions:activeBefore.permissions},restarted,expected,{signedInOff:offUpgrade});
   const activeAfter=await snapshot();
   assert.deepEqual(activeAfter.books,activeBefore.books,'new scoped library survives browser restart');
   assert.deepEqual(activeAfter.shelves,activeBefore.shelves);
+  assert.deepEqual(activeAfter.permissions,activeBefore.permissions,'explicitly granted permissions survive restart');
   const opened=await command(d,'open-record',{bookId:baselineLocal.id});
   if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
   else{

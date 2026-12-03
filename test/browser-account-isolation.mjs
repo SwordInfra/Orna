@@ -1,8 +1,11 @@
+import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real MV3 acceptance of the shipped scoped worker and library pages.
 // Only the disposable fixture account API is mocked; no production credentials.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -11,25 +14,36 @@ import {tmpdir} from 'node:os';
 const root=await mkdtemp(join(tmpdir(),'orna-account-isolation-'));
 const extension=join(root,'extension'),profile=join(root,'profile');
 let context;
+let online=true,mode='orna_cloud';
+const requests=[];
+const server=createServer((req,res)=>{
+  const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':null;
+  requests.push({path:req.url,user});
+  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
+  if(req.method==='OPTIONS')return json({});
+  if(!online)return json({error:'offline'},503);
+  if(!user)return json({error:'sign_in_required'},401);
+  if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
+  if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
+  if(req.url==='/api/orna/v1/library/list')return json({error:'library_consent_required'},403);
+  return json({error:'unavailable'},503);
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const apiOrigin='http://127.0.0.1:'+server.address().port;
+
 try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',extension,'--upgrade-fixture'],{stdio:'inherit'});
-  const workerPath=join(extension,'src/background.js');
-  await writeFile(join(extension,'src/_test-offline-fetch.mjs'),`const actual=globalThis.fetch;
-globalThis.fetch=async(url,options)=>{
- if(String(url).startsWith('https://swordlab.dev/api/orna/v1/')){
-   if(String(url).endsWith('/settings'))return Response.json({user_id:options.headers.Authorization.endsWith('a'.repeat(43))?'A':'B',sync_mode:'off',updated_at:1});
-   throw Error('offline fixture');
- }
- return actual(url,options);
-};`);
-  await writeFile(workerPath,"import './_test-offline-fetch.mjs';\n"+await readFile(workerPath,'utf8'));
+  await configureCloudFixtureOrigin(extension,apiOrigin);
+  const manifestPath=join(extension,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+  manifest.host_permissions.push('http://127.0.0.1/*');
+  await writeFile(manifestPath,JSON.stringify(manifest));
   await writeFile(join(extension,'src/isolation-fixture.html'),'<!doctype html><title>Isolation fixture</title>');
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',...(process.env.WEBLIBRARY_CHROME?{executablePath:process.env.WEBLIBRARY_CHROME}:{}),headless:true,locale:'en-US',ignoreDefaultArgs:['--disable-extensions'],args:['--no-sandbox','--disable-extensions-except='+extension,'--load-extension='+extension]});
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000});
   const origin='chrome-extension://'+new URL(worker.url()).host;
   const control=await context.newPage();await control.goto(origin+'/src/isolation-fixture.html');
   assert.equal((await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}))).ok,true);
-  await control.waitForFunction(async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
+  await waitForAsync(control,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await control.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   const login=(id,epoch)=>control.evaluate(({id,epoch})=>chrome.storage.local.set({
     swordlabAccountCredential:{user:{id,name:id,email:id+'@test.invalid'},token:(id==='A'?'a':'b').repeat(43),refreshToken:'r'.repeat(43),scope:'device:'+id,expiresAt:Date.now()+3600000},
@@ -41,7 +55,21 @@ globalThis.fetch=async(url,options)=>{
     return chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId:lease.accessId,...fields});
   },{type,fields});
   assert.equal((await send('export-backup')).backup.records.length,0);
-  await login('A','a1');
+  let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
+  await firstLogin.locator('#category-filter .category-trigger').waitFor();
+  firstLogin=await setFixtureCredential(firstLogin,{user:{id:'A',name:'A',email:'A@test.invalid'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:A',expiresAt:Date.now()+3600000});
+  const status=await waitForAsync(firstLogin,async()=>{
+    const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const status=await send({namespace:'orna-cloud',type:'status'});
+    return status.state==='enabled'&&status.syncState!=='syncing'&&status;
+  },undefined,{timeout:45000,polling:250}).catch(error=>{
+    console.error('SETTINGS_DIAGNOSTIC',JSON.stringify(requests));
+    throw error;
+  });
+  assert.equal(status.state,'enabled',JSON.stringify({status,requests}));
+  assert.ok(requests.some(r=>r.path==='/api/orna/v1/settings'&&r.user==='A'));
+  await firstLogin.close();
+  mode='off';
   const created=await send('create-category-and-enroll',{name:'A private category',title:'A secret',url:'https://example.test/private-a'});
   assert.equal(created.ok,true);
   const stale=await control.evaluate(async()=>{
@@ -57,6 +85,7 @@ globalThis.fetch=async(url,options)=>{
     await chrome.storage.local.set({swordlabAccountCredential:{...c,expiresAt:0}});
   });
   assert.equal((await send('export-backup')).backup.records[0].title,'A secret');
+  online=false;
   const logout=await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
   assert.equal(logout.state,'signed-out');assert.equal(logout.revoked,false);
   for(const page of [library,second]){
@@ -83,4 +112,4 @@ globalThis.fetch=async(url,options)=>{
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
   assert.equal((await send('export-backup')).backup.records.length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
-}finally{await context?.close();await rm(root,{recursive:true,force:true});}
+}finally{await context?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
