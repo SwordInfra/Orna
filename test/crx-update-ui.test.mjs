@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {installAbout,installSettings} from '../src/about.mjs';
-import {installCrxUpdateUI} from '../src/crx-update-ui.mjs';
-import {registerNativeUpdate} from '../src/crx-update-controller.mjs';
+import {installCrxUpdateUI,showUpdateSuccess} from '../src/crx-update-ui.mjs';
+import {registerNativeUpdate,UPDATE_SUCCESS_KEY} from '../src/crx-update-controller.mjs';
 const id='a'.repeat(32),manifest={version:'0.0.59',update_url:'https://assets.swordlab.dev/orna/crx/update.xml'};
 const windows=[];
 afterEach(()=>{for(const win of windows.splice(0))win.close();});
@@ -16,7 +16,7 @@ function fixture({stored,installed=manifest,granted=false}={}){
    requestUpdateCheck:fn=>{calls.push('check');reply=fn;},
    reload:()=>{calls.push('reload');if(fail)throw Error('reload');},
    sendMessage:msg=>new Promise(resolve=>{for(const listener of messages)if(listener(msg,{id,url:'chrome-extension://'+id+'/src/library.html'},resolve))return;resolve(null);})};
- const api={runtime,permissions:{contains:async()=>granted,request:async value=>{permissions.push(value);return denied?false:(granted=true);}},storage:{session:{get:async()=>stored??{},set:async patch=>{
+ const api={runtime,permissions:{contains:async()=>granted,request:async value=>{permissions.push(value);return denied?false:(granted=true);}},storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},session:{get:async()=>stored??{},remove:async key=>{if(stored)delete stored[key];},set:async patch=>{
    const old=stored??{};stored={...old,...patch};changes.forEach(fn=>fn(Object.fromEntries(Object.entries(patch).map(([k,v])=>[k,{oldValue:old[k],newValue:v}])),'session'));
  }},onChanged:{addListener:fn=>changes.push(fn)}}};
  const controller=registerNativeUpdate(api,{fetcher:async()=>{if(networkError)throw Error('network');return new Response(JSON.stringify({id,version,url:'https://assets.swordlab.dev/orna/crx/releases/'+'b'.repeat(64)+'/Orna-'+version+'.crx'}));}});
@@ -133,4 +133,18 @@ test('full library scroll spy sees the CRX section and About remains last',async
  assert.equal(opened,1);
  assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
+});
+
+
+test('success route requires a real completion receipt and consumes it once',async()=>{
+ const x=fixture({stored:{[UPDATE_SUCCESS_KEY]:{version:manifest.version}}}),{doc}=await page('src/library.html',x.api,true);
+ const messages=[];
+ await showUpdateSuccess(x.api,(message,duration)=>messages.push({message,duration}));
+ assert.equal(messages.length,1);assert.match(messages[0].message,/0\.0\.59/);assert.ok(messages[0].duration>=4000);
+ await showUpdateSuccess(x.api,()=>assert.fail('already consumed'));
+ const y=fixture({stored:{[UPDATE_SUCCESS_KEY]:{version:'0.0.58'}}});
+ await showUpdateSuccess(y.api,()=>assert.fail('wrong installed version'));
+ const {openSettingsRoute}=await import('../src/settings-navigation.mjs');
+ const routes=[];assert.equal(openSettingsRoute('#settings-update-success',()=>routes.push('settings'),{open:s=>routes.push(s)}),true);
+ assert.deepEqual(routes,['settings','update']);
 });

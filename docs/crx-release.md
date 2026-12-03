@@ -39,7 +39,14 @@ state through extension session storage. Concurrent views cannot duplicate
 a native request or activation. The installed manifest is authoritative;
 the extension never reports the target as installed until the new runtime
 loads. The red count and dismissible notice indicate a newer discovered or
-staged version. No native messaging, file replacement, or direct CRX
+staged version. Immediately before an explicitly requested activation, Orna
+persists the source version, staged target and timestamp in local storage.
+The new runtime verifies its installed version and the browser's update event,
+consumes the intent, and focuses or opens Software Update with a one-time
+localized success toast. Unrelated automatic updates, same-version reloads,
+expired intents and failed activations do not open a success page. Upgrading
+from a version without this durable marker cannot retrospectively identify
+an explicit activation. No native messaging, file replacement, or direct CRX
 installation is implemented in this flow.
 
 The production artifact is independently verified for CRX3 header, pinned RSA
