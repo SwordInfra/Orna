@@ -52,6 +52,20 @@ test('CRX has a visible independent update section in both settings interfaces, 
  }
 });
 
+test('update notification and settings navigation reuse the same symmetric vector icon',async()=>{
+ const x=fixture({granted:true});x.setRelease('0.0.60');
+ const full=await page('src/library.html',x.api,true),popup=await page('src/popup.html',x.api);
+ const icons=[full.ui.banner.querySelector('svg'),popup.ui.banner.querySelector('svg'),full.doc.querySelector('[data-settings-section="update"] svg')];
+ const paths=icon=>[...icon.querySelectorAll('path')].map(path=>path.getAttribute('d'));
+ for(const icon of icons){
+  assert.ok(icon.classList.contains('crx-update-icon'));
+  assert.equal(icon.getAttribute('viewBox'),'0 0 24 24');
+  assert.equal(icon.getAttribute('aria-hidden'),'true');
+  assert.deepEqual(paths(icon),['M4 12a8 8 0 0 1 13.66-5.66L20 9','M20 4v5h-5','M20 12a8 8 0 0 1-13.66 5.66L4 15','M4 20v-5h5']);
+ }
+ assert.equal(full.ui.banner.hidden,false);assert.equal(popup.ui.banner.hidden,false);
+});
+
 test('manual discovery checks server without calling native API; only update button starts native download',async()=>{
  const x=fixture(),{ui}=await page('src/popup.html',x.api);
  check(ui).click();assert.equal(status(ui),'checking');await tick();

@@ -1,7 +1,8 @@
 import {t} from './i18n.mjs';
 import {isCrxDistribution,RELEASE_ORIGIN,UPDATE_STATE_KEY,UPDATE_NAMESPACE} from './crx-update-controller.mjs';
 export {isCrxDistribution};
-const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 12-2L20 9M4 15l2.5 3a7 7 0 0 0 12 2"/></svg>';
+// Symmetric circular arrows, shared by the notification and settings navigation.
+const icon='<svg class="crx-update-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.66-5.66L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.66 5.66L4 15"/><path d="M4 20v-5h5"/></svg>';
 
 // Construct the section before scroll-spy binds to the settings navigation.
 export function createCrxUpdateSection(doc,manifest,inline){
