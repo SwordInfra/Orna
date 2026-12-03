@@ -15,9 +15,16 @@ on:
       - 'test/**'
       - '.github/workflows/extension-release.yml'
       - '.github/workflows/validate.yml'
+      - '.github/workflows/crx-acceptance.yml'
+      - '.github/workflows/crx-windows-acceptance.yml'
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      native_gate_only:
+        description: "Exercise both release gates without publishing (any trusted branch)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -34,7 +41,7 @@ jobs:
         with:
           node-version: '22'
       - name: Check CRX release version
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ORNA_CRX_RELEASE_ENABLED == 'true'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_gate_only && vars.ORNA_CRX_RELEASE_ENABLED == 'true'
         id: crx_version
         env:
           ORNA_CRX_PUBLIC_KEY: ${{ vars.ORNA_CRX_PUBLIC_KEY }}
@@ -74,9 +81,25 @@ jobs:
           name: orna-crx-unsigned-payload
           path: ${{ runner.temp }}/crx-payload/
           if-no-files-found: error
+  native-windows:
+    needs: preflight
+    if: needs.preflight.outputs.crx_publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.native_gate_only)
+    uses: ./.github/workflows/crx-windows-acceptance.yml
+    with:
+      release_gate: true
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  native-macos:
+    needs: preflight
+    if: needs.preflight.outputs.crx_publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.native_gate_only)
+    uses: ./.github/workflows/crx-acceptance.yml
+    with:
+      release_gate: true
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   crx-publish:
-    needs: [preflight, validate-release, crx-package]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.preflight.outputs.crx_publish == 'true'
+    needs: [preflight, validate-release, crx-package, native-windows, native-macos]
+    if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.native_gate_only && needs.preflight.outputs.crx_publish == 'true' && needs.native-windows.result == 'success' && needs.native-macos.result == 'success'
     runs-on: ubuntu-latest
     environment: orna-production
     steps:
