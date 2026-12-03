@@ -12,6 +12,15 @@ on:
       - 'test/crx-ci-isolation.test.mjs'
       - '.github/workflows/crx-acceptance.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_gate:
+        description: "Require fresh native acceptance for this release"
+        type: boolean
+        default: false
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
 permissions:
   contents: read
 jobs:
@@ -30,11 +39,18 @@ jobs:
           node-version: '22'
       - run: node --test test/crx-macos-trigger.test.mjs test/crx-ci-isolation.test.mjs
       - id: scope
-        run: node scripts/crx-macos-trigger.mjs
+        env:
+          RELEASE_GATE: ${{ inputs.release_gate }}
+        run: |
+          if [[ "$RELEASE_GATE" == "true" ]]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/crx-macos-trigger.mjs
+          fi
   payload:
     needs: scope
     name: Build complete Orna payload (Linux)
-    if: needs.scope.outputs.macos == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.scope.outputs.macos == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,14 +85,14 @@ jobs:
   ordinary-profile:
     name: HTTPS full payload / ${{ matrix.browser }}
     needs: [scope, payload]
-    if: needs.scope.outputs.macos == 'true' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.scope.outputs.macos == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: macos-15
     timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        browser: [edge, chrome]
+        browser: ${{ fromJSON(inputs.release_gate && '["edge"]' || '["edge","chrome"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,3 +153,23 @@ jobs:
           name: crx-macos-${{ matrix.browser }}-https-evidence
           path: ${{ runner.temp }}/crx-test/evidence/
           if-no-files-found: warn
+  release-gate:
+    name: Require successful native release acceptance
+    needs: [scope, payload, ordinary-profile]
+    if: always() && inputs.release_gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject failed, skipped, cancelled or incomplete acceptance
+        env:
+          REQUIRED: ${{ needs.scope.outputs.macos }}
+          SCOPE: ${{ needs.scope.result }}
+          PAYLOAD: ${{ needs.payload.result }}
+          NATIVE: ${{ needs.ordinary-profile.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$REQUIRED" == true && "$SCOPE" == success && "$PAYLOAD" == success && "$NATIVE" == success ]]; then
+            echo "::error::Native release acceptance did not complete successfully"
+            exit 1
+          fi
+          echo "Native release acceptance passed"

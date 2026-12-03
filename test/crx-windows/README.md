@@ -1,7 +1,6 @@
 # Windows native CRX acceptance (#165)
 
-This workflow is independent of production publishing and only runs Windows
-for native Windows-relevant changes or explicit dispatch. Microsoft documents an Active Directory requirement
+This workflow runs for Windows-relevant PR changes, explicit dispatch, and every new production CRX release before signing and publishing. Microsoft documents an Active Directory requirement
 for self-hosted Windows extensions outside Edge Add-ons:
 https://learn.microsoft.com/en-us/deployedge/microsoft-edge-manage-extensions-webstore
 
@@ -43,11 +42,13 @@ This does not establish unmanaged consumer Windows 11 or periodic updates.
 
 Launch Edge before writing the disposable HKCU policies. Record the original
 browser PID and initial policy rows, apply the exact allowlist and sources,
-then execute `gpupdate.exe /target:user /force /wait:30`. Record exit status,
-elapsed time and output. The same running Edge must report the exact policy
-values with status OK without clicking Reload policies or restarting; the
-normal signed CRX install must then complete in that process. A successful
-gpupdate command alone is not a passing result. This experiment is on the
+then invoke the existing Edge executable with the isolated user-data-dir and
+`--refresh-platform-policy --no-startup-window`, matching the official website
+authorization mechanism. Record exit status and elapsed time. The same running
+Edge must report exact policy values with status OK without opening new or
+transient pages, clicking Reload policies or restarting; the normal signed
+CRX install must complete in that process. A successful command alone is not
+a passing result. This experiment is on the
 disposable Windows Server runner, not a consumer Windows 11 machine.
 
 The shared native acceptance now requires five immediate consecutive signed CRX updates using one browser process and an explicit reload after each matching ready event; it verifies reading data after every upgrade and a final restart. See the [shared harness](../crx-acceptance/README.md).

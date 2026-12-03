@@ -51,3 +51,10 @@ its read-only R2 download signing secrets first. Missing routes/credentials
 fail preflight, not a fake success or fallback to a tunnel.
 
 The continuous-upgrades.json evidence records native status, ready version, browser PID, activation timestamps, inter-upgrade elapsed time, data retention, and failures for all attempted rounds. This verifies the actual browser APIs; the separate production controller and UI are covered by unit/integration tests.
+
+Fixture HTTP transport retries transient connection/time-out errors and transient
+HTTP responses at most twice, reacquiring and revalidating signed URLs and bytes.
+The exact disposable-object cleanup retries failed idempotent deletes at most
+twice and reports remaining filenames; incomplete cleanup still fails CI. No
+native browser update check, activation, consent or integrity assertion is
+retried or waived.
