@@ -78,8 +78,13 @@ status or conflicting policy still fails the test.
 ## Native uninstall and authorization revocation
 
 After the final upgraded browser restart, the Windows harness opens the
-exact disposable extension's details in `edge://extensions/`, clicks the
-browser's Remove control and confirms the normal native removal dialog.
+exact disposable extension's details to verify its identity, then clicks
+the Remove control scoped to its installed-list card and confirms the normal
+native removal dialog. An independent freshly loaded extension list must
+show the test extension is absent before authorization is revoked; a removal
+toast or a disabled extension alone is not sufficient. Each probe records
+the current list and read-only package/preference state, so stale UI can be
+distinguished from actual retained installation metadata.
 It does not call an internal removal API or edit extension files/preferences.
 Then it adds one harmless unrelated HKCU Edge policy sentinel, revokes only
 the exact disposable install authorization, verifies the unrelated policy is
