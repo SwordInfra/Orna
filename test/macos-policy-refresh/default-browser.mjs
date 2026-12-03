@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {spawn,execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,rename,readdir} from 'node:fs/promises';
-import {openSync,closeSync} from 'node:fs';
+import {openSync,closeSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -15,7 +15,7 @@ import {policyConfirmed} from '../crx-acceptance/policy-state.mjs';
 import {nativeRefreshArgs,exportedPolicyRows} from './native-refresh.mjs';
 import {chooseEdgeLaunchConsent,edgeSignatureVerificationArgs} from './launch-consent.mjs';
 import {waitForDesktopPid} from './process.mjs';
-import {policyViewSnapshot,samePolicyView,newTabAddressPoint,preparePolicyObserver} from './default-view.mjs';
+import {policyViewSnapshot,policyControls,samePolicyView,newTabAddressPoint,preparePolicyObserver} from './default-view.mjs';
 
 assert.equal(process.platform,'darwin');
 assert.equal(process.env.GITHUB_ACTIONS,'true');
@@ -43,7 +43,16 @@ async function exportsFound(){
 function readScreen(name,modal=false){
  const path=join(evidence,name+'.png');
  cmd('/usr/sbin/screencapture',['-x',path]);
- const lines=JSON.parse(cmd(join(root,'recognize'),modal?[path,'modal']:[path]));
+ const recognizer=join(root,'recognize');
+ const lines=JSON.parse(cmd(recognizer,modal?[path,'modal']:[path]));
+ if(!modal&&/policy|observer-page|(?:original|final|during-refresh)-view/i.test(name)){
+  const focused=JSON.parse(cmd(recognizer,[path,'policy']));
+  for(const line of focused){
+   if(!lines.some(other=>other.text.trim()===line.text.trim()&&Math.abs(other.x-line.x)<12&&Math.abs(other.y-line.y)<8))lines.push(line);
+  }
+ }
+ // Preserve the recognizer's actual output, not just the screenshot.
+ writeFileSync(join(evidence,name+'.json'),JSON.stringify(lines,null,2));
  return lines;
 }
 function click(line){cmd('cliclick',['c:'+line.x+','+line.y]);}
@@ -52,9 +61,10 @@ async function exportPolicies(name){
  selectPolicy();
  await pollUntil(()=>{
   const lines=readScreen(name+'-page');
-  const label=lines.find(l=>/^Export to JSON$/i.test(l.text.trim()));
-  if(!label||!lines.some(l=>/^Reload Policies$/i.test(l.text.trim())))return false;
-  click(label);return true;
+  const controls=policyControls(lines);
+  if(!controls)return false;
+  cmd(windowTool,['frontmost',String(result.pid)]);
+  click(controls.exportButton);return true;
  },20000,'policy export button');
  let saved=false;
  const file=await pollUntil(async()=>{

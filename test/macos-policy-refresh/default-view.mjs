@@ -1,13 +1,19 @@
 // Sample the real visible browser tab strip without AppleEvents permissions.
 // CDP in the separate native fixture verifies every transient target.
+export function policyControls(lines){
+ const normalize=s=>s.trim().replace(/\s+/g,' ');
+ const reload=lines.find(l=>/^Reload Policies$/i.test(normalize(l.text)));
+ const exportButton=lines.find(l=>/^Export to JSON$/i.test(normalize(l.text)));
+ if(!reload||!exportButton||reload.y<130||Math.abs(reload.y-exportButton.y)>12||reload.x>=exportButton.x)return null;
+ return {reload,exportButton};
+}
 export function policyViewSnapshot(lines){
- const norm=s=>s.trim().replace(/\s+/g,' ');
- const address=lines.find(l=>/^edge:\/\/policy\/?$/i.test(l.text.replace(/\s+/g,'')));
- if(!address)return null;
- if(!lines.some(l=>/^Reload Policies$/i.test(norm(l.text)))||
-    !lines.some(l=>/^Export to JSON$/i.test(norm(l.text))))return null;
- const tabs=lines.filter(l=>l.y>=address.y-64&&l.y<=address.y-14).sort((a,b)=>a.x-b.x).map(l=>norm(l.text));
- if(!tabs.some(t=>/^Policies$/i.test(t)))return null;
+ if(!policyControls(lines))return null;
+ // The policy tab title is separate from the larger page heading. A
+ // missing or icon-prefixed omnibox OCR result cannot invalidate it.
+ const title=lines.find(l=>l.y>=30&&l.y<=105&&/^Policies$/i.test(l.text.trim()));
+ if(!title)return null;
+ const tabs=lines.filter(l=>Math.abs(l.y-title.y)<=12&&l.x>=140&&!/^[+×x]$/.test(l.text.trim())).sort((a,b)=>a.x-b.x).map(l=>l.text.trim().replace(/\s+/g,' '));
  return {tabs};
 }
 export function samePolicyView(before,after){

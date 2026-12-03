@@ -13,7 +13,7 @@ const lines=[
 test('requires the existing policy tab and both genuine policy controls',()=>{
  assert.deepEqual(policyViewSnapshot(lines),{tabs:['Policies']});
  assert.equal(policyViewSnapshot(lines.filter(l=>l.text!=='Reload Policies')),null);
- assert.equal(policyViewSnapshot(lines.map(l=>l.text==='edge://policy/'?{...l,text:'about:blank'}:l)),null);
+ assert.deepEqual(policyViewSnapshot(lines.filter(l=>l.text!=='edge://policy/')),{tabs:['Policies']});
 });
 test('rejects changed visible tabs or native windows',()=>{
  const before={view:policyViewSnapshot(lines),windows:[1]};
@@ -66,4 +66,21 @@ test('observer navigation submits the fixed URL even when address OCR is incompl
   submit:()=>actions.push('return')
  });
  assert.deepEqual(actions,['foreground',address,'edge://policy/','capture','foreground','return']);
+});
+
+test('real policy page is recognizable when OCR misses the omnibox or appends its icon',()=>{
+ const actual=[
+  {text:'Edge',x:70,y:13},
+  {text:'Policies',x:202,y:67},
+  {text:'e edge://policy',x:173,y:107},
+  {text:'Chat',x:975,y:107},
+  {text:'Policies',x:120,y:179},
+  {text:'Reload Policies',x:143,y:247},
+  {text:'Export to JSON',x:270,y:247},
+  {text:'Microsoft Edge Policies',x:174,y:437}
+ ];
+ assert.deepEqual(policyViewSnapshot(actual),{tabs:['Policies']});
+ assert.deepEqual(policyViewSnapshot(actual.filter(l=>!l.text.includes('edge://'))),{tabs:['Policies']});
+ assert.equal(policyViewSnapshot(actual.filter(l=>l.text!=='Export to JSON')),null);
+ assert.equal(policyViewSnapshot(actual.map(l=>l.text==='Policies'&&l.y===67?{...l,text:'New Tab'}:l)),null);
 });

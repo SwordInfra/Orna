@@ -37,7 +37,7 @@ jobs:
           test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
           command -v cliclick || brew install cliclick
           python3 test/macos-policy-refresh/prepare.py "$RUNNER_TEMP/macos-policy-refresh"
-          swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
+          swiftc test/macos-policy-refresh/recognize.swift -o "$RUNNER_TEMP/macos-policy-refresh/recognize"
           if [[ "${{ matrix.mode }}" == native-default ]]; then
             swiftc test/macos-policy-refresh/desktop-window.swift -o "$RUNNER_TEMP/macos-policy-refresh/desktop-window"
           fi
