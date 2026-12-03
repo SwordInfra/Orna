@@ -122,3 +122,17 @@ export function installCrxUpdateUI(doc=document,api=chrome){
  render();
  return {card,banner};
 }
+
+
+// A route alone cannot claim success: consume the receipt written by the
+// new runtime after a verified user-initiated version transition.
+export async function showUpdateSuccess(api,notify){
+ try{
+  const result=await api.runtime.sendMessage({namespace:UPDATE_NAMESPACE,action:'consumeSuccess'});
+  if(result?.version&&result.version===api.runtime.getManifest().version){
+   notify(t('Orna 已成功更新至 {0}。',result.version),5000);
+   return true;
+  }
+ }catch{/* No receipt or background unavailable: never invent success. */}
+ return false;
+}
