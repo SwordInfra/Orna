@@ -67,6 +67,9 @@ export async function openAccountLibrary(raw){
   const state=await raw.get([ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,LIBRARY_LAYOUT_KEY]);
   if(state[LIBRARY_LAYOUT_KEY]?.version!==VERSION)throw Error('Account library layout not initialized');
   const identity=currentIdentity(state[ACCOUNT_KEY],state[ACCOUNT_EPOCH_KEY]);
+  // Expose only a one-way access ID to message senders, never the underlying
+  // credential used by an old installation without an epoch.
+  const accessId=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([identity.owner,identity.session])))),b=>b.toString(16).padStart(2,'0')).join('');
   const assertActive=async()=>{
     const state=await raw.get([ACCOUNT_KEY,ACCOUNT_EPOCH_KEY]);
     const current=currentIdentity(state[ACCOUNT_KEY],state[ACCOUNT_EPOCH_KEY]);
@@ -79,7 +82,7 @@ export async function openAccountLibrary(raw){
   };
   const scoped=key=>libraryStorageKey(identity.owner,key);
   return {
-    owner:identity.owner,
+    owner:identity.owner,accessId,
     assertActive,
     async get(keys){
       const list=keysFor(keys);

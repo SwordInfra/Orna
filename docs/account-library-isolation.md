@@ -1,8 +1,10 @@
 # Account-owned local library isolation (#204)
 
-Status: implementation foundation; the namespace must not be activated in the
-worker or released until the runtime cutover and migration recovery flow are
-complete and the browser acceptance tests pass.
+Status: scoped runtime, domain services, page access and offscreen cache
+paths are implemented and covered by dedicated tests. The production worker
+still uses the legacy controller until the recovery flow and activation
+are complete. The staged isolated worker is exercised by a disposable
+real Chromium fixture; do not merge or release this draft.
 
 ## Storage contract
 
@@ -38,17 +40,33 @@ silently expose them to a different account or discard them. Legacy cover
 blobs also need safe migration or regeneration. The current production
 library layout is unchanged until this cutover is complete.
 
+## Runtime and page integration
+
+The library controller is shared by the current worker and the new scoped
+router. The router registers MV3 event listeners once and binds each controller
+to a verified access epoch. Account transitions invalidate network requests,
+native/session caches and stale messages. Cloud services may read the active
+credential but cannot mutate it; scoped storage cannot enumerate raw data.
+An opaque access ID accompanies record, sync and PDF commands. Pages discard
+their DOM and reload on identity transition; a delayed response is rejected
+rather than rendered or exported. Native PDF opens revalidate the lease before
+focusing or opening a browser tab.
+
+Cover blobs use owner-qualified keys. The offscreen renderer obtains and
+checks its lease through trusted worker messages (offscreen documents have
+no storage.local API). Source records are verified before rendering. Cloud
+PDF uploads, catalog/progress operations and metadata share a scope-bound
+fetch and abort signal. Old jobs can never write into a different namespace.
+
 ## Remaining integration and release gates
 
-1. Make the worker and all library consumers use the scoped storage API.
-   Bind each queued operation, PDF transfer and cover job to its original
-   lease; invalidate stale messages and pending responses. Keep credential
-   access restricted to trusted extension contexts.
-2. Scope cover cache keys; replace the active popup/library views on account
-   transition, including search results, category dialogs and in-flight export.
-3. Add restart-safe legacy recovery, validate native reader and same-account
-   offline behavior, and ensure #203 only merges genuinely guest-owned data.
-4. Run the full Linux CI suite and actual Edge/Chrome acceptance (offline
-   logout, account switch, sign-in again, stale operations, no cross-account
-   uploads, backup isolation). Do not publish a plugin version before #204 and
-   #203 acceptance are complete.
+1. Implement a reviewed legacy recovery flow, including ambiguous local-only
+   records and pending mutations. Safe quarantine is not recovery. Validate
+   migration and user experience before activation.
+2. Switch production startup to the scoped router and initialize the layout
+   with trusted-context-only storage access. Update all existing upgrade and
+   real Edge/Chrome acceptance fixtures to use the active library contract.
+3. Run the full Linux CI suite including the new disposable Chromium
+   isolation fixture. Repeat branded Edge/Chrome acceptance after activation,
+   including restart, offline logout, same-account restoration and no stale
+   cross-account uploads. No production release until #204 and #203 pass.
