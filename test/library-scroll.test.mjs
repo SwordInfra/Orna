@@ -56,3 +56,12 @@ test('all full-library views share the original centered maximum width',async()=
     assert.equal(doc.querySelector(selector).parentElement,doc.querySelector('.library-main'));
   }
 });
+
+
+test('add and records cards share one outer inset, with desktop navigation aligned to the card top',async()=>{
+  const css=await readFile('src/styles.css','utf8');
+  assert.match(css,/\.library #view-records:not\(\[hidden\]\),\s*\.library #view-add:not\(\[hidden\]\)\s*\{[^}]*margin:\s*16px 0 16px 8px/);
+  assert.match(css,/\.library #view-add:not\(\[hidden\]\)\s*\{[^}]*padding:\s*0/);
+  assert.doesNotMatch(css,/\.library-add-panel\s*\{[^}]*max-width:\s*660px/);
+  assert.match(css,/\.library-tabs\s*\{[^}]*padding:\s*16px 14px/);
+});
