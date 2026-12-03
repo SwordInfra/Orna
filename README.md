@@ -6,13 +6,13 @@
 
 ## Version and support
 
-The first store release is version 0.0.1 (earlier unpacked development builds used prototype version numbers). Both interfaces offer Settings in the header. Settings contains language, appearance, access permissions, and About (installed version and support information). Appearance offers System (default), Light, and Dark; changes are saved locally and applied immediately to all open Orna extension pages, including account, welcome and local documentation. Native browser PDF rendering and website content retain their own themes. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
+Both interfaces offer Settings in the header. Settings contains language, appearance, access permissions, and About (installed version and support information). Appearance offers System (default), Light, and Dark; changes are saved locally and applied immediately to all open Orna extension pages, including account, welcome and local documentation. Native browser PDF rendering and website content retain their own themes. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
 
 - [Privacy policy (Chinese and English)](src/privacy.html)
 - [Third-party licenses](src/licenses.html)
 - [Release notes](src/changelog.html)
 
-These documents ship with the extension and work without a network connection. Before submitting to Edge Add-ons, publish the privacy policy at a publicly accessible HTTPS address. The current repository is private; the About feedback link uses email instead of inaccessible repository issues.
+These documents ship with the extension and work without a network connection. The About feedback link uses email.
 
 ## Appearance
 

@@ -17,7 +17,7 @@ test('web installation verifies signed CRX on Windows and macOS without native h
 test('reject obsolete protocols, extra fields, and non-official senders',async()=>{
  const x=fixture(),options={userAgent:'Edg/158'};
  for(const message of [{type:'orna-install-status'},{type:'orna-browser-install-status'},{...open,extra:true}])assert.equal(await verifyWebInstall(x.api,message,sender,options),null);
- for(const bad of [{url:'https://evil.example/'},{url:'https://swordlab.dev/account/'},{...sender,origin:'https://evil.example'}])for(const message of [status,open])assert.equal(await verifyWebInstall(x.api,message,bad,options),null);
+ for(const bad of [{url:'https://evil.example/'},{url:'https://swordlab.dev/account/'},{...sender,url:WEB_INSTALL_URL+'#macos-install'},{...sender,origin:'https://evil.example'}])for(const message of [status,open])assert.equal(await verifyWebInstall(x.api,message,bad,options),null);
  assert.equal(x.opened(),0);
 });
 test('reject invalid distribution, platform, browser and native messaging permission',async()=>{

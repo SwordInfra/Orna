@@ -17,8 +17,8 @@ test('retired native code and packaging are absent from the runtime and reposito
 });
 
 test('user guidance does not instruct users to load unpacked or update files manually',async()=>{
- for(const path of ['README.md','src/library.html','src/i18n-en.mjs']){
+ for(const path of ['README.md','docs/architecture.md','src/library.html','src/i18n-en.mjs']){
   const content=await readFile(path,'utf8');
-  assert.doesNotMatch(content,/Load unpacked|覆盖原目录|unpacked updates|upgrading the unpacked extension/i,path);
+  assert.doesNotMatch(content,/Load unpacked|覆盖原目录|unpacked updates|upgrading the unpacked extension|overwrite in the same directory/i,path);
  }
 });
