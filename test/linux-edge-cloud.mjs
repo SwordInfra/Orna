@@ -210,6 +210,13 @@ try{
   const endpoint='https://swordlab.dev/api/orna/v1/';
   assert.equal(client.split(endpoint).length,2,'only replace exact API endpoint in disposable payload');
   await writeFile(clientPath,client.replace(endpoint,origin+'/api/orna/v1/'));
+  // The shared account manager now validates the destination of every
+  // authenticated API request. Keep the same origin in this disposable
+  // payload; production retains its strict SwordLab origin check.
+  const accountPath=join(payload,'src','account-client.mjs'),account=await readFile(accountPath,'utf8');
+  const accountOrigin="const ORIGIN='https://swordlab.dev';";
+  assert.equal(account.split(accountOrigin).length,2,'only replace exact account origin in disposable payload');
+  await writeFile(accountPath,account.replace(accountOrigin,"const ORIGIN="+JSON.stringify(origin)+";"));
   const A=await launch(homes[0],'a'.repeat(43));
   const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
   await wait(()=>viewerPage(A),'A native reader');
