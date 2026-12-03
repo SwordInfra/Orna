@@ -140,6 +140,7 @@ export function installSettings(doc = document, language, send = message => chro
   const error = dialog.querySelector('#language-error');
   const picker = createOptionPicker(mount, {
     initialValue:getLanguagePreference(),
+    displayName:option=>option?.id==='auto'?({en:'English','zh-CN':'简体中文','zh-TW':'繁體中文',ja:'日本語'}[getLocale()]):option?.name,
     options:[{id:'auto',name:t('跟随浏览器')},{id:'en',name:'English'},{id:'zh-CN',name:'简体中文'},{id:'zh-TW',name:'繁體中文'},{id:'ja',name:'日本語'}],
     async onSelect(value) {
       error.hidden = true;

@@ -80,7 +80,7 @@ test('language uses the shared option picker, persists selection and rolls back 
   // JSDOM does not perform layout; supply the visible modal/trigger bounds.
   dialog.getBoundingClientRect=()=>({top:30,bottom:500,left:30,right:430,width:400,height:470});
   trigger.getBoundingClientRect=()=>({top:180,bottom:210,left:250,right:400,width:150,height:30});
-  assert.match(trigger.textContent,/Browser default/);
+  assert.match(trigger.textContent,/English/);
   trigger.click();
   assert.equal(mount.querySelector('.category-popover').hidden,false);
   assert.equal(mount.querySelectorAll('[role="option"]').length,5);
@@ -95,10 +95,10 @@ test('language uses the shared option picker, persists selection and rolls back 
   assert.deepEqual(selected,['en']);
   assert.match(trigger.textContent,/English/);
   onChanged({uiLanguage:{newValue:'auto'}},'local');
-  assert.match(trigger.textContent,/Browser default/);
+  assert.match(trigger.textContent,/English/);
   fail=true;trigger.click();mount.querySelector('[data-option-id="zh-CN"]').click();
   await new Promise(r=>setTimeout(r,0));
-  assert.match(trigger.textContent,/Browser default/);
+  assert.match(trigger.textContent,/English/);
   assert.match(dialog.querySelector('#language-error').textContent,/Could not change language/);
 });
 

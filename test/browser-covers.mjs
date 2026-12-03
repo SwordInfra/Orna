@@ -193,7 +193,7 @@ try {
   await localePage.locator('#exit-settings').click();
   assert.equal(await localePage.locator('#view-records').isVisible(),true);
   await localePage.locator('#open-settings').click();
-  assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/Browser default/);
+  assert.match(await localePage.locator('#ui-language .category-trigger').textContent(),/English/);
   const sibling=await context.newPage();
   await sibling.goto('chrome-extension://'+id+'/src/popup.html');
   await sibling.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
@@ -1278,7 +1278,7 @@ try {
   // effective language should not reset the open dialog.
   await waitForAsync(page, ()=>chrome.storage.local.get('uiLanguage').then(s=>s.uiLanguage==='auto'));
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
-  assert.match(await page.locator('#ui-language .category-trigger').textContent(),/Browser default/);
+  assert.match(await page.locator('#ui-language .category-trigger').textContent(),/English/);
   await page.locator('#exit-settings').click();
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
   await assertPdfUrlLayout(page);
