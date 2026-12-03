@@ -1,3 +1,4 @@
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 // One real Edge browser per independently hosted runner. Only production
 // Orna Cloud can carry page state between the hosts; no profile/backup artifact.
 import assert from 'node:assert/strict';
@@ -100,6 +101,10 @@ async function launch(home,initialize=true){
   d.clientId=new URL(ext.url).host;
   assert.equal(d.clientId,fixtureId,'acceptance extension identity');
   return d;
+}
+async function setAcceptanceCredential(d,credential){
+  if(d.chrome)await d.chrome.setCredential(credential);
+  else d.lib=await setFixtureCredential(d.lib,credential);
 }
 async function call(d,namespace,type,params={}){
   const result=await d.lib.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
@@ -420,7 +425,7 @@ async function acceptUpgrade(d){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId,expectedMode:'off'});
     report.settings=assertScenarioSettings(scenario,await session.settings());
     report.account=digest(session.userId);
-    await d.lib.evaluate(credential=>chrome.storage.local.set({swordlabAccountCredential:credential}),{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
+    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
     const cloud=await call(d,'orna-cloud','status');
@@ -567,7 +572,7 @@ async function accept(d){
     report.settings=assertScenarioSettings(scenario,await session.settings());
     passed('production scenario settings verified');
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
-    await d.lib.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
+    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
     report.account=digest(session.userId);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);

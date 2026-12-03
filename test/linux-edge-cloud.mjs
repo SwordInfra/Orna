@@ -1,3 +1,4 @@
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real Edge, independent browser profiles and actual native PDF writer.
 // Only the disposable test payload's API URL/host permission are changed;
 // no production credentials, no SQLite fixtures/writes, no source checkout edits.
@@ -139,7 +140,7 @@ async function launch(home,token){
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
   // Test identity only. Do not inject or mutate any reading progress.
-  await d.lib.evaluate(token=>chrome.storage.local.set({swordlabAccountCredential:{token,expiresAt:Date.now()+3600000,refreshToken:(token[0]==='a'?'r':'s').repeat(43),deviceId:'fixture-'+token[0],scope:'device:fixture-'+token[0],user:{id:'u',name:'Fixture Reader',email:'reader@example.test'}}}),token);
+  d.lib=await setFixtureCredential(d.lib,{token,expiresAt:Date.now()+3600000,refreshToken:(token[0]==='a'?'r':'s').repeat(43),deviceId:'fixture-'+token[0],scope:'device:fixture-'+token[0],user:{id:'u',name:'Fixture Reader',email:'reader@example.test'}});
   d.token=token;
   // The fixture injects credentials instead of running the interactive
   // sign-in callback. Initialize settings through the real settings API,

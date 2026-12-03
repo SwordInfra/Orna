@@ -1,3 +1,4 @@
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real MV3 acceptance of the shipped scoped worker and library pages.
 // Only the disposable fixture account API is mocked; no production credentials.
 import assert from 'node:assert/strict';
@@ -68,7 +69,12 @@ globalThis.fetch=async(url,options)=>{
   assert.equal((await send('export-backup',{accessId:stale})).ok,false);
   assert.equal((await send('enroll-link',{title:'Guest record',url:'https://example.test/guest'})).ok,true);
   await library.getByText('Guest record',{exact:true}).first().waitFor();
-  await login('B','b1');
+  // Verify the same fixture login helper used by real Edge acceptance can
+  // switch identities without racing the library's privacy-driven reload.
+  let probe=await context.newPage();await probe.goto(origin+'/src/library.html');
+  await probe.locator('#category-filter .category-trigger').waitFor();
+  probe=await setFixtureCredential(probe,{user:{id:'B',name:'B',email:'B@test.invalid'},token:'b'.repeat(43),refreshToken:'s'.repeat(43),scope:'device:B',expiresAt:Date.now()+3600000});
+  await probe.close();
   await library.getByText('Guest record',{exact:true}).first().waitFor({state:'detached'});
   assert.equal((await send('export-backup')).backup.records.length,0);
   await login('A','a2');

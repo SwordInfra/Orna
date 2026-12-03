@@ -21,3 +21,13 @@ export async function cache(){
   const {createScopedCoverCache}=await import(chrome.runtime.getURL('src/scoped-cover-cache.mjs'));
   return createScopedCoverCache(access,base);
 }
+
+// Read the active epoch's actual session observations. The legacy branch
+// exists only for the historical upgrade fixture.
+export async function visualSessions(){
+  const access=await lease();
+  const key=access?'ornaLibrarySession:'+access.accessId+':chromeVisualProgressSessions':'chromeVisualProgressSessions';
+  const values=await chrome.storage.session.get(key);
+  await access?.assertActive();
+  return values[key]||{};
+}

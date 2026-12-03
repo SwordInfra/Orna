@@ -1,3 +1,4 @@
+import {setFixtureCredential} from './browser-fixture-login.mjs';
 import assert from 'node:assert/strict';
 // Integration acceptance against a sibling SwordLab checkout with its real
 // Worker, D1 migrations and R2 multipart binding. Only network transport is
@@ -100,9 +101,9 @@ assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['http
 return page;
 }
 let page=await openLibrary(ctx);
-await page.evaluate(()=>{window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.ornaPdfStorageV1)window.pdfStates.push(Object.values(changes.ornaPdfStorageV1.newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
 const command=(namespace,type,params={})=>page.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
-await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
+page=await setFixtureCredential(page,{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
+await page.evaluate(async()=>{const {openAccountLibrary,libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));const lease=await openAccountLibrary(chrome.storage.local),key=libraryStorageKey(lease.owner,'ornaPdfStorageV1');window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes[key])window.pdfStates.push(Object.values(changes[key].newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
 const added=await command('weblibrary','enroll-link',{url:fileUrl,title:'本地测试文档'});console.log('enroll',added.ok,added.book?.id,added.error);
 assert.ok(added.ok&&added.book?.type==='local');
 
@@ -195,7 +196,7 @@ await routeBackend(ctx);
 page=await openLibrary(ctx);
 assert.equal(await page.evaluate(async()=>((await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('bookIndex')))).bookIndex||[]).length),0);
 
-await page.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
+page=await setFixtureCredential(page,{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
 const restored=await command('orna-cloud','sync');
 assert.equal(restored.syncState,'success');
 const restoredBooks=await page.evaluate(async()=>{const {bookIndex=[]}=await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('bookIndex')));return Object.values(await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get(bookIndex.map(b=>'book:'+b.id)))));});

@@ -8,7 +8,7 @@ import {LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 
 function fixture(){
-  const data={},listeners=new Set(),covers=new Map(),calls=[];
+  const data={},sessionData={},listeners=new Set(),covers=new Map(),calls=[];
   const raw={
     get:async keys=>structuredClone(keys===null?data:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]))),
     set:async patch=>{
@@ -17,7 +17,7 @@ function fixture(){
     },
     remove:async keys=>{const changes={};for(const key of Array.isArray(keys)?keys:[keys]){changes[key]={oldValue:data[key]};delete data[key];}for(const fn of [...listeners])fn(changes,'local');}
   };
-  const browser={runtime:{id:'fixture'},storage:{local:raw,onChanged:{addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)}}};
+  const browser={runtime:{id:'fixture'},storage:{local:raw,session:{get:async keys=>structuredClone(Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(sessionData,k)).map(k=>[k,sessionData[k]]))),set:async patch=>Object.assign(sessionData,structuredClone(patch)),remove:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])delete sessionData[key];}},onChanged:{addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)}}};
   const account=id=>({user:{id,name:id,email:id+'@test.invalid'},token:(id==='A'?'a':'b').repeat(43),refreshToken:'r'.repeat(43),scope:'device:'+id,expiresAt:Date.now()+3600000});
   const login=(id,epoch)=>raw.set({[ACCOUNT_KEY]:account(id),[ACCOUNT_EPOCH_KEY]:epoch});
   const cache={getCoverBlob:async key=>covers.get(key),putCover:async(key,value)=>covers.set(key,value),removeCover:async key=>covers.delete(key)};
@@ -83,4 +83,30 @@ test('scope-bound storage permits credential reads but never writes credentials,
   await assert.rejects(a.storage.get(null),/key/i);
   await assert.rejects(a.storage.get(libraryStorageKey('account:B','book:same')),/key/i);
   a.dispose();
+});
+
+test('native Chrome acceptance reads the current epoch session and not the previous account or legacy observation',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  f.browser.runtime.getURL=path=>new URL('../'+path,import.meta.url).href;
+  const original=globalThis.chrome;globalThis.chrome=f.browser;
+  const key='chromeVisualProgressSessions';
+  const legacy={9:{bookId:'legacy',observation:{page:99}}};
+  await f.browser.storage.session.set({[key]:legacy});
+  let a,b,again;
+  try{
+    const {visualSessions}=await import('./browser-library-access.mjs');
+    a=await f.open();
+    const own={1:{bookId:'same',observation:{page:7}}};
+    await a.browser.storage.session.set({[key]:own});
+    assert.deepEqual(await visualSessions(),own);
+    await f.login('B','b1');b=await f.open();
+    assert.deepEqual(await visualSessions(),{});
+    const other={1:{bookId:'same',observation:{page:3}}};
+    await b.browser.storage.session.set({[key]:other});
+    assert.deepEqual(await visualSessions(),other);
+    await assert.rejects(a.browser.storage.session.get(key),/scope/i);
+    await f.login('A','a2');again=await f.open();
+    assert.deepEqual(await visualSessions(),{},'a new epoch cannot inherit old tab observations');
+    assert.deepEqual((await f.browser.storage.session.get(key))[key],legacy);
+  }finally{a?.dispose();b?.dispose();again?.dispose();globalThis.chrome=original;}
 });
