@@ -58,6 +58,8 @@ class FullPayload(unittest.TestCase):
                     self.assertEqual(z.read('src/background.js'), b'console.log("runtime")')
                     self.assertIn('vendor/library.js', z.namelist())
                     self.assertIn('status.js', z.namelist())
+                    self.assertIn(b'id="direct-update"', z.read('status.html'))
+                    self.assertIn((url+'Orna-0.0.57.crx').encode(), z.read('status.html'))
                     raw = hashlib.sha256(base64.b64decode(manifest['key'])).hexdigest()[:32]
                     self.assertEqual(''.join(chr(97+int(c,16)) for c in raw), meta['id'])
             profile = plistlib.loads((out/'Orna-chrome.mobileconfig').read_bytes())

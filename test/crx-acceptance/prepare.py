@@ -45,8 +45,9 @@ try:
         files=load_payload(PAYLOAD) if PAYLOAD else {}
         manifest=production_manifest({**original,'name':TITLE,'version':version},public,URL)
         files['manifest.json']=json.dumps(manifest).encode()
-        files['status.html']=b'<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><script src="status.js"></script>'
+        files['status.html']=('<!doctype html><meta charset="utf-8"><p id="version"></p><button id="check">Check native update</button><p id="result"></p><a id="direct-update" href="'+URL+'Orna-'+VERSIONS[2]+'.crx">Install signed CRX update</a><script src="status.js"></script>').encode()
         files['status.js']=b"""document.querySelector('#version').textContent=chrome.runtime.getManifest().version;
+chrome.runtime.onUpdateAvailable.addListener(({version})=>{void chrome.storage.session.set({ornaCiObservedUpdate:version});});
 document.querySelector('#check').onclick=()=>chrome.runtime.requestUpdateCheck((status,details)=>{
  document.querySelector('#result').textContent=JSON.stringify({status,details,error:chrome.runtime.lastError?.message});
 });"""

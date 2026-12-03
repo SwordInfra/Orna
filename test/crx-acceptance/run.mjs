@@ -4,9 +4,9 @@ import {openSync,closeSync} from 'node:fs';
 import {readFile,writeFile,mkdir,readdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
-import {offerUpdate,publishInstallLink,assertOfferedVersion} from './r2-fixture.mjs';
+import {offerUpdate,assertOfferedVersion} from './r2-fixture.mjs';
 import {readPolicyRows,policyConfirmed,refreshLivePolicy} from './policy-state.mjs';
-import {closeExtensionViews,clickInstallLink} from './views.mjs';
+import {closeExtensionViews,clickInstallLink,clickExtensionUpdateLink} from './views.mjs';
 import {updatePackagePresent,activeVersionRecorded,activateStagedUpdate} from './update-state.mjs';
 import {randomUUID} from 'node:crypto';
 import {screenAction} from './profile-ui.mjs';
@@ -327,7 +327,8 @@ try{
  result.updatedRestartConfirmed=true;
  result.dataRetained=true;
  // A third signed version is intentionally NOT advertised by update.xml.
- // The only upgrade path to it is the normal HTTPS CRX installation link.
+ // The only upgrade path to it is the normal HTTPS CRX link in the installed
+ // extension itself. The existing authorized website fixture remains unchanged.
  enterStage('direct-overwrite');
  assert.ok(await checkVersion(nextVersion));
  if(meta.fullPayload){
@@ -354,12 +355,12 @@ try{
  await bounded(()=>closeExtensionViews(context,meta.id),'close extension views');
  await assertOfferedVersion(root,nextVersion);
  assert.ok(!updatePackagePresent(await updateEvidence(),directVersion),'direct package already staged');
- await publishInstallLink(root,directVersion);
- const overwrite=await page(meta.installUrl);
- assert.equal(await overwrite.locator('#install').getAttribute('href'),meta.url+'Orna-'+directVersion+'.crx');
+ const overwrite=await page('chrome-extension://'+meta.id+'/status.html');
+ await bounded(()=>overwrite.evaluate(()=>chrome.storage.session.remove('ornaCiObservedUpdate')),'clear observed update');
+ result.directSource='extension-page';
  const overwritePid=child.pid;
  await overwrite.bringToFront();
- await clickInstallLink(overwrite,meta.installUrl);
+ await clickExtensionUpdateLink(overwrite,meta.id,meta.url+'Orna-'+directVersion+'.crx');
  await screenshot('direct-overwrite-click');
  enterStage('direct-overwrite-stage-package');
  const directStaged=await until(async()=>{
@@ -367,9 +368,10 @@ try{
   if(updatePackagePresent(state,directVersion))return state;
   try{console.log('direct overwrite UI:',win?windows.consent(child.pid,meta.title,evidence):screenUI(app,'browser-update'));}catch(e){console.log('browser UI unavailable:',e.message);}
   return false;
- },60000,'signed direct CRX was not staged');
+ },60000,'signed direct CRX from extension page was not staged under existing source policy');
  result.directPackageStaged=true;
  await writeFile(join(evidence,'direct-staged.json'),JSON.stringify(directStaged,null,2));
+ if(!overwrite.isClosed())try{result.directUpdateEvent=await bounded(()=>overwrite.evaluate(async()=>{const {ornaCiObservedUpdate}=await chrome.storage.session.get('ornaCiObservedUpdate');return ornaCiObservedUpdate??null;}),'read direct update event',5000);}catch(e){result.directUpdateEventError=e.message;}
  await assertOfferedVersion(root,nextVersion);
  assert.equal(child.pid,overwritePid);
  // Avoid keeping the old extension alive through inspection or CDP. If

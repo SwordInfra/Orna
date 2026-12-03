@@ -70,3 +70,12 @@ no-restart gate. Stage durations, bounded browser operations and independent
 workflow step deadlines leave time to publish evidence and clean R2. On
 failed browser cleanup, only the disposable spawned process may be killed;
 forced cleanup does not count as successful normal shutdown.
+
+## Extension-only direct update source
+The passing website-origin overwrite does not establish extension-origin
+installation. The third package now has a link inside the installed extension
+fixture. Keep the existing source policies, HTTPS destinations, and native
+confirmation unchanged. Do not publish a third-version website link, fabricate
+a referrer, grant extra policy sources, or invoke privileged installation.
+A blocked or unstaged download fails acceptance. Record onUpdateAvailable as
+well as runtime activation, retention, and restart gates.
