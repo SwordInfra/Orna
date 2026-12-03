@@ -68,15 +68,16 @@ const server=createServer(async(req,res)=>{
     assert.deepEqual(Object.keys(body),['changes']);
     assert.ok(body.changes.length>=1&&body.changes.length<=20);
     const results=body.changes.map(c=>{
-      assert.deepEqual(Object.keys(c).sort(),['base_revision','device_id','key','mutation_id','page']);
+      assert.deepEqual(Object.keys(c).sort(),['base_revision','device_id','key','mutation_id','operation_at','page']);
+      assert.ok(Number.isSafeInteger(c.operation_at)&&c.operation_at>0);
       assert.equal(c.key,key,'only the saved online PDF may be synchronized');
       assert.ok(Number.isSafeInteger(c.page)&&c.page>0);
       let r=rows.get(c.key);
-      if((r?.revision||0)===c.base_revision&&r?.mutation_id!==c.mutation_id){
-        r={key:c.key,page:c.page,revision:c.base_revision+1,device_id:c.device_id,mutation_id:c.mutation_id,updated_at:Date.now()};
+      if((r?.revision||0)===c.base_revision&&r?.mutation_id!==c.mutation_id&&(!r?.operation_at||c.operation_at>r.operation_at)){
+        r={key:c.key,page:c.page,revision:c.base_revision+1,device_id:c.device_id,mutation_id:c.mutation_id,updated_at:Date.now(),operation_at:c.operation_at};
         rows.set(c.key,r);mutations.push(r);
       }
-      return {key:c.key,status:r?.mutation_id===c.mutation_id&&r.revision===c.base_revision+1?'applied':'conflict',record:r};
+      return {key:c.key,status:r?.mutation_id===c.mutation_id&&r.revision===c.base_revision+1&&r.operation_at===c.operation_at&&r.page===c.page&&r.device_id===c.device_id?'applied':'conflict',record:r};
     });
     return json({results});
   }catch(e){errors.push(e.message);return json({error:'contract_violation'},500);}
@@ -237,20 +238,29 @@ try{
   await sync(B);await wait(()=>rows.get(key)?.page===lower,'B backward upload');
   const aAgain=await resume(A,lower);
   passed('backward reading converges across devices',{page:lower,captureMs:reverseMs,resumeMs:aAgain.ms,commandMs:aAgain.commandMs,timings:aAgain.timings});
-  await restored.tab.close();
+  // While A cannot reach the API, B publishes another observed page.
+  // A's later native observation must survive that revision on reconnect.
   offline.add(A.token);
-  const next=await turn(A,aAgain.tab,5500,p=>p>lower);
+  const competing=await turn(B,restored.tab,2000,p=>p>lower);
+  await capture(B,competing);
+  await sync(B);await wait(()=>rows.get(key)?.page===competing,'B competing cloud upload');
+  const remoteOperation=rows.get(key).operation_at;
+  await restored.tab.close();
+  const next=await turn(A,aAgain.tab,6500,p=>p>competing);
   await capture(A,next);
   assert.equal((await sync(A)).syncState,'error');
-  assert.equal(rows.get(key).page,lower);
+  assert.equal(rows.get(key).page,competing);
   assert.equal((await book(A)).progress.page,next);
+  const localOperation=(await book(A)).progress.operationAt;
+  assert.ok(localOperation>remoteOperation,'later observed reading operation');
   offline.delete(A.token);await sync(A);
   await wait(()=>rows.get(key)?.page===next,'retry after API outage');
+  assert.equal(rows.get(key).operation_at,localOperation);
   await sync(B);
   assert.equal((await book(B)).progress.page,next);
   await command(B,'refresh-native-progress');await sync(B);
   assert.equal(rows.get(key).page,next,'idle B cannot overwrite A');
-  passed('API outage, retry and idle stale snapshot guard',{page:next});
+  passed('API outage, later offline reading wins concurrent revision and idle stale snapshot guard',{page:next,competing});
   mode='off';modeRevision++;
   assert.equal((await sync(A)).state,'disabled');
   assert.equal((await sync(B)).state,'disabled');

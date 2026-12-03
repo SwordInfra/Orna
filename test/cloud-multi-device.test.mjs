@@ -7,7 +7,7 @@ import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from '../src/
 
 const PDF_URL='https://example.test/book.pdf?q=1';
 const credential=token=>({token,expiresAt:Date.now()+60000});
-const page=n=>({version:2,page:n,updatedAt:100});
+const page=(n,operationAt)=>({version:2,page:n,updatedAt:100,...(operationAt?{operationAt}:{})});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
 // Independent stores and credentials, shared deterministic CAS service.
@@ -28,13 +28,13 @@ function setup(){
     if(op==='pull')return Response.json({records:body.keys.map(k=>rows.get(rowKey(k))).filter(Boolean)});
     assert.equal(op,'push');
     return Response.json({results:body.changes.map(change=>{
-      const {key,page,base_revision,device_id,mutation_id}=change;
+      const {key,page,base_revision,device_id,mutation_id,operation_at}=change;
       const k=rowKey(key);let record=rows.get(k);
-      if((record?.revision??0)===base_revision&&record?.mutation_id!==mutation_id){
-        record={key,page,revision:base_revision+1,device_id,mutation_id,updated_at:mutations.length+1};
+      if((record?.revision??0)===base_revision&&record?.mutation_id!==mutation_id&&(!operation_at||!record?.operation_at||operation_at>record.operation_at)){
+        record={key,page,revision:base_revision+1,device_id,mutation_id,updated_at:mutations.length+1,operation_at:operation_at??null};
         rows.set(k,record);mutations.push({user,...record});
       }
-      const applied=record?.mutation_id===mutation_id&&record.device_id===device_id&&record.page===page&&record.revision===base_revision+1;
+      const applied=record?.mutation_id===mutation_id&&record.device_id===device_id&&record.page===page&&record.revision===base_revision+1&&record.operation_at===(operation_at??null);
       return {key,status:applied?'applied':'conflict',record};
     })});
   };
@@ -50,9 +50,9 @@ function setup(){
       await fault.after?.(path,opts);
       return res;
     });
-    const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]));};
+    const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]),stamp*1000);};
     const open=()=>{const b=data.books[0];data.books=[armRestore(b)];return readingUrl(b);};
-    return {data,client:createClient(),restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:n=>{data.books[0].progress=page(n);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
+    return {data,client:createClient(),restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:(n,time)=>{data.books[0].progress=page(n,time);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
   }
   const A=device('A','a',10), B=device('B','b');
   return {A,B,rows,mutations,requests,setMode,tokens,device,latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
@@ -205,4 +205,50 @@ test('a failed uncommitted push retries the exact durable CAS mutation after res
   assert.equal((await s.latest()).mutation_id,queued.mutation_id);
   assert.equal((await s.latest()).page,40);
   assert.equal(A.data[CLOUD_KEY].pending[key],undefined);
+});
+
+test('later offline reading wins despite remote revision; older offline action cannot win by late arrival',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(10,1000);await A.client.sync();await B.client.sync();
+  assert.equal(B.data.books[0].progress.operationAt,1000,'pull preserves the reading time');
+  A.fault.offline=true;A.setPage(5,3000);
+  await assert.rejects(A.client.sync(),/offline/);
+  B.setPage(80,2000);await B.client.sync();
+  A.restart();A.fault.offline=false;
+  await A.client.sync({bookIds:['A'],pullOnly:true});
+  assert.equal(A.page,5);assert.equal((await s.latest()).page,80);
+  await A.client.sync();await B.client.sync();
+  assert.equal(B.page,5);assert.equal((await s.latest()).operation_at,3000);
+  A.fault.offline=true;A.setPage(100,4000);
+  B.setPage(7,5000);await B.client.sync();
+  A.fault.offline=false;await A.client.sync();
+  assert.equal(A.page,7);assert.equal(A.data.books[0].progress.operationAt,5000);
+  assert.deepEqual(s.mutations.map(r=>r.page),[10,80,5,7]);
+});
+
+test('CAS conflict retains newer reading and retries against confirmed revision; tied action loses',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(10,1000);await A.client.sync();await B.client.sync();
+  A.setPage(80,2000);B.setPage(5,3000);
+  const arrived=deferred(),release=deferred();
+  B.fault.before=async path=>{if(path.endsWith('/push')){arrived.resolve();await release.promise;}};
+  const late=B.client.sync();await arrived.promise;
+  try{await A.client.sync();}finally{release.resolve();}
+  await late;assert.equal(B.page,5);
+  B.fault.before=null;await B.client.sync();await A.client.sync();
+  assert.equal(A.page,5);
+  A.setPage(99,3000);await A.client.sync();
+  assert.equal(A.page,5);assert.equal((await s.latest()).page,5);
+});
+
+test('same-page later reading is an operation, but cloud restores never invent one',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(10,1000);await A.client.sync();await B.client.sync();
+  B.setPage(10,3000);await B.client.sync();
+  assert.equal((await s.latest()).operation_at,3000);
+  A.setPage(5,2000);await A.client.sync();
+  assert.equal(A.page,10);
+  const before=s.mutations.length;
+  await A.client.sync();await B.client.sync();
+  assert.equal(s.mutations.length,before);
 });

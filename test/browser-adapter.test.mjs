@@ -21,7 +21,7 @@ test('Edge adapter exposes the existing private key and capture operations', () 
   const book={id:'a',url,tracked:true,kind:'pdf'};
   assert.deepEqual([...native.keys([book])],[native.recordKey(url)]);
   const next=native.apply([book],new Map([[native.recordKey(url),{page:8,stamp:1}]]),10);
-  assert.deepEqual(next[0].progress,{version:2,page:8,updatedAt:10});
+  assert.deepEqual(next[0].progress,{version:2,page:8,updatedAt:10,operationAt:10});
   assert.equal(typeof native.discover,'function');
   assert.equal(typeof native.read,'function');
   assert.equal(typeof native.prepareHandoff,'function');
