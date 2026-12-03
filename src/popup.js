@@ -21,7 +21,7 @@ import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudRea
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
-import { shouldRecoverCover, missingCoverPageCount } from './cover-state.mjs';
+import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const pageLibrary=await createPageLibrary();
@@ -110,7 +110,7 @@ function renderAdd() {
 }
 let records = [];
 let readingView = 'all';
-let coverStatuses = {};
+let coverStatuses = {},cloudMode;
 const usedCoverUrls = new Set();
 const coverAttempts = new Set();
 function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
@@ -144,7 +144,7 @@ async function load() {
   const version = ++loadVersion;
   const [tabs,data,allowed,pdfStatuses] = await Promise.all([
     chrome.tabs.query({active:true,currentWindow:true}),
-    createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses']),
+    createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses','ornaCloudProgressV1']),
     hasFileSchemeAccess(chrome),readPdfStorageStatuses(libraryApi)
   ]);
   await pageLibrary.assertActive();
@@ -159,11 +159,12 @@ async function load() {
   const nextRecords=(data.books||[]).filter(b=>b.tracked===true),nextPdf=pdfStatuses||{},previousPdf=pdfStorageStatuses;
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
-  const iconsOnly=loaded&&same(records,nextRecords)&&same(coverStatuses,data.coverStatuses||{})&&!pathlessChanged;
+  const iconsOnly=loaded&&same(records,nextRecords)&&same(coverStatuses,data.coverStatuses||{})&&cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
   loaded=true;
   activeTab = tab;
   fileAllowed = allowed;
   coverStatuses = data.coverStatuses || {};
+  cloudMode=data.ornaCloudProgressV1?.mode;
   pdfStorageStatuses=pdfStatuses||{};
   records = (data.books || []).filter(book=>book.tracked === true);
   picker.refresh(categoryOptions(data.shelves || []));
@@ -175,11 +176,12 @@ async function load() {
   else showRecords();
 }
 function coverFor(book, target) {
-  if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))return;
+  const cloudCover=cloudCoverPresentation(book,coverStatuses[book.id],cloudMode);
+  if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id])&&!cloudCover)return;
   coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}).then(url => {
     if (!target.isConnected) { if (url) URL.revokeObjectURL(url); return; }
     if (!url) {
-      if (shouldRecoverCover(coverStatuses[book.id], { missing: true }) && !coverAttempts.has(book.id)) {
+      if ((cloudCover||shouldRecoverCover(coverStatuses[book.id], { missing: true })) && !coverAttempts.has(book.id)) {
         coverAttempts.add(book.id);
         command('recover-cover', { bookId: book.id }).catch(console.warn);
       }
@@ -238,7 +240,9 @@ function renderRecords() {
     });
     const detail = document.createElement('small');
     const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
-    const coverLabel = coverStatus?.state === 'rendering' ? t(' · 封面生成中')
+    const cloudCover=cloudCoverPresentation(book,coverStatus,cloudMode);
+    const coverLabel = cloudCover ? (coverStatus?.state==='ready'?'':cloudCover==='download-error'?t(' · 封面下载失败'):t(' · 封面下载中'))
+      : coverStatus?.state === 'rendering' ? t(' · 封面生成中')
       : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
     detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
@@ -321,7 +325,7 @@ $('#add-form').addEventListener('submit',event=>{
   add().catch(error=>message(translateError(error)));
 });
 libraryApi.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
+  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
 
