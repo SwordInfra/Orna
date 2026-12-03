@@ -78,3 +78,21 @@ test('a previously committed migration survives interruption during journal clea
   await createSchemaRunner({current:2,migrations:new Map([[1,step]])})(f.storage);
   assert.deepEqual(f.data,{[SCHEMA_KEY]:2,counter:1});
 });
+
+test('historical direct installer metadata from 0.0.48 is preserved during V1 adoption',async()=>{
+  const original={
+    bookIndex:[identity(book)],'book:a':book,
+    ornaDirectReloadAttempt:'0.0.48->0.0.66',
+    ornaDirectReloadBudget:{attempt:'0.0.48->0.0.66',generation:'',count:1,at:1700000000000},
+    ornaNativeActivationProfile:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    ornaNativeUpdateState:{supported:true,runningVersion:'0.0.48',checkedAt:1700000000000}
+  };
+  const f=fixture(structuredClone(original));
+  await ensureSchema(f.storage);
+  assert.deepEqual(f.data,{...original,[SCHEMA_KEY]:1});
+});
+test('unrecognized unversioned keys still fail closed',async()=>{
+  const f=fixture({bookIndex:[],unexpectedLayout:{records:[book]}});
+  await assert.rejects(ensureSchema(f.storage),/unknown unversioned layout/);
+  assert.equal(f.writes,0);
+});
