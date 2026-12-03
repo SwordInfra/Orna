@@ -36,8 +36,9 @@ failed cleanup is retried without re-importing obsolete root data.
 No legacy records, cache rows, progress or pending mutations are replayed,
 even when the old cache names the current account. Cloud Sync fetches the
 account's existing server data through its normal path. The old shared
-bytes and cover blobs remain locked, not deleted; a short localized notice
-explains the new baseline. No bulk reassignment or compatibility wizard is
+bytes and cover blobs remain locked, not deleted. The library does not expose
+internal quarantine state; initial cloud synchronization shows only transient
+progress or an actionable sync failure. No bulk reassignment or compatibility wizard is
 provided. A backup exported by its legitimate owner before the upgrade can
 be explicitly imported into the intended account.
 

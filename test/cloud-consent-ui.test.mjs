@@ -21,3 +21,27 @@ test('records banner requires explicit consent and disappears for an already-con
   result={ok:true,state:'signed-out'};listener({[ACCOUNT_KEY]:{}},'local');assert.equal(panel.hidden,true);await flush();
   result={ok:true,state:'enabled',consentRequired:true};listener({[CLOUD_STATUS_KEY]:{}},'local');await flush();assert.equal(panel.hidden,false);
 });
+
+test('initial cloud sync shows only actionable temporary status, never a legacy-data notice',async()=>{
+  const {document}=new JSDOM('<main><div id="reading-views"></div></main>').window;
+  let result={ok:true,state:'enabled',consentRequired:false,syncState:'syncing',lastSyncAt:null},listener;
+  const calls=[];
+  const api={runtime:{sendMessage:async({type})=>{
+    calls.push(type);
+    if(type==='sync')result={...result,syncState:'success',lastSyncAt:123};
+    return result;
+  }},storage:{onChanged:{addListener:fn=>listener=fn}}};
+  const panel=installLibraryConsent(document,api);
+  const flush=()=>new Promise(r=>setTimeout(r,0));
+  const update=async patch=>{result={...result,...patch};listener({[CLOUD_STATUS_KEY]:{}},'local');await flush();};
+  await flush();
+  assert.equal(panel.hidden,false);
+  assert.equal(panel.querySelector('button').hidden,true);
+  await update({syncState:'error'});
+  assert.equal(panel.hidden,false);
+  assert.equal(panel.querySelector('button').hidden,false);
+  panel.querySelector('button').click();await flush();
+  assert.ok(calls.includes('sync'));assert.equal(panel.hidden,true);
+  await update({syncState:'syncing'});assert.equal(panel.hidden,true,'routine later sync stays quiet');
+  await update({state:'signed-out',lastSyncAt:null});assert.equal(panel.hidden,true);
+});

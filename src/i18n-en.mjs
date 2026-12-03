@@ -1,6 +1,5 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
-  "旧版阅读数据已保留并锁定。已同步的记录可通过云同步恢复。": "Previous reading data is preserved and locked. Synced records can be restored through Cloud Sync.",
   "Orna 已成功更新至 {0}。": "Orna was successfully updated to {0}.",
   "发现新版本。": "A new version is available.",
   "正在下载更新…": "Downloading update…",

@@ -65,3 +65,8 @@ test('add and records cards share one outer inset, with desktop navigation align
   assert.doesNotMatch(css,/\.library-add-panel\s*\{[^}]*max-width:\s*660px/);
   assert.match(css,/\.library-tabs\s*\{[^}]*padding:\s*16px 14px/);
 });
+
+test('library startup does not expose the internal legacy quarantine notice',async()=>{
+  const js=await readFile('src/library.js','utf8');
+  assert.doesNotMatch(js,/legacy-recovery-ui|installLegacyRecoveryNotice/);
+});
