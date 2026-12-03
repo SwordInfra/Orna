@@ -67,3 +67,9 @@ desktop; it must pass the native test and cleanup without exceptions.
 ```sh
 gh workflow run crx-windows-acceptance.yml --ref main -f windows11=true
 ```
+
+The enrollment/policy-apply operation has a 120-second bounded budget for
+slower desktop ARM64 system queries. The independent consent/cleanup commands
+retain their original 25-second budget. Each enrollment check and policy
+mutation stage is recorded in `policy-apply-stages.txt`; unknown registration
+status or conflicting policy still fails the test.
