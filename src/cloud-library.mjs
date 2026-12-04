@@ -23,6 +23,7 @@ function localSource(raw){
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const editableFields=p=>p?.kind==='category'?['name']:p?.kind==='record'?['title','category_id','reading_status']:[];
 const validTime=t=>Number.isSafeInteger(t)&&t>0;
+const createdAfter=(p,time)=>p?.kind==='record'&&validTime(time)&&p.created_at>time;
 function fieldTimes(p,t){
   return Object.fromEntries(editableFields(p).filter(k=>validTime(t?.[k])).map(k=>[k,t[k]]));
 }
@@ -88,6 +89,7 @@ function canonical(p){
 async function validateRow(user,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
+  if(row.deleted_at!==undefined&&(p!==null||!validTime(row.deleted_at)))throw Error('Invalid library deletion time');
   const rawTimes=row.field_times;
   if(rawTimes!=null&&(!p||typeof rawTimes!=='object'||Array.isArray(rawTimes)||
     Object.entries(rawTimes).some(([k,v])=>!editableFields(p).includes(k)||!validTime(v))))throw Error('Invalid library field times');
@@ -111,7 +113,7 @@ async function entries(user,books,shelves){
 const fresh=userId=>({userId,mode:'orna_cloud',cursor:0,known:{},deletes:{},pending:{},consentRequired:false});
 export function createCloudLibrary(storage){
   const records=createRecordStore(storage);
-  async function deletionPatch({books=[],shelves=[]}){
+  async function deletionPatch({books=[],shelves=[],now=Date.now()}){
     const saved=(await storage.get([LIBRARY_KEY,ACCOUNT_KEY,'ornaCloudProgressV1']));
     const state=saved[LIBRARY_KEY],credential=saved[ACCOUNT_KEY];
     const cfg=saved.ornaCloudProgressV1;
@@ -121,8 +123,8 @@ export function createCloudLibrary(storage){
     for(const [key] of await entries(state.userId,books,shelves)){
       const row=state.known[key];
       const pending=state.pending?.[key];
-      if(pending?.payload)deletes[key]={revision:pending.base_revision+1,afterMutation:pending.mutation_id,mutation_id:crypto.randomUUID()};
-      else if(row?.payload)deletes[key]={revision:row.revision,mutation_id:crypto.randomUUID()};
+      if(pending?.payload)deletes[key]={revision:pending.base_revision+1,afterMutation:pending.mutation_id,mutation_id:crypto.randomUUID(),deleted_at:now};
+      else deletes[key]={revision:row?.revision||0,mutation_id:crypto.randomUUID(),deleted_at:now};
     }
     return {[LIBRARY_KEY]:{...state,deletes}};
   }
@@ -134,7 +136,7 @@ export function createCloudLibrary(storage){
       return {};
     }
     let {books=[],shelves=[]}=await records.list(['shelves']);
-    state=state?.userId===userId?{...state,mode,...(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt?{deletes:{},pending:{}}:{})}:fresh(userId);
+    state=state?.userId===userId?{...state,mode,...(state.mode!==mode?{deletes:{},pending:{}}:{})}:fresh(userId);
     state.settingsUpdatedAt=settingsUpdatedAt;
     state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
     const check=async()=>{if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});};
@@ -219,6 +221,54 @@ export function createCloudLibrary(storage){
         local.set(row.key,{id,payload:p,times});
       }
     };
+    // A deletion fences the enrollment, not individual metadata fields.
+    // Rebase explicit timed deletes across edits; only a later enrollment
+    // can supersede one. Never stamp remote observations with local time.
+    const rebaseDelete=(key,intent,revision)=>{
+      if(intent.revision!==revision)state.deletes[key]={...intent,revision,mutation_id:crypto.randomUUID()};
+    };
+    function reconcileLifecycle(row){
+      const key=row.key,entry=local.get(key),intent=state.deletes[key],previous=state.known[key];
+      if(validTime(intent?.deleted_at)){
+        if(createdAfter(entry?.payload,intent.deleted_at)){
+          delete state.deletes[key];
+          // Preserve an explicit re-enrollment after the local delete,
+          // including when its delete acknowledgement was lost.
+          if(row.payload?.kind==='record'&&entry.payload.created_at>row.payload.created_at)return true;
+          if(row.payload===null&&(!validTime(row.deleted_at)||createdAfter(entry.payload,row.deleted_at)))return true;
+          apply(row);
+          return true;
+        }
+        if(createdAfter(row.payload,intent.deleted_at)||
+          (row.payload===null&&validTime(row.deleted_at)&&row.deleted_at>=intent.deleted_at)){
+          delete state.deletes[key];
+          apply(row);
+          return true;
+        }
+        if(entry)apply({...row,payload:null});
+        rebaseDelete(key,intent,row.revision);
+        return true;
+      }
+      if(row.payload===null&&validTime(row.deleted_at)){
+        if(!createdAfter(entry?.payload,row.deleted_at))apply(row);
+        return true;
+      }
+      // Either side can re-enroll while the other is offline. A device can
+      // miss an intervening tombstone, or retry an uncommitted re-enrollment
+      // after its local delete intent was resolved. Never merge field edits
+      // from an older incarnation into the later enrollment.
+      if(row.payload?.kind==='record'&&entry?.payload?.kind==='record'){
+        const remoteAt=row.payload.created_at,localAt=entry.payload.created_at;
+        const base=previous?.payload;
+        const reenrolled=(base?.kind==='record'&&(remoteAt>base.created_at||localAt>base.created_at))||
+          (base===null&&validTime(previous.deleted_at));
+        if(reenrolled&&localAt!==remoteAt){
+          if(remoteAt>localAt)apply(row);
+          return true;
+        }
+      }
+      return false;
+    }
     function applyMetadata(row){
       const m=row.pdf_metadata;if(!m)return;
       const entry=local.get(row.key);if(!entry)return;
@@ -243,8 +293,10 @@ export function createCloudLibrary(storage){
           // If the server applied our in-flight write, preserve edits made
           // after the request was sent; otherwise the new remote revision wins.
           const own=pending?.mutation_id===row.mutation_id;
-          if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)&&equal(local.get(row.key)?.times??{},fieldTimes(pending.payload,pending.field_times))))apply(row,{mergeLocal:!own&&!intent});
-          if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
+          if(!reconcileLifecycle(row)){
+            if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)&&equal(local.get(row.key)?.times??{},fieldTimes(pending.payload,pending.field_times))))apply(row,{mergeLocal:!own&&!intent});
+            if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
+          }
           delete state.pending[row.key];
           state.known[row.key]=row;
         }else if(row.revision===previous.revision&&row.sequence>previous.sequence){state.known[row.key]=row;}
@@ -260,11 +312,19 @@ export function createCloudLibrary(storage){
       page=await call('list',{after:state.cursor});
     }
 
-    // Missing local storage is never a delete. Restore from the last observed
-    // catalog unless there is an explicit, revision-bound delete intent.
+    // Missing local storage is never a delete. Reconcile durable intents
+    // against the confirmed baseline even when the pull contains no changes.
     local=await entries(userId,books,shelves);
+    for(const [key,intent] of Object.entries(state.deletes)){
+      if(!validTime(intent.deleted_at))continue;
+      const row=state.known[key];
+      if(row)reconcileLifecycle(row);
+      else if(createdAfter(local.get(key)?.payload,intent.deleted_at))delete state.deletes[key];
+      else if(local.has(key))apply({key,payload:null});
+    }
     for(const row of Object.values(state.known)){
       if(row.payload&&!local.has(row.key)&&!state.deletes[row.key]){apply(row);applyMetadata(row);}
+      if(row.payload===null&&validTime(row.deleted_at)&&!createdAfter(local.get(row.key)?.payload,row.deleted_at)&&local.has(row.key))apply(row);
     }
     // A category may have been deleted remotely while records still reference it.
     const shelfIds=new Set(shelves.map(s=>s.id));
@@ -282,6 +342,16 @@ export function createCloudLibrary(storage){
     }
     for(const [key,intent] of Object.entries(state.deletes)){
       const previous=state.known[key];
+      if(validTime(intent.deleted_at)){
+        if(previous){
+          rebaseDelete(key,intent,previous.revision);
+          changes.push({key,payload:null,base_revision:previous.revision,mutation_id:state.deletes[key].mutation_id,deleted_at:intent.deleted_at});
+        }else{
+          // No cloud counterpart after a successful pull: nothing to delete.
+          delete state.deletes[key];delete state.pending[key];
+        }
+        continue;
+      }
       if(!previous?.payload||previous.revision!==intent.revision){
         if(previous?.payload&&intent.afterMutation&&state.pending[key]?.mutation_id===intent.afterMutation){
           // The unacknowledged update was not applied; delete the last known revision.
@@ -304,14 +374,19 @@ export function createCloudLibrary(storage){
         if(result.status==='quota')throw Error('Cloud library quota reached');
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
-        if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times)))))throw Error('Invalid library write response');
-        if(result.status==='conflict')apply(row,{mergeLocal:change.payload!==null});
+        if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');
+        if(result.status==='conflict'){
+          if(!reconcileLifecycle(row)){
+            apply(row,{mergeLocal:change.payload!==null});
+            delete state.deletes[row.key];
+          }
+        }else delete state.deletes[row.key];
         state.known[row.key]=row;
         applyMetadata(row);
         if(row.payload?.source==='local_pdf'&&row.payload.url){
           books=books.map(b=>b.cloudLocalId===row.payload.local_id&&b.type==='local'?{...b,cloudSourceUrl:row.payload.url}:b);
         }
-        delete state.deletes[row.key];delete state.pending[row.key];
+        delete state.pending[row.key];
         count++;
       }
       // Do not advance the list cursor from a push result.

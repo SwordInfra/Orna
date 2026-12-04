@@ -45,13 +45,24 @@ untimed. No clock calibration is performed.
 Pull pages
 are committed together with their cursor; a push response never advances the
 pull cursor. A fresh or locally cleared catalog pulls/restores instead of
-creating tombstones. Only explicit deletes at an observed revision propagate.
+creating tombstones. Explicit deletes persist their UTC operation time in the
+same storage commit as local removal. For a confirmed same-account catalog,
+timed tombstones rebase across concurrent metadata edits and survive a lost
+response, expired credential or worker restart. A later delete advances the
+deletion fence; stale records, equal-time enrollments and ordinary edits
+cannot resurrect it. An explicit later enrollment of the same canonical URL
+can restore the record. Local PDFs and categories retain their unique IDs
+and a new enrollment normally receives a new identity. A delayed delete
+cannot remove a strictly later enrollment. Legacy untimed tombstones retain
+their existing revision-based behavior. Deleting a local-only record does not
+create a cloud tombstone without a cloud counterpart.
 Retries preserve mutation identity; ambiguous responses reconcile by pulling.
 A later edit after an ambiguous push is not silently lost. Existing online
 PDF local IDs, native page state and linked local paths survive remote
 metadata updates.
 
 On a confirmed mode change, pending mutations/deletion intents are discarded;
+Unrelated settings revisions do not discard pending work.
 Off never contacts library endpoints. Guest and each authenticated account use separate local libraries; no
 account attachment or cross-account data transfer occurs. Account
 credentials are rechecked before requests and storage commits.
