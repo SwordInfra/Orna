@@ -9,7 +9,7 @@ const category={id:crypto.randomUUID(),name:'Books'};
 const book=(url,extra={})=>({id:crypto.randomUUID(),tracked:true,kind:'pdf',type:'online',url,title:'Book',shelfId:category.id,firstOpenedAt:1,lastOpenedAt:1,openCount:1,readSeconds:0,...extra});
 const base=()=>({books:[],shelves:[{id:'reading',name:'未分类'}]});
 function fixture(){
-  const accounts=new Map();let fail=false, lose=false;
+  const accounts=new Map();let fail=false, lose=false, quota=false;
   const calls=[];
   const request=async(user,op,body)=>{
     calls.push({user,op,body:clone(body)});
@@ -24,6 +24,7 @@ function fixture(){
     }
     const results=body.changes.map(c=>{
       const old=server.rows.get(c.key);
+      if(quota&&!old&&c.payload)return {key:c.key,status:'quota',record:null};
       if((old?.revision||0)!==c.base_revision||(!old&&c.payload===null))return {key:c.key,status:'conflict',record:old||null};
       if(old?.deleted_at!==undefined&&old.payload===null&&
         (c.payload?c.payload.kind!=='record'||c.payload.created_at<=old.deleted_at:!(c.deleted_at>old.deleted_at)))return {key:c.key,status:'conflict',record:old};
@@ -42,7 +43,7 @@ function fixture(){
     async function remove(id,now){const books=data.books.filter(b=>b.id!==id);await createRecordStore(storage).replace(books,await client.deletionPatch({books:data.books.filter(b=>b.id===id),now}));}
     return {data,client,sync,remove};
   }
-  return {device,calls,accounts,request,setFail:v=>fail=v,lose:()=>lose=true};
+  return {device,calls,accounts,request,setFail:v=>fail=v,lose:()=>lose=true,setQuota:v=>quota=v};
 }
 test('consent once per account, fresh empty installation restores complete paginated catalog including local source URLs',async()=>{
   const f=fixture(),pdf=book('https://example.test/a.pdf'),web=book('https://example.test/article',{kind:'web'}),local=book('file:///private/secret.pdf',{type:'local'});
@@ -359,4 +360,25 @@ test('concurrent re-enrollments after an observed tombstone retain the later enr
   for(const d of [a,b]){
     assert.equal(d.data.books[0].title,added.title);assert.equal(d.data.books[0].firstOpenedAt,400);
   }
+});
+
+
+test('quota rejection preserves offline additions and retries the same durable mutation',async()=>{
+  const f=fixture(),a=f.device();
+  await a.sync({consent:true});
+  const added=book('https://example.test/quota.pdf',{title:'Keep local',shelfId:'reading',firstOpenedAt:100});
+  a.data.books.push(added);
+  f.setQuota(true);
+  await assert.rejects(a.sync(),/quota/i);
+  assert.equal(a.data.books[0].id,added.id);
+  const pending=Object.values(a.data[LIBRARY_KEY].pending)[0];
+  assert.equal(pending.payload.title,added.title);
+  f.setQuota(false);
+  const restarted=f.device(a.data);
+  await restarted.sync();
+  const b=f.device();await b.sync();
+  assert.equal(b.data.books[0].url,added.url);
+  const row=[...f.accounts.get('a').rows.values()][0];
+  assert.equal(row.mutation_id,pending.mutation_id);
+  assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
 });
