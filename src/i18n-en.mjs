@@ -1,5 +1,9 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "展示方式": "Display mode",
+  "列表视图": "List view",
+  "卡片视图": "Card view",
+  "详细信息": "Details",
   "Orna 已成功更新至 {0}。": "Orna was successfully updated to {0}.",
   "发现新版本。": "A new version is available.",
   "正在下载更新…": "Downloading update…",

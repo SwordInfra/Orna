@@ -1,5 +1,9 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "展示方式": "顯示方式",
+  "列表视图": "列表檢視",
+  "卡片视图": "卡片檢視",
+  "详细信息": "詳細資訊",
   "Orna 已成功更新至 {0}。": "Orna 已成功更新至 {0}。",
   "发现新版本。": "發現新版本。",
   "正在下载更新…": "正在下載更新…",

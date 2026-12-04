@@ -31,11 +31,11 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = statusLabel(status);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onRename, onDetails, combined=false, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
-  if(onStatus){
+  if(onStatus&&!combined){
     details.classList.add('record-status-menu');
     trigger.append(createReadingStatusLabel(doc,book));
     const chevron=doc.createElement('span');
@@ -54,7 +54,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
   panel.className = 'reading-menu-panel';
   const header=doc.createElement('div');
   header.className='reading-menu-header';
-  if(onStatus){const current=createReadingStatusLabel(doc,book);current.className='menu-current-status';header.append(current);}
+  if(onStatus&&!combined){const current=createReadingStatusLabel(doc,book);current.className='menu-current-status';header.append(current);}
   else header.textContent='⋯';
   panel.append(header);
   function addAction(label, action, data, icon) {
@@ -77,6 +77,8 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
     panel.append(button);
     return button;
   }
+  if(onRename)addAction(t('修改标题'),onRename).dataset.menuAction='rename';
+  if(onDetails)addAction(t('详细信息'),onDetails).dataset.menuAction='details';
   if(onStatus)for (const status of READING_STATUSES) {
     addAction(statusLabel(status), () => onStatus(status), status,{reading:'book',finished:'finished'}[status]);
   }

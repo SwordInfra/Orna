@@ -972,3 +972,42 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .empty-state-description { font-size:13px; margin:0 0 8px; color:var(--muted); }
 .empty-state-content .primary { padding:9px 20px; }
 :root:not([data-theme="dark"]) .library .settings-card { box-shadow:var(--shadow); }
+
+/* Card view: same library surface, controls and brand palette as the list. */
+.record-view-switch { display:flex; flex:0 0 auto; gap:2px; padding:2px; border:1px solid var(--line); border-radius:7px; background:var(--popup-bg); }
+.record-view-switch button { display:grid; place-items:center; width:30px; height:28px; border:0; border-radius:5px; padding:0; color:var(--muted); background:transparent; }
+.record-view-switch button:hover,.record-view-switch button[aria-pressed=true] { color:var(--accent-dark); background:var(--accent-soft); }
+.record-view-switch svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.record-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }
+.record-card { min-width:0; min-height:130px; display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+.record-card:hover,.record-card:focus-within { border-color:var(--accent-border); }
+.card-top { display:grid; grid-template-columns:auto minmax(0,1fr) 18px; gap:7px; align-items:start; min-height:65px; }
+.record-card .record-cover { width:45px; height:65px; border-radius:4px; }
+.record-card .record-description { align-self:start; overflow:visible; }
+.record-card .inline-title-editor { height:auto; min-height:36px; margin:0; align-items:flex-start; }
+.record-card .record-title-link { font:inherit; font-size:13px; font-weight:650; line-height:1.35; padding:0; border:0; border-radius:3px; background:transparent; color:var(--ink); text-align:left; cursor:pointer; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; min-width:0; max-height:2.7em; }
+.record-card .record-title-link:hover { color:var(--accent-dark); }
+.record-card .inline-title-input { height:27px; font-size:12px; }
+.record-card .record-more-menu summary { background:transparent; border:0; width:18px; height:22px; padding:0; color:var(--muted); line-height:1; }
+.record-card .record-more-menu summary:hover,.record-card .record-more-menu[open] summary { color:var(--accent-dark); background:var(--accent-pale); }
+.card-source { display:flex; align-items:center; gap:4px; margin-top:3px; min-width:0; }
+.card-source .source-tag { padding:0; background:transparent; color:var(--muted); font-size:11px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.card-source .pdf-cloud-icon { width:15px; height:15px; flex-basis:15px; }
+.card-progress { min-height:24px; display:grid; align-content:start; gap:5px; min-width:0; }
+.card-progress .record-progress-line { justify-content:space-between; flex-wrap:nowrap; gap:4px; white-space:nowrap; }
+.card-progress .record-progress-line > span + span::before { content:none; }
+.card-progress .pdf-reading-progress { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.card-progress .record-progress-track { width:100%; height:3px; }
+.card-domain { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:11px; }
+.card-footer { display:flex; justify-content:space-between; align-items:center; gap:5px; margin-top:auto; padding-top:6px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; min-width:0; }
+.card-category { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.card-footer .reading-state { flex:none; }
+.record-card .retry-cover { font-size:9px; max-width:100%; padding:2px; white-space:normal; }
+.record-card .cover-read-icon { width:23px; height:23px; font-size:15px; }
+#record-details-dialog #record-details-name { display:block; overflow-wrap:anywhere; margin-bottom:12px; }
+#record-details-dialog .file-origin { white-space:normal; overflow-wrap:anywhere; }
+#record-details-dialog .record-meta { flex-direction:column; align-items:flex-start; }
+#record-details-dialog .record-stat + .record-stat::before { content:none; }
+@media(max-width:1000px) { .record-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:800px) { .record-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } }
+@media(max-width:380px) { .record-grid { grid-template-columns:minmax(0,1fr); } }

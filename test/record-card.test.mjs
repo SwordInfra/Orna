@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+import {readFile} from 'node:fs/promises';
+import {paginateRecords} from '../src/record-pagination.mjs';
+import {installRecordView,createCardMetadata} from '../src/record-card.mjs';
+import {createEditableTitle} from '../src/rename-ui.mjs';
+import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
+
+const book={id:'b',tracked:true,title:'Long PDF title',kind:'pdf',type:'online',url:'https://example.org/a.pdf',progress:{page:30,pageCount:100},readingStatus:'reading'};
+const doc=()=>new JSDOM('',{url:'https://example.org'}).window.document;
+
+test('view preference defaults to list, persists on switch and restores; filter controls stay outside scroll',async()=>{
+  const d=new JSDOM(await readFile('src/library.html','utf8'),{url:'https://example.org'}).window.document;
+  const group=d.querySelector('#record-view-switch'),storage=d.defaultView.localStorage;
+  assert.ok(group.closest('#records-header'));
+  const selected=[];
+  const view=installRecordView(group,storage,v=>selected.push(v));
+  assert.equal(view.value,'list');
+  group.querySelector('[data-record-view=grid]').click();
+  assert.equal(view.value,'grid');
+  assert.equal(group.querySelector('[data-record-view=grid]').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(selected,['grid']);
+  assert.equal(installRecordView(group,storage,()=>{}).value,'grid');
+});
+test('card pagination uses 24 records; list still uses 10 and order is unchanged',()=>{
+  const records=Array.from({length:51},(_,i)=>({...book,id:String(i),lastOpenedAt:i}));
+  assert.equal(paginateRecords(records,1).items.length,10);
+  const first=paginateRecords(records,1,24),second=paginateRecords(records,2,24);
+  assert.equal(first.items.length,24);
+  assert.equal(first.items[0].id,'50');
+  assert.equal(second.items[0].id,'26');
+  assert.equal(second.end,48);
+  assert.equal(paginateRecords(records,9,24).page,3);
+});
+test('cards use real progress, source, canonical cloud icon, domain and status',()=>{
+  const d=doc();
+  const pdf=createCardMetadata(d,book,{},{category:'Tech',pdfStorageStatus:{status:'stored',title:book.title}});
+  assert.equal(pdf.source.querySelector('.pdf-cloud-icon').dataset.status,'stored');
+  assert.match(pdf.progress.textContent,/30.*100.*30%/);
+  assert.equal(pdf.progress.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'30');
+  assert.match(pdf.footer.textContent,/Tech.*阅读中/);
+  const unknown=createCardMetadata(d,{...book,progress:{page:30}},{});
+  assert.equal(unknown.progress.querySelector('[role=progressbar]'),null);
+  const web=createCardMetadata(d,{...book,kind:'web',url:'https://example.org/private?q=secret'},{});
+  assert.equal(web.progress.textContent,'example.org');
+  assert.equal(web.source.querySelector('.pdf-cloud-icon'),null);
+});
+test('card title opens and menu rename reuses editable title; unified menu keeps all actions',async()=>{
+  const d=doc();let opens=0;const changes=[];
+  const title=createEditableTitle(d,book,{onOpen:()=>opens++,menuOnly:true,onSave:async value=>changes.push(value)});
+  d.body.append(title);
+  title.querySelector('.record-title-link').click();
+  assert.equal(opens,1);
+  const menu=createReadingStatusMenu(d,book,{combined:true,onStatus:s=>changes.push(s),onRename:()=>title.startEditing(),onDetails:()=>changes.push('details'),onRemove:()=>changes.push('remove'),categoryMount:d.createElement('div')});
+  d.body.append(menu);
+  assert.ok(menu.classList.contains('record-more-menu'));
+  menu.querySelector('[data-menu-action=rename]').click();
+  assert.equal(title.dataset.editing,'true');
+  const input=title.querySelector('input');input.value='Renamed';
+  input.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(title.querySelector('.record-title-link').textContent,'Renamed');
+  assert.equal(title.querySelector('.title-edit-button').hidden,true);
+  menu.querySelector('[data-reading-status=finished]').click();
+  menu.querySelector('[data-menu-action=details]').click();
+  menu.querySelector('.danger').click();
+  assert.deepEqual(changes,['Renamed','finished','details','remove']);
+});
+test('card CSS uses four columns at desktop and shared theme tokens',async()=>{
+  const css=await readFile('src/styles.css','utf8');
+  assert.match(css,/\.record-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,minmax\(0,1fr\)\)/);
+  assert.match(css,/\.record-card\s*\{[^}]*background:\s*var\(--card\)/);
+});
