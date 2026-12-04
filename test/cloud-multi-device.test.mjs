@@ -126,7 +126,7 @@ test('disabled mode, expiry and account switching never silently send old accoun
   s.setMode('u','off');A.setPage(90);
   assert.equal((await A.client.sync()).state,'disabled');
   assert.equal((await B.client.sync()).state,'disabled');
-  s.setMode('u','orna_cloud');await A.client.sync();assert.equal(A.page,10);
+  s.setMode('u','orna_cloud');await A.client.sync();assert.equal(A.page,90);
   const before=s.requests.length;
   A.data[ACCOUNT_KEY].expiresAt=0;
   assert.equal((await A.client.sync()).state,'signed-out');
@@ -135,9 +135,9 @@ test('disabled mode, expiry and account switching never silently send old accoun
   assert.equal((await A.client.sync()).state,'account-changed');
   assert.equal(await s.latest('v'),undefined);
   await A.client.attach();await A.client.sync();
-  assert.equal((await s.latest('v')).page,10);
+  assert.equal((await s.latest('v')).page,90);
   A.setPage(20);await A.client.sync();await B.client.sync();
-  assert.equal(B.page,10);assert.equal((await s.latest()).page,10);
+  assert.equal(B.page,90);assert.equal((await s.latest()).page,90);
   assert.equal((await s.latest('v')).page,20);
 });
 test('matching native baseline on initial reconciliation permits continued reading without reopening',async()=>{
@@ -251,4 +251,33 @@ test('same-page later reading is an operation, but cloud restores never invent o
   const before=s.mutations.length;
   await A.client.sync();await B.client.sync();
   assert.equal(s.mutations.length,before);
+});
+
+
+test('pause preserves exact pending progress mutation across restart and resume',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(10,1000);await A.client.sync();await B.client.sync();
+  A.setPage(40,2000);
+  A.fault.before=async path=>{if(path.endsWith('/push'))throw Error('offline before commit');};
+  await assert.rejects(A.client.sync(),/offline before commit/);
+  const saved=structuredClone(A.data[CLOUD_KEY]);
+  A.fault.before=null;s.setMode('u','off');
+  assert.equal((await A.client.sync()).state,'disabled');
+  assert.deepEqual(A.data[CLOUD_KEY].pending,saved.pending);
+  assert.deepEqual(A.data[CLOUD_KEY].known,saved.known);
+  A.restart();s.setMode('u','orna_cloud');await A.client.sync();await B.client.sync();
+  assert.equal(B.page,40);
+  assert.equal((await s.latest()).mutation_id,Object.values(saved.pending)[0].mutation_id);
+});
+
+test('paused reading survives lost acknowledgement and later backward navigation',async()=>{
+  const s=setup(),{A,B}=s;
+  A.setPage(10,1000);await A.client.sync();await B.client.sync();
+  A.setPage(40,2000);A.fault.after=async path=>{if(path.endsWith('/push'))throw Error('lost acknowledgement');};
+  await assert.rejects(A.client.sync(),/lost acknowledgement/);
+  A.fault.after=null;s.setMode('u','off');await A.client.sync();
+  const count=s.mutations.length;
+  A.setPage(5,3000);await A.client.sync();assert.equal(s.mutations.length,count);
+  A.restart();s.setMode('u','orna_cloud');await A.client.sync();await B.client.sync();
+  assert.equal(B.page,5);assert.equal((await s.latest()).operation_at,3000);
 });

@@ -112,7 +112,7 @@ test('full refresh reconciles all saved online PDFs including unopened records b
   assert.ok(data.books.every(b=>b.progress.page===86&&b.nativeProgressRestore==='pending'));
 });
 
-test('disabling cloud releases the cloud restore guard so local native progress becomes authoritative',async()=>{
+test('pausing cloud preserves restore guard against stale native snapshots',async()=>{
   const s=setup();
   s.setMode('orna_cloud');
   const key=await recordKey('a',s.data.books[0]);
@@ -123,7 +123,8 @@ test('disabling cloud releases the cloud restore guard so local native progress 
   await s.client.sync();
   const {applyNativeProgress,edgePdfRecordId}=await import('../src/native-progress.mjs');
   const next=applyNativeProgress(s.data.books,new Map([[edgePdfRecordId(url),{page:12,stamp:1}]]));
-  assert.equal(next[0].progress.page,12);
+  assert.equal(next[0].progress.page,86);
+  assert.equal(next[0].nativeProgressRestore,'pending');
 });
 
 test('changing URL preference does not erase an observed progress revision or lose a pending local page',async()=>{

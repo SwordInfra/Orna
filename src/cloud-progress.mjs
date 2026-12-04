@@ -133,24 +133,12 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       cfg=fresh(userId,mode,updatedAt);
       await storage.set({[CLOUD_KEY]:cfg});
     }else if(cfg.mode!==mode){
-      // A legacy local opt-in or changed provider must never reuse a revision
-      // from a different mode. First pull after reactivation reconciles remote.
-      let previousBooks,nextBooks;
-      if(mode==='off'){
-        const {books=[]}=await records.list();
-        const ids=new Set(Object.values(cfg.known||{}).map(k=>k.bookId));
-        const next=books.map(book=>{
-          if(!book.nativeProgressRestore||(!ids.has(book.id)&&book.nativeProgressRestoreSource!=='cloud')||book.nativeProgressRestoreSource==='import')return book;
-          const result={...book};
-          delete result.nativeProgressRestore;
-          delete result.nativeProgressRestoreSource;
-          delete result.nativeProgressSample;
-          return result;
-        });
-        if(next.some((b,i)=>b!==books[i])){previousBooks=books;nextBooks=next;}
-      }
-      cfg={...cfg,mode,settingsUpdatedAt:updatedAt,known:{},pending:{},cursor:0,lastSyncAt:null};
-      if(nextBooks)await records.replace(nextBooks,{[CLOUD_KEY]:cfg},previousBooks);else await storage.set({[CLOUD_KEY]:cfg});
+      // Off pauses the same provider; preserve its CAS baseline, exact
+      // pending mutation and native restore guard. A different provider
+      // must never inherit those revisions or pending operations.
+      const pauseTransition=['off','orna_cloud'].includes(cfg.mode)&&['off','orna_cloud'].includes(mode);
+      cfg={...cfg,mode,settingsUpdatedAt:updatedAt,...(pauseTransition?{}:{known:{},pending:{},cursor:0,lastSyncAt:null})};
+      await storage.set({[CLOUD_KEY]:cfg});
     }else if(cfg.settingsUpdatedAt!==updatedAt){
       // Product preferences (including the preferred PDF URL) are not a
       // progress-provider transition. Keep the last observed CAS revision.

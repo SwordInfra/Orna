@@ -61,9 +61,13 @@ A later edit after an ambiguous push is not silently lost. Existing online
 PDF local IDs, native page state and linked local paths survive remote
 metadata updates.
 
-On a confirmed mode change, pending mutations/deletion intents are discarded;
-Unrelated settings revisions do not discard pending work.
-Off never contacts library endpoints. Guest and each authenticated account use separate local libraries; no
+Off pauses the same provider without losing pending mutations, deletion
+intents or confirmed revisions. Explicit same-account changes made while
+paused are reconciled when Orna Cloud is re-enabled, provided the catalog
+was previously consented. Off never contacts library endpoints; a never
+consented local library does not journal cloud deletes. Unrelated settings
+revisions do not discard pending work. Different provider transitions do
+not reuse another provider's pending operations. Guest and each authenticated account use separate local libraries; no
 account attachment or cross-account data transfer occurs. Account
 credentials are rechecked before requests and storage commits.
 

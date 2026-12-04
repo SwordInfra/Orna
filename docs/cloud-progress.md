@@ -12,8 +12,10 @@ browser preference. The extension Settings dialog displays the current mode, ref
 provider. Google Drive and Evernote are future options. The extension reads
 GET /api/orna/v1/settings using its existing bearer token at every cycle and
 dispatches through a provider adapter registry. No setting or network error
-may fall back to native cloud sync. A change of sync mode (not a change of PDF URL preference or other settings) resets the local revision
-baseline so an initial pull reconciles remote progress. Switching accounts on
+may fall back to native cloud sync. Off pauses the same provider, preserving local revision baselines, pending
+mutations and native restore guards. Re-enabling Orna Cloud reconciles
+retained data with local reading operations; a different provider cannot
+reuse these baselines. Switching accounts on
 an associated installation requires explicit device attachment; sign-out pauses
 sync. Off stops synchronization on all signed-in devices without deleting
 cloud copies or local books. The server also rejects inactive-mode progress
@@ -59,7 +61,8 @@ Before sending, persist the exact CAS mutation ID, page, operation time,
 device and base revision in account-scoped storage. Retry an uncommitted
 mutation with the same identity across restarts. Acknowledging a lost
 response does not overwrite later local reading. Pending operations are
-not transferred across accounts or sync modes.
+retained across Off/On of the same provider, never transferred across
+accounts or different providers.
 Backend support requires swordlab-website #128 and D1 migration 0017.
 Guest data remains separate. Cloud Sync mode lifecycle is tracked in #211.
 
