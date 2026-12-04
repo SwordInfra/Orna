@@ -46,7 +46,22 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
     trigger.setAttribute('aria-label',t('阅读状态')+' · '+book.title+' · '+statusLabel(getReadingStatus(book)));
   }else{
     details.classList.add('record-more-menu');
-    trigger.textContent='⋯';
+    if(combined){
+      const ns='http://www.w3.org/2000/svg';
+      const icon=doc.createElementNS(ns,'svg');
+      icon.setAttribute('class','card-more-icon');
+      icon.setAttribute('viewBox','0 0 16 16');
+      icon.setAttribute('aria-hidden','true');
+      icon.setAttribute('focusable','false');
+      for(const x of [3,8,13]){
+        const dot=doc.createElementNS(ns,'circle');
+        dot.setAttribute('cx',String(x));
+        dot.setAttribute('cy','8');
+        dot.setAttribute('r','1.3');
+        icon.append(dot);
+      }
+      trigger.append(icon);
+    }else trigger.textContent='⋯';
     trigger.setAttribute('aria-label',t('操作：{0}',book.title));
     trigger.title=t('更多操作');
   }

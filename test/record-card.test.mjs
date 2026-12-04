@@ -72,3 +72,21 @@ test('card CSS uses four columns at desktop and shared theme tokens',async()=>{
   assert.match(css,/\.record-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(css,/\.record-card\s*\{[^}]*background:\s*var\(--card\)/);
 });
+
+test('card overflow trigger uses a fixed-vector three-dot icon instead of a font glyph',()=>{
+  const d=doc();
+  const card=createReadingStatusMenu(d,book,{combined:true,onStatus(){}});
+  const trigger=card.querySelector('summary');
+  const svg=trigger.querySelector('svg.card-more-icon');
+  assert.ok(svg);
+  assert.equal(svg.getAttribute('viewBox'),'0 0 16 16');
+  assert.equal(svg.getAttribute('aria-hidden'),'true');
+  assert.equal(trigger.textContent,'');
+  assert.equal(svg.querySelectorAll('circle').length,3);
+  for(const circle of svg.querySelectorAll('circle')){
+    const x=Number(circle.getAttribute('cx')),y=Number(circle.getAttribute('cy')),r=Number(circle.getAttribute('r'));
+    assert.ok(x-r>0&&x+r<16&&y-r>0&&y+r<16);
+  }
+  assert.ok(trigger.getAttribute('aria-label'));
+  assert.equal(createReadingStatusMenu(d,book,{onRemove(){}}).querySelector('summary').textContent,'⋯');
+});

@@ -983,15 +983,16 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .record-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }
 .record-card { min-width:0; min-height:130px; display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
 .record-card:hover,.record-card:focus-within { border-color:var(--accent-border); }
-.card-top { display:grid; grid-template-columns:auto minmax(0,1fr) 18px; gap:7px; align-items:start; min-height:65px; }
+.card-top { display:grid; grid-template-columns:auto minmax(0,1fr) 22px; gap:7px; align-items:start; min-height:65px; }
 .record-card .record-cover { width:45px; height:65px; border-radius:4px; }
 .record-card .record-description { align-self:start; overflow:visible; }
 .record-card .inline-title-editor { height:auto; min-height:36px; margin:0; align-items:flex-start; }
 .record-card .record-title-link { font:inherit; font-size:13px; font-weight:650; line-height:1.35; padding:0; border:0; border-radius:3px; background:transparent; color:var(--ink); text-align:left; cursor:pointer; white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; min-width:0; max-height:2.7em; }
 .record-card .record-title-link:hover { color:var(--accent-dark); }
 .record-card .inline-title-input { height:27px; font-size:12px; }
-.record-card .record-more-menu summary { background:transparent; border:0; width:18px; height:22px; padding:0; color:var(--muted); line-height:1; }
-.record-card .record-more-menu summary:hover,.record-card .record-more-menu[open] summary { color:var(--accent-dark); background:var(--accent-pale); }
+.library #view-records .record-card .record-more-menu > summary { box-sizing:border-box; display:grid; place-items:center; width:22px; height:22px; min-width:0; padding:0; border:0; background:var(--record-control); color:var(--accent-dark); }
+.library #view-records .record-card .record-more-menu > summary:hover,.library #view-records .record-card .record-more-menu[open] > summary { background:var(--accent-soft); }
+.card-more-icon { display:block; width:14px; height:14px; fill:currentColor; pointer-events:none; }
 .card-source { display:flex; align-items:center; gap:4px; margin-top:3px; min-width:0; }
 .card-source .source-tag { padding:0; background:transparent; color:var(--muted); font-size:11px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card-source .pdf-cloud-icon { width:15px; height:15px; flex-basis:15px; }

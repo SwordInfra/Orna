@@ -530,9 +530,22 @@ try {
     assert.ok(layout.slice(0,expected).every(c=>Math.abs(c.y-layout[0].y)<1&&Math.abs(c.w-layout[0].w)<1));
     assert.ok(layout[expected].y>layout[0].y);
   };
+  const assertCardMoreIcons=async()=>{
+    const geometry=await cards.evaluateAll(nodes=>nodes.map(card=>{
+      const trigger=card.querySelector('.record-more-menu > summary');
+      const icon=trigger.querySelector('.card-more-icon');
+      const b=trigger.getBoundingClientRect(),i=icon.getBoundingClientRect(),c=card.getBoundingClientRect();
+      return {buttonWidth:b.width,buttonHeight:b.height,iconWidth:i.width,iconHeight:i.height,
+        centered:Math.abs((b.left+b.right)-(i.left+i.right))<1&&Math.abs((b.top+b.bottom)-(i.top+i.bottom))<1,
+        contained:i.left>b.left&&i.right<b.right&&i.top>b.top&&i.bottom<b.bottom&&b.right<c.right};
+    }));
+    for(const box of geometry)assert.deepEqual(box,{buttonWidth:22,buttonHeight:22,iconWidth:14,iconHeight:14,centered:true,contained:true});
+  };
   await assertCardColumns(4);
+  await assertCardMoreIcons();
   await page.setViewportSize({width:790,height:720});
   await assertCardColumns(2);
+  await assertCardMoreIcons();
   await page.setViewportSize({width:1600,height:720});
   const card=cards.first();
   await card.locator('.record-more-menu summary').click();
@@ -1175,6 +1188,7 @@ try {
     await page.locator('[data-record-view=grid]').click();
     await page.locator('.record-card').first().waitFor();
     assert.equal(await page.locator('.record-card').first().evaluate(el=>getComputedStyle(el).backgroundColor),layout.panel);
+    await assertCardMoreIcons();
     if(shots)await page.screenshot({path:join(shots,'card-records-'+theme+'.png')});
     await page.locator('[data-record-view=list]').click();
     await waitForRecordPalette(theme);
