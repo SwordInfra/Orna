@@ -375,7 +375,7 @@ function recordRow(book,grid=false) {
   },{compact:grid});
   const description = text('div', 'record-description', '');
   const title=createEditableTitle(document,book,{
-    onOpen:grid?openRecord:undefined,menuOnly:grid,
+    onOpen:grid?openRecord:undefined,
     titleClass:'record-title',
     onSave:async title=>{
       await command('rename-record',{bookId:book.id,title});
@@ -427,7 +427,7 @@ function recordRow(book,grid=false) {
   const onError=error=>{$('#records-status').textContent=translateError(error);};
   const menu=grid?null:createReadingStatusMenu(document,book,{onStatus,onError});
   const more = createReadingStatusMenu(document,book,{
-    ...(grid?{combined:true,onStatus,onRename:()=>title.startEditing(),onDetails:()=>{
+    ...(grid?{combined:true,onStatus,onDetails:()=>{
       $('#record-details-name').textContent=book.title;
       const metadata=createRecordMetadata(document,book,state.coverStatuses[book.id],{
         ...metadataOptions,pdfStorageStatus:state.pdfStorageStatuses[book.id]

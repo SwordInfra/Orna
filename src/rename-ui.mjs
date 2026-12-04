@@ -3,7 +3,7 @@ import { MAX_RECORD_TITLE_LENGTH } from './core.mjs';
 
 // One unobtrusive icon; the editor replaces the title in its existing row.
 // Storage refreshes are deferred until editing ends (see createMenuSafeRender).
-export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='',onOpen,menuOnly=false}={}) {
+export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='',onOpen}={}) {
   const root=doc.createElement('span');
   root.className='inline-title-editor';
   const title=doc.createElement(onOpen?'button':'strong');
@@ -13,7 +13,6 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
   if(onOpen){title.type='button';title.classList.add('record-title-link');title.addEventListener('click',onOpen);}
   const pencil=doc.createElement('button');
   pencil.type='button';
-  pencil.hidden=menuOnly;
   pencil.className='title-edit-button';
   pencil.title=t('修改标题');
   pencil.setAttribute('aria-label',t('修改标题：{0}',book.title));
@@ -44,8 +43,8 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
     input.disabled=false;
     input.setCustomValidity('');
     title.hidden=false;
-    pencil.hidden=menuOnly;
-    if(focus)(menuOnly?title:pencil).focus({preventScroll:true});
+    pencil.hidden=false;
+    if(focus)pencil.focus({preventScroll:true});
     root.dispatchEvent(new doc.defaultView.CustomEvent('title-edit-end',{bubbles:true,detail:{blur}}));
   }
   function startEditing(){
@@ -57,7 +56,6 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
     input.focus({preventScroll:true});input.select();
   }
   pencil.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();startEditing();});
-  root.startEditing=startEditing;
   input.addEventListener('click',event=>event.stopPropagation());
   input.addEventListener('input',()=>input.setCustomValidity(''));
   input.addEventListener('blur',()=>{if(!busy)finish({blur:true});});

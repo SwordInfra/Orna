@@ -530,22 +530,43 @@ try {
     assert.ok(layout.slice(0,expected).every(c=>Math.abs(c.y-layout[0].y)<1&&Math.abs(c.w-layout[0].w)<1));
     assert.ok(layout[expected].y>layout[0].y);
   };
+  const assertCardMoreIcons=async()=>{
+    const geometry=await cards.evaluateAll(nodes=>nodes.map(card=>{
+      const trigger=card.querySelector('.record-more-menu > summary');
+      const icon=trigger.querySelector('.card-more-icon');
+      const b=trigger.getBoundingClientRect(),i=icon.getBoundingClientRect(),c=card.getBoundingClientRect();
+      return {buttonWidth:b.width,buttonHeight:b.height,iconWidth:i.width,iconHeight:i.height,
+        centered:Math.abs((b.left+b.right)-(i.left+i.right))<1&&Math.abs((b.top+b.bottom)-(i.top+i.bottom))<1,
+        contained:i.left>b.left&&i.right<b.right&&i.top>b.top&&i.bottom<b.bottom&&b.right<c.right};
+    }));
+    for(const box of geometry)assert.deepEqual(box,{buttonWidth:22,buttonHeight:22,iconWidth:14,iconHeight:14,centered:true,contained:true});
+  };
   await assertCardColumns(4);
+  await assertCardMoreIcons();
   await page.setViewportSize({width:790,height:720});
   await assertCardColumns(2);
+  await assertCardMoreIcons();
   await page.setViewportSize({width:1600,height:720});
   const card=cards.first();
   await card.locator('.record-more-menu summary').click();
+  const grouped=card.locator('.card-action-panel');
+  assert.equal(await grouped.locator('.reading-menu-header').count(),0);
+  assert.equal(await grouped.locator('[data-menu-action=rename]').count(),0);
+  assert.equal(await grouped.locator('.card-menu-divider').count(),3);
+  assert.equal(await grouped.locator('.card-menu-status-group [data-reading-status]').count(),3);
+  assert.equal(await grouped.locator('.card-menu-status-group .selected').count(),1);
+  assert.equal(await grouped.locator('.card-menu-section-title').textContent(),'阅读状态');
   await card.locator('[data-menu-action=details]').click();
   const details=page.locator('#record-details-dialog');
   await details.waitFor();
   assert.match(await details.textContent(),/Paging article 21.*example\.invalid\/paging-21/s);
   await details.locator('button').click();
-  await card.locator('.record-more-menu summary').click();
-  await card.locator('[data-menu-action=rename]').click();
+  const pencil=card.locator('.title-edit-button');
+  assert.equal(await pencil.isVisible(),true);
+  await pencil.click();
   await card.locator('.inline-title-input').waitFor();
   await card.locator('.inline-title-input').press('Escape');
-  assert.equal(await card.locator('.title-edit-button').isVisible(),false);
+  assert.equal(await pencil.isVisible(),true);
   await page.locator('#search').fill('');
   await page.waitForFunction(()=>document.querySelectorAll('.record-card').length===24);
   await page.locator('[data-page="2"]').click();
@@ -1175,6 +1196,24 @@ try {
     await page.locator('[data-record-view=grid]').click();
     await page.locator('.record-card').first().waitFor();
     assert.equal(await page.locator('.record-card').first().evaluate(el=>getComputedStyle(el).backgroundColor),layout.panel);
+    await assertCardMoreIcons();
+    const menuCard=page.locator('.record-card').first();
+    await menuCard.locator('.record-more-menu summary').click();
+    const actionPanel=menuCard.locator('.card-action-panel');
+    const menuTheme=await actionPanel.evaluate(panel=>{
+      const danger=panel.querySelector('.danger');
+      const selected=panel.querySelector('.selected');
+      const expected=document.createElement('span');
+      expected.style.color='var(--danger)';
+      expected.style.backgroundColor='var(--accent-pale)';
+      panel.append(expected);
+      const style=getComputedStyle(expected);
+      const result={danger:getComputedStyle(danger).color===style.color,icon:getComputedStyle(danger.querySelector('svg')).color===style.color,selected:getComputedStyle(selected).backgroundColor===style.backgroundColor};
+      expected.remove();return result;
+    });
+    assert.deepEqual(menuTheme,{danger:true,icon:true,selected:true});
+    if(shots)await actionPanel.screenshot({path:join(shots,'card-actions-'+theme+'.png')});
+    await menuCard.locator('.record-more-menu summary').click();
     if(shots)await page.screenshot({path:join(shots,'card-records-'+theme+'.png')});
     await page.locator('[data-record-view=list]').click();
     await waitForRecordPalette(theme);
