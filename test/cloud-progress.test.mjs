@@ -7,13 +7,13 @@ const token='a'.repeat(43), url='https://example.test/private.pdf?q=secret';
 const book=(page=12)=>({id:'local',kind:'pdf',type:'online',tracked:true,url,progress:{version:2,page,updatedAt:100}});
 function setup(){
   const data={books:[book()], [ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
-  let user='a', remote=null, fail=false, mode='off', denied=false, updatedAt=100, preference='source';
+  let user='a', remote=null, fail=false, mode='off', denied=false, updatedAt=100, preference='source',localSettings={};
   const calls=[];
   const storage=fixtureStorage(data);
   const fetcher=async(path,opts)=>{
     calls.push([path,opts.body?JSON.parse(opts.body):null]);
     if(fail)throw Error('offline');
-    if(path.endsWith('/settings'))return Response.json({user_id:user,sync_mode:mode,updated_at:updatedAt,online_pdf_preference:preference});
+    if(path.endsWith('/settings'))return Response.json({user_id:user,sync_mode:mode,updated_at:updatedAt,online_pdf_preference:preference,...localSettings});
     if(path.endsWith('/me'))return Response.json({user:{id:user}});
     if(denied)return Response.json({error:'sync_mode_inactive'},{status:409});
     const body=JSON.parse(opts.body);
@@ -23,7 +23,7 @@ function setup(){
     remote={key:change.key,page:change.page,revision:change.base_revision+1,device_id:change.device_id,mutation_id:change.mutation_id,updated_at:101};
     return Response.json({results:[{key:change.key,status:'applied',record:remote}]});
   };
-  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v,setMode:v=>mode=v,setDenied:v=>denied=v,setPreference:v=>{preference=v;updatedAt++;}};
+  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v,setMode:v=>mode=v,setLocalSettings:v=>{localSettings=v;updatedAt++;},setDenied:v=>denied=v,setPreference:v=>{preference=v;updatedAt++;}};
 }
 test('account-scoped deterministic keys; exclude local files and untracked records',async()=>{
   assert.equal(await recordKey('a',book()),await recordKey('a',{...book(),id:'another',url:url+'#page=7'}));
@@ -224,4 +224,30 @@ test('local PDF progress key is account scoped and independent of device file pa
   assert.equal(await recordKey('a',{...local,url:'file:///C:/another.pdf'}),key);
   assert.notEqual(await recordKey('b',local),key);
   assert.notEqual(await recordKey('a',{...local,cloudLocalId:crypto.randomUUID()}),key);
+});
+
+
+test('local PDF page progress is independent of file cloud storage when server advertises separate permission',async()=>{
+  const s=setup();
+  const local={...book(),type:'local',cloudLocalId:crypto.randomUUID(),url:'file:///Users/example/book.pdf'};
+  s.data.books=[local];
+  s.setMode('orna_cloud');
+  s.setLocalSettings({sync_local_pdfs:false,local_pdf_progress_sync:true});
+  await s.client.sync();
+  assert.equal(s.getRemote()?.page,12);
+  const key=await recordKey('a',local);
+  s.setRemote({key,page:86,revision:2});
+  await s.client.sync({pullOnly:true});
+  assert.equal(s.data.books[0].progress.page,86);
+  const count=()=>s.calls.filter(([p])=>p.includes('/progress/')).length;
+  const before=count();
+  s.setLocalSettings({sync_local_pdfs:true,local_pdf_progress_sync:false});
+  await s.client.sync();
+  assert.equal(count(),before,'explicit permission overrides storage toggle');
+  s.setLocalSettings({sync_local_pdfs:false});
+  await s.client.sync();
+  assert.equal(count(),before,'legacy storage-off semantics preserved');
+  s.setLocalSettings({sync_local_pdfs:true});
+  await s.client.sync();
+  assert.ok(count()>before,'legacy storage-on remains compatible');
 });

@@ -2,7 +2,7 @@
 
 The first version synchronizes the current page of explicitly saved online PDFs
 with identical normalized URLs, not library contents. Each device must already
-have the record. Saved local PDFs also synchronize pages when Sync local PDFs is enabled and catalog consent is granted, using an account-scoped local UUID rather than a path. Webpages remain outside the progress scope.
+have the record. Saved local PDFs also synchronize pages after catalog consent using an account-scoped local UUID rather than a path. With the commercial settings contract, the explicit local_pdf_progress_sync permission is independent of Sync local PDFs (file archive opt-in). Legacy servers without this field retain the previous storage-toggle behavior. Webpages remain outside the progress scope.
 Third-party cloud storage and native Chrome progress capture are separate work. No document or plaintext URL
 leaves the browser via this service.
 
