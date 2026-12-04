@@ -45,14 +45,21 @@ function createBadge(doc){
 
 // Discovery and native update decisions are shared by both views through the
 // event-driven background controller. A transient popup cannot lose intent.
-export function installCrxUpdateUI(doc=document,api=chrome){
+export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
  const runtime=api.runtime,manifest=runtime.getManifest();
  if(!isCrxDistribution(manifest))return null;
  const card=doc.querySelector('#settings-update'),header=doc.querySelector('header');
  if(!card||!header)return null;
  const banner=doc.createElement('section');
  banner.className='crx-update-banner crx-update-pop';banner.hidden=true;
- banner.innerHTML=icon+'<span role="status" aria-live="polite"></span><button class="icon-button" type="button" data-dismiss>×</button>';
+ banner.innerHTML='<button type="button" data-open-update>'+icon+'<span role="status" aria-live="polite"></span></button><button class="icon-button" type="button" data-dismiss>×</button>';
+ const openUpdate=banner.querySelector('[data-open-update]');
+ openUpdate.addEventListener('click',()=>{
+  if(onOpenUpdate){onOpenUpdate();return;}
+  // The compact popup already has its own settings dialog.
+  if(!card.closest('dialog')?.open)doc.querySelector('#open-settings')?.click();
+  card.scrollIntoView({block:'start',behavior:'instant'});
+ });
  banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
  header.after(banner);
  const check=card.querySelector('[data-check]'),install=card.querySelector('[data-install]'),status=card.querySelector('.crx-update-status');
@@ -75,7 +82,7 @@ export function installCrxUpdateUI(doc=document,api=chrome){
   status.hidden=!message;status.textContent=message?t(message):'';
   for(const badge of doc.querySelectorAll('[data-update-badge]'))badge.hidden=!pending;
   banner.hidden=!pending||state.dismissed===pending;
-  banner.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
+  openUpdate.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
   banner.querySelector('[data-dismiss]').disabled=working;
  }
  function apply(next){

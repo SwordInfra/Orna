@@ -25,12 +25,12 @@ function fixture({stored,installed=manifest,granted=false}={}){
    reply:async(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;await controller.snapshot();},
    failReload:()=>{fail=true;},get stored(){return stored;}};
 }
-async function page(path,api,inline=false){
+async function page(path,api,inline=false,options={}){
  const win=new JSDOM(await readFile(path,'utf8')).window;windows.push(win);
  const doc=win.document;
  const settings=installSettings(doc,undefined,async()=>({ok:true}),{inline,manifest:api.runtime.getManifest()});
  const about=installAbout(doc,api.runtime.getManifest());
- const ui=installCrxUpdateUI(doc,api);
+ const ui=installCrxUpdateUI(doc,api,options);
  await tick();
  return {doc,settings,about,ui};
 }
@@ -127,7 +127,9 @@ test('unpacked builds retain the informational About card',async()=>{
 
 test('full library scroll spy sees the CRX section and About remains last',async()=>{
  const {installSettingsNavigation}=await import('../src/settings-navigation.mjs');
- const x=fixture(),{doc,settings}=await page('src/library.html',x.api,true);
+ const x=fixture();
+ let navigateUpdate;
+ const {doc,settings,ui}=await page('src/library.html',x.api,true,{onOpenUpdate:()=>navigateUpdate()});
  const ids=['general','appearance','permissions','cloud','backup','update','about'];
  assert.deepEqual([...doc.querySelectorAll('#settings-nav [data-settings-section]')].map(b=>b.dataset.settingsSection),ids);
  assert.deepEqual([...settings.querySelectorAll(':scope > .settings-card')].map(s=>s.id),ids.map(id=>'settings-'+id));
@@ -143,7 +145,9 @@ test('full library scroll spy sees the CRX section and About remains last',async
  const nav=installSettingsNavigation(doc);
  nav.reset();
  const {openSettingsRoute}=await import('../src/settings-navigation.mjs');
- let opened=0;assert.equal(openSettingsRoute('#settings-update',()=>{opened++;nav.reset();},nav),true);
+ let opened=0;navigateUpdate=()=>openSettingsRoute('#settings-update',()=>{opened++;nav.reset();},nav);
+ await x.emit('0.0.60');
+ ui.banner.querySelector('[data-open-update]').click();
  assert.equal(opened,1);
  assert.equal(scroll.scrollTop,750);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
@@ -161,4 +165,36 @@ test('success route requires a real completion receipt and consumes it once',asy
  const {openSettingsRoute}=await import('../src/settings-navigation.mjs');
  const routes=[];assert.equal(openSettingsRoute('#settings-update-success',()=>routes.push('settings'),{open:s=>routes.push(s)}),true);
  assert.deepEqual(routes,['settings','update']);
+});
+
+
+test('notification opens the update section in the current library, not the install action',async()=>{
+ const x=fixture();
+ let opened=0;
+ const {doc,ui}=await page('src/library.html',x.api,true,{onOpenUpdate:()=>{opened++;}});
+ await x.emit('0.0.60');
+ const action=ui.banner.querySelector('button[data-open-update]');
+ assert.ok(action,'notification must be a keyboard-accessible button');
+ assert.equal(action.type,'button');
+ assert.match(action.textContent,/0\.0\.60/);
+ action.querySelector('svg').dispatchEvent(new doc.defaultView.MouseEvent('click',{bubbles:true}));
+ action.querySelector('span').click();
+ assert.equal(opened,2);
+ assert.deepEqual(x.calls,[]);
+ assert.equal(ui.banner.hidden,false);
+ ui.banner.querySelector('[data-dismiss]').click();await tick();
+ assert.equal(opened,2);assert.equal(ui.banner.hidden,true);
+});
+test('popup notification opens its existing settings dialog and scrolls to Software Update',async()=>{
+ const x=fixture();
+ const {doc,ui,settings}=await page('src/popup.html',x.api);
+ let scrolls=0,opens=0;
+ settings.showModal=()=>{settings.setAttribute('open','');opens++;};
+ ui.card.scrollIntoView=options=>{assert.equal(options.block,'start');scrolls++;};
+ await x.emit('0.0.60');
+ ui.banner.querySelector('[data-open-update]').click();
+ assert.equal(opens,1);assert.equal(scrolls,1);assert.equal(settings.open,true);
+ ui.banner.querySelector('[data-open-update]').click();
+ assert.equal(opens,1);assert.equal(scrolls,2);
+ assert.deepEqual(x.calls,[]);
 });
