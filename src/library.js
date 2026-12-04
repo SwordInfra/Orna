@@ -53,7 +53,7 @@ $('#exit-settings').addEventListener('click',event=>{
   $('#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
-installCrxUpdateUI();
+installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
 installLibraryConsent(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');

@@ -39,7 +39,9 @@ state through extension session storage. Concurrent views cannot duplicate
 a native request or activation. The installed manifest is authoritative;
 the extension never reports the target as installed until the new runtime
 loads. The red count and dismissible notice indicate a newer discovered or
-staged version. Immediately before an explicitly requested activation, Orna
+staged version. Clicking the notice opens the existing Software Update section
+in either view without starting an update; its close button only dismisses
+the notice. Immediately before an explicitly requested activation, Orna
 persists the source version, staged target and timestamp in local storage.
 The new runtime verifies its installed version and the browser's update event,
 consumes the intent, and focuses or opens Software Update with a one-time
