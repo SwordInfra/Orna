@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {recordKey} from '../src/cloud-progress.mjs';
+import {libraryKey} from '../src/cloud-library.mjs';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 
@@ -43,25 +44,75 @@ function pdf(){
   return Buffer.from(content);
 }
 const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set(), apiRequests=[];
-const tokens=new Map([['a'.repeat(43),'u'],['b'.repeat(43),'u']]);
-let mode='orna_cloud',modeRevision=1;
+const tokens=new Map([['a'.repeat(43),'A'],['b'.repeat(43),'B']]);
+const refreshTokens=new Map([['r'.repeat(43),'A'],['s'.repeat(43),'B']]);
+const blocked=device=>offline.has((device==='A'?'a':'b').repeat(43));
+const userInfo={id:'u',name:'Fixture Reader',email:'reader@example.test'};
+const catalog=new Map(),renewals=[],allowedProgressKeys=new Set();
+let mode='orna_cloud',modeRevision=1,consented=false,localEnabled=false,catalogSequence=0,pdfAvailable=true;
 const server=createServer(async(req,res)=>{
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   try{
-    if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':fixture.length,'cache-control':'no-store'});return res.end(fixture);}
+    if(req.url==='/book.pdf'){if(!pdfAvailable)return json({error:'unavailable'},503);res.writeHead(200,{'content-type':'application/pdf','content-length':fixture.length,'cache-control':'no-store'});return res.end(fixture);}
     if(req.method==='OPTIONS')return json({});
-    const token=req.headers.authorization?.slice(7),user=tokens.get(token);
-    apiRequests.push({path:req.url,authenticated:Boolean(user),device:token==='a'.repeat(43)?'A':token==='b'.repeat(43)?'B':null});
-    if(!user)return json({error:'sign_in_required'},401);
-    if(offline.has(token))return json({error:'unavailable'},503);
-    if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:modeRevision});
+    const token=req.headers.authorization?.slice(7),device=tokens.get(token);
+    if(req.url==='/api/orna/v1/account/refresh'){
+      let raw='';for await(const chunk of req)raw+=chunk;
+      const body=JSON.parse(raw),owner=refreshTokens.get(body.refresh_token);
+      assert.ok(owner,'known fixture refresh token');
+      renewals.push({device:owner,offline:blocked(owner),proposal:body.next_access_token});
+      if(blocked(owner))return json({error:'unavailable'},503);
+      assert.match(body.next_access_token,/^[A-Za-z0-9_-]{43}$/);
+      assert.match(body.next_refresh_token,/^[A-Za-z0-9_-]{43}$/);
+      for(const [old,device] of tokens)if(device===owner&&old!==body.next_access_token)tokens.delete(old);
+      tokens.set(body.next_access_token,owner);
+      refreshTokens.set(body.next_refresh_token,owner);
+      return json({token_type:'Bearer',access_token:body.next_access_token,refresh_token:body.next_refresh_token,
+        expires_at:Date.now()+3600000,device_id:'fixture-'+owner.toLowerCase(),user:userInfo});
+    }
+    apiRequests.push({path:req.url,authenticated:Boolean(device),device:device||null});
+    if(!device)return json({error:'sign_in_required'},401);
+    if(blocked(device))return json({error:'unavailable'},503);
+    if(req.url==='/api/orna/v1/settings')return json({user_id:'u',sync_mode:mode,updated_at:modeRevision,sync_local_pdfs:localEnabled,store_online_pdfs:false});
     if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
-    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>16384)throw Error('oversize');}
+    // PDF bytes/cover storage is outside this local contract fixture.
+    if(req.url.startsWith('/api/orna/v1/pdf-metadata/')||req.url.startsWith('/api/orna/v1/pdf/'))return json({error:'unavailable'},503);
+    let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>192*1024)throw Error('oversize');}
     const body=JSON.parse(raw);
-    if(req.url==='/api/orna/v1/library/list')return json({error:'library_consent_required'},403);
+    if(req.url==='/api/orna/v1/library/consent'){
+      assert.deepEqual(body,{version:1});consented=true;return json({version:1});
+    }
+    if(req.url==='/api/orna/v1/library/list'){
+      if(!consented)return json({error:'library_consent_required'},403);
+      const pending=[...catalog.values()].filter(r=>r.sequence>body.after).sort((a,b)=>a.sequence-b.sequence);
+      const records=pending.slice(0,20);
+      return json({records,next_cursor:records.at(-1)?.sequence??body.after,has_more:pending.length>20});
+    }
+    if(req.url==='/api/orna/v1/library/push'){
+      assert.ok(consented);
+      const results=[];
+      for(const c of body.changes){
+        const old=catalog.get(c.key);
+        if(c.payload)assert.equal(c.key,await libraryKey('u',c.payload));
+        const same=old?.mutation_id===c.mutation_id&&old.revision===c.base_revision+1;
+        if(same){assert.deepEqual(old.payload,c.payload);assert.equal(old.deleted_at,c.deleted_at);
+          results.push({key:c.key,status:'applied',record:old});continue;}
+        const stale=old?.payload===null&&old.deleted_at!==undefined&&
+          (c.payload?c.payload.kind!=='record'||c.payload.created_at<=old.deleted_at:!(c.deleted_at>old.deleted_at));
+        const oldDelete=c.payload===null&&c.deleted_at!==undefined&&old?.payload?.kind==='record'&&old.payload.created_at>c.deleted_at;
+        if((old?.revision||0)!==c.base_revision||(!old&&!c.payload)||stale||oldDelete){
+          results.push({key:c.key,status:'conflict',record:old||null});continue;
+        }
+        const row={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++catalogSequence,mutation_id:c.mutation_id,
+          updated_at:Date.now(),field_times:c.field_times??null,...(c.deleted_at!==undefined?{deleted_at:c.deleted_at}:{})};
+        catalog.set(c.key,row);results.push({key:c.key,status:'applied',record:row});
+        if(c.payload?.source==='local_pdf')allowedProgressKeys.add(await recordKey('u',{tracked:true,kind:'pdf',type:'local',cloudLocalId:c.payload.local_id}));
+      }
+      return json({results});
+    }
     if(req.url==='/api/orna/v1/progress/pull'){
       assert.deepEqual(Object.keys(body),['keys']);
-      assert.ok(body.keys.length>=1&&body.keys.length<=20&&body.keys.every(k=>k===key));
+      assert.ok(body.keys.length>=1&&body.keys.length<=20&&body.keys.every(k=>allowedProgressKeys.has(k)));
       return json({records:body.keys.map(k=>rows.get(k)).filter(Boolean)});
     }
     assert.equal(req.url,'/api/orna/v1/progress/push');
@@ -70,7 +121,7 @@ const server=createServer(async(req,res)=>{
     const results=body.changes.map(c=>{
       assert.deepEqual(Object.keys(c).sort(),['base_revision','device_id','key','mutation_id','operation_at','page']);
       assert.ok(Number.isSafeInteger(c.operation_at)&&c.operation_at>0);
-      assert.equal(c.key,key,'only the saved online PDF may be synchronized');
+      assert.ok(allowedProgressKeys.has(c.key),'only eligible saved PDFs may be synchronized');
       assert.ok(Number.isSafeInteger(c.page)&&c.page>0);
       let r=rows.get(c.key);
       if((r?.revision||0)===c.base_revision&&r?.mutation_id!==c.mutation_id&&(!r?.operation_at||c.operation_at>r.operation_at)){
@@ -85,8 +136,9 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf';
 const key=await recordKey('u',{tracked:true,kind:'pdf',url});
+allowedProgressKeys.add(key);
 let devices=[];
-async function launch(home,token){
+async function launch(home,token,{restore=false}={}){
   const profile=join(home,'.config','microsoft-edge');
   await mkdir(profile,{recursive:true});
   // A retry is limited to browser startup, before credentials, PDF state,
@@ -105,6 +157,7 @@ async function launch(home,token){
       finally{if(done)proc.removeListener('exit',done);}
     };
     const d={proc,profile,async stop(){
+      if(stopped())return;
       if(d.send)await d.send('Browser.close').catch(()=>{});
       d.ws?.close();await d.browser?.close().catch(()=>{});
       if(!stopped()){
@@ -136,6 +189,14 @@ async function launch(home,token){
   d.send=(method,params={},sessionId)=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout '+method));},5000);pending.set(n,[r,j,t]);d.ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));});
   const ext=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='service_worker'&&t.url.endsWith('/src/background.js')),'extension worker');
   d.ctx=d.browser.contexts()[0];d.lib=await d.ctx.newPage();
+  d.token=token;
+  if(restore){
+    // A real process restart, no login injection, no library refresh or
+    // reader reopening. The privacy page is only a read-only observation port.
+    await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/privacy.html');
+    await waitForAsync(d.lib,async()=>(await chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'})).ok);
+    return d;
+  }
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/welcome.html');
   await waitForAsync(d.lib,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
@@ -174,7 +235,7 @@ async function sync(d){
     return state.syncState!=='syncing'&&state;
   },'in-flight cloud batch');
 }
-const book=d=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>x.books.find(b=>b.url===url)),url);
+const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>x.books.find(b=>b.url===url)),source);
 async function viewerPage(d){
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
   if(!target)return null;
@@ -189,10 +250,10 @@ async function turn(d,tab,delta,check){
   await tab.bringToFront();await tab.mouse.move(600,500);await tab.mouse.wheel(0,delta);
   return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'native PDF page changed');
 }
-async function capture(d,p){
+async function capture(d,p,source=url){
   const start=Date.now();
   await d.lib.bringToFront();
-  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
+  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d,source);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
   const discovered=await d.lib.evaluate(()=>chrome.storage.local.get('nativeProgressDb').then(x=>x.nativeProgressDb));
   assert.equal(discovered,pathToFileURL(join(d.profile,'Default','Pdf','pdfSQLite')).href,'must discover own native database');
   assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
@@ -219,7 +280,7 @@ try{
   manifest.host_permissions.push('http://127.0.0.1/*');
   await writeFile(manifestPath,JSON.stringify(manifest));
   await configureCloudFixtureOrigin(payload,origin);
-  const A=await launch(homes[0],'a'.repeat(43));
+  let A=await launch(homes[0],'a'.repeat(43));
   const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
   await wait(()=>viewerPage(A),'A native reader');
   const first=await turn(A,aTab,6800,p=>p>=5&&p<18);
@@ -246,6 +307,7 @@ try{
   await sync(B);await wait(()=>rows.get(key)?.page===competing,'B competing cloud upload');
   const remoteOperation=rows.get(key).operation_at;
   await restored.tab.close();
+  pdfAvailable=false; // the already-loaded native document must remain readable
   const next=await turn(A,aAgain.tab,6500,p=>p>competing);
   await capture(A,next);
   assert.equal((await sync(A)).syncState,'error');
@@ -253,29 +315,121 @@ try{
   assert.equal((await book(A)).progress.page,next);
   const localOperation=(await book(A)).progress.operationAt;
   assert.ok(localOperation>remoteOperation,'later observed reading operation');
-  offline.delete(A.token);await sync(A);
-  await wait(()=>rows.get(key)?.page===next,'retry after API outage');
-  assert.equal(rows.get(key).operation_at,localOperation);
-  await sync(B);
-  assert.equal((await book(B)).progress.page,next);
+  // Finish with a backward turn while the document remains loaded.
+  const finalPage=await turn(A,aAgain.tab,-3500,p=>p<next);
+  await capture(A,finalPage);
+  const finalOperation=(await book(A)).progress.operationAt;
+  assert.ok(finalOperation>localOperation);
+  await aAgain.tab.close();
+  await A.lib.evaluate(async()=>{
+    const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
+    await chrome.storage.local.set({swordlabAccountCredential:{...c,expiresAt:0}});
+  });
+  await A.stop();
+  A=await launch(homes[0],'a'.repeat(43),{restore:true});
+  assert.equal((await book(A)).progress.page,finalPage,'offline restart must retain the last reading action');
+  assert.equal((await book(A)).progress.operationAt,finalOperation);
+  assert.ok(!A.ctx.pages().some(t=>t.url().startsWith(url)),'no open PDF at reconnect');
+  await wait(()=>renewals.some(r=>r.device==='A'&&r.offline),'expired credential attempted renewal while offline',70000);
+  const offlineCredential=await A.lib.evaluate(()=>chrome.storage.local.get('swordlabAccountCredential').then(x=>x.swordlabAccountCredential));
+  assert.equal(offlineCredential.user.id,'u');assert.equal(offlineCredential.expiresAt,0);
+  const proposal=offlineCredential.renewal.next_access_token;
+  offline.delete(A.token);pdfAvailable=true;
+  // No manual sync/status/refresh calls: only observe durable local state
+  // and the server. Production alarms must renew and reconcile both devices.
+  await wait(()=>renewals.some(r=>r.device==='A'&&!r.offline&&r.proposal===proposal),'automatic credential renewal',90000);
+  await wait(()=>rows.get(key)?.page===finalPage&&rows.get(key)?.operation_at===finalOperation,'automatic upload after restart',160000);
+  const renewed=await A.lib.evaluate(()=>chrome.storage.local.get('swordlabAccountCredential').then(x=>x.swordlabAccountCredential));
+  assert.equal(renewed.token,proposal);assert.equal(renewed.renewal,undefined);
+  await wait(async()=>(await book(B))?.progress?.operationAt===finalOperation&&(await book(B))?.progress?.page===finalPage,'automatic remote-device pull',160000);
+  assert.equal((await book(A)).progress.page,finalPage);
+  passed('offline Edge restart, expired credential, durable renewal replay and automatic two-device sync',{page:finalPage});
+
   await command(B,'refresh-native-progress');await sync(B);
-  assert.equal(rows.get(key).page,next,'idle B cannot overwrite A');
-  passed('API outage, later offline reading wins concurrent revision and idle stale snapshot guard',{page:next,competing});
+  await A.lib.goto(new URL('/src/library.html',A.lib.url()).href);
+  await A.lib.waitForSelector('#category-filter .category-trigger');
+  assert.equal(rows.get(key).page,finalPage,'idle B cannot overwrite A');
+  passed('API outage, later offline reading wins concurrent revision and idle stale snapshot guard',{page:finalPage,competing});
   mode='off';modeRevision++;
   assert.equal((await sync(A)).state,'disabled');
   assert.equal((await sync(B)).state,'disabled');
-  assert.equal(rows.get(key).page,next);
+  assert.equal(rows.get(key).page,finalPage);
   passed('disabled mode preserves remote record');
   mode='orna_cloud';modeRevision++;
   const local=join(temp,'local-only.pdf');
   await writeFile(local,fixture);
-  await command(A,'enroll-link',{url:pathToFileURL(local).href,title:'Local only'});
+  const localUrl=pathToFileURL(local).href;
+  await command(A,'enroll-link',{url:localUrl,title:'Local only'});
   await sync(A);
   assert.equal(rows.size,1);
+  passed('local PDF excluded from progress before opt-in');
+
+  // Same-account catalogs start with overlapping and independent additions.
+  // No records or operation timestamps are seeded into browser storage.
+  const aUrl=origin+'/article-a',sharedUrl=origin+'/shared',cUrl=origin+'/article-c';
+  offline.add(A.token);offline.add(B.token);
+  const created=await command(A,'create-category-and-enroll',{url:aUrl,title:'A only',name:'Offline category'});
+  await command(A,'enroll-link',{url:sharedUrl,title:'Shared A'});
+  await command(B,'enroll-link',{url:sharedUrl,title:'Shared B'});
+  await command(B,'enroll-link',{url:cUrl,title:'B only'});
+  offline.delete(A.token);
+  await call(A,'orna-cloud','consent');
+  await sync(A);
+  offline.delete(B.token);
+  await sync(B);await sync(A);
+  const allRecords=d=>d.lib.evaluate(()=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])));
+  const expectedUrls=[url,localUrl,aUrl,sharedUrl,cUrl].sort();
+  for(const d of [A,B]){
+    const list=await wait(async()=>{const list=await allRecords(d);return list.books.length===expectedUrls.length&&list;},'complete same-account union',160000);
+    assert.deepEqual(list.books.map(b=>b.url).sort(),expectedUrls);
+    assert.ok(list.shelves.some(c=>c.name==='Offline category'));
+    assert.equal(list.books.find(b=>b.url===aUrl).shelfId,created.category.id);
+  }
+  passed('same-account offline union, canonical URL deduplication, category and local PDF metadata');
+
+  // Delete while offline, concurrent cloud rename, then let the real
+  // scheduled fallback reconcile. No manual sync after reconnect.
+  offline.add(A.token);
+  const deletedBook=await book(A,aUrl);
+  await command(A,'remove-book',{bookId:deletedBook.id});
+  const state=await A.lib.evaluate(()=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(x=>x.get('ornaCloudLibraryV1')));
+  const deletedKey=await libraryKey('u',{kind:'record',source:'web',url:aUrl});
+  const deletion=state.ornaCloudLibraryV1.deletes[deletedKey];
+  assert.ok(deletion?.deleted_at>0);
+  await command(B,'rename-record',{bookId:(await book(B,aUrl)).id,title:'Concurrent cloud edit'});
+  await wait(()=>catalog.get(deletedKey)?.payload?.title==='Concurrent cloud edit','competing catalog edit');
+  assert.equal(await book(A,aUrl),undefined);
+  offline.delete(A.token);
+  await wait(()=>catalog.get(deletedKey)?.payload===null&&catalog.get(deletedKey)?.deleted_at===deletion.deleted_at,'automatic rebased delete',160000);
+  await wait(async()=>!(await book(B,aUrl)),'other device observes tombstone',160000);
+  assert.equal(await book(A,aUrl),undefined);
+  passed('offline deletion survives concurrent remote edit and automatically converges');
+
+  // An eligible local PDF remains in the browser's native reader. Its
+  // original path and UUID have already been transferred by catalog sync.
+  // The fixture tests progress, not R2 PDF bytes or thumbnail transfer.
+  localEnabled=true;modeRevision++;
+  await sync(A);await sync(B);
+  const localBook=await book(A,localUrl),localKey=await recordKey('u',localBook);
+  assert.ok(localKey&&allowedProgressKeys.has(localKey));
+  offline.add(A.token);
+  const localTab=await A.ctx.newPage();await localTab.goto(localUrl,{waitUntil:'domcontentloaded'});
+  await wait(()=>viewerPage(A),'local PDF native reader');
+  const localForward=await turn(A,localTab,6800,p=>p>=5&&p<18);
+  await capture(A,localForward,localUrl);
+  const localBack=await turn(A,localTab,-3500,p=>p<localForward);
+  await capture(A,localBack,localUrl);
+  const localPdfOperation=(await book(A,localUrl)).progress.operationAt;
+  await localTab.close();
+  assert.ok(!rows.has(localKey),'offline local pages must not reach the server');
+  offline.delete(A.token);
+  await wait(()=>rows.get(localKey)?.page===localBack&&rows.get(localKey)?.operation_at===localPdfOperation,'automatic local PDF upload',160000);
+  await wait(async()=>(await book(B,localUrl))?.progress?.page===localBack,'automatic local PDF remote pull',160000);
+  passed('eligible native local PDF forward/backward offline reading and automatic remote convergence',{page:localBack});
   assert.equal(errors.length,0,errors.join('; '));
   const ids=new Set(mutations.map(m=>m.device_id));
   assert.equal(ids.size,2,'independent device IDs');
-  passed('strict progress request schema, local PDF exclusion and separate device identities',{mutations:mutations.length});
+  passed('strict progress request schema, local PDF opt-in and separate device identities',{mutations:mutations.length});
   report.result='passed';
 }catch(e){
   report.error=e.message;throw e;
