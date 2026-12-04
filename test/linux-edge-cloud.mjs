@@ -426,6 +426,36 @@ try{
   await wait(()=>rows.get(localKey)?.page===localBack&&rows.get(localKey)?.operation_at===localPdfOperation,'automatic local PDF upload',160000);
   await wait(async()=>(await book(B,localUrl))?.progress?.page===localBack,'automatic local PDF remote pull',160000);
   passed('eligible native local PDF forward/backward offline reading and automatic remote convergence',{page:localBack});
+  // Off is a pause of the same consented account catalog, not a reset.
+  mode='off';modeRevision++;
+  assert.equal((await sync(A)).state,'disabled');
+  assert.equal((await sync(B)).state,'disabled');
+  const pausedCatalog=JSON.stringify([...catalog]);
+  const pausedProgress=JSON.stringify([...rows]);
+  const pausedUrl=origin+'/while-paused';
+  await command(A,'enroll-link',{url:pausedUrl,title:'Added while paused'});
+  await command(A,'rename-record',{bookId:(await book(A,sharedUrl)).id,title:'Renamed while paused'});
+  await command(A,'remove-book',{bookId:(await book(A,cUrl)).id});
+  // Exercise a real local PDF page observation while Cloud Sync is Off.
+  const pausedReader=await resume(A,finalPage);
+  const pausedPage=await turn(A,pausedReader.tab,finalPage>10?-3500:3500,p=>p!==finalPage);
+  await capture(A,pausedPage);
+  const pausedOperation=(await book(A)).progress.operationAt;
+  await pausedReader.tab.close();
+  assert.equal((await sync(A)).state,'disabled');
+  assert.equal(JSON.stringify([...catalog]),pausedCatalog);
+  assert.equal(JSON.stringify([...rows]),pausedProgress);
+  assert.equal(await book(A,cUrl),undefined);
+  assert.ok(await book(B,cUrl));
+  mode='orna_cloud';modeRevision++;
+  await sync(A);await sync(B);
+  await wait(async()=>{
+    const [added,renamed,removed,read]=await Promise.all([book(B,pausedUrl),book(B,sharedUrl),book(B,cUrl),book(B)]);
+    return added?.title==='Added while paused'&&renamed?.title==='Renamed while paused'&&!removed&&read?.progress?.page===pausedPage;
+  },'paused changes reconcile after re-enable',160000);
+  assert.equal(rows.get(key).operation_at,pausedOperation);
+  assert.equal((await book(B)).progress.operationAt,pausedOperation);
+  passed('Off retains remote catalog and progress; local additions, edits, deletes and native reading reconcile on resume',{page:pausedPage});
   assert.equal(errors.length,0,errors.join('; '));
   const ids=new Set(mutations.map(m=>m.device_id));
   assert.equal(ids.size,2,'independent device IDs');

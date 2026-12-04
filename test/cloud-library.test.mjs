@@ -110,13 +110,16 @@ test('restored local source paths survive backup and existing device association
   assert.ok(!JSON.stringify(f.calls).includes('file:///b/private.pdf'));
   assert.equal([...f.accounts.get('a').rows.values()].find(r=>r.payload?.source==='local_pdf').payload.url,local.url);
 });
-test('delete after ambiguous first upload is propagated; local off-mode deletion is not',async()=>{
+test('delete after ambiguous first upload is propagated; paused deletion waits for resume',async()=>{
   const f=fixture(),pdf=book('https://example.test/delete.pdf'),a=f.device({books:[pdf],shelves:base().shelves});
   f.lose();await assert.rejects(a.sync({consent:true}));await a.remove(pdf.id);await a.sync();
   const b=f.device();await b.sync();assert.equal(b.data.books.length,0);
   a.data.books.push(book('https://example.test/off.pdf'));await a.sync();await a.sync({mode:'off'});
-  await a.remove(a.data.books[0].id);await a.sync();
-  assert.equal(a.data.books.length,1);
+  const count=f.calls.length;
+  await a.remove(a.data.books[0].id);await a.sync({mode:'off'});
+  assert.equal(a.data.books.length,0);assert.equal(f.calls.length,count);
+  await b.sync();assert.equal(b.data.books.length,1);
+  await a.sync();await b.sync();assert.equal(b.data.books.length,0);
 });
 
 test('category deletion propagates and moves dependent records to Uncategorized',async()=>{
@@ -381,4 +384,52 @@ test('quota rejection preserves offline additions and retries the same durable m
   const row=[...f.accounts.get('a').rows.values()][0];
   assert.equal(row.mutation_id,pending.mutation_id);
   assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+});
+
+
+test('pause preserves ambiguous writes and deletes, resume reconciles later local operations',async()=>{
+  const f=fixture(),pdf=book('https://example.test/pause.pdf'),other=book('https://example.test/keep.pdf');
+  const a=f.device({books:[pdf,other],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books.find(b=>b.id===other.id).title='Before pause';
+  f.lose();await assert.rejects(a.sync(),/response lost/);
+  await a.remove(pdf.id,300);
+  const saved=clone(a.data[LIBRARY_KEY]);
+  const calls=f.calls.length;
+  await a.sync({mode:'off',settingsUpdatedAt:2});
+  assert.deepEqual(a.data[LIBRARY_KEY].pending,saved.pending);
+  assert.deepEqual(a.data[LIBRARY_KEY].deletes,saved.deletes);
+  assert.deepEqual(a.data[LIBRARY_KEY].known,saved.known);
+  a.data.books[0].title='While paused';a.data.books[0].libraryFieldTimes={title:400};
+  await a.sync({mode:'off',settingsUpdatedAt:3});
+  assert.equal(f.calls.length,calls);
+  const restarted=f.device(a.data);
+  await restarted.sync({settingsUpdatedAt:4});await b.sync();
+  assert.equal(b.data.books.length,1);assert.equal(b.data.books[0].title,'While paused');
+  assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(restarted.data[LIBRARY_KEY].deletes,{});
+});
+
+test('never-consented Off library cannot journal a cloud deletion',async()=>{
+  const f=fixture(),pdf=book('https://example.test/private.pdf');
+  const a=f.device({books:[pdf],shelves:base().shelves});
+  await a.sync({mode:'off'});await a.remove(pdf.id,300);
+  assert.equal(a.data[LIBRARY_KEY],undefined);assert.equal(f.calls.length,0);
+});
+
+
+test('pause resumes an uncommitted catalog write using its original mutation identity',async()=>{
+  const f=fixture(),a=f.device();
+  await a.sync({consent:true});
+  a.data.books.push(book('https://example.test/pause-pending.pdf',{shelfId:'reading'}));
+  await assert.rejects(a.sync({request:async(op,body)=>{
+    if(op==='push')throw Error('offline before commit');
+    return f.request('a',op,body);
+  }}),/offline before commit/);
+  const saved=Object.values(a.data[LIBRARY_KEY].pending)[0];
+  await a.sync({mode:'off'});
+  assert.deepEqual(Object.values(a.data[LIBRARY_KEY].pending),[saved]);
+  const restarted=f.device(a.data);
+  await restarted.sync();
+  assert.equal([...f.accounts.get('a').rows.values()][0].mutation_id,saved.mutation_id);
 });
