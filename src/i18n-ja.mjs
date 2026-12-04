@@ -1,5 +1,9 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "展示方式": "表示形式",
+  "列表视图": "リスト表示",
+  "卡片视图": "カード表示",
+  "详细信息": "詳細情報",
   "Orna 已成功更新至 {0}。": "Orna を {0} にアップデートしました。",
   "发现新版本。": "新しいバージョンがあります。",
   "正在下载更新…": "アップデートをダウンロードしています…",

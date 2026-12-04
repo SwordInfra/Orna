@@ -1,5 +1,9 @@
 // Polished display copy; canonical message keys remain stable.
 export const ZH_CN = Object.freeze({
+  "展示方式": "展示方式",
+  "列表视图": "列表视图",
+  "卡片视图": "卡片视图",
+  "详细信息": "详细信息",
   "你的私人阅读空间": "你的专属阅读空间",
   "一个账号，连接 SwordLab 的产品。": "一个账号，畅享 SwordLab 产品。",
   "登录是可选的。阅读记录保留在当前浏览器中。": "登录可按需选择，阅读记录保留在当前浏览器中。",

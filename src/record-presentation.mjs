@@ -29,10 +29,9 @@ function duration(seconds=0){
   const mins=Math.floor(seconds/60);
   return mins>=60?t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60):t('{0} 分钟',mins);
 }
-export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date.now(),pdfStorageStatus,onRetry}={}){
-  const result=el(doc,'div','record-details');
+// Share the same validated PDF progress between list and card views.
+export function createPdfProgress(doc,book,coverStatus={}){
   const line=el(doc,'div','record-progress-line');
-  line.append(el(doc,'span','source-tag',t(recordLabel(book))));
   const page=book.progress?.page;
   // Only display a total from the actual PDF or a validated detailed progress record.
   const total=(book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined)??book.progress?.pageCount??(coverStatus.url&&coverStatus.url!==book.url?undefined:coverStatus.pageCount);
@@ -42,13 +41,21 @@ export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date
     line.append(el(doc,'span','pdf-reading-progress',known?t('第 {0} / {1} 页',page,total):validPage?t('第 {0} 页',page):t('页码未记录')));
     if(known)line.append(el(doc,'span','record-progress-percent',Math.round(page/total*100)+'%'));
   }
-  result.append(line);
+  let track=null;
   if(recordKind(book)==='pdf'&&known){
     const percent=Math.round(page/total*100);
-    const track=el(doc,'div','record-progress-track');
+    track=el(doc,'div','record-progress-track');
     track.setAttribute('role','progressbar');track.setAttribute('aria-label',t('阅读进度'));track.setAttribute('aria-valuenow',String(percent));
-    const bar=el(doc,'span','record-progress-fill');bar.style.width=page/total*100+'%';track.append(bar);result.append(track);
+    const bar=el(doc,'span','record-progress-fill');bar.style.width=page/total*100+'%';track.append(bar);
   }
+  return {line,track};
+}
+export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date.now(),pdfStorageStatus,onRetry}={}){
+  const result=el(doc,'div','record-details');
+  const {line,track}=createPdfProgress(doc,book,coverStatus);
+  line.prepend(el(doc,'span','source-tag',t(recordLabel(book))));
+  result.append(line);
+  if(track)result.append(track);
   const origin=el(doc,'div','source-meta');origin.append(createRecordUrlGroup(doc,book,pdfStorageStatus,t,onRetry));result.append(origin);
   const meta=el(doc,'div','record-meta');
   function item(cls,label,icon){

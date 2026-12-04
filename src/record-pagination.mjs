@@ -1,17 +1,17 @@
 import { t } from './i18n.mjs';
 export const PAGE_SIZE = 10;
 
-export function paginateRecords(records, requestedPage = 1) {
+export function paginateRecords(records, requestedPage = 1, pageSize = PAGE_SIZE) {
   const ordered = [...records].sort((a,b) =>
     (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
     (b.firstOpenedAt || 0) - (a.firstOpenedAt || 0) ||
     String(a.id).localeCompare(String(b.id)));
   const total = ordered.length;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.max(1, Math.min(totalPages, Number.isFinite(requestedPage) ? Math.trunc(requestedPage) : 1));
-  const offset = (page - 1) * PAGE_SIZE;
-  return {items:ordered.slice(offset,offset+PAGE_SIZE),total,totalPages,page,
-    start:total ? offset+1 : 0,end:Math.min(offset+PAGE_SIZE,total)};
+  const offset = (page - 1) * pageSize;
+  return {items:ordered.slice(offset,offset+pageSize),total,totalPages,page,
+    start:total ? offset+1 : 0,end:Math.min(offset+pageSize,total)};
 }
 
 export function renderPagination(root, result, onSelect) {
