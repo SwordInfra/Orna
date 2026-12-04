@@ -110,6 +110,7 @@ async function entries(user,books,shelves){
   }
   return map;
 }
+const pauseMode=mode=>mode==='off'||mode==='orna_cloud';
 const fresh=userId=>({userId,mode:'orna_cloud',cursor:0,known:{},deletes:{},pending:{},consentRequired:false});
 export function createCloudLibrary(storage){
   const records=createRecordStore(storage);
@@ -117,8 +118,8 @@ export function createCloudLibrary(storage){
     const saved=(await storage.get([LIBRARY_KEY,ACCOUNT_KEY,'ornaCloudProgressV1']));
     const state=saved[LIBRARY_KEY],credential=saved[ACCOUNT_KEY];
     const cfg=saved.ornaCloudProgressV1;
-    if(cfg&&(cfg.mode!=='orna_cloud'||cfg.userId!==state?.userId))return {};
-    if(!state||state.mode!=='orna_cloud'||state.consentRequired||!storedCredential(credential)||credential.user&&credential.user.id!==state.userId)return {};
+    if(cfg&&(!pauseMode(cfg.mode)||cfg.userId!==state?.userId))return {};
+    if(!state||!pauseMode(state.mode)||state.consentRequired||!storedCredential(credential)||credential.user&&credential.user.id!==state.userId)return {};
     const deletes={...state.deletes};
     for(const [key] of await entries(state.userId,books,shelves)){
       const row=state.known[key];
@@ -132,11 +133,11 @@ export function createCloudLibrary(storage){
     let state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
     if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
     if(mode!=='orna_cloud'){
-      if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,deletes:{},pending:{}}});
+      if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,...(pauseMode(state.mode)&&pauseMode(mode)?{}:{deletes:{},pending:{}})}});
       return {};
     }
     let {books=[],shelves=[]}=await records.list(['shelves']);
-    state=state?.userId===userId?{...state,mode,...(state.mode!==mode?{deletes:{},pending:{}}:{})}:fresh(userId);
+    state=state?.userId===userId?{...state,mode,...(pauseMode(state.mode)?{}:{deletes:{},pending:{}})}:fresh(userId);
     state.settingsUpdatedAt=settingsUpdatedAt;
     state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
     const check=async()=>{if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});};
@@ -149,8 +150,8 @@ export function createCloudLibrary(storage){
     try{page=await call('list',{after:state.cursor});}
     catch(error){
       if(error.code!=='invalid_cursor'||state.cursor===0)throw error;
-      // The server explicitly rejected this cursor (for example after cloud
-      // sync was disabled and re-enabled on another device). The old revisions,
+      // The server explicitly rejected this cursor (for example after an
+      // explicit server-side catalog reset). The old revisions,
       // tombstones and pending mutations belong to the deleted catalog. Keep
       // device records intact and reconcile against a fresh server baseline.
       state={...fresh(userId),settingsUpdatedAt};
