@@ -517,6 +517,49 @@ try {
   // stays at the exact same viewport coordinate while the user wheels.
   const originalViewport=page.viewportSize();
   await page.setViewportSize({width:1600,height:720});
+  // Exercise the actual full-library card view with the same record data.
+  await page.locator('[data-record-view=grid]').click();
+  const cards=page.locator('.record-card');
+  await page.waitForFunction(()=>document.querySelectorAll('.record-card').length===22);
+  assert.deepEqual(await cards.locator('.record-title').allTextContents(),Array.from({length:22},(_,i)=>'Paging article '+String(21-i).padStart(2,'0')));
+  assert.match(await page.locator('.pagination-info').textContent(),/显示 1–22 条，共 22 条/);
+  const assertCardColumns=async(expected)=>{
+    const columns=await page.locator('.record-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(columns,expected);
+    const layout=await cards.evaluateAll(nodes=>nodes.map(n=>({y:n.getBoundingClientRect().top,w:n.getBoundingClientRect().width})));
+    assert.ok(layout.slice(0,expected).every(c=>Math.abs(c.y-layout[0].y)<1&&Math.abs(c.w-layout[0].w)<1));
+    assert.ok(layout[expected].y>layout[0].y);
+  };
+  await assertCardColumns(4);
+  await page.setViewportSize({width:790,height:720});
+  await assertCardColumns(2);
+  await page.setViewportSize({width:1600,height:720});
+  const card=cards.first();
+  await card.locator('.record-more-menu summary').click();
+  await card.locator('[data-menu-action=details]').click();
+  const details=page.locator('#record-details-dialog');
+  await details.waitFor();
+  assert.match(await details.textContent(),/Paging article 21.*example\.invalid\/paging-21/s);
+  await details.locator('button').click();
+  await card.locator('.record-more-menu summary').click();
+  await card.locator('[data-menu-action=rename]').click();
+  await card.locator('.inline-title-input').waitFor();
+  await card.locator('.inline-title-input').press('Escape');
+  assert.equal(await card.locator('.title-edit-button').isVisible(),false);
+  await page.locator('#search').fill('');
+  await page.waitForFunction(()=>document.querySelectorAll('.record-card').length===24);
+  await page.locator('[data-page="2"]').click();
+  assert.match(await page.locator('.pagination-info').textContent(),/显示 25–/);
+  const reopened=await context.newPage();
+  await reopened.goto('chrome-extension://'+id+'/src/library.html');
+  await reopened.locator('.record-card').first().waitFor();
+  assert.equal(await reopened.locator('[data-record-view=grid]').getAttribute('aria-pressed'),'true');
+  await reopened.close();
+  await page.locator('#search').fill('Paging article');
+  await page.locator('[data-record-view=list]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===10);
+  assert.equal(await page.locator('[data-record-view=list]').getAttribute('aria-pressed'),'true');
+  console.log('PASS card view: four columns, responsive grid, shared filters, 24 per page, menu, details and persisted preference');
   const centeredLayout=()=>page.evaluate(()=>{
     const main=document.querySelector('.library-main').getBoundingClientRect();
     const nav=document.querySelector('.library-tabs:not([hidden]),#settings-nav:not([hidden])').getBoundingClientRect();
@@ -1129,6 +1172,12 @@ try {
     await status.locator('summary').click();
     await waitForRecordPalette(theme);
     if(shots)await page.screenshot({path:join(shots,'layered-records-'+theme+'.png')});
+    await page.locator('[data-record-view=grid]').click();
+    await page.locator('.record-card').first().waitFor();
+    assert.equal(await page.locator('.record-card').first().evaluate(el=>getComputedStyle(el).backgroundColor),layout.panel);
+    if(shots)await page.screenshot({path:join(shots,'card-records-'+theme+'.png')});
+    await page.locator('[data-record-view=list]').click();
+    await waitForRecordPalette(theme);
   }
   await assertLayeredRecords('light');
 

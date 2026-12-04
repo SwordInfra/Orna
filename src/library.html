@@ -76,6 +76,10 @@
           <div class="toolbar-search">
             <div id="category-filter" aria-label="按类别筛选"></div>
             <input id="search" type="search" placeholder="搜索名称或 URL" aria-label="搜索记录">
+            <div id="record-view-switch" class="record-view-switch" role="group" aria-label="展示方式">
+              <button type="button" data-record-view="list" aria-label="列表视图" title="列表视图" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/></svg></button>
+              <button type="button" data-record-view="grid" aria-label="卡片视图" title="卡片视图" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+            </div>
           </div>
         </div>
         <div id="category-context" class="category-context" hidden>
@@ -114,6 +118,12 @@
     </section>
   </main>
   <div id="export-error" class="export-error" role="alert" hidden></div>
+  <dialog id="record-details-dialog" class="backup-info-dialog" aria-labelledby="record-details-title">
+    <button class="about-close" type="button" aria-label="关闭">×</button>
+    <h2 id="record-details-title">详细信息</h2>
+    <strong id="record-details-name"></strong>
+    <div id="record-details-content"></div>
+  </dialog>
   <dialog id="backup-info-dialog" class="backup-info-dialog" aria-labelledby="backup-info-title">
     <button class="about-close" type="button" data-close-backup-info aria-label="关闭">×</button>
     <h2 id="backup-info-title">备份说明</h2>
