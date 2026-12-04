@@ -10,6 +10,8 @@ const paths={
   folder:'M3 7V5h7l2 3h9v12H3V7 M7 13h9 M13 10l3 3-3 3',
   trash:'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7',
   check:'M5 12l4 4 10-10',
+  info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 11v6 M12 7v.5',
+  chevronRight:'M9 6l6 6-6 6',
   link:'M10 13l4-4 M8 15l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0 M16 9l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0'
 };
 export function recordIcon(doc,name,className='record-icon'){

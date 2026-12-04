@@ -31,7 +31,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = statusLabel(status);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onRename, onDetails, combined=false, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onDetails, combined=false, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -67,12 +67,23 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
   }
   const panel = doc.createElement('div');
   panel.className = 'reading-menu-panel';
-  const header=doc.createElement('div');
-  header.className='reading-menu-header';
-  if(onStatus&&!combined){const current=createReadingStatusLabel(doc,book);current.className='menu-current-status';header.append(current);}
-  else header.textContent='⋯';
-  panel.append(header);
-  function addAction(label, action, data, icon) {
+  if(combined){
+    panel.classList.add('card-action-panel');
+  }else{
+    const header=doc.createElement('div');
+    header.className='reading-menu-header';
+    if(onStatus){const current=createReadingStatusLabel(doc,book);current.className='menu-current-status';header.append(current);}
+    else header.textContent='⋯';
+    panel.append(header);
+  }
+  function divider(){
+    if(!combined||!panel.childElementCount)return;
+    const line=doc.createElement('div');
+    line.className='card-menu-divider';
+    line.setAttribute('role','separator');
+    panel.append(line);
+  }
+  function addAction(label, action, data, icon, target=panel) {
     const button = doc.createElement('button');
     button.type = 'button';
     button.className='menu-action';
@@ -89,20 +100,37 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
       details.open = false;
       try { await action(); } catch (error) { onError(error); }
     });
-    panel.append(button);
+    target.append(button);
     return button;
   }
-  if(onRename)addAction(t('修改标题'),onRename).dataset.menuAction='rename';
-  if(onDetails)addAction(t('详细信息'),onDetails).dataset.menuAction='details';
-  if(onStatus)for (const status of READING_STATUSES) {
-    addAction(statusLabel(status), () => onStatus(status), status,{reading:'book',finished:'finished'}[status]);
+  if(onDetails)addAction(t('详细信息'),onDetails,undefined,'info').dataset.menuAction='details';
+  if(onStatus){
+    let group=panel;
+    if(combined){
+      divider();
+      group=doc.createElement('div');
+      group.className='card-menu-status-group';
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',t('阅读状态'));
+      const label=doc.createElement('div');
+      label.className='card-menu-section-title';
+      label.textContent=t('阅读状态');
+      label.setAttribute('aria-hidden','true');
+      group.append(label);
+      panel.append(group);
+    }
+    for(const status of READING_STATUSES){
+      addAction(statusLabel(status),()=>onStatus(status),status,{reading:'book',finished:'finished'}[status],group);
+    }
   }
   if(categoryMount){
+    divider();
     const move=doc.createElement('button');
     move.type='button';move.className='menu-action move-category-action';move.dataset.moveCategory='true';
     move.setAttribute('aria-expanded','false');
     const caption=doc.createElement('span');caption.className='menu-action-label';caption.textContent=t('移动到类别');
     move.append(recordIcon(doc,'folder','menu-action-icon'),caption);
+    if(combined)move.append(recordIcon(doc,'chevronRight','card-menu-chevron'));
     categoryMount.hidden=true;
     move.addEventListener('click',event=>{
       event.stopPropagation();
@@ -118,7 +146,7 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
       if(!details.open){categoryMount.hidden=true;move.setAttribute('aria-expanded','false');}
     });
   }
-  if(onRemove)addAction(t('删除记录'),onRemove,undefined,'trash').classList.add('danger');
+  if(onRemove){divider();addAction(t('删除记录'),onRemove,undefined,'trash').classList.add('danger');}
   details.append(trigger, panel);
   details.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented) { details.open = false; trigger.focus(); }
