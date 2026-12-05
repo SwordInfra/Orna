@@ -23,7 +23,7 @@ export const storedCredential=c=>validToken(c?.token)&&Number.isFinite(c.expires
 export const cloudCredential=c=>{const value=storedCredential(c);return value&&(value.refreshToken||value.renewal||value.expiresAt>Date.now())?value:null;};
 const validUser=u=>typeof u?.id==='string'&&Boolean(u.id)&&typeof u.name==='string'&&typeof u.email==='string';
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
-const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited','device_limit_reached','device_session_required']);
+const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited','device_limit_reached','device_session_required','billing_unavailable','trial_ineligible']);
 export const accountErrorCode=error=>errorCodes.has(error?.code)?error.code:'authorization_failed';
 const accountError=code=>Object.assign(new Error(code),{code});
 async function readJSON(response){
@@ -88,12 +88,12 @@ export function createAccountClient(browser,fetcher=fetch){
   async function credential(){
     return storedCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
   }
-  async function request(path,{token,body}={}){
+  async function request(path,{token,body,timeout=15000}={}){
     const headers={};
     if(token)headers.Authorization='Bearer '+token;
     if(body!==undefined)headers['Content-Type']='application/json';
     let response;
-    try{response=await fetcher(API+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});}
+    try{response=await fetcher(path.startsWith('/')?ORIGIN+path:API+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(timeout)});}
     catch{throw accountError('network_error');}
     // Never follow redirects or send a credential to another origin.
     if(response.type==='opaqueredirect'||(response.status>=300&&response.status<400))throw accountError('access_redirect');
@@ -248,6 +248,49 @@ export function createAccountClient(browser,fetcher=fetch){
     if(!sameCredential(await serial(credential),expected)||response.status===401&&c.refreshToken)throw accountError('access_denied');
     return response;
   }
+  async function billingConfig(){
+    try{
+      const r=await request('/api/products/orna/billing/v1/config',{timeout:3000});
+      return {enabled:r.ok&&(await readJSON(r))?.enabled===true};
+    }catch{return {enabled:false};}
+  }
+  function billingView(data){
+    if(data?.schema_version!==1||!['free','plus','pro'].includes(data.effective_plan)||
+      !['free','trial','subscription','admin_grant'].includes(data.source)||
+      typeof data.eligible!=='boolean'||!['not_started','pending','active','expired'].includes(data.trial?.status))throw accountError('invalid_response');
+    return {enabled:true,effective_plan:data.effective_plan,source:data.source,eligible:data.eligible,
+      trial:{status:data.trial.status,ends_at:Number.isSafeInteger(data.trial.ends_at)?data.trial.ends_at:null},
+      ends_at:data.source==='trial'?data.trial.ends_at:data.source==='subscription'?data.subscription?.period_end_at:data.source==='admin_grant'?data.admin_grant?.ends_at:null};
+  }
+  async function trialRequest(expected,activate=false){
+    const response=await authorizedFetch(ORIGIN+'/api/orna/v1/billing/trial',{
+      method:activate?'POST':'GET',headers:activate?{'Content-Type':'application/json'}:{},
+      ...(activate?{body:JSON.stringify({confirm:true})}:{}),credentials:'omit',cache:'no-store',
+      redirect:'manual',signal:AbortSignal.timeout(15000)},expected);
+    if(response.status===404)return {enabled:false};
+    if(response.status===403)throw accountError('trial_ineligible');
+    if(!response.ok)throw await responseError(response);
+    return billingView(await readJSON(response));
+  }
+  async function billingStatus(expectedUserId){
+    const saved=await serial(credential);
+    if(!(await billingConfig()).enabled)return {enabled:false};
+    if(expectedUserId!==undefined&&saved?.user?.id!==expectedUserId)throw accountError('access_denied');
+    if(!saved)return {enabled:true,signed_out:true};
+    return trialRequest(saved);
+  }
+  async function startTrial(expectedUserId){
+    const saved=await serial(credential);
+    if(!saved||expectedUserId!==undefined&&saved.user?.id!==expectedUserId)throw accountError('access_denied');
+    if(!(await billingConfig()).enabled)throw accountError('billing_unavailable');
+    const before=await trialRequest(saved);
+    if(!before.enabled)throw accountError('billing_unavailable');
+    if(!before.eligible||before.effective_plan!=='free'){
+      if(before.source==='trial'&&before.trial.status==='active')return before;
+      throw accountError('trial_ineligible');
+    }
+    return trialRequest(saved,true);
+  }
   async function status(){
     const saved=await serial(credential);
     if(!saved)return {state:await serial(authorization)?'authorizing':'signed-out'};
@@ -322,7 +365,8 @@ export function createAccountClient(browser,fetcher=fetch){
         // service-worker suspension while the user registers or verifies email.
         tab=await browser.tabs.create({windowId:sourceTab.windowId,url:'about:blank',active:true});
         if(!Number.isInteger(tab?.id))throw Error('Missing tab ID');
-        await session.set({[ACCOUNT_AUTH_KEY]:{auth,tabId:tab.id,sourceTabId:sourceTab.id,windowId:sourceTab.windowId,expiresAt:Date.now()+AUTH_TTL}});
+        const trialIntent=sourceTab.url===browser.runtime.getURL?.('src/account.html')+'#trial';
+        await session.set({[ACCOUNT_AUTH_KEY]:{auth,tabId:tab.id,sourceTabId:sourceTab.id,windowId:sourceTab.windowId,expiresAt:Date.now()+AUTH_TTL,...(trialIntent?{trialIntent:true}:{})}});
         await browser.tabs.update(tab.id,{url:auth.url});
         return {state:'authorizing'};
       }catch{
@@ -375,5 +419,5 @@ export function createAccountClient(browser,fetcher=fetch){
     return {state:'signed-out',revoked:await drainRevocations()};
   }
   const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
-  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch};
+  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus,startTrial};
 }
