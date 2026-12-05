@@ -1034,3 +1034,5 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 @media(max-width:1000px) { .record-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:800px) { .record-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } }
 @media(max-width:380px) { .record-grid { grid-template-columns:minmax(0,1fr); } }
+
+.account-actions .account-manage-devices{font-size:12px;padding:8px 14px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}

@@ -13,7 +13,7 @@ export function installAccountEntry(doc=document,browser=chrome){
   const refresh=()=>browser.runtime.sendMessage({namespace:'swordlab-account',type:'local-status'}).then(value=>{
     const signedIn=value?.state==='signed-in';
     button.dataset.accountState=signedIn?'signed-in':'signed-out';
-    const label=signedIn?t('账号'):t('登录');
+    const label=value?.error==='device_limit_reached'?t('管理设备'):signedIn?t('账号'):t('登录');
     const caption=button.querySelector('.account-entry-label');
     if(caption){caption.textContent=label;button.setAttribute('aria-label',label);button.title=label;}
     else button.textContent=label;

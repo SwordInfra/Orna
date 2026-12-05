@@ -23,13 +23,14 @@ export const storedCredential=c=>validToken(c?.token)&&Number.isFinite(c.expires
 export const cloudCredential=c=>{const value=storedCredential(c);return value&&(value.refreshToken||value.renewal||value.expiresAt>Date.now())?value:null;};
 const validUser=u=>typeof u?.id==='string'&&Boolean(u.id)&&typeof u.name==='string'&&typeof u.email==='string';
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
-const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited']);
+const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited','device_limit_reached','device_session_required']);
 export const accountErrorCode=error=>errorCodes.has(error?.code)?error.code:'authorization_failed';
 const accountError=code=>Object.assign(new Error(code),{code});
 async function readJSON(response){
   try{return await response.json();}catch{throw accountError('invalid_response');}
 }
-function responseError(response){
+async function responseError(response){
+  if(response.status===409){try{const code=(await response.json())?.error;if(code==='device_limit_reached'||code==='device_session_required')return accountError(code);}catch{}}
   if(response.status===401||response.status===403)return accountError('access_denied');
   if(response.status===429)return accountError('rate_limited');
   if(response.status>=500)return accountError('service_unavailable');
@@ -69,7 +70,7 @@ function isAuthorizationPage(value,auth){
 export function createAccountClient(browser,fetcher=fetch){
   const storage=browser.storage.local;
   const session=browser.storage.session;
-  let pending=null, storageQueue=Promise.resolve(), renewing=null, revoking=null;
+  let pending=null, storageQueue=Promise.resolve(), renewing=null, revoking=null,heartbeating=null;
   const completing=new Set();
   const serial=task=>{
     const next=storageQueue.then(task,task);
@@ -164,7 +165,7 @@ export function createAccountClient(browser,fetcher=fetch){
             await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
             throw accountError('invalid_grant');
           }
-          throw responseError(response);
+          throw await responseError(response);
         }
         const data=await readJSON(response);
         if(data.access_token!==c.renewal.next_access_token||data.refresh_token!==c.renewal.next_refresh_token)throw accountError('invalid_response');
@@ -186,6 +187,46 @@ export function createAccountClient(browser,fetcher=fetch){
     await drainRevocations();
     try{return await ensureAccess({upgrade:true});}catch{return null;}
   }
+  async function setLeaseBlocked(expected,blocked){
+    await serial(async()=>{
+      const latest=await credential();
+      if(!sameCredential(latest,expected)||Boolean(latest.onlineLeaseBlocked)===blocked)return;
+      const next={...latest};
+      if(blocked)next.onlineLeaseBlocked=true;else delete next.onlineLeaseBlocked;
+      await storage.set({[ACCOUNT_KEY]:next});
+    });
+  }
+  function heartbeat(){
+    if(heartbeating)return heartbeating;
+    heartbeating=(async()=>{
+      const saved=await serial(credential);
+      if(!saved)return null;
+      try{
+        let c=await ensureAccess({expected:saved,upgrade:true});
+        if(!c)return null;
+        let response=await request('heartbeat',{token:c.token,body:{}});
+        if(response.status===401&&c.refreshToken){
+          const latest=await serial(credential);
+          c=await ensureAccess({expected:c,force:latest?.token===c.token});
+          if(!c)return null;
+          response=await request('heartbeat',{token:c.token,body:{}});
+        }
+        // Old website versions have no heartbeat endpoint; credentials remain usable.
+        if(response.status===404){await setLeaseBlocked(c,false);return c;}
+        if(response.status===401&&!c.refreshToken){
+          await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
+          return null;
+        }
+        if(!response.ok)throw await responseError(response);
+        await setLeaseBlocked(c,false);
+        return c;
+      }catch(error){
+        if(error?.code==='device_limit_reached')await setLeaseBlocked(saved,true);
+        return null;
+      }
+    })().finally(()=>{heartbeating=null;});
+    return heartbeating;
+  }
   async function authorizedFetch(url,options,expected){
     if(!String(url).startsWith(ORIGIN+'/api/orna/v1/'))throw accountError('access_denied');
     let c;
@@ -203,6 +244,7 @@ export function createAccountClient(browser,fetcher=fetch){
       if(!next||!sameCredential(next,expected))throw accountError('access_denied');
       response=await send(next);
     }
+    if(response.status===409){try{if((await response.clone().json())?.error==='device_limit_reached')await setLeaseBlocked(c,true);}catch{}}
     if(!sameCredential(await serial(credential),expected)||response.status===401&&c.refreshToken)throw accountError('access_denied');
     return response;
   }
@@ -222,7 +264,8 @@ export function createAccountClient(browser,fetcher=fetch){
         await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
         return {state:'signed-out'};
       }
-      if(!response.ok)throw responseError(response);
+      if(!response.ok)throw await responseError(response);
+      await setLeaseBlocked(c,false);
       const {user}=await readJSON(response)||{};
       if(!validUser(user)||c.user&&c.user.id!==user.id)throw accountError('invalid_response');
       return await serial(async()=>{
@@ -231,6 +274,7 @@ export function createAccountClient(browser,fetcher=fetch){
         return {state:'signed-in',user};
       });
     }catch(error){
+      if(error?.code==='device_limit_reached')await setLeaseBlocked(saved,true);
       const latest=await serial(credential);
       if(!sameCredential(latest,saved))return {state:'signed-out'};
       if(validUser(latest.user))return {state:'signed-in',user:latest.user,offline:true,error:accountErrorCode(error)};
@@ -240,7 +284,7 @@ export function createAccountClient(browser,fetcher=fetch){
   async function exchange(auth,callback,accept){
     let code;try{code=parseCallback(callback,auth);}catch{throw accountError('invalid_callback');}
     const response=await request('token',{body:{client_id:auth.clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier,session_version:2}});
-    if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw responseError(response);}
+    if(!response.ok){if(response.status===400&&(await readJSON(response))?.error==='invalid_grant')throw accountError('invalid_grant');throw await responseError(response);}
     const data=await readJSON(response);
     const next=decode(data);if(next.expiresAt<=Date.now())throw accountError('invalid_response');
     const result=await serial(async()=>{
@@ -330,6 +374,6 @@ export function createAccountClient(browser,fetcher=fetch){
     });
     return {state:'signed-out',revoked:await drainRevocations()};
   }
-  const localStatus=async()=>({state:await serial(credential)?'signed-in':'signed-out'});
-  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,authorizedFetch};
+  const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
+  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch};
 }

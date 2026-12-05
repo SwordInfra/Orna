@@ -1,5 +1,8 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。": "Online device limit reached. Remove a device in device management and try again.",
+  "请更新 Orna 后重新登录。": "Update Orna and sign in again.",
+  "管理设备": "Manage devices",
   "展示方式": "Display mode",
   "列表视图": "List view",
   "卡片视图": "Card view",

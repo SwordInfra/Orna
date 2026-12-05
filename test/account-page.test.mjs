@@ -20,9 +20,18 @@ test('account page displays a red semantic error and then guides the user to the
     assert.equal(dom.window.getComputedStyle(status).color,'var(--error-text)');
     assert.equal(dom.window.getComputedStyle(doc.documentElement).getPropertyValue('--error-text').trim(),'#a61c2f');
     assert.equal(login.hidden,false);
+    result={ok:false,error:'device_limit_reached'};
+    await login.onclick();
+    const manage=doc.getElementById('account-manage-devices');
+    assert.equal(manage.hidden,false);
+    assert.equal(manage.href,'https://swordlab.dev/console/orna/devices/');
+    assert.match(status.textContent,/在线设备.*上限/);
+    assert.equal(doc.getElementById('account-profile').hidden,true);
+    assert.equal(login.hidden,false);
     result={ok:true,state:'authorizing'};
     await login.onclick();
     assert.equal(status.dataset.tone,'info');
+    assert.equal(manage.hidden,true);
     assert.equal(status.textContent,'请在浏览器标签页完成登录或注册。');
     assert.equal(login.hidden,false);
     assert.equal(doc.querySelectorAll('.account-card').length,1);
