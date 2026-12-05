@@ -22,6 +22,7 @@ const ready=(async()=>{
   await chrome.alarms.create('reading-tick',{periodInMinutes:0.5});
   if(!await chrome.alarms.get?.('orna-cloud-progress'))await chrome.alarms.create('orna-cloud-progress',{periodInMinutes:2});
   if((await chrome.alarms.get?.('orna-cloud-settings'))?.periodInMinutes!==0.5)await chrome.alarms.create('orna-cloud-settings',{periodInMinutes:0.5});
+  if((await chrome.alarms.get?.('orna-device-heartbeat'))?.periodInMinutes!==1)await chrome.alarms.create('orna-device-heartbeat',{periodInMinutes:1});
   return version;
 })();
 const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready});
@@ -34,10 +35,14 @@ async function maintain(){
   await ready;
   await accountClient.maintain();
 }
+const heartbeat=()=>ready.then(()=>accountClient.heartbeat());
 chrome.alarms.onAlarm.addListener(alarm=>{
+  if(alarm.name==='orna-device-heartbeat')void heartbeat().catch(()=>{});
   if(alarm.name==='orna-cloud-settings')void maintain().catch(()=>{});
 });
-globalThis.addEventListener?.('online',()=>{void maintain().then(controller.online).catch(()=>{});});
+chrome.runtime.onStartup?.addListener(()=>{void heartbeat().catch(()=>{});});
+chrome.runtime.onInstalled?.addListener(()=>{void heartbeat().catch(()=>{});});
+globalThis.addEventListener?.('online',()=>{void heartbeat().then(maintain).then(controller.online).catch(()=>{});});
 installAccountBackground(chrome,controller.onLogin,fetch,()=>ready,accountClient);
 ready.then(async()=>{
   const c=(await chrome.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY];

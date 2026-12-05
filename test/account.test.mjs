@@ -218,3 +218,42 @@ test('valid legacy session upgrades without changing its cached cloud scope',asy
  assert.equal(await credentialScope(upgraded),scope);
  assert.equal((await client.localStatus()).state,'signed-in');
 });
+
+test('device limit denies new login without saving credentials or altering local records',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,async()=>Response.json({error:'device_limit_reached'},{status:409}));
+ await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+ const result=await client.completeSignIn(tabId,url);
+ assert.equal(result.error,'device_limit_reached');
+ assert.equal(x.local[ACCOUNT_KEY],undefined);
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+});
+
+test('heartbeat reacquires slots, preserves local identity when full, and clears revoked credentials',async()=>{
+ const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ x.local[ACCOUNT_KEY]=saved;x.local[ACCOUNT_EPOCH_KEY]='epoch';
+ let mode='full',requests=[];
+ const client=createAccountClient(x.browser,async(url,opts)=>{
+   requests.push(url.split('/').at(-1));
+   if(url.endsWith('/heartbeat')){
+     assert.equal(opts.headers.Authorization,'Bearer '+token);
+     if(mode==='old')return Response.json({error:'not_found'},{status:404});
+     if(mode==='revoked')return Response.json({error:'sign_in_required'},{status:401});
+     if(mode==='full')return Response.json({error:'device_limit_reached'},{status:409});
+     return Response.json({enabled:true});
+   }
+   if(url.endsWith('/refresh'))return Response.json({error:'invalid_grant'},{status:400});
+   assert.fail('unexpected request');
+ });
+ await client.heartbeat();
+ assert.equal((await client.localStatus()).error,'device_limit_reached');
+ assert.equal(x.local[ACCOUNT_EPOCH_KEY],'epoch');
+ assert.equal(x.local[ACCOUNT_KEY].token,token);
+ mode='ok';await client.heartbeat();
+ assert.equal((await client.localStatus()).error,undefined);
+ mode='old';await client.heartbeat();assert.equal((await client.localStatus()).state,'signed-in');
+ mode='revoked';await client.heartbeat();
+ assert.equal((await client.localStatus()).state,'signed-out');
+ assert.notEqual(x.local[ACCOUNT_EPOCH_KEY],'epoch');
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+ const n=requests.length;await client.heartbeat();assert.equal(requests.length,n);
+});

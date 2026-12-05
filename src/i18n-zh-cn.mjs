@@ -1,5 +1,8 @@
 // Polished display copy; canonical message keys remain stable.
 export const ZH_CN = Object.freeze({
+  "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。": "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。",
+  "请更新 Orna 后重新登录。": "请更新 Orna 后重新登录。",
+  "管理设备": "管理设备",
   "展示方式": "展示方式",
   "列表视图": "列表视图",
   "卡片视图": "卡片视图",

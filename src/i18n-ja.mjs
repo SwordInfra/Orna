@@ -1,5 +1,8 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。": "オンラインデバイス数の上限に達しました。デバイス管理で1台削除してから再試行してください。",
+  "请更新 Orna 后重新登录。": "Orna を更新してから再度サインインしてください。",
+  "管理设备": "デバイス管理",
   "展示方式": "表示形式",
   "列表视图": "リスト表示",
   "卡片视图": "カード表示",

@@ -2,6 +2,7 @@ import {initLocale,t} from './i18n.mjs';
 await initLocale();
 const $=id=>document.getElementById(id);
 const login=$('account-login'),logout=$('account-logout'),retry=$('account-retry'),status=$('account-status');
+const manage=$('account-manage-devices');
 const send=type=>chrome.runtime.sendMessage({namespace:'swordlab-account',type});
 let busy=false, authorizing=false;
 const errorMessages={
@@ -16,12 +17,14 @@ const errorMessages={
   invalid_callback:'登录授权回调无效，请重新登录。',
   storage_error:'无法保存登录凭据，请检查浏览器设置。',
   rate_limited:'请求过于频繁，请稍后重试。',
+  device_limit_reached:'在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。',
+  device_session_required:'请更新 Orna 后重新登录。',
   permission_denied:'需要允许 Orna 访问 SwordLab 才能登录。'
 };
 function setStatus(message,tone='info'){
   status.textContent=t(message);status.dataset.tone=tone;
 }
-function showError(code){setStatus(Object.hasOwn(errorMessages,code)?errorMessages[code]:'登录未完成，请重试。','error');}
+function showError(code){manage.hidden=code!=='device_limit_reached';login.classList.toggle('primary',manage.hidden);login.classList.toggle('outline',!manage.hidden);setStatus(Object.hasOwn(errorMessages,code)?errorMessages[code]:'登录未完成，请重试。','error');}
 async function returnToRecords(){
   const url=chrome.runtime.getURL('src/library.html');
   const destination=url+'#records';
@@ -40,6 +43,7 @@ $('account-back').addEventListener('click',event=>{
   returnToRecords().catch(()=>window.location.replace($('account-back').href));
 });
 function render(result){
+  manage.hidden=true;login.classList.add('primary');login.classList.remove('outline');
   const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
   authorizing=result?.state==='authorizing';
   $('account-profile').hidden=!signedIn;
@@ -48,7 +52,7 @@ function render(result){
   login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
   $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
   $('account-website').hidden=!signedIn;
-  if(signedIn&&result.offline)showError(result.error||'network_error');
+  if(signedIn&&result.offline){showError(result.error||'network_error');if(result.error==='device_limit_reached')retry.hidden=false;}
   else if(unavailable&&result.error)showError(result.error);
   else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':authorizing?'请在浏览器标签页完成登录或注册。':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
@@ -82,4 +86,10 @@ if(loginError&&Object.hasOwn(errorMessages,loginError)){
   showError(loginError);
   window.history.replaceState(null,'',window.location.pathname+window.location.search);
 }
-window.addEventListener('focus',()=>{if(authorizing&&!busy)void action('status');});
+window.addEventListener('focus',()=>{if((authorizing||!manage.hidden&&login.hidden)&&!busy)void action('status');});
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area==='local'&&changes.swordlabAccountCredential&&!busy){
+    const change=changes.swordlabAccountCredential;
+    if(Boolean(change.oldValue?.onlineLeaseBlocked)!==Boolean(change.newValue?.onlineLeaseBlocked)||Boolean(change.oldValue?.token)!==Boolean(change.newValue?.token))void action('status');
+  }
+});

@@ -26,6 +26,7 @@ const server=createServer(async(req,res)=>{
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
+  if(req.url==='/api/orna/v1/account/heartbeat')return json({enabled:true});
   if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
   if(user==='C'&&req.url==='/api/orna/v1/library/list'){
     let body='';for await(const part of req)body+=part;
