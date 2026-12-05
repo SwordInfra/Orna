@@ -73,6 +73,12 @@ const server=createServer(async(req,res)=>{
     apiRequests.push({path:req.url,authenticated:Boolean(device),device:device||null});
     if(!device)return json({error:'sign_in_required'},401);
     if(blocked(device))return json({error:'unavailable'},503);
+    if(req.url==='/api/orna/v1/account/heartbeat'){
+      assert.equal(req.method,'POST');
+      let raw='';for await(const chunk of req)raw+=chunk;
+      assert.deepEqual(JSON.parse(raw),{});
+      return json({enabled:true});
+    }
     if(req.url==='/api/orna/v1/settings')return json({user_id:'u',sync_mode:mode,updated_at:modeRevision,sync_local_pdfs:localEnabled,store_online_pdfs:false});
     if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
     // PDF bytes/cover storage is outside this local contract fixture.
@@ -354,6 +360,10 @@ try{
   assert.equal((await sync(A)).state,'disabled');
   assert.equal((await sync(B)).state,'disabled');
   assert.equal(rows.get(key).page,finalPage);
+  const offStart=apiRequests.length;
+  await wait(()=>apiRequests.slice(offStart).some(r=>r.path==='/api/orna/v1/account/heartbeat'&&r.authenticated&&r.device==='A'),'authenticated heartbeat while Cloud Sync is Off',90000);
+  assert.equal(rows.get(key).page,finalPage,'heartbeat cannot mutate reading progress');
+  passed('authenticated online lease heartbeat is independent of Cloud Sync');
   passed('disabled mode preserves remote record');
   mode='orna_cloud';modeRevision++;
   const local=join(temp,'local-only.pdf');
