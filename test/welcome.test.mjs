@@ -109,3 +109,17 @@ test('first install requires every applicable permission before completing setup
     assert.equal(navigated,1);assert.equal(data.welcomeAuthorizationPending,false);
   }
 });
+
+test('first-run commercial offer is only shown after permission onboarding and positive server discovery',async()=>{
+ const html=await readFile('src/welcome.html','utf8');
+ for(const enabled of [true,false]){
+  const doc=new JSDOM(html).window.document;
+  const data={welcomeAuthorizationPending:true};let navigated;
+  const api={runtime:{id:'test'},storage:{local:fixtureStorage(data)},permissions:{contains:async()=>true},extension:{isAllowedFileSchemeAccess:async()=>true}};
+  const c=installWelcome(doc,api,{navigate:()=>navigated='records',offerTrial:async()=>enabled,navigateTrial:()=>navigated='trial'});
+  await c.refresh();doc.querySelector('#welcome-start').click();
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(navigated,enabled?'trial':'records');
+  assert.equal(data.welcomeAuthorizationPending,false);
+ }
+});

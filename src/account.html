@@ -24,6 +24,15 @@
         <button id="account-logout" class="outline" type="button" hidden>退出登录</button>
       </div>
     </section>
+    <section id="account-subscription" class="account-subscription" aria-labelledby="account-subscription-title" hidden>
+      <div class="account-subscription-heading"><h2 id="account-subscription-title">当前套餐</h2><strong id="account-plan"></strong></div>
+      <p id="account-plan-detail" class="account-plan-detail"></p>
+      <p id="account-billing-message" role="status" aria-live="polite" hidden></p>
+      <div class="account-actions">
+        <button id="account-start-trial" class="primary" type="button" hidden>开始免费试用</button>
+        <a class="outline account-subscription-link" href="https://swordlab.dev/console/orna/subscription/" target="_blank" rel="noopener noreferrer">管理订阅</a>
+      </div>
+    </section>
   </main>
   <script type="module" src="account-page-entry.mjs"></script>
 </body></html>

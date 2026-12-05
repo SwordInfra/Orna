@@ -194,3 +194,5 @@ See [the macOS HTTPS acceptance harness](test/crx-acceptance/README.md) for the 
 See [CRX distribution and release operations](docs/crx-release.md) for the
 sole signed CRX3 production channel, public artifact layout, signing identity
 configuration and staged activation. No previous distribution channel is published.
+
+- [Subscription and trial onboarding](docs/subscription-ui.md) — gated first-run offer and account entitlement UI.

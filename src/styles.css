@@ -1036,3 +1036,25 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 @media(max-width:380px) { .record-grid { grid-template-columns:minmax(0,1fr); } }
 
 .account-actions .account-manage-devices{font-size:12px;padding:8px 14px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+
+/* Approved first-run Pro offer, using the shared light/dark product tokens. */
+.trial-main{margin:auto}
+.trial-card{text-align:center;padding:28px}
+.trial-gift{width:58px;height:58px;margin:0 auto 20px;border-radius:16px}
+.trial-gift svg{width:29px;height:29px}
+.trial-card h2{color:var(--accent-dark);font-size:21px;letter-spacing:-.4px;margin:0 0 8px}
+.trial-copy{color:var(--muted);font-size:14px}
+.trial-features{text-align:left;list-style:none;padding:16px 4px;margin:18px auto;max-width:285px;display:grid;gap:14px}
+.trial-features li{display:flex;align-items:baseline;gap:10px;font-size:14px}
+.trial-features li::before{content:"✓";font-weight:700;color:var(--accent);flex:none}
+.trial-skip{border:0;background:none;font-weight:600;color:var(--accent-dark);margin:12px 0;padding:10px}
+.trial-skip:hover{text-decoration:underline}
+.account-subscription{margin-top:16px}
+.account-subscription-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.account-subscription-heading h2{font-size:15px;margin:0}
+#account-plan{color:var(--accent-dark);font-size:19px;font-weight:700}
+.account-plan-detail{font-size:13px;line-height:1.6;color:var(--muted);margin:12px 0 0}
+.account-subscription-link{text-decoration:none;font-size:12px;padding:8px 14px}
+#account-billing-message{color:var(--error-text);font-size:13px;margin:12px 0}
+@media(max-width:480px){.trial-card{padding:22px 16px}}
+.account-subscription{padding:25px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}

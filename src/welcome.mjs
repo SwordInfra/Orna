@@ -21,7 +21,7 @@ export async function openWelcomeOnInstall(details, api = chrome) {
   await api.tabs.create({url:api.runtime.getURL('src/welcome.html')});
   return true;
 }
-export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.defaultView.location.replace('library.html')}={}) {
+export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.defaultView.location.replace('library.html'),offerTrial=async()=>false,navigateTrial=()=>doc.defaultView.location.replace('trial-welcome.html')}={}) {
   const start=doc.querySelector('#welcome-start');
   const required=doc.querySelector('#welcome-required');
   let starting=false;
@@ -92,8 +92,9 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     starting=true;start.disabled=true;
     try{
       if(!await refresh())return;
+      const pending=(await api.storage.local.get('welcomeAuthorizationPending')).welcomeAuthorizationPending===true;
       await api.storage.local.set({welcomeAuthorizationPending:false});
-      navigate();
+      if(pending&&await Promise.resolve().then(offerTrial).catch(()=>false))navigateTrial();else navigate();
     }finally{starting=false;await refresh();}
   });
   win.addEventListener('focus',()=>refresh());

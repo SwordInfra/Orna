@@ -12,7 +12,9 @@ export async function finishAccountTab(browser,outcome,callbackUrl){
   // Do not navigate or close a tab the user has since repurposed.
   if(authTab?.url!==callbackUrl||authTab.pendingUrl&&authTab.pendingUrl!==callbackUrl)return;
   const signedIn=result?.state==='signed-in'&&!error;
-  if(signedIn){
+  if(signedIn&&flow.trialIntent){
+    await browser.tabs.update(authTab.id,{active:true,url:accountUrl+'#trial'});
+  }else if(signedIn){
     const library=(await browser.tabs.query({windowId:authTab.windowId})).find(tab=>baseUrl(tab)===libraryUrl&&tab.id!==authTab.id);
     if(library){
       await browser.tabs.update(library.id,{active:true,url:libraryUrl+'#signed-in'});
@@ -21,7 +23,7 @@ export async function finishAccountTab(browser,outcome,callbackUrl){
     }else await browser.tabs.update(authTab.id,{active:true,url:libraryUrl+'#signed-in'});
   }else{
     const code=accountErrorCode({code:error});
-    await browser.tabs.update(authTab.id,{active:true,url:accountUrl+'#login-error='+code});
+    await browser.tabs.update(authTab.id,{active:true,url:accountUrl+'#'+(flow.trialIntent?'trial&':'')+'login-error='+code});
   }
   const source=await getTab(browser,flow.sourceTabId);
   if(source?.id!==authTab.id&&source?.windowId===authTab.windowId&&baseUrl(source)===accountUrl&&(!source.pendingUrl||baseUrl({url:source.pendingUrl})===accountUrl)){
@@ -33,9 +35,10 @@ export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=f
     if(message?.namespace!=='swordlab-account')return false;
     // Only bundled extension pages may request an account operation.
     if(sender.id!==browser.runtime.id||!sender.url?.startsWith(browser.runtime.getURL('src/')))return false;
-    const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut'}[message.type];
+    const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut','billing-config':'billingConfig','billing-status':'billingStatus','start-trial':'startTrial'}[message.type];
     if(!method)return false;
-    Promise.resolve().then(waitUntilReady).then(()=>client[method](sender.tab)).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
+    if(['startTrial','billingStatus'].includes(method)&&(sender.url.split('#')[0]!==browser.runtime.getURL('src/account.html')||typeof message.expectedUserId!=='string'||!message.expectedUserId))return false;
+    Promise.resolve().then(waitUntilReady).then(()=>client[method](['startTrial','billingStatus'].includes(method)?message.expectedUserId:method==='signIn'?{...sender.tab,url:sender.url}:sender.tab)).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
     return true;
   });
   browser.tabs?.onUpdated?.addListener((tabId,changes,tab)=>{
