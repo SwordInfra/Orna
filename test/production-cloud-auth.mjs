@@ -42,7 +42,7 @@ const matches=(settings,desired)=>Object.entries(desired).every(([key,value])=>s
 export async function openProductionSession({email,password,clientId,fetcher=fetch,expectedMode='orna_cloud'}){
   if(!['orna_cloud','off','any'].includes(expectedMode))throw Error('Invalid acceptance mode');
   if(!email||!password)throw Error('Configure the dedicated acceptance account secrets');
-  let cookie='',token;
+  let cookie='',token,refreshToken;
   async function request(path,{body,web=false,bearer=false}={}){
     const headers={Origin:origin};
     if(web&&cookie)headers.Cookie=cookie;
@@ -54,7 +54,7 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     return res;
   }
   async function close(){
-    if(token)await request('/api/orna/v1/account/logout',{body:{},bearer:true}).catch(()=>{});
+    if(token)await request('/api/orna/v1/account/logout',{body:refreshToken?{client_id:clientId,refresh_token:refreshToken}:{},bearer:true}).catch(()=>{});
     if(cookie)await request('/api/auth/sign-out',{body:{},web:true}).catch(()=>{});
   }
   try{
@@ -65,9 +65,11 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     const query=Object.fromEntries(new URL(auth.url).searchParams);
     const {redirect}=await (await request('/api/account/authorize',{body:query,web:true})).json();
     const code=parseCallback(redirect,auth);
-    const result=await (await request('/api/orna/v1/account/token',{body:{client_id:clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier}})).json();
+    const result=await (await request('/api/orna/v1/account/token',{body:{client_id:clientId,redirect_uri:auth.redirect,code,code_verifier:auth.verifier,session_version:2}})).json();
     if(!/^[A-Za-z0-9_-]{43}$/.test(result.access_token||'')||!Number.isFinite(result.expires_at)||result.expires_at<=Date.now())throw Error('Invalid production extension credential');
     token=result.access_token;
+    if(!/^[A-Za-z0-9_-]{43}$/.test(result.refresh_token||'')||typeof result.device_id!=='string'||!result.device_id||result.token_type!=='Bearer')throw Error('Invalid production device session');
+    refreshToken=result.refresh_token;
     const {user}=await (await request('/api/orna/v1/account/me',{bearer:true})).json();
     const settings=await (await request('/api/orna/v1/settings',{bearer:true})).json();
     if(!user?.id||settings.user_id!==user.id||!['orna_cloud','off'].includes(settings.sync_mode)||(expectedMode!=='any'&&settings.sync_mode!==expectedMode))throw Error('Acceptance account must be verified and already use '+expectedMode);
@@ -121,7 +123,8 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
       if(data.length<4)throw Error('Empty cloud cover');
       return {identity,sha256,bytes,etag,lastModified,coverId:m.cover_id,coverHash:digest(data),pageCount:m.page_count};
     }
-    return {token,expiresAt:result.expires_at,userId:user.id,close,settings:readSettings,archiveEvidence,
+    const credential={token,expiresAt:result.expires_at,refreshToken,deviceId:result.device_id,scope:'device:'+result.device_id,user};
+    return {token,expiresAt:result.expires_at,credential,userId:user.id,close,settings:readSettings,archiveEvidence,
       pdfPolicy:{online:settings.store_online_pdfs===true,preference:settings.online_pdf_preference==='cloud'?'cloud':'source'},
       configureScenario,
       async pull(key){const {records}=await (await request('/api/orna/v1/progress/pull',{body:{keys:[key]},bearer:true})).json();return records?.find(r=>r.key===key)||null;}};

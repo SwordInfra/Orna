@@ -1,0 +1,29 @@
+name: Online device contract
+on:
+  pull_request:
+    paths:
+      - 'src/account-client.mjs'
+      - 'src/account-background.mjs'
+      - 'src/background.js'
+      - 'test/cross-repo-device-leases.mjs'
+      - '.github/workflows/online-device-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  online-device-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SwordInfra/swordlab-website
+          ref: acac8b461e7b2aced52854f304addf640bad2580
+          path: website-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix website-fixture
+      - run: node test/cross-repo-device-leases.mjs

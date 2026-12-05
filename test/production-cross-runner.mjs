@@ -426,7 +426,7 @@ async function acceptUpgrade(d){
     session=await openProductionSession({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,clientId:d.clientId,expectedMode:'off'});
     report.settings=assertScenarioSettings(scenario,await session.settings());
     report.account=digest(session.userId);
-    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
+    await setAcceptanceCredential(d,session.credential);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
     const cloud=await call(d,'orna-cloud','status');
@@ -579,7 +579,7 @@ async function accept(d){
     report.settings=assertScenarioSettings(scenario,await session.settings());
     passed('production scenario settings verified');
     // Normal PKCE-issued per-runner credentials, no fake auth or page injection.
-    await setAcceptanceCredential(d,{token:session.token,expiresAt:session.expiresAt,user:{id:session.userId,name:'CI Reader',email:process.env.ORNA_TEST_EMAIL}});
+    await setAcceptanceCredential(d,session.credential);
     report.account=digest(session.userId);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
