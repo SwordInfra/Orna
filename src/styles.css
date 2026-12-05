@@ -83,6 +83,9 @@ button:disabled { opacity: .58; cursor: not-allowed; }
 strong { font-weight: 600; }
 h1, h2, p { margin-top: 0; }
 .brand { display: flex; gap: 11px; align-items: center; }
+a.brand { color: var(--ink); text-decoration: none; cursor: pointer; border-radius: 5px; }
+a.brand:hover strong { color: var(--accent-dark); }
+a.brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .brand strong { display: block; font-weight: 650; font-size: 18px; letter-spacing: -.3px; line-height: 1.12; }
 .brand small { display: block; font-size: 9px; letter-spacing: 1.6px; color: var(--muted); margin-top: 4px; }
 .brand-icon { display: block; flex: 0 0 37px; width: 37px; height: 37px; object-fit: contain; }
