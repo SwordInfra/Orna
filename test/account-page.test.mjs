@@ -68,3 +68,29 @@ test('opening Account while signed in does not navigate; Back reuses an existing
     assert.equal(document.getElementById('account-status').textContent,'Complete sign-in or registration in the browser tab.');
   }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
+
+test('account subscription panel uses verified server status and explicit activation',async()=>{
+ const dom=new JSDOM(await readFile('src/account.html','utf8'),{url:'chrome-extension://orna/src/account.html#trial'});
+ globalThis.document=dom.window.document;globalThis.window=dom.window;
+ const user={id:'reader',name:'Reader',email:'reader@example.test'},calls=[];
+ let active=false;
+ globalThis.chrome={i18n:{getUILanguage:()=> 'en'},storage:{local:{get:async()=>({})},onChanged:{addListener(){}}},permissions:{request:async()=>true},runtime:{sendMessage:async m=>{
+   calls.push(m);
+   if(m.type==='status')return {ok:true,state:'signed-in',user};
+   if(m.type==='billing-status')assert.equal(m.expectedUserId,user.id);
+   if(m.type==='start-trial'){assert.equal(m.expectedUserId,user.id);active=true;}
+   if(['billing-status','start-trial'].includes(m.type))return {ok:true,enabled:true,effective_plan:active?'pro':'free',source:active?'trial':'free',eligible:!active,trial:{status:active?'active':'not_started',ends_at:active?Date.now()+604800000:null},ends_at:active?Date.now()+604800000:null};
+   return {ok:true,state:'signed-out'};
+ }}};
+ try{
+   await import('../src/account-page.mjs?trial');
+   const panel=document.getElementById('account-subscription'),start=document.getElementById('account-start-trial');
+   assert.equal(panel.hidden,false);assert.equal(start.hidden,false);
+   assert.equal(document.getElementById('account-plan').textContent,'Free');
+   assert.equal(calls.some(m=>m.type==='start-trial'),false);
+   await start.onclick();
+   assert.equal(document.getElementById('account-plan').textContent,'Pro');
+   assert.equal(start.hidden,true);
+   assert.equal(calls.filter(m=>m.type==='start-trial').length,1);
+ }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
+});

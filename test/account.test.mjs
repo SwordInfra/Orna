@@ -257,3 +257,38 @@ test('heartbeat reacquires slots, preserves local identity when full, and clears
  assert.deepEqual(x.local.books,[{id:'original'}]);
  const n=requests.length;await client.heartbeat();assert.equal(requests.length,n);
 });
+
+test('billing discovery fails closed; eligible trial requires explicit activation and current account',async()=>{
+ const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ x.local[ACCOUNT_KEY]=saved;
+ let enabled=false,activated=false,calls=[];
+ const client=createAccountClient(x.browser,async(url,opts)=>{
+   const path=new URL(url).pathname;calls.push({path,method:opts.method,body:opts.body});
+   if(path.endsWith('/config')){assert.ok(!new Headers(opts.headers).has('authorization'));return enabled?Response.json({enabled:true}):Response.json({error:'not_found'},{status:404});}
+   assert.equal(new Headers(opts.headers).get('authorization'),'Bearer '+token);
+   if(path.endsWith('/trial')){
+     if(opts.method==='POST'){assert.deepEqual(JSON.parse(opts.body),{confirm:true});activated=true;}
+     return Response.json({schema_version:1,effective_plan:activated?'pro':'free',source:activated?'trial':'free',eligible:!activated,trial:{status:activated?'active':'not_started',ends_at:activated?Date.now()+604800000:null}});
+   }
+   assert.fail('unexpected request '+path);
+ });
+ assert.deepEqual(await client.billingConfig(),{enabled:false});
+ assert.deepEqual(await client.billingStatus(),{enabled:false});
+ enabled=true;
+ assert.equal((await client.billingConfig()).enabled,true);
+ await assert.rejects(client.billingStatus('different-account'),e=>e.code==='access_denied');
+ await assert.rejects(client.startTrial('different-account'),e=>e.code==='access_denied');
+ const before=await client.billingStatus(user.id);assert.equal(before.eligible,true);assert.equal(before.effective_plan,'free');
+ assert.equal(calls.filter(c=>c.method==='POST').length,0);
+ const after=await client.startTrial();assert.equal(after.effective_plan,'pro');assert.equal(after.source,'trial');
+ assert.equal(calls.filter(c=>c.method==='POST').length,1);
+ enabled=false;assert.deepEqual(await client.billingStatus(),{enabled:false});
+});
+
+test('trial activation requires a signed-in account and ignores malformed feature discovery',async()=>{
+ const x=fixture();let count=0;
+ const client=createAccountClient(x.browser,async()=>{count++;return Response.json({enabled:'true'});});
+ assert.deepEqual(await client.billingConfig(),{enabled:false});
+ await assert.rejects(client.startTrial(),e=>e.code==='access_denied');
+ assert.equal(count,1);
+});
