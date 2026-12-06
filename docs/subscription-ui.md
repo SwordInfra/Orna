@@ -19,14 +19,17 @@ languages use the shared theme.
 Version 1.0.83 ships this UI. The Website billing discovery endpoint and the
 commercial feature gate control whether it appears, independently of the
 checkout flag. Purchasing remains disabled until explicitly launched.
-Version 1.0.84 adds account-scoped cloud record and PDF capacity notices in
-My Records. Record quota rejection preserves pending local additions, commits
-other successful changes, and permits existing progress sync. The banner is
-not cleared by targeted progress sync or settings refresh. PDF storage quota
-errors remain retryable, abort the failed transfer, and show a distinct
-tooltip and subscription management link. Existing local records are not
-deleted. The service remains authoritative for quotas; releasing capacity or
-changing the plan permits subsequent retries.
+Version 1.0.84 reports capacity issues only as feedback for the latest local
+add operation in the currently open add page or popup. A full-page warning
+Toast lasts six seconds and links to the real subscription Console. Popup
+shows a yellow Added locally button and a dismissible inline warning. True
+local enrollment failures remain red and retryable. Normal local adds remain
+unchanged. There is no quota banner in My Records or persistent warning on
+reopening the popup. Server-confirmed catalog rejections are associated with
+the specific pending mutation and record, and PDF errors with the specific
+record and check time. Background failures for other records are not surfaced.
+The PDF icon still carries a precise, retryable storage error tooltip.
+Local additions and successful changes in a mixed batch are preserved.
 
 Real browser UI evidence and final commercial launch acceptance remain
 follow-ups under #199 and #200.

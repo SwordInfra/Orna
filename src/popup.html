@@ -38,6 +38,12 @@
         <input id="new-category-name" type="text" maxlength="40" placeholder="输入新类别名称" aria-label="新类别名称" hidden disabled>
         <button id="add-current" class="primary wide" type="submit" disabled>添加当前记录</button>
         <p id="file-hint" class="small-note" hidden>本地 PDF 需要在扩展详情中开启「允许访问文件网址」。</p>
+        <div id="add-quota-feedback" class="add-quota-feedback" role="status" aria-live="polite" hidden>
+          <svg data-quota-warning viewBox="0 0 24 24" aria-hidden="true"><path d="M18 19H7a5 5 0 0 1-1-10 6 6 0 0 1 11-2 6 6 0 0 1 1 12zM12 10v3m0 3h.01"/></svg>
+          <svg data-quota-error viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>
+          <div><p></p><a href="https://swordlab.dev/console/orna/subscription/" target="_blank" rel="noopener noreferrer">管理订阅</a></div>
+          <button type="button" aria-label="关闭">×</button>
+        </div>
         <p id="add-status" class="status" role="status" aria-live="polite"></p>
         <button id="add-mode-toggle" class="add-mode-toggle" type="button">添加其他链接</button>
       </form>

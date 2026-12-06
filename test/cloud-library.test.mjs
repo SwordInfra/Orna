@@ -376,6 +376,8 @@ test('quota rejection preserves offline additions and retries the same durable m
   assert.equal(a.data.books[0].id,added.id);
   const pending=Object.values(a.data[LIBRARY_KEY].pending)[0];
   assert.equal(pending.payload.title,added.title);
+  const rejected=Object.values(a.data[LIBRARY_KEY].quotaRejected);
+  assert.equal(rejected[0].bookId,added.id);assert.equal(rejected[0].mutationId,pending.mutation_id);
   f.setQuota(false);
   const restarted=f.device(a.data);
   await restarted.sync();
@@ -384,6 +386,7 @@ test('quota rejection preserves offline additions and retries the same durable m
   const row=[...f.accounts.get('a').rows.values()][0];
   assert.equal(row.mutation_id,pending.mutation_id);
   assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(restarted.data[LIBRARY_KEY].quotaRejected||{},{});
 });
 
 
@@ -407,6 +410,7 @@ test('pause preserves ambiguous writes and deletes, resume reconciles later loca
   await restarted.sync({settingsUpdatedAt:4});await b.sync();
   assert.equal(b.data.books.length,1);assert.equal(b.data.books[0].title,'While paused');
   assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(restarted.data[LIBRARY_KEY].quotaRejected||{},{});
   assert.deepEqual(restarted.data[LIBRARY_KEY].deletes,{});
 });
 

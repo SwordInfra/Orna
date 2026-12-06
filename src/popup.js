@@ -7,7 +7,8 @@ import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiCh
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 let pdfStorageStatuses={},loaded=false;
 import {initTheme} from './theme.mjs';
-import {installLibraryConsent,installPdfQuotaNotice} from './cloud-consent-ui.mjs';
+import {createAddQuotaFeedback,installPopupAddFeedback} from './add-quota-feedback.mjs';
+import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
@@ -34,7 +35,6 @@ installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
-installPdfQuotaNotice(document,libraryApi);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
@@ -53,7 +53,14 @@ let busy = false;
 let loadVersion = 0;
 let previewVersion = 0;
 let previewUrl;
-let existingIdentity;
+let existingIdentity,addQuotaBook=null,addQuotaReason=null;
+const popupFeedback=installPopupAddFeedback(document);
+const addQuota=createAddQuotaFeedback(libraryApi,{
+  isActive:()=>!$('#view-add').hidden,
+  onChange:(id,reason)=>{if(id!==addQuotaBook)return;addQuotaReason=reason;renderAdd();}
+});
+function clearAddFeedback(){addQuota.clear();addQuotaBook=addQuotaReason=null;popupFeedback.clear();}
+
 function targetDescriptor() {
   return resolveAddTarget({mode,tab:activeTab,url:$('#online-url').value});
 }
@@ -84,6 +91,13 @@ function renderAdd() {
     (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
   button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
     creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
+  if(existing?.id===addQuotaBook&&!creating&&addQuotaReason){
+    popupFeedback.render(addQuotaReason);
+    message('');
+    button.disabled=true;
+  }else if(button.classList.contains('is-local-only')||addQuotaBook&&addQuotaReason===null){
+    popupFeedback.clear();
+  }
   const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面不支持收藏'));
   $('#current-title').textContent = title;
   $('#current-title').title = title;
@@ -138,7 +152,7 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
   });
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
-  if (view === 'records') showRecords();
+  if (view === 'records') {clearAddFeedback();message('');showRecords();}
 }));
 
 async function load() {
@@ -292,6 +306,8 @@ async function add() {
   const action = !target && mode === 'current' && category === NEW_CATEGORY
     ? {type:'create-category',params:{name}}
     : buildAddAction({target,mode,tabId:activeTab?.id,category,name});
+  clearAddFeedback();
+  const startedAt=Date.now();
   busy = true;
   message('');
   renderAdd();
@@ -306,10 +322,12 @@ async function add() {
     }
     message(result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
     await load();
-  } catch (error) { message(translateError(error)); }
+    if(result.added&&result.book&&!$('#view-add').hidden){addQuotaBook=result.book.id;addQuota.track(result.book.id,startedAt);}
+  } catch (error) { message('');popupFeedback.error(translateError(error)); }
   finally { busy = false; renderAdd(); }
 }
 $('#add-mode-toggle').addEventListener('click',()=>{
+  clearAddFeedback();
   mode = mode === 'current' ? 'link' : 'current';
   message('');
   if (mode === 'current') {
@@ -319,11 +337,11 @@ $('#add-mode-toggle').addEventListener('click',()=>{
   renderAdd();
   if (mode === 'link') $('#online-url').focus();
 });
-$('#online-url').addEventListener('input',()=>{ message(''); renderAdd(); });
-$('#new-category-name').addEventListener('input',()=>{ message(''); renderAdd(); });
+$('#online-url').addEventListener('input',()=>{ clearAddFeedback();message(''); renderAdd(); });
+$('#new-category-name').addEventListener('input',()=>{ clearAddFeedback();message(''); renderAdd(); });
 $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
-  add().catch(error=>message(translateError(error)));
+  add().catch(error=>{message('');popupFeedback.error(translateError(error));});
 });
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);

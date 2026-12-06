@@ -364,6 +364,7 @@ export function createCloudLibrary(storage){
     }
     await save({books,shelves});
     let quotaExceeded=false;
+    const rejected={...state.quotaRejected};
     for(let i=0;i<changes.length;i+=20){
       const batch=changes.slice(i,i+20);
       for(const c of batch)state.pending[c.key]=c;
@@ -373,7 +374,13 @@ export function createCloudLibrary(storage){
       for(const result of response.results){
         const change=batch.find(c=>c.key===result.key);
         if(!change||!['applied','conflict','quota'].includes(result.status))throw Error('Invalid library write response');
-        if(result.status==='quota'){quotaExceeded=true;continue;}
+        if(result.status==='quota'){
+          quotaExceeded=true;
+          const entry=local.get(change.key);
+          if(entry?.payload.kind==='record'&&change.payload)rejected[change.key]={bookId:entry.id,mutationId:change.mutation_id,at:Date.now()};
+          continue;
+        }
+        delete rejected[change.key];
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');
@@ -391,9 +398,15 @@ export function createCloudLibrary(storage){
         delete state.pending[row.key];
         count++;
       }
-      // Do not advance the list cursor from a push result.
+      // Persist each acknowledged batch, including actual quota rejections,
+      // before the next network request. Do not advance the list cursor.
+      if(quotaExceeded||Object.hasOwn(state,'quotaRejected'))state.quotaRejected={...rejected};
       await save({books,shelves});
     }
+    for(const [key,entry] of Object.entries(rejected)){
+      if(state.pending[key]?.mutation_id!==entry.mutationId||local.get(key)?.id!==entry.bookId)delete rejected[key];
+    }
+    if(quotaExceeded||Object.hasOwn(state,'quotaRejected')){state.quotaRejected=rejected;await save();}
     if(quotaExceeded)throw Object.assign(Error('Cloud library quota reached'),{code:'record_quota_exceeded'});
     state.lastSyncAt=Date.now();await save();
     return {consentRequired:false,batchSize:Math.max(count,1),lastSyncAt:state.lastSyncAt};

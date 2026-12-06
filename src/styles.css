@@ -1059,8 +1059,22 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 @media(max-width:480px){.trial-card{padding:22px 16px}}
 .account-subscription{padding:25px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}
 
-/* Quota notices share the existing compact, theme-aware sync banner. */
-.quota-notice{border-color:var(--line);background:var(--accent-soft)}
-.quota-manage{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap;font-size:12px;padding:6px 10px}
-.quota-manage[hidden]{display:none}
-#settings-cloud-quota-manage{margin-top:8px}
+
+/* Local enrollment succeeded, but the server rejected this addition's cloud quota. */
+:root{--quota-ink:#93702b;--quota-bg:#fcf5e6;--quota-line:#ebdfbf;--quota-button:#fcf1d8}
+:root[data-theme="dark"]{--quota-ink:#e6bb69;--quota-bg:#382e21;--quota-line:#79613b;--quota-button:#453925}
+.result-toast:not([data-kind="warning"]) [data-toast-warning],.result-toast[data-kind="warning"] [data-toast-success],.result-toast[data-kind="warning"] [data-toast-error]{display:none}
+.result-toast[data-kind="warning"]{align-items:flex-start}
+.result-toast[data-kind="warning"] .result-toast-icon{color:var(--quota-ink);background:var(--quota-bg)}
+.result-toast-body{min-width:0;flex:1}
+.result-toast-body p{font-size:12px;color:var(--muted);margin:4px 0 7px}
+.result-toast-body a,.add-quota-feedback a{font-size:12px;font-weight:600;color:var(--accent-dark);text-decoration:none}
+.compact-add-form #add-current.is-local-only{background:var(--quota-button);border-color:var(--quota-line);color:var(--quota-ink);opacity:1;box-shadow:none}
+.add-quota-feedback{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;margin-top:-5px;border:1px solid var(--quota-line);border-radius:8px;background:var(--quota-bg);color:var(--quota-ink)}
+.add-quota-feedback svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.add-quota-feedback>div{flex:1;min-width:0}
+.add-quota-feedback p{font-size:12px;line-height:1.6;margin:0}
+.add-quota-feedback a{display:inline-block;margin-top:6px}
+.add-quota-feedback button{padding:0;background:none;border:0;color:inherit;font-size:19px;line-height:1}
+.add-quota-feedback[data-kind="error"]{color:var(--error-text);background:var(--error-bg);border-color:var(--error-border)}
+.add-quota-feedback:not([data-kind="error"]) [data-quota-error],.add-quota-feedback[data-kind="error"] [data-quota-warning]{display:none}

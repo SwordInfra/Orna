@@ -63,3 +63,17 @@ test('toast localizes accessible close action',async()=>{
     assert.equal(doc.querySelector('[data-toast-close]').getAttribute('aria-label'),'Close');
   }finally{setLocale('zh-CN');}
 });
+
+test('quota toast is a dismissible six-second warning with a subscription action, not a failure',()=>{
+ const doc=new JSDOM('<body></body>').window.document;
+ const timer=clock(),toast=createToast(doc,{timer});
+ toast.warning('已添加到本地','云存储空间不足，PDF 暂未上传。');
+ const root=doc.querySelector('#add-toast');
+ assert.equal(root.dataset.kind,'warning');
+ assert.equal(root.querySelector('[data-toast-message]').textContent,'已添加到本地');
+ assert.match(root.querySelector('[data-toast-detail]').textContent,/空间不足/);
+ assert.equal(root.querySelector('a').href,'https://swordlab.dev/console/orna/subscription/');
+ assert.equal(root.querySelector('a').hidden,false);
+ assert.equal([...timer.tasks.values()][0].delay,6000);
+ toast.success('添加成功');assert.equal(root.querySelector('a').hidden,true);
+});
