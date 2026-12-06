@@ -15,7 +15,7 @@ const {createAuth}=await import(pathToFileURL(join(website,'src/shared/auth/auth
 const origin='https://swordlab.dev',id='a'.repeat(32);
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("ok")}}',d1Databases:{AUTH_DB:'cross-repo-device-leases'},compatibilityDate:'2026-10-26'}));
 const db=await mf.getD1Database('AUTH_DB');
-const env={AUTH_DB:db,ORNA_CRX_EXTENSION_ID:id,BETTER_AUTH_SECRET:'fixture-only-'+crypto.randomUUID()+crypto.randomUUID(),ORNA_DEVICE_LEASES_ENABLED:'true',ORNA_COMMERCIALIZATION_ENABLED:'false',ORNA_CLOUD_ENTITLEMENTS_ENABLED:'true',EMAIL:{send:async()=>{}}};
+const env={AUTH_DB:db,ORNA_CRX_EXTENSION_ID:id,BETTER_AUTH_SECRET:'fixture-only-'+crypto.randomUUID()+crypto.randomUUID(),ORNA_COMMERCIALIZATION_ENABLED:'false',ORNA_CLOUD_ENTITLEMENTS_ENABLED:'true',EMAIL:{send:async()=>{}}};
 const tasks=[],ctx={waitUntil:p=>tasks.push(p)};
 const agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/158.0.0.0 Edg/158.0.0.0';
 const request=(path,body,headers={})=>worker.fetch(new Request(origin+path,{method:body===undefined?'GET':'POST',headers:{origin,'cf-connecting-ip':'203.0.113.24','user-agent':agent,...(body===undefined?{}:{'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body)}),env,ctx);
@@ -107,8 +107,8 @@ try{
   assert.equal((await device(cookie).login()).error,'device_limit_reached');
   const stillOnline=proDevices.find(x=>x.credential());await stillOnline.client.heartbeat();
   assert.equal((await stillOnline.client.localStatus()).state,'signed-in');
-  env.ORNA_DEVICE_LEASES_ENABLED='false';
-  assert.equal((await device(cookie).login()).result.state,'signed-in');
-  assert.equal((await request('/api/products/orna/devices',undefined,{cookie})).status,404);
-  console.log('PASS actual Orna client + Website Worker + D1: Free/Plus/Pro admission and downgrade, Cloud Sync Off, IPv6, expiry/reconnect, Console removal, revocation, logout, gate-off compatibility');
+  env.ORNA_COMMERCIALIZATION_ENABLED='false';env.ORNA_CHECKOUT_ENABLED='false';
+  assert.equal((await device(cookie).login()).error,'device_limit_reached');
+  assert.equal((await request('/api/products/orna/devices',undefined,{cookie})).status,200);
+  console.log('PASS actual Orna client + Website Worker + D1: Free/Plus/Pro admission and downgrade, Cloud Sync Off, IPv6, expiry/reconnect, Console removal, revocation, logout, independent of commercial and checkout gates');
 }finally{await Promise.allSettled(tasks);await mf.dispose();}

@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SwordInfra/swordlab-website
-          ref: acac8b461e7b2aced52854f304addf640bad2580
+          ref: 47de338b8401dc55719089b25c154b54d6d1cd08
           path: website-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4
