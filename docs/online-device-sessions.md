@@ -25,8 +25,8 @@ The management link opens the fixed first-party Console devices URL in a
 normal browser tab. Removing a device allows a new sign-in. Four locales and
 both themes use the existing account page style. No change to permissions.
 
-Keep server enforcement disabled until both repositories' CI and integrated
-browser acceptance pass; validate idle worker wake, browser sleep/restart,
+Device admission is always enforced, independently of commercialization and
+checkout. Validate idle worker wake, browser sleep/restart,
 offline reading, explicit removal, quota rejection/retry and upgrade.
 
 ## Joint acceptance
@@ -35,7 +35,7 @@ The Online device contract workflow executes the real extension account
 client against a pinned Website Worker commit and disposable Miniflare D1.
 It uses real PKCE exchange, verified web sign-in, Console list/removal,
 concurrent admission (1/3/10), IP updates, lease expiry, reacquisition,
-logout, downgrade and gate-off compatibility. No production credentials
+logout, downgrade and permanent admission even with commercial switches off. No production credentials
 or data are used. The separate real Edge workflow verifies the one-minute
 heartbeat with Cloud Sync Off. The production cross-runner fixture now
 requests protocol v2 and passes the entire session credential into each

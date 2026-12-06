@@ -158,7 +158,7 @@ SwordLab origin permission when necessary; all other HTTP/HTTPS access remains
 optional. The extension never receives a password, and signing out does not
 modify reading records.
 
-When server-side online device limits are enabled, signed-in extensions renew
+Signed-in extensions renew
 a session lease every minute, regardless of Cloud Sync mode. A full quota blocks
 new sign-ins and links to [Console device management](https://swordlab.dev/console/orna/devices/).
 Offline sessions retain local reading access and can regain a slot on reconnect.
