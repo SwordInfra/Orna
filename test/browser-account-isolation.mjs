@@ -1,3 +1,5 @@
+import {commercialFixture} from './commercial-ui-fixture.mjs';
+import {testCommercialUI} from './browser-commercial-ui.mjs';
 import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real MV3 acceptance of the shipped scoped worker and library pages.
@@ -14,15 +16,16 @@ import {tmpdir} from 'node:os';
 
 const root=await mkdtemp(join(tmpdir(),'orna-account-isolation-'));
 const extension=join(root,'extension'),profile=join(root,'profile');
-let context;
+let context,commercial=null;
 let online=true,mode='orna_cloud';
 const requests=[];
 let cloudRows=[],releaseCovers,coverGate,failedCover=false,coverAttempts=0,cloudJpeg;
 const server=createServer(async(req,res)=>{
-  const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':req.headers.authorization==='Bearer '+'c'.repeat(43)?'C':null;
+  const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':req.headers.authorization==='Bearer '+'c'.repeat(43)?'C':req.headers.authorization==='Bearer '+'d'.repeat(43)?'D':null;
   requests.push({path:req.url,user});
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   if(req.method==='OPTIONS')return json({});
+  if(commercial&&await commercial.handle(req,json,user))return;
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
@@ -49,6 +52,11 @@ const apiOrigin='http://127.0.0.1:'+server.address().port;
 try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',extension,'--upgrade-fixture'],{stdio:'inherit'});
   await configureCloudFixtureOrigin(extension,apiOrigin);
+  const pdfStoragePath=join(extension,'src/cloud-pdf-storage.mjs');
+  const pdfSource=await readFile(pdfStoragePath,'utf8');
+  const pdfOrigin='https://swordlab.dev/api/orna/v1/pdf/';
+  assert.equal(pdfSource.split(pdfOrigin).length,2);
+  await writeFile(pdfStoragePath,pdfSource.replace(pdfOrigin,apiOrigin+'/api/orna/v1/pdf/'));
   const manifestPath=join(extension,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   manifest.host_permissions.push('http://127.0.0.1/*');
   await writeFile(manifestPath,JSON.stringify(manifest));
@@ -164,4 +172,6 @@ try{
   await coverPage.close();
   console.log('PASS first login: concurrent cloud cover GETs, download-only UI, retry, cached reload, no original PDF read');
 
+  commercial=commercialFixture('D');
+  await testCommercialUI({context,control,origin,apiOrigin,fixture:commercial});
 }finally{releaseCovers?.();await context?.close();await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});}
