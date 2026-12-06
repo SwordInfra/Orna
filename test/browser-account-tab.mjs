@@ -65,4 +65,17 @@ try{
  assert.deepEqual(await library.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'status'})),{ok:true,state:'signed-in',user:{id:'fixture',name:'Reader',email:'reader@example.test'}});
  assert.equal(await library.evaluate(async()=>Boolean((await chrome.storage.session.get('swordlabAccountAuthorization')).swordlabAccountAuthorization)),false);
  console.log('PASS normal account tab in originating window; duplicate suppression, fragment callback and return to library');
+ const logout=await library.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
+ assert.equal(logout.state,'signed-out');
+ const trial=await context.newPage();await trial.goto(accountUrl+'#trial');
+ const trialOpened=context.waitForEvent('page');
+ assert.equal((await trial.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'login'}))).state,'authorizing');
+ const trialHosted=await trialOpened;await trialHosted.waitForURL('https://swordlab.dev/account/**');
+ const trialClosed=trial.waitForEvent('close');
+ await trialHosted.locator('#authorize').click();
+ await trialHosted.waitForURL(accountUrl+'#trial',{timeout:15000});await trialClosed;
+ assert.equal((await trialHosted.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'status'}))).state,'signed-in');
+ assert.equal(library.url(),libraryUrl+'#signed-in');
+ console.log('PASS explicit trial intent survives the real tab authorization callback without activation');
+
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}

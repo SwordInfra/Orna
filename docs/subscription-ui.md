@@ -31,5 +31,13 @@ record and check time. Background failures for other records are not surfaced.
 The PDF icon still carries a precise, retryable storage error tooltip.
 Local additions and successful changes in a mixed batch are preserved.
 
-Real browser UI evidence and final commercial launch acceptance remain
-follow-ups under #199 and #200.
+Commercial UI acceptance runs inside the packaged MV3 browser suite
+(`test/browser-commercial-ui.mjs`) against a disposable local HTTP fixture.
+It exercises the disabled feature gate, signed-out Free reading, explicit
+trial activation, paid and complimentary plans, expiry, offline/device-limit
+states, and actual catalog/PDF quota rejections. Light/dark screenshots are
+included in the existing CI UI artifact. The fixture simulates the completed
+native onboarding step and signed-in identity; native permissions, login
+callback, upgrade and account isolation have separate existing browser tests.
+No Paddle Live operation or production data is used. Payment sandbox lifecycle
+and final operational acceptance remain under #200 and Website #99.
