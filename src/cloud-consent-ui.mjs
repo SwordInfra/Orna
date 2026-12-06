@@ -25,8 +25,8 @@ export function installLibraryConsent(doc=document,api=chrome){
       const enabled=result?.ok&&result.state==='enabled';
       const consent=enabled&&result.consentRequired===true;
       const initial=enabled&&result.consentRequired===false&&!result.lastSyncAt;
-      const syncing=initial&&result.syncState==='syncing';
-      const failed=initial&&['error','offline'].includes(result.syncState);
+      const syncing=initial&&result.reason!=='record_quota_exceeded'&&result.syncState==='syncing';
+      const failed=initial&&result.reason!=='record_quota_exceeded'&&['error','offline'].includes(result.syncState);
       panel.hidden=!(consent||syncing||failed);
       action=consent?'consent':'sync';
       note.textContent=consent?consentNote:syncing?t('正在同步…'):result?.syncState==='offline'?t('请检查网络连接后重试。'):t('云端同步暂不可用，请重试。');

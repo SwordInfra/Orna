@@ -27,14 +27,19 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
     await storage.set({[CLOUD_STATUS_KEY]:{scope:id,...status}});
     return status;
   }
-  function fromResult(result,previous,{refresh=false}={}){
+  function fromResult(result,previous,{refresh=false,targeted=false}={}){
     const {state,mode,lastSyncAt=null}=result;
     const base={state,...(mode?{mode}:{}),lastSyncAt:state==='enabled'?lastSyncAt:null,...(state==='enabled'&&result.consentRequired!==undefined?{consentRequired:result.consentRequired}:{})};
     if(state!=='enabled')return {...base,syncState:'idle'};
+    if((refresh||targeted)&&previous.reason==='record_quota_exceeded')return {...base,syncState:'error',reason:previous.reason};
     const retainFailure=(refresh||result.batchSize===0)&&previous.state===state&&previous.mode===mode&&(refresh||previous.lastSyncAt===lastSyncAt)&&['error','offline'].includes(previous.syncState);
     return {...base,syncState:retainFailure?previous.syncState:lastSyncAt?'success':'never'};
   }
-  const failed=previous=>({...previous,syncState:isOffline()?'offline':'error'});
+  const failed=(previous,error)=>{
+    const {reason,...base}=previous;
+    const quota=error?.code==='record_quota_exceeded'||reason==='record_quota_exceeded';
+    return {...base,syncState:quota?'error':isOffline()?'offline':'error',...(quota?{reason:'record_quota_exceeded'}:{})};
+  };
   async function refresh(method,signal){
     if(active)return snapshot();
     const id=await scope();
@@ -50,9 +55,9 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
       if(!id)return idle('signed-out');
       const previous=await cached(id);
       await save(id,{...previous,syncState:'syncing'});
-      try{return await save(id,fromResult(await client.sync(options),previous));}
+      try{return await save(id,fromResult(await client.sync(options),previous,{targeted:options?.bookIds!==undefined||options?.pullOnly===true}));}
       catch(error){
-        await save(id,options?.signal?.aborted&&options.signal.reason?.name==='AbortError'?previous:failed(previous));
+        await save(id,options?.signal?.aborted&&options.signal.reason?.name==='AbortError'?previous:failed(previous,error));
         // Preserve existing retry semantics for automatic callers.
         throw error;
       }

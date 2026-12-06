@@ -18,7 +18,7 @@ async function setup(bookInput=book){
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
-  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null;
+  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null,quota=false;
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const fetcher=async(url,options)=>{
@@ -33,14 +33,14 @@ async function setup(bookInput=book){
     assert.equal(options.headers.Authorization,'Bearer '+token);
     if(url===path&&options.method==='GET')return Response.json({status:stored?'stored':'missing'});
     if(url===path+'/upload-start')return Response.json({session:'session',partSize:8*1024*1024,maxBytes:1024**3});
-    if(url===path+'/upload-part'){const part=JSON.parse(options.body);assert.equal(part.partNumber,parts.length+1);return Response.json({url:direct+'&uploadId=upload&partNumber='+part.partNumber});}
+    if(url===path+'/upload-part'){if(quota)return Response.json({error:'storage_quota_exceeded'},{status:409});const part=JSON.parse(options.body);assert.equal(part.partNumber,parts.length+1);return Response.json({url:direct+'&uploadId=upload&partNumber='+part.partNumber});}
     if(url===path+'/upload-complete'){assert.equal(JSON.parse(options.body).size,parts.reduce((a,b)=>a+b,0));stored=true;return Response.json({status:'stored'});}
     if(url===path+'/upload-abort')return Response.json({status:'aborted'});
     if(url===path+'/open-direct')return Response.json({url:direct});
     assert.fail('unexpected URL '+url);
   };
   const api=createPdfStorage(browser,fetcher);
-  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p};
+  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,quota:v=>quota=v};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -266,4 +266,17 @@ test('checking unchanged storage after worker restart does not rewrite configura
   await restarted.configure(settings);
   assert.deepEqual(f.data[PDF_STORAGE_KEY],before);
   assert.equal(f.writes.filter(keys=>keys.includes(PDF_STORAGE_KEY)).length,0);
+});
+
+test('storage capacity exhaustion is preserved as a distinct retryable reason',async()=>{
+ const s=await setup();s.quota(true);await s.api.configure(settings);await s.api.sync();
+ const status=(await s.api.snapshot()).records.book;
+ assert.equal(status.reason,'storage_quota_exceeded');
+ assert.equal(status.status,'error');
+ assert.equal(s.requests.filter(r=>r[1]==='PUT').length,0);
+ assert.equal(s.data.books[0].id,book.id);
+ assert.ok(s.requests.some(r=>r[0].endsWith('/upload-abort')));
+ s.quota(false);await s.api.retry(book.id);
+ for(let i=0;i<100&&(await s.api.snapshot()).records.book.status!=='stored';i++)await new Promise(r=>setTimeout(r,10));
+ assert.equal((await s.api.snapshot()).records.book.status,'stored');
 });

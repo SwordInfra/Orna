@@ -45,3 +45,9 @@ test('initial cloud sync shows only actionable temporary status, never a legacy-
   await update({syncState:'syncing'});assert.equal(panel.hidden,true,'routine later sync stays quiet');
   await update({state:'signed-out',lastSyncAt:null});assert.equal(panel.hidden,true);
 });
+
+test('quota never creates a persistent records-page banner, even before first successful sync',async()=>{
+ const {document}=new JSDOM('<main><div id="reading-views"></div></main>').window;
+ const panel=installLibraryConsent(document,{runtime:{sendMessage:async()=>({ok:true,state:'enabled',consentRequired:false,lastSyncAt:null,syncState:'error',reason:'record_quota_exceeded'})},storage:{onChanged:{addListener(){}}}});
+ await new Promise(r=>setTimeout(r,0));assert.equal(panel.hidden,true);assert.equal(panel.querySelector('a'),null);
+});

@@ -1,5 +1,10 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "已添加到本地": "已新增至本機",
+  "云同步记录数量已达上限，暂未同步。": "雲端同步記錄數量已達上限，暫未同步。",
+  "云存储空间不足，PDF 暂未上传。": "雲端儲存空間不足，PDF 暫未上傳。",
+  "云同步记录和存储额度不足，暂未同步。": "雲端同步記錄與儲存額度不足，暫未同步。",
+  "PDF 云存储空间不足，释放空间后点击重试": "PDF 雲端儲存空間不足，釋放空間後點選重試",
   "免费体验 7 天 Pro": "免費體驗 7 天 Pro",
   "探索 Orna Cloud 的全部能力。": "探索 Orna Cloud 的全部能力。",
   "100 GB 云存储": "100 GB 雲端儲存",

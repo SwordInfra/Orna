@@ -372,10 +372,12 @@ test('quota rejection preserves offline additions and retries the same durable m
   const added=book('https://example.test/quota.pdf',{title:'Keep local',shelfId:'reading',firstOpenedAt:100});
   a.data.books.push(added);
   f.setQuota(true);
-  await assert.rejects(a.sync(),/quota/i);
+  await assert.rejects(a.sync(),e=>e.code==='record_quota_exceeded');
   assert.equal(a.data.books[0].id,added.id);
   const pending=Object.values(a.data[LIBRARY_KEY].pending)[0];
   assert.equal(pending.payload.title,added.title);
+  const rejected=Object.values(a.data[LIBRARY_KEY].quotaRejected);
+  assert.equal(rejected[0].bookId,added.id);assert.equal(rejected[0].mutationId,pending.mutation_id);
   f.setQuota(false);
   const restarted=f.device(a.data);
   await restarted.sync();
@@ -384,6 +386,7 @@ test('quota rejection preserves offline additions and retries the same durable m
   const row=[...f.accounts.get('a').rows.values()][0];
   assert.equal(row.mutation_id,pending.mutation_id);
   assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(restarted.data[LIBRARY_KEY].quotaRejected||{},{});
 });
 
 
@@ -407,6 +410,7 @@ test('pause preserves ambiguous writes and deletes, resume reconciles later loca
   await restarted.sync({settingsUpdatedAt:4});await b.sync();
   assert.equal(b.data.books.length,1);assert.equal(b.data.books[0].title,'While paused');
   assert.deepEqual(restarted.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(restarted.data[LIBRARY_KEY].quotaRejected||{},{});
   assert.deepEqual(restarted.data[LIBRARY_KEY].deletes,{});
 });
 
@@ -432,4 +436,14 @@ test('pause resumes an uncommitted catalog write using its original mutation ide
   const restarted=f.device(a.data);
   await restarted.sync();
   assert.equal([...f.accounts.get('a').rows.values()][0].mutation_id,saved.mutation_id);
+});
+
+test('quota leaves only rejected additions pending and commits other changes in the batch',async()=>{
+ const f=fixture(),existing=book('https://example.test/existing.pdf'),a=f.device({books:[existing],shelves:[...base().shelves,category]});
+ await a.sync({consent:true});const added=book('https://example.test/new.pdf');
+ a.data.books=[added,{...a.data.books[0],title:'Updated existing'}];f.setQuota(true);
+ await assert.rejects(a.sync(),e=>e.code==='record_quota_exceeded');
+ assert.deepEqual(Object.values(a.data[LIBRARY_KEY].pending).map(c=>c.payload.url),[added.url]);
+ assert.equal([...f.accounts.get('a').rows.values()].find(r=>r.payload?.url===existing.url).payload.title,'Updated existing');
+ assert.equal(a.data.books.length,2);
 });

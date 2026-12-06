@@ -30,3 +30,12 @@ test('local permission denial is distinguishable from an unchecked PDF',()=>{
   assert.equal(group.firstElementChild.dataset.status,'missing');
   assert.match(group.firstElementChild.title,/允许访问文件网址/);
 });
+
+test('PDF quota changes update the error tooltip without replacing the record',()=>{
+ const {document}=new JSDOM('').window;
+ const before={status:'error',title:'PDF',reason:'transfer_failed'};
+ const after={...before,reason:'storage_quota_exceeded'};
+ const group=createRecordUrlGroup(document,book,after);
+ assert.match(group.firstElementChild.title,/空间/);
+ assert.equal(pdfStorageUiChanged({oldValue:{records:{book:before}},newValue:{records:{book:after}}}),true);
+});

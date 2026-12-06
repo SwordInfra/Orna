@@ -64,6 +64,11 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if((pending||active&&activeBook.force&&activeBook.phase==='checking')&&entry.status!=='stored')records[id]={...entry,status:'uploading'};
       else if(entry.status==='uploading'&&!active)records[id]={...entry,status:'error',reason:'transfer_interrupted'};
     }
+    // Old upload diagnostics may outlive a deleted local record.
+    if(Object.values(records).some(entry=>entry.reason==='storage_quota_exceeded')){
+      const ids=new Set((await recordStore.identities()).map(book=>book.id));
+      for(const [id,entry] of Object.entries(records))if(entry.reason==='storage_quota_exceeded'&&!ids.has(id))delete records[id];
+    }
     return {...state,records};
   }
   async function configure(remote,expectedToken){
@@ -94,7 +99,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     signal?.throwIfAborted();
     if(!response.ok){
       const code=await response.json().then(v=>v?.error).catch(()=>null);
-      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','direct_upload_unconfigured'].includes(code)?code:'storage_unavailable');
+      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
     }
     return response.json();
   }
