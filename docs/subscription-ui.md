@@ -19,5 +19,14 @@ languages use the shared theme.
 Version 1.0.83 ships this UI. The Website billing discovery endpoint and the
 commercial feature gate control whether it appears, independently of the
 checkout flag. Purchasing remains disabled until explicitly launched.
-Quota-specific notices, real browser UI evidence and final commercial launch
-acceptance remain separate follow-ups under #199 and #200.
+Version 1.0.84 adds account-scoped cloud record and PDF capacity notices in
+My Records. Record quota rejection preserves pending local additions, commits
+other successful changes, and permits existing progress sync. The banner is
+not cleared by targeted progress sync or settings refresh. PDF storage quota
+errors remain retryable, abort the failed transfer, and show a distinct
+tooltip and subscription management link. Existing local records are not
+deleted. The service remains authoritative for quotas; releasing capacity or
+changing the plan permits subsequent retries.
+
+Real browser UI evidence and final commercial launch acceptance remain
+follow-ups under #199 and #200.

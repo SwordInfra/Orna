@@ -7,7 +7,7 @@ import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiCh
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 let pdfStorageStatuses={},loaded=false;
 import {initTheme} from './theme.mjs';
-import {installLibraryConsent} from './cloud-consent-ui.mjs';
+import {installLibraryConsent,installPdfQuotaNotice} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
@@ -34,6 +34,7 @@ installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
+installPdfQuotaNotice(document,libraryApi);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
 const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];

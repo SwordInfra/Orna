@@ -363,6 +363,7 @@ export function createCloudLibrary(storage){
       changes.push({key,payload:null,base_revision:intent.revision,mutation_id:intent.mutation_id});
     }
     await save({books,shelves});
+    let quotaExceeded=false;
     for(let i=0;i<changes.length;i+=20){
       const batch=changes.slice(i,i+20);
       for(const c of batch)state.pending[c.key]=c;
@@ -372,7 +373,7 @@ export function createCloudLibrary(storage){
       for(const result of response.results){
         const change=batch.find(c=>c.key===result.key);
         if(!change||!['applied','conflict','quota'].includes(result.status))throw Error('Invalid library write response');
-        if(result.status==='quota')throw Error('Cloud library quota reached');
+        if(result.status==='quota'){quotaExceeded=true;continue;}
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');
@@ -393,6 +394,7 @@ export function createCloudLibrary(storage){
       // Do not advance the list cursor from a push result.
       await save({books,shelves});
     }
+    if(quotaExceeded)throw Object.assign(Error('Cloud library quota reached'),{code:'record_quota_exceeded'});
     state.lastSyncAt=Date.now();await save();
     return {consentRequired:false,batchSize:Math.max(count,1),lastSyncAt:state.lastSyncAt};
   }

@@ -184,9 +184,13 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
   }
   async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false}={}){
     try{
-      let catalog={};
+      let catalog={},quotaError=null;
       if(library&&bookIds===undefined){
-        catalog=await librarySync(prepared,{signal,consent,attach});
+        try{catalog=await librarySync(prepared,{signal,consent,attach});}
+        catch(error){
+          if(error?.code!=='record_quota_exceeded')throw error;
+          quotaError=error;catalog=await library.status(prepared.userId);
+        }
         if(catalog.accountChanged)return {state:'account-changed',mode:prepared.mode};
         if(pdfStorage&&!catalog.consentRequired)void pdfStorage.sync().catch(()=>{});
         if(pdfMetadata&&!catalog.consentRequired)void pdfMetadata.sync().catch(()=>{});
@@ -197,6 +201,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       }
       const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all,pullOnly,localAllowed:!library||catalog.consentRequired===false});
       if(progress.state!=='enabled')return {...progress,mode:prepared.mode};
+      if(quotaError)throw quotaError;
       return {...progress,mode:prepared.mode,
         ...(catalog.consentRequired!==undefined?{consentRequired:catalog.consentRequired}:{}),
         lastSyncAt:Math.max(progress.lastSyncAt||0,catalog.lastSyncAt||0)||null,

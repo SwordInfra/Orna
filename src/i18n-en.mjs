@@ -1,5 +1,8 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "云同步记录数量已达上限。新记录仍保存在本地，请释放云端名额后重试。": "Cloud record limit reached. New records remain local. Free up cloud record capacity and retry.",
+  "PDF 云存储空间不足。阅读不受影响，释放云端空间后可重试上传。": "PDF cloud storage is full. You can keep reading and retry uploads after freeing up cloud space.",
+  "PDF 云存储空间不足，释放空间后点击重试": "PDF cloud storage full. Free up space, then click to retry.",
   "免费体验 7 天 Pro": "Enjoy 7 days of Pro for free",
   "探索 Orna Cloud 的全部能力。": "Discover everything Orna Cloud has to offer.",
   "100 GB 云存储": "100 GB cloud storage",

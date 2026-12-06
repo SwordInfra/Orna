@@ -101,7 +101,7 @@ export function installSettings(doc = document, language, send = message => chro
           </div>
         </div>
       </div>
-      <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p>
+      <p id="settings-cloud-note" class="settings-cloud-note" aria-live="polite" hidden></p><a id="settings-cloud-quota-manage" class="outline quota-manage" href="https://swordlab.dev/console/orna/subscription/" target="_blank" rel="noopener noreferrer" hidden>管理订阅</a>
     </section>
     ${inline ? '' : '<section class="settings-card settings-backup-link"><h3>备份与恢复</h3><a class="about-link-button" href="library.html#settings" target="_blank" rel="noopener">管理备份 ↗</a></section>'}
     <section id="settings-about" class="settings-card" aria-labelledby="open-about"><div class="about-links"><button id="open-about" class="about-link-button" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span><b aria-hidden="true">›</b></button></div></section>
@@ -220,6 +220,7 @@ export function installSettings(doc = document, language, send = message => chro
   const cloudState = dialog.querySelector('#settings-cloud-status');
   const cloudLast = dialog.querySelector('#settings-cloud-last');
   const cloudNote = dialog.querySelector('#settings-cloud-note');
+  const quotaManage = dialog.querySelector('#settings-cloud-quota-manage');
   const cloudAttach = dialog.querySelector('#settings-cloud-attach');
   const cloudConsent = dialog.querySelector('#settings-cloud-consent');
   const cloudSync = dialog.querySelector('#settings-cloud-sync');
@@ -234,7 +235,7 @@ export function installSettings(doc = document, language, send = message => chro
   function resetCloudView() {
     cloudMode.textContent=t('正在获取…');
     setState('idle','正在获取…');
-    cloudConsent.hidden=cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=true;
+    cloudConsent.hidden=cloudAttach.hidden=cloudSync.hidden=cloudRetry.hidden=cloudLast.hidden=cloudNote.hidden=quotaManage.hidden=true;
     cloudLast.textContent=cloudNote.textContent='';
   }
   function render(result) {
@@ -245,7 +246,8 @@ export function installSettings(doc = document, language, send = message => chro
       ({disabled:'同步未开启','signed-out':'尚未登录',unsupported:'暂不支持','account-changed':'需要关联设备','mode-changed':'模式已变更',unavailable:'暂不可用'})[state]||'暂不可用';
     setState(syncState,label);
     const error=syncState==='offline'||syncState==='error';
-    const note=syncState==='offline'?'请检查网络连接后重试。':syncState==='error'?'云端同步暂不可用，请重试。':
+    const quota=result.reason==='record_quota_exceeded';quotaManage.hidden=!quota;
+    const note=quota?'云同步记录数量已达上限。新记录仍保存在本地，请释放云端名额后重试。':syncState==='offline'?'请检查网络连接后重试。':syncState==='error'?'云端同步暂不可用，请重试。':
       state==='unsupported'?'当前同步模式暂不受此版本支持。':
       state==='account-changed'&&mode==='orna_cloud'?'账号已切换，请确认是否将本机阅读记录和进度同步到当前账号。':
       state==='mode-changed'?'同步模式已变更，请刷新设置。':result.consentRequired?'完整记录同步会在 SwordLab 保存已收藏链接、标题、类别和阅读状态（非端到端加密）；不上传 PDF 正文、本地路径或封面。':'';

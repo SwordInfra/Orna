@@ -82,3 +82,15 @@ test('expiry and access-token rotation retain the same device sync status',async
   s.data[ACCOUNT_KEY].token='b'.repeat(43);
   assert.equal((await s.monitor.snapshot()).lastSyncAt,100);
 });
+
+test('record quota stays visible through settings refresh and targeted sync until a complete retry succeeds',async()=>{
+  const s=setup();await s.monitor.status();
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:100,batchSize:1});await s.monitor.sync();
+  s.fail(Object.assign(Error('private context'),{code:'record_quota_exceeded'}));await assert.rejects(s.monitor.sync());
+  assert.equal((await s.monitor.snapshot()).reason,'record_quota_exceeded');
+  s.fail(null);s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:200,batchSize:1});
+  assert.equal((await s.monitor.status()).reason,'record_quota_exceeded');
+  assert.equal((await s.monitor.sync({bookIds:['a']})).reason,'record_quota_exceeded');
+  assert.equal((await s.monitor.sync()).reason,undefined);
+  assert.ok(!JSON.stringify(s.data[CLOUD_STATUS_KEY]).includes('private context'));
+});

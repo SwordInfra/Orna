@@ -7,7 +7,7 @@ import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation,openSettingsRoute} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
-import {installLibraryConsent} from './cloud-consent-ui.mjs';
+import {installLibraryConsent,installPdfQuotaNotice} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
 import { createLinkAddForm } from './link-add-form.mjs';
@@ -55,6 +55,7 @@ $('#exit-settings').addEventListener('click',event=>{
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
 installLibraryConsent(document,libraryApi);
+installPdfQuotaNotice(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
 const backupInfo = $('#backup-info-dialog');
 $('#backup-info').addEventListener('click',()=>backupInfo.showModal());

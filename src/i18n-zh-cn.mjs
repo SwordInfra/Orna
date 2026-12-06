@@ -1,5 +1,8 @@
 // Polished display copy; canonical message keys remain stable.
 export const ZH_CN = Object.freeze({
+  "云同步记录数量已达上限。新记录仍保存在本地，请释放云端名额后重试。": "云同步记录数量已达上限。新记录仍保存在本地，请释放云端名额后重试。",
+  "PDF 云存储空间不足。阅读不受影响，释放云端空间后可重试上传。": "PDF 云存储空间不足。阅读不受影响，释放云端空间后可重试上传。",
+  "PDF 云存储空间不足，释放空间后点击重试": "PDF 云存储空间不足，释放空间后点击重试",
   "免费体验 7 天 Pro": "免费体验 7 天 Pro",
   "探索 Orna Cloud 的全部能力。": "探索 Orna Cloud 的全部能力。",
   "100 GB 云存储": "100 GB 云存储",
