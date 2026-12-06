@@ -16,7 +16,8 @@ the displayed account. Only the first-party Console handles subscription
 management. No cached plan is presented as current while offline. All four
 languages use the shared theme.
 
-This staged change does not enable commercial features or increment the release
-version. The Website billing discovery endpoint must be deployed first.
+Version 1.0.83 ships this UI. The Website billing discovery endpoint and the
+commercial feature gate control whether it appears, independently of the
+checkout flag. Purchasing remains disabled until explicitly launched.
 Quota-specific notices, real browser UI evidence and final commercial launch
 acceptance remain separate follow-ups under #199 and #200.
