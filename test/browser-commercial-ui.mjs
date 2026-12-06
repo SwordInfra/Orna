@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 
 // Runs inside browser-account-isolation's disposable packaged MV3 context.
 export async function testCommercialUI({context,control,origin,apiOrigin,fixture}){
@@ -18,6 +19,24 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
   const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
   return send({namespace:'orna-cloud',type:'sync'});
  });
+ // The manual sync command may return the cached snapshot while an
+ // automatic synchronization owns the queue. Wait for a completed, successful
+ // reconciliation with the requested mode, not the first response.
+ async function syncReady(){
+  const deadline=Date.now()+30000;
+  let last;
+  while(Date.now()<deadline){
+   last=await send();
+   if(last.ok&&last.state==='enabled'&&last.mode==='orna_cloud'&&last.syncState==='success'&&last.lastSyncAt&&!last.consentRequired&&!last.reason)return last;
+   await delay(250);
+  }
+  const snapshot=await control.evaluate(async()=>{
+   const {storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+   const values=await (await storage()).get(['ornaCloudProgressV1','ornaCloudLibraryV1','ornaCloudSyncStatusV1']);
+   return {mode:values.ornaCloudProgressV1?.mode,catalogMode:values.ornaCloudLibraryV1?.mode,status:values.ornaCloudSyncStatusV1,consentRequired:values.ornaCloudLibraryV1?.consentRequired};
+  });
+  assert.fail('Cloud readiness did not converge: '+JSON.stringify({last,snapshot,requests:fixture.recentRequests}));
+ }
  const saved=()=>control.evaluate(async()=>{
   const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
   return (await (await records()).list()).books;
@@ -72,11 +91,12 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
  await account.locator('#account-profile').waitFor();
  await account.waitForFunction(()=>!document.querySelector('#account-logout').disabled);
  assert.equal(await account.locator('#account-subscription').isVisible(),false);
- fixture.flags={enabled:true,mode:'orna_cloud'};fixture.setPlan('plus','admin_grant','active');
+ fixture.flags={enabled:true,mode:'orna_cloud',quota:'none'};fixture.setPlan('plus','admin_grant','active');
  await account.close();
  const library=await context.newPage();await library.goto(url('library'));
  await library.locator('#category-filter .category-trigger').waitFor();
- assert.equal((await send()).state,'enabled');
+ await syncReady();
+ fixture.flags={quota:'records'};
  await library.locator('[data-view="add"]').click();
  await library.locator('#online-url').fill(apiOrigin+'/record-quota.pdf');await library.locator('#link-submit').click();
  await library.locator('#add-toast[data-kind="warning"]').waitFor({timeout:45000});
@@ -95,7 +115,25 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
  await popup.locator('#add-quota-feedback button').click();assert.equal(await popup.locator('#add-quota-feedback').isVisible(),false);
  await popup.locator('[data-view="records"]').click();assert.equal(await popup.locator('.library-consent:not([hidden])').count(),0);
  await popup.close();
- fixture.flags={quota:'storage'};await send();
+ // Release the record limit and reconcile the previously rejected records
+ // before isolating the storage-only case. This also keeps asynchronous
+ // archive work for earlier additions from obscuring the new result.
+ fixture.flags={quota:'none'};await syncReady();
+ const deadline=Date.now()+30000;
+ let recovered=false;
+ while(Date.now()<deadline){
+  recovered=await control.evaluate(async()=>{
+   const {records,storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+   const {books}=await (await records()).list();
+   const {ornaPdfStorageV1:pdf}=await (await storage()).get('ornaPdfStorageV1');
+   const old=books.filter(b=>/\/(record|popup)-quota\.pdf$/.test(b.url));
+   return old.length===2&&old.every(b=>pdf?.records?.[b.id]?.status==='stored');
+  });
+  if(recovered)break;
+  await send();await delay(250);
+ }
+ assert.ok(recovered,'prior quota-rejected records recovered before storage scenario');
+ fixture.flags={quota:'storage'};
  await library.locator('[data-view="add"]').click();
  await library.locator('#online-url').fill(apiOrigin+'/storage-quota.pdf');await library.locator('#link-submit').click();
  await library.locator('#add-toast[data-kind="warning"]').waitFor({timeout:45000});

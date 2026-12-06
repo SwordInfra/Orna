@@ -3,15 +3,17 @@ export function commercialFixture(userId){
  const end=Date.now()+7*86400000;
  let enabled=true,offline=false,blocked=false,mode='off',revision=1,quota='records',sequence=0;
  let plan='free',source='free',trial='not_started',posts=0,recordRejects=0,storageRejects=0;
- const rows=new Map();
+ const rows=new Map(),progress=new Map(),stored=new Set(),requests=[];
  const billing=()=>({schema_version:1,effective_plan:plan,source,eligible:plan==='free'&&trial==='not_started',trial:{status:trial,ends_at:trial==='active'?end:null},admin_grant:{ends_at:end},subscription:{period_end_at:end}});
  return {
   set flags(value){if('enabled' in value)enabled=value.enabled;if('offline' in value)offline=value.offline;if('blocked' in value)blocked=value.blocked;if('mode' in value){mode=value.mode;revision++;}if('quota' in value)quota=value.quota;},
   setPlan(p,s,t){plan=p;source=s;trial=t;},
   get counts(){return {posts,recordRejects,storageRejects};},
+  get recentRequests(){return requests.slice(-30);},
   async handle(req,json,user){
    if(req.url==='/api/products/orna/billing/v1/config'){json(enabled&&!offline?{enabled:true}:{error:'not_found'},enabled&&!offline?200:404);return true;}
    if(user!==userId)return false;
+   requests.push({path:req.url,method:req.method,mode,quota});
    if(offline){json({error:'offline'},503);return true;}
    const path=req.url;
    if(path==='/api/orna/v1/account/me'){json(blocked?{error:'device_limit_reached'}:{user:{id:user,name:user,email:user+'@test.invalid'}},blocked?409:200);return true;}
@@ -40,9 +42,21 @@ export function commercialFixture(userId){
      rows.set(c.key,row);return {key:c.key,status:'applied',record:row};
     })});return true;
    }
-   if(path==='/api/orna/v1/progress/pull'){json({records:[]});return true;}
+   if(path==='/api/orna/v1/progress/pull'){json({records:body.keys.map(key=>progress.get(key)).filter(Boolean)});return true;}
+   if(path==='/api/orna/v1/progress/push'){
+    json({results:body.changes.map(c=>{
+     let row=progress.get(c.key);
+     if((row?.revision||0)===c.base_revision&&row?.mutation_id!==c.mutation_id){
+      row={key:c.key,page:c.page,revision:c.base_revision+1,device_id:c.device_id,mutation_id:c.mutation_id,updated_at:Date.now(),operation_at:c.operation_at};
+      progress.set(c.key,row);
+     }
+     return {key:c.key,status:row?.mutation_id===c.mutation_id?'applied':'conflict',record:row};
+    })});return true;
+   }
    if(path.startsWith('/api/orna/v1/pdf/')){
-    if(path.endsWith('/upload-start')){storageRejects++;json({error:'storage_quota_exceeded'},409);}
+    const key=path.split('/')[5];
+    if(stored.has(key)||quota==='none'){stored.add(key);json({status:'stored'});}
+    else if(path.endsWith('/upload-start')){storageRejects++;json({error:'storage_quota_exceeded'},409);}
     else json({status:'missing'});
     return true;
    }
