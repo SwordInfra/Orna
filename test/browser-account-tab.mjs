@@ -76,6 +76,6 @@ try{
  await trialHosted.waitForURL(accountUrl+'#trial',{timeout:15000});await trialClosed;
  assert.equal((await trialHosted.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'status'}))).state,'signed-in');
  assert.equal(library.url(),libraryUrl+'#signed-in');
- console.log('PASS explicit trial intent survives the real tab authorization callback without activation');
+ console.log('PASS trial offer intent survives the real tab authorization callback without activation');
 
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}

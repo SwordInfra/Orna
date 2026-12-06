@@ -1,5 +1,6 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "新账号验证邮箱后，自动获得 7 天 Pro 试用。": "New accounts automatically receive a 7-day Pro trial after email verification.",
   "已添加到本地": "Added locally",
   "云同步记录数量已达上限，暂未同步。": "Cloud record limit reached. Not synced yet.",
   "云存储空间不足，PDF 暂未上传。": "Cloud storage is full. PDF not uploaded yet.",

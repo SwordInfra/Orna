@@ -4,21 +4,23 @@ The first-install permissions guide remains unchanged when the anonymous Website
 billing discovery endpoint returns 404, times out, or returns malformed data.
 Once enabled, completing permissions on a fresh install leads to the approved
 Pro trial offer. Continue with Free opens the library without an account or
-activation. Start free trial opens the normal account flow; after sign-in, the
-account page shows the current effective plan and requires a separate explicit
-activation. The server decides eligibility and starts the seven-day entitlement.
-No card is requested and no automatic charge is created.
+activation. Sign in or create an account opens the existing account flow. New accounts
+automatically receive seven days of Pro when their email is first verified
+(Website migration 0031). The extension reads the resulting entitlement.
+Existing accounts are not backfilled and cannot manually claim a trial.
+There is no payment card, automatic charge or manual activation control.
 
-Account plan, subscription period, complimentary access and trial expiration are
-read from the authenticated trial status API; the extension never grants
-entitlement locally. Stale account responses are ignored; activation is bound to
-the displayed account. Only the first-party Console handles subscription
-management. No cached plan is presented as current while offline. All four
-languages use the shared theme.
+Account plan, subscription period, complimentary access and trial expiration
+are read from the authenticated status API; the extension never grants
+entitlement locally or sends a trial activation POST. Stale account responses
+are ignored. Only the first-party Console handles subscription management.
+No cached plan is presented as current while offline. All four languages
+use the shared theme.
 
-Version 1.0.83 ships this UI. The Website billing discovery endpoint and the
-commercial feature gate control whether it appears, independently of the
-checkout flag. Purchasing remains disabled until explicitly launched.
+Version 1.0.85 aligns onboarding and account UI with automatic trials.
+The anonymous billing discovery endpoint still gates the offer independently
+of checkout.
+
 Version 1.0.84 reports capacity issues only as feedback for the latest local
 add operation in the currently open add page or popup. A full-page warning
 Toast lasts six seconds and links to the real subscription Console. Popup
@@ -33,8 +35,8 @@ Local additions and successful changes in a mixed batch are preserved.
 
 Commercial UI acceptance runs inside the packaged MV3 browser suite
 (`test/browser-commercial-ui.mjs`) against a disposable local HTTP fixture.
-It exercises the disabled feature gate, signed-out Free reading, explicit
-trial activation, paid and complimentary plans, expiry, offline/device-limit
+It exercises the disabled feature gate, signed-out Free reading, automatic
+trial entitlement with no activation POST, paid and complimentary plans, expiry, offline/device-limit
 states, and actual catalog/PDF quota rejections. Light/dark screenshots are
 included in the existing CI UI artifact. The fixture simulates the completed
 native onboarding step and signed-in identity; native permissions, login

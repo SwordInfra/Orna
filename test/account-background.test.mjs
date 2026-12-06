@@ -30,7 +30,7 @@ test('failed login returns to a localized account error; unrelated navigation st
  assert.deepEqual(y.calls,[]);
 });
 
-test('explicit trial login intent returns to account page for confirmation, not automatic activation',async()=>{
+test('trial offer login intent returns to account page to view server entitlement',async()=>{
  const x=fixture();
  await finishAccountTab(x.api,{flow:{...flow,trialIntent:true},result:{state:'signed-in'}},url);
  assert.deepEqual(x.calls,[['update',10,{active:true,url:origin+'src/account.html#trial'}],['remove',3]]);

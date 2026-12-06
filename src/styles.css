@@ -1055,7 +1055,6 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 #account-plan{color:var(--accent-dark);font-size:19px;font-weight:700}
 .account-plan-detail{font-size:13px;line-height:1.6;color:var(--muted);margin:12px 0 0}
 .account-subscription-link{text-decoration:none;font-size:12px;padding:8px 14px}
-#account-billing-message{color:var(--error-text);font-size:13px;margin:12px 0}
 @media(max-width:480px){.trial-card{padding:22px 16px}}
 .account-subscription{padding:25px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}
 

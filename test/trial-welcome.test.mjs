@@ -19,9 +19,11 @@ test('trial offer is hidden until verified gate; skip never signs in or activate
    }else assert.deepEqual(nav,['library.html']);
  }
 });
-test('start trial leads to login/confirmation; it does not activate on the welcome screen',async()=>{
+test('new account trial offer accurately describes automatic activation after verification',async()=>{
  const doc=new JSDOM(await readFile('src/trial-welcome.html','utf8')).window.document;
  const nav=[],calls=[];
  await installTrialWelcome(doc,{runtime:{sendMessage:async m=>{calls.push(m.type);return {ok:true,enabled:true};}}},{navigate:path=>nav.push(path)});
+ assert.match(doc.querySelector('.trial-copy').textContent,/新账号.*验证邮箱.*自动/);
+ assert.equal(doc.querySelector('#trial-start').textContent,'登录或注册');
  doc.querySelector('#trial-start').click();assert.deepEqual(nav,['account.html#trial']);assert.deepEqual(calls,['billing-config']);
 });
