@@ -31,9 +31,19 @@ assertions remain required. Production revalidation is still pending.
 
 ## Remaining acceptance
 
-- Confirm the independent production browser run, including real storage and
-  progress evidence, on the current release. Exercise local PDF archive with
-  the dedicated Pro account as a separate scenario where needed.
+- Online archive acceptance [47746601275](https://github.com/SwordInfra/Orna/actions/runs/47746601275)
+  passed on main ac601ed (1.0.85), including independent hosts, catalog
+  restoration, R2 integrity and reverse metadata sync.
+- Local archive acceptance [47748255639](https://github.com/SwordInfra/Orna/actions/runs/47748255639)
+  was blocked during settings preparation: the dedicated acceptance account
+  has a complimentary Plus grant, and the production API correctly rejects
+  enabling Pro-only local PDF storage. The coordinator now checks the actual
+  authenticated entitlement before changing settings. An authorized operator
+  must grant Pro to that dedicated account through Admin before rerunning.
+  Do not modify actual customer entitlements or bypass the production gate.
+  Use the same existing dedicated account; no additional environment or
+  payment is needed. Confirm the local archive and native progress round trip
+  in the subsequent run.
 - Website [#179](https://github.com/SwordInfra/swordlab-website/issues/179):
   owner-assisted real invitation issuance and verified signup, including
   email delivery and Turnstile. The production schema and feature discovery

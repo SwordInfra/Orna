@@ -84,6 +84,16 @@ export async function openProductionSession({email,password,clientId,fetcher=fet
     async function configureScenario(scenario){
       if(expectedMode!=='any')throw Error('Only the settings coordinator may configure scenarios');
       const desired=scenarioSettings(scenario);
+      // Never weaken the production entitlement gate to make an acceptance
+      // run pass. The coordinator checks the authenticated account's actual
+      // effective entitlement before attempting any settings mutation.
+      const billing=await (await request('/api/orna/v1/billing/entitlements',{bearer:true})).json();
+      const plan=billing?.effective_plan,caps=billing?.entitlements?.capabilities;
+      if(billing?.schema_version!==1||!['free','plus','pro'].includes(plan)||
+         !caps||['cloud_sync','online_pdf_storage','local_pdf_storage'].some(key=>typeof caps[key]!=='boolean'))throw Error('Invalid production entitlement');
+      const label={free:'Free',plus:'Plus',pro:'Pro'}[plan];
+      if(desired.sync_local_pdfs&&(!caps.cloud_sync||!caps.local_pdf_storage||plan!=='pro'))throw Error('Production acceptance scenario '+scenario+' requires Pro; dedicated account is '+label);
+      if((desired.sync_mode==='orna_cloud'||desired.store_online_pdfs)&&(!caps.cloud_sync||plan==='free'||(desired.store_online_pdfs&&!caps.online_pdf_storage)))throw Error('Production acceptance scenario '+scenario+' requires Plus or Pro; dedicated account is '+label);
       for(let attempt=0;attempt<6;attempt++){
         const current=await readSettings();
         if(matches(current,desired))return current;

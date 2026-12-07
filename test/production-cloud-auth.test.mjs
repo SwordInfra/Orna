@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {openProductionSession,scenarioSettings,assertScenarioSettings} from './production-cloud-auth.mjs';
 const id='a'.repeat(32),token='b'.repeat(43),code='c'.repeat(43),refresh='r'.repeat(43),deviceId='fixture-device';
 const email='acceptance@example.invalid',password='test-fixture-password';
-function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
+function fake({mode='orna_cloud',failPath,policy={},conflicts=0,plan='pro'}={}){
   const calls=[],writes=[];
   let settings={user_id:'test-user',sync_mode:mode,sync_local_pdfs:false,store_online_pdfs:false,online_pdf_preference:'source',updated_at:10,...policy};
   let challenge;
@@ -38,6 +38,7 @@ function fake({mode='orna_cloud',failPath,policy={},conflicts=0}={}){
     }
     assert.equal(opts.headers.Authorization,'Bearer '+token);
     if(path.endsWith('/account/me'))return Response.json({user:{id:'test-user',name:'Reader',email}});
+    if(path.endsWith('/billing/entitlements'))return Response.json({schema_version:1,effective_plan:plan,entitlements:{capabilities:{cloud_sync:plan!=='free',online_pdf_storage:plan!=='free',local_pdf_storage:plan==='pro'}}});
     if(path.endsWith('/settings')){
       if(!body)return Response.json(settings);
       writes.push(body);
@@ -140,4 +141,26 @@ test('production acceptance pins the configured public signing identity, not a l
   assert.throws(()=>productionAcceptanceIdentity({}),/identity/i);
   assert.throws(()=>productionAcceptanceIdentity({...env,ORNA_CRX_EXTENSION_ID:'a'.repeat(32)}),/identity/i);
   assert.throws(()=>productionAcceptanceIdentity({...env,ORNA_CRX_PUBLIC_KEY:'not a key'}),/identity/i);
+});
+
+
+test('local archive preparation rejects Plus before changing any settings',async()=>{
+  const f=fake({plan:'plus'});
+  const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'any'});
+  await assert.rejects(s.configureScenario('local_pdf_storage'),/requires Pro.*Plus/i);
+  await assert.rejects(s.configureScenario('cloud_upgrade'),/requires Pro.*Plus/i);
+  assert.equal(f.writes.length,0);
+  assertScenarioSettings('library_storage',await s.configureScenario('library_storage'));
+  assert.equal(f.writes.length,1);
+  await s.close();
+});
+
+test('Free cannot prepare cloud acceptance; malformed entitlement fails closed',async()=>{
+  for(const [plan,message] of [['free',/requires Plus or Pro.*Free/i],['unknown',/Invalid production entitlement/]]){
+    const f=fake({plan});
+    const s=await openProductionSession({email,password,clientId:id,fetcher:f.fetcher,expectedMode:'any'});
+    await assert.rejects(s.configureScenario('progress'),message);
+    assert.equal(f.writes.length,0);
+    await s.close();
+  }
 });
