@@ -196,3 +196,5 @@ sole signed CRX3 production channel, public artifact layout, signing identity
 configuration and staged activation. No previous distribution channel is published.
 
 - [Subscription and trial onboarding](docs/subscription-ui.md) — gated first-run offer and account entitlement UI.
+
+- [Commercial release acceptance and rollback](docs/commercial-release.md) — production evidence, remaining operational gates and incident handling.
