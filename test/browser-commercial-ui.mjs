@@ -70,16 +70,17 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
   swordlabAccountCredential:{user:{id:'D',name:'D',email:'D@test.invalid'},token:'d'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:D',deviceId:'D',expiresAt:Date.now()+3600000},
   ornaAccountAccessEpoch:'commercial-d'
  }));
+ // The server creates the trial during first email verification. The client
+ // only observes this already-active entitlement after authentication.
+ fixture.setPlan('pro','trial','active');
  await account.reload();await account.locator('#account-subscription').waitFor();
- assert.equal(await account.locator('#account-plan').textContent(),'Free');assert.equal(fixture.counts.posts,0);
- await account.locator('#account-start-trial').click();
- await account.waitForFunction(()=>document.querySelector('#account-plan').textContent==='Pro');
- assert.equal(fixture.counts.posts,1);assert.equal(await account.locator('#account-start-trial').isVisible(),false);
+ assert.equal(await account.locator('#account-plan').textContent(),'Pro');
+ assert.equal(fixture.counts.posts,0);assert.equal(await account.locator('#account-start-trial').count(),0);
  await shot(account,'trial-dark');await theme(account,'light');await shot(account,'trial-light');
- for(const [plan,source,status] of [['plus','admin_grant','active'],['pro','subscription','active'],['free','free','expired']]){
+ for(const [plan,source,status] of [['plus','admin_grant','active'],['pro','subscription','active'],['free','free','expired'],['free','free','not_started']]){
   fixture.setPlan(plan,source,status);await account.reload();await account.locator('#account-subscription').waitFor();
   assert.equal(await account.locator('#account-plan').textContent(),{plus:'Plus',pro:'Pro',free:'Free'}[plan]);
-  assert.equal(await account.locator('#account-start-trial').isVisible(),false);
+  assert.equal(await account.locator('#account-start-trial').count(),0);
   await shot(account,plan+'-'+source+'-'+status);
  }
  fixture.flags={blocked:true};await account.reload();await account.locator('#account-manage-devices').waitFor();
@@ -141,7 +142,7 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
  await shot(library,'storage-quota-dark');
  await library.locator('[data-view="records"]').click();assert.equal(await library.locator('.library-consent:not([hidden])').count(),0);
  assert.ok((await saved()).some(b=>b.url.endsWith('/storage-quota.pdf')));
- assert.equal(fixture.counts.posts,1);
+ assert.equal(fixture.counts.posts,0);
  await library.close();
  console.log('PASS real packaged commercial UI: gate off, Free skip, explicit trial, paid/complimentary/expired plans, offline, device limit, record and PDF quota feedback');
 }

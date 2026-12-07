@@ -1,5 +1,6 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "新账号验证邮箱后，自动获得 7 天 Pro 试用。": "新帳號驗證電子郵件後，自動獲得 7 天 Pro 試用。",
   "已添加到本地": "已新增至本機",
   "云同步记录数量已达上限，暂未同步。": "雲端同步記錄數量已達上限，暫未同步。",
   "云存储空间不足，PDF 暂未上传。": "雲端儲存空間不足，PDF 暫未上傳。",

@@ -1,5 +1,6 @@
 // Polished display copy; canonical message keys remain stable.
 export const ZH_CN = Object.freeze({
+  "新账号验证邮箱后，自动获得 7 天 Pro 试用。": "新账号验证邮箱后，自动获得 7 天 Pro 试用。",
   "已添加到本地": "已添加到本地",
   "云同步记录数量已达上限，暂未同步。": "云同步记录数量已达上限，暂未同步。",
   "云存储空间不足，PDF 暂未上传。": "云存储空间不足，PDF 暂未上传。",
