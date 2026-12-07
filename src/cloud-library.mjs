@@ -118,7 +118,7 @@ export function createCloudLibrary(storage){
     const saved=(await storage.get([LIBRARY_KEY,ACCOUNT_KEY,'ornaCloudProgressV1']));
     const state=saved[LIBRARY_KEY],credential=saved[ACCOUNT_KEY];
     const cfg=saved.ornaCloudProgressV1;
-    if(cfg&&(!pauseMode(cfg.mode)||cfg.userId!==state?.userId))return {};
+    if(cfg&&(!pauseMode(cfg.mode)||cfg.userId!==state?.userId||cfg.datasetEpoch!==state?.datasetEpoch))return {};
     if(!state||!pauseMode(state.mode)||state.consentRequired||!storedCredential(credential)||credential.user&&credential.user.id!==state.userId)return {};
     const deletes={...state.deletes};
     for(const [key] of await entries(state.userId,books,shelves)){
@@ -129,15 +129,29 @@ export function createCloudLibrary(storage){
     }
     return {[LIBRARY_KEY]:{...state,deletes}};
   }
-  async function sync({userId,mode,settingsUpdatedAt,active,request,consent=false,attach=false}){
+  async function sync({userId,mode,settingsUpdatedAt,datasetEpoch,active,request,consent=false,attach=false}){
     let state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
     if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
+    const rotated=state?.userId===userId&&state.datasetEpoch!==datasetEpoch;
+    if(rotated){
+      // Retire only cloud baselines. Actual records still on this device
+      // remain local data and can be enrolled in the new library.
+      if(!await active())return {accountChanged:true};
+      const {books:localBooks=[]}=await records.list();
+      const clean=localBooks.map(book=>{
+        if(!book.cloudPdfMetadata)return book;
+        const {cloudPdfMetadata:_,...local}=book;return local;
+      });
+      state={...fresh(userId),mode,settingsUpdatedAt,...(datasetEpoch?{datasetEpoch}:{})};
+      await records.replace(clean,{[LIBRARY_KEY]:state},localBooks);
+    }
     if(mode!=='orna_cloud'){
       if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,...(pauseMode(state.mode)&&pauseMode(mode)?{}:{deletes:{},pending:{}})}});
       return {};
     }
     let {books=[],shelves=[]}=await records.list(['shelves']);
     state=state?.userId===userId?{...state,mode,...(pauseMode(state.mode)?{}:{deletes:{},pending:{}})}:fresh(userId);
+    if(datasetEpoch)state.datasetEpoch=datasetEpoch;
     state.settingsUpdatedAt=settingsUpdatedAt;
     state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
     const check=async()=>{if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});};
@@ -154,7 +168,7 @@ export function createCloudLibrary(storage){
       // explicit server-side catalog reset). The old revisions,
       // tombstones and pending mutations belong to the deleted catalog. Keep
       // device records intact and reconcile against a fresh server baseline.
-      state={...fresh(userId),settingsUpdatedAt};
+      state={...fresh(userId),settingsUpdatedAt,...(datasetEpoch?{datasetEpoch}:{})};
       page=await call('list',{after:0});
     }
     if(page.consentRequired){state.consentRequired=true;await save();return {consentRequired:true};}
@@ -411,9 +425,9 @@ export function createCloudLibrary(storage){
     state.lastSyncAt=Date.now();await save();
     return {consentRequired:false,batchSize:Math.max(count,1),lastSyncAt:state.lastSyncAt};
   }
-  async function status(userId){
+  async function status(userId,datasetEpoch){
     const state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
-    return state?.userId===userId?{consentRequired:!!state.consentRequired,lastSyncAt:state.lastSyncAt||null}:state?{accountChanged:true}:{};
+    return state?.userId===userId?(state.datasetEpoch===datasetEpoch?{consentRequired:!!state.consentRequired,lastSyncAt:state.lastSyncAt||null}:{consentRequired:true,lastSyncAt:null}):state?{accountChanged:true}:{};
   }
   return {sync,status,deletionPatch};
 }

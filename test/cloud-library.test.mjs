@@ -447,3 +447,21 @@ test('quota leaves only rejected additions pending and commits other changes in 
  assert.equal([...f.accounts.get('a').rows.values()].find(r=>r.payload?.url===existing.url).payload.title,'Updated existing');
  assert.equal(a.data.books.length,2);
 });
+
+test('new cloud dataset discards retired CAS baselines even when its cursor is already ahead; preserves device records',async()=>{
+  const f=fixture(),old=book('https://example.test/expired.pdf'),local=book('https://example.test/local.pdf');
+  const a=f.device({books:[old],shelves:base().shelves});
+  await a.sync({consent:true});await a.sync();
+  // Local storage no longer has the old record. The retained CAS cache must
+  // never resurrect it into a newly opened server dataset.
+  await createRecordStore(fixtureStorage(a.data)).replace([local]);
+  const staleCursor=a.data[LIBRARY_KEY].cursor;
+  assert.ok(staleCursor>0);
+  f.accounts.set('a',{consent:true,seq:staleCursor+100,rows:new Map()});
+  const epoch=crypto.randomUUID();
+  await a.sync({datasetEpoch:epoch});
+  assert.equal(a.data[LIBRARY_KEY].datasetEpoch,epoch);
+  assert.deepEqual(a.data.books.map(b=>b.url),[local.url]);
+  assert.deepEqual([...f.accounts.get('a').rows.values()].map(r=>r.payload.url),[local.url]);
+  assert.equal(f.calls.filter(c=>c.op==='list').at(-1).body.after,0);
+});

@@ -11,7 +11,7 @@ function setup(){
   const calls=[];
   const storage=fixtureStorage(data);
   const fetcher=async(path,opts)=>{
-    calls.push([path,opts.body?JSON.parse(opts.body):null]);
+    calls.push([path,opts.body?JSON.parse(opts.body):null,opts.headers['X-Orna-Dataset-Epoch']]);
     if(fail)throw Error('offline');
     if(path.endsWith('/settings'))return Response.json({user_id:user,sync_mode:mode,updated_at:updatedAt,online_pdf_preference:preference,...localSettings});
     if(path.endsWith('/me'))return Response.json({user:{id:user}});
@@ -250,4 +250,23 @@ test('local PDF page progress is independent of file cloud storage when server a
   s.setLocalSettings({sync_local_pdfs:true});
   await s.client.sync();
   assert.ok(count()>before,'legacy storage-on remains compatible');
+});
+
+test('dataset epoch changes reset progress baselines and fence requests to the observed dataset',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');await s.client.sync();
+  const previous=s.data[CLOUD_KEY];
+  assert.ok(Object.keys(previous.known).length);
+  const epoch=crypto.randomUUID();
+  s.setLocalSettings({dataset_epoch:epoch});s.setMode('off');
+  await s.client.sync();
+  assert.deepEqual(s.data[CLOUD_KEY].known,{});
+  assert.deepEqual(s.data[CLOUD_KEY].pending,{});
+  assert.equal(s.data[CLOUD_KEY].datasetEpoch,epoch);
+  assert.equal(s.data[CLOUD_KEY].deviceId,previous.deviceId);
+  s.setRemote(null);s.setMode('orna_cloud');
+  await s.client.sync();
+  assert.equal(s.getRemote().page,12);
+  assert.equal(s.calls.filter(([path])=>path.endsWith('/pull')).at(-1)[2],epoch);
+  assert.equal(s.calls.filter(([path])=>path.endsWith('/push')).at(-1)[2],epoch);
 });
