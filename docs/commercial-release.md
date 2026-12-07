@@ -15,7 +15,9 @@ delivery. Keep the outstanding items open until there is evidence.
 | Production signed extension | [1.0.85 release workflow](https://github.com/SwordInfra/Orna/actions/runs/47731834408), fresh macOS and Windows Edge acceptance and CRX publish passed; public update feed reports 1.0.85 |
 | Production database | Read-only migration list reports no pending migrations; D1 migration journal contains 0030 and 0031; automatic trial registration table and both triggers exist |
 | Production discovery | Account config HTTP 200, account and registration available, inviteRequired true; anonymous billing config HTTP 200, enabled true |
-| Real independent production hosts | [1.0.85 mixed Edge/Chrome library/archive acceptance](https://github.com/SwordInfra/Orna/actions/runs/47733756323) dispatched on main with the dedicated acceptance account; failed on Edge initial cached cloud state and Chrome source permission. The earlier [Edge-only dispatch](https://github.com/SwordInfra/Orna/actions/runs/47733459757) failed the scenario/pair parameter guard before browser storage acceptance, not a product test failure |
+| Production online PDF archive | [47746601275](https://github.com/SwordInfra/Orna/actions/runs/47746601275) passed on main ac601ed (1.0.85): independent Edge/Chrome hosts, catalog restore, R2 byte integrity and reverse metadata sync |
+| Production local PDF archive | [47749204677](https://github.com/SwordInfra/Orna/actions/runs/47749204677) passed on the same release: missing local source, R2 integrity, shared record ID and native page 7 to page 3 round trip on independent hosts |
+| Acceptance harness | [#236](https://github.com/SwordInfra/Orna/pull/236) and [#237](https://github.com/SwordInfra/Orna/pull/237) merged, all applicable PR checks green; main 7e3682e [CI](https://github.com/SwordInfra/Orna/actions/runs/47750369991) passed |
 
 The reviewed main configuration enables invitations, commercialization,
 checkout and entitlement enforcement. This is a closed beta, not unrestricted
@@ -23,27 +25,28 @@ public registration. New verified registrations receive one automatic seven-day
 Pro trial. Existing accounts are not backfilled. Local reading remains free.
 No physical cloud-data cleanup is part of this release.
 
-The follow-up acceptance harness waits for the actual cloud mode after account
-transition and skips the unnecessary global site grant only on the online
-archive receiver. The receiver must lack source-origin access before and
-after restoring the native R2 reader. All archive-byte and reverse-rename
-assertions remain required. Production revalidation is still pending.
+## Production acceptance lessons
+
+The first online archive attempts failed the scenario/pair guard and later
+the initial cached cloud state and Chrome source permission assertions.
+[#236](https://github.com/SwordInfra/Orna/pull/236) corrected those harness
+issues without weakening archive integrity, source-origin isolation or
+reverse metadata checks; the rerun passed.
+
+The initial local archive run returned HTTP 403 during settings preparation
+because the dedicated acceptance account held a complimentary Plus grant.
+This was correct enforcement of the Pro-only capability. The owner
+upgraded the dedicated account to Pro; the subsequent production run
+passed. Keep this existing account on a long-lived complimentary Pro grant
+for functional acceptance, with no payment, additional environment or
+CI admin privileges. Each scenario sets its complete Cloud Sync settings.
+Free/Plus/Pro differences, quotas and entitlement transitions are exercised
+in isolated Worker/D1 and browser tests. The merged preflight checks the
+real entitlement before settings mutation; never relax the production gate
+or alter actual customer entitlements to make a test pass.
 
 ## Remaining acceptance
 
-- Online archive acceptance [47746601275](https://github.com/SwordInfra/Orna/actions/runs/47746601275)
-  passed on main ac601ed (1.0.85), including independent hosts, catalog
-  restoration, R2 integrity and reverse metadata sync.
-- Local archive acceptance [47748255639](https://github.com/SwordInfra/Orna/actions/runs/47748255639)
-  was blocked during settings preparation: the dedicated acceptance account
-  has a complimentary Plus grant, and the production API correctly rejects
-  enabling Pro-only local PDF storage. The coordinator now checks the actual
-  authenticated entitlement before changing settings. An authorized operator
-  must grant Pro to that dedicated account through Admin before rerunning.
-  Do not modify actual customer entitlements or bypass the production gate.
-  Use the same existing dedicated account; no additional environment or
-  payment is needed. Confirm the local archive and native progress round trip
-  in the subsequent run.
 - Website [#179](https://github.com/SwordInfra/swordlab-website/issues/179):
   owner-assisted real invitation issuance and verified signup, including
   email delivery and Turnstile. The production schema and feature discovery
@@ -54,8 +57,9 @@ assertions remain required. Production revalidation is still pending.
   webhook and checkout/lifecycle evidence (#153/#177), and test subscription
   and discount cleanup (#178). Do not use an artificial customer or submit
   a real payment to finish a checklist.
-- Verify admin entitlement and usage reporting for the dedicated test account,
-  and support/monitoring readiness. Keep customer data, invite codes, payment
+- Confirm support/monitoring readiness and authenticated Admin usage reporting
+  for the dedicated test account. The owner-operated Pro grant and its effect
+  on production acceptance have been verified. Keep customer data, invite codes, payment
   identities, secrets and private artifacts out of public issues and CI logs.
 - Record owner approval for closing #200 and for any later change to public
   registration. No automatic opening of registration or deletion of retained
