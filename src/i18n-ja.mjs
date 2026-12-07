@@ -1,5 +1,6 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "新账号验证邮箱后，自动获得 7 天 Pro 试用。": "新規アカウントはメール認証後、自動的に7日間の Pro 体験が始まります。",
   "已添加到本地": "ローカルに追加済み",
   "云同步记录数量已达上限，暂未同步。": "クラウド同期の記録数が上限に達しました。未同期です。",
   "云存储空间不足，PDF 暂未上传。": "クラウド容量が不足しています。PDF は未アップロードです。",

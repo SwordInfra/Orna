@@ -35,10 +35,10 @@ export function installAccountBackground(browser=chrome,onLogin=()=>{},fetcher=f
     if(message?.namespace!=='swordlab-account')return false;
     // Only bundled extension pages may request an account operation.
     if(sender.id!==browser.runtime.id||!sender.url?.startsWith(browser.runtime.getURL('src/')))return false;
-    const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut','billing-config':'billingConfig','billing-status':'billingStatus','start-trial':'startTrial'}[message.type];
+    const method={status:'status','local-status':'localStatus',login:'signIn',logout:'signOut','billing-config':'billingConfig','billing-status':'billingStatus'}[message.type];
     if(!method)return false;
-    if(['startTrial','billingStatus'].includes(method)&&(sender.url.split('#')[0]!==browser.runtime.getURL('src/account.html')||typeof message.expectedUserId!=='string'||!message.expectedUserId))return false;
-    Promise.resolve().then(waitUntilReady).then(()=>client[method](['startTrial','billingStatus'].includes(method)?message.expectedUserId:method==='signIn'?{...sender.tab,url:sender.url}:sender.tab)).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
+    if(method==='billingStatus'&&(sender.url.split('#')[0]!==browser.runtime.getURL('src/account.html')||typeof message.expectedUserId!=='string'||!message.expectedUserId))return false;
+    Promise.resolve().then(waitUntilReady).then(()=>client[method](method==='billingStatus'?message.expectedUserId:method==='signIn'?{...sender.tab,url:sender.url}:sender.tab)).then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:accountErrorCode(error)}));
     return true;
   });
   browser.tabs?.onUpdated?.addListener((tabId,changes,tab)=>{

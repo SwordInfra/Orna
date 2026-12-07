@@ -262,13 +262,11 @@ export function createAccountClient(browser,fetcher=fetch){
       trial:{status:data.trial.status,ends_at:Number.isSafeInteger(data.trial.ends_at)?data.trial.ends_at:null},
       ends_at:data.source==='trial'?data.trial.ends_at:data.source==='subscription'?data.subscription?.period_end_at:data.source==='admin_grant'?data.admin_grant?.ends_at:null};
   }
-  async function trialRequest(expected,activate=false){
+  async function trialRequest(expected){
     const response=await authorizedFetch(ORIGIN+'/api/orna/v1/billing/trial',{
-      method:activate?'POST':'GET',headers:activate?{'Content-Type':'application/json'}:{},
-      ...(activate?{body:JSON.stringify({confirm:true})}:{}),credentials:'omit',cache:'no-store',
+      method:'GET',credentials:'omit',cache:'no-store',
       redirect:'manual',signal:AbortSignal.timeout(15000)},expected);
     if(response.status===404)return {enabled:false};
-    if(response.status===403)throw accountError('trial_ineligible');
     if(!response.ok)throw await responseError(response);
     return billingView(await readJSON(response));
   }
@@ -278,18 +276,6 @@ export function createAccountClient(browser,fetcher=fetch){
     if(expectedUserId!==undefined&&saved?.user?.id!==expectedUserId)throw accountError('access_denied');
     if(!saved)return {enabled:true,signed_out:true};
     return trialRequest(saved);
-  }
-  async function startTrial(expectedUserId){
-    const saved=await serial(credential);
-    if(!saved||expectedUserId!==undefined&&saved.user?.id!==expectedUserId)throw accountError('access_denied');
-    if(!(await billingConfig()).enabled)throw accountError('billing_unavailable');
-    const before=await trialRequest(saved);
-    if(!before.enabled)throw accountError('billing_unavailable');
-    if(!before.eligible||before.effective_plan!=='free'){
-      if(before.source==='trial'&&before.trial.status==='active')return before;
-      throw accountError('trial_ineligible');
-    }
-    return trialRequest(saved,true);
   }
   async function status(){
     const saved=await serial(credential);
@@ -419,5 +405,5 @@ export function createAccountClient(browser,fetcher=fetch){
     return {state:'signed-out',revoked:await drainRevocations()};
   }
   const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
-  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus,startTrial};
+  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus};
 }

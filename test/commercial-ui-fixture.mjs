@@ -4,7 +4,7 @@ export function commercialFixture(userId){
  let enabled=true,offline=false,blocked=false,mode='off',revision=1,quota='records',sequence=0;
  let plan='free',source='free',trial='not_started',posts=0,recordRejects=0,storageRejects=0;
  const rows=new Map(),progress=new Map(),stored=new Set(),requests=[];
- const billing=()=>({schema_version:1,effective_plan:plan,source,eligible:plan==='free'&&trial==='not_started',trial:{status:trial,ends_at:trial==='active'?end:null},admin_grant:{ends_at:end},subscription:{period_end_at:end}});
+ const billing=()=>({schema_version:1,effective_plan:plan,source,eligible:false,trial:{status:trial,ends_at:trial==='active'?end:null},admin_grant:{ends_at:end},subscription:{period_end_at:end}});
  return {
   set flags(value){if('enabled' in value)enabled=value.enabled;if('offline' in value)offline=value.offline;if('blocked' in value)blocked=value.blocked;if('mode' in value){mode=value.mode;revision++;}if('quota' in value)quota=value.quota;},
   setPlan(p,s,t){plan=p;source=s;trial=t;},
@@ -24,8 +24,7 @@ export function commercialFixture(userId){
    if(path==='/api/orna/v1/billing/trial'){
     if(!enabled){json({error:'not_found'},404);return true;}
     if(req.method==='POST'){
-     if(!billing().eligible||body.confirm!==true){json({error:'trial_ineligible'},403);return true;}
-     posts++;plan='pro';source='trial';trial='active';
+     posts++;json({error:'automatic_trial_only'},409);return true;
     }
     json(billing());return true;
    }

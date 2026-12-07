@@ -69,7 +69,7 @@ test('opening Account while signed in does not navigate; Back reuses an existing
   }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
 
-test('account subscription panel uses verified server status and explicit activation',async()=>{
+test('account subscription panel uses verified server status without a manual activation control',async()=>{
  const dom=new JSDOM(await readFile('src/account.html','utf8'),{url:'chrome-extension://orna/src/account.html#trial'});
  globalThis.document=dom.window.document;globalThis.window=dom.window;
  const user={id:'reader',name:'Reader',email:'reader@example.test'},calls=[];
@@ -78,19 +78,21 @@ test('account subscription panel uses verified server status and explicit activa
    calls.push(m);
    if(m.type==='status')return {ok:true,state:'signed-in',user};
    if(m.type==='billing-status')assert.equal(m.expectedUserId,user.id);
-   if(m.type==='start-trial'){assert.equal(m.expectedUserId,user.id);active=true;}
-   if(['billing-status','start-trial'].includes(m.type))return {ok:true,enabled:true,effective_plan:active?'pro':'free',source:active?'trial':'free',eligible:!active,trial:{status:active?'active':'not_started',ends_at:active?Date.now()+604800000:null},ends_at:active?Date.now()+604800000:null};
+   assert.notEqual(m.type,'start-trial');
+   if(m.type==='billing-status')return {ok:true,enabled:true,effective_plan:active?'pro':'free',source:active?'trial':'free',eligible:false,trial:{status:active?'active':'not_started',ends_at:active?Date.now()+604800000:null},ends_at:active?Date.now()+604800000:null};
    return {ok:true,state:'signed-out'};
  }}};
  try{
    await import('../src/account-page.mjs?trial');
    const panel=document.getElementById('account-subscription'),start=document.getElementById('account-start-trial');
-   assert.equal(panel.hidden,false);assert.equal(start.hidden,false);
+   assert.equal(panel.hidden,false);assert.equal(start,null);
    assert.equal(document.getElementById('account-plan').textContent,'Free');
    assert.equal(calls.some(m=>m.type==='start-trial'),false);
-   await start.onclick();
+   active=true;
+   window.dispatchEvent(new window.Event('focus'));
+   for(let i=0;i<20&&document.getElementById('account-plan').textContent!=='Pro';i++)await new Promise(r=>setTimeout(r,0));
    assert.equal(document.getElementById('account-plan').textContent,'Pro');
-   assert.equal(start.hidden,true);
-   assert.equal(calls.filter(m=>m.type==='start-trial').length,1);
+   assert.equal(document.getElementById('account-start-trial'),null);
+   assert.equal(calls.filter(m=>m.type==='start-trial').length,0);
  }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
