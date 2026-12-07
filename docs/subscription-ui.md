@@ -41,3 +41,17 @@ native onboarding step and signed-in identity; native permissions, login
 callback, upgrade and account isolation have separate existing browser tests.
 No Paddle Live operation or production data is used. Payment sandbox lifecycle
 and final operational acceptance remain under #200 and Website #99.
+
+
+## Cross-repository commercial contract
+
+The Online device contract workflow exercises the actual extension account
+client against the pinned Website Worker and a disposable migrated D1.
+In addition to admission, renewal, revocation and downgrade, it checks
+invite-only signup, verification using the generated email URL, automatic
+seven-day Pro entitlement, agreement between web and extension billing status,
+legacy non-mutating trial requests, and expiry back to Free without deleting
+local data. The fixture preserves a pre-migration account to verify that
+existing registrations are not retroactively granted a trial.
+This is isolated integration evidence, not evidence of production migration
+or a real Paddle payment.

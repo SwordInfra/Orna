@@ -12,10 +12,12 @@ const requireWebsite=createRequire(join(website,'package.json'));
 const {Miniflare,convertV4MiniflareOptions}=requireWebsite('miniflare');
 const {default:worker}=await import(pathToFileURL(join(website,'src/index.mjs')));
 const {createAuth}=await import(pathToFileURL(join(website,'src/shared/auth/auth.mjs')));
+const {issueInvitation}=await import(pathToFileURL(join(website,'src/shared/auth/invitations.mjs')));
 const origin='https://swordlab.dev',id='a'.repeat(32);
 const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("ok")}}',d1Databases:{AUTH_DB:'cross-repo-device-leases'},compatibilityDate:'2026-10-26'}));
 const db=await mf.getD1Database('AUTH_DB');
-const env={AUTH_DB:db,ORNA_CRX_EXTENSION_ID:id,BETTER_AUTH_SECRET:'fixture-only-'+crypto.randomUUID()+crypto.randomUUID(),ORNA_COMMERCIALIZATION_ENABLED:'false',ORNA_CLOUD_ENTITLEMENTS_ENABLED:'true',EMAIL:{send:async()=>{}}};
+const emails=[];
+const env={AUTH_DB:db,ORNA_CRX_EXTENSION_ID:id,BETTER_AUTH_SECRET:'fixture-only-'+crypto.randomUUID()+crypto.randomUUID(),ORNA_COMMERCIALIZATION_ENABLED:'false',ORNA_CLOUD_ENTITLEMENTS_ENABLED:'true',EMAIL:{send:async mail=>{emails.push(mail);}}};
 const tasks=[],ctx={waitUntil:p=>tasks.push(p)};
 const agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/158.0.0.0 Edg/158.0.0.0';
 const request=(path,body,headers={})=>worker.fetch(new Request(origin+path,{method:body===undefined?'GET':'POST',headers:{origin,'cf-connecting-ip':'203.0.113.24','user-agent':agent,...(body===undefined?{}:{'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body)}),env,ctx);
@@ -38,16 +40,18 @@ function device(cookie,ip='203.0.113.24'){
     return client.completeSignIn(tabId,u.href);
   }};
 }
+const oldFetch=globalThis.fetch;
 try{
+  const credentials={email:'reader@example.test',password:'fixture-password-1234'};
   for(const file of (await readdir(join(website,'migrations/auth'))).filter(f=>f.endsWith('.sql')).sort()){
+    // The legacy Free account must predate the automatic-trial migration.
+    if(file==='0031_orna_automatic_trial.sql'){
+      await createAuth(env,origin,ctx).api.signUpEmail({body:{...credentials,name:'Fixture Reader'}});
+      await db.prepare('UPDATE user SET emailVerified=1 WHERE email=?').bind(credentials.email).run();
+    }
     const sql=(await readFile(join(website,'migrations/auth',file),'utf8')).replace(/^--.*$/gm,'');
     for(const stmt of sql.split(/;\s*(?=\n(?:CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\b|$)/).map(s=>s.trim()).filter(Boolean))await db.prepare(stmt).run();
   }
-  const credentials={email:'reader@example.test',password:'fixture-password-1234'};
-  // Use Better Auth to create the disposable account, then mark this isolated
-  // fixture verified; the normal web login still issues the real signed cookie.
-  await createAuth(env,origin,ctx).api.signUpEmail({body:{...credentials,name:'Fixture Reader'}});
-  await db.prepare('UPDATE user SET emailVerified=1 WHERE email=?').bind(credentials.email).run();
   const login=await request('/api/auth/sign-in/email',credentials);
   assert.equal(login.status,200,await login.clone().text());
   const cookie=login.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
@@ -110,5 +114,53 @@ try{
   env.ORNA_COMMERCIALIZATION_ENABLED='false';env.ORNA_CHECKOUT_ENABLED='false';
   assert.equal((await device(cookie).login()).error,'device_limit_reached');
   assert.equal((await request('/api/products/orna/devices',undefined,{cookie})).status,200);
+  // Canonical invite-only registration and the actual verification link
+  // create a trial in the Worker database. No local activation or paid flow.
+  env.ORNA_COMMERCIALIZATION_ENABLED='true';env.ACCOUNT_INVITE_ONLY='true';
+  env.TURNSTILE_SECRET_KEY='fixture';env.TURNSTILE_SITE_KEY='fixture';
+  globalThis.fetch=async(input,init)=>String(input).includes('challenges.cloudflare.com/turnstile/v0/siteverify')?Response.json({success:true,hostname:'swordlab.dev'}):oldFetch(input,init);
+  const invited={email:'invited@example.test',password:'fixture-password-1234'};
+  const signup=inviteCode=>request('/api/auth/sign-up/email',{...invited,name:'Invited Reader',turnstileToken:'fixture',...(inviteCode?{inviteCode}:{})});
+  assert.equal((await signup()).status,403);
+  const invitation=await issueInvitation(db,'fixture',7);
+  const registered=await signup(invitation.code);
+  assert.equal(registered.status,200,await registered.clone().text());
+  const newUser=await db.prepare('SELECT id FROM user WHERE email=?').bind(invited.email).first();
+  assert.ok(newUser?.id);
+  const trialRow=()=>db.prepare('SELECT * FROM orna_trials WHERE user_id=?').bind(newUser.id).first();
+  assert.equal(await trialRow(),null);
+  const verification=emails.filter(mail=>mail.to===invited.email).at(-1)?.text.match(/https:\/\/swordlab\.dev\/api\/auth\/verify-email\?[^\s]+/)?.[0];
+  assert.ok(verification,'verification email contains the real Worker URL');
+  const verify=await worker.fetch(new Request(verification),env,ctx);
+  assert.ok([200,302,303].includes(verify.status),await verify.clone().text());
+  const initial=await trialRow();assert.ok(initial,'verified registration receives automatic trial');
+  assert.equal(initial.ends_at-initial.started_at,7*86400000);
+  const newLogin=await request('/api/auth/sign-in/email',invited);
+  assert.equal(newLogin.status,200,await newLogin.clone().text());
+  const newCookie=newLogin.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+  const newDevice=device(newCookie);
+  assert.equal((await newDevice.login()).result.state,'signed-in');
+  assert.deepEqual(await newDevice.client.billingConfig(),{enabled:true});
+  const billing=await newDevice.client.billingStatus(newUser.id);
+  assert.equal(billing.effective_plan,'pro');assert.equal(billing.source,'trial');
+  assert.equal(billing.eligible,false);assert.equal(billing.trial.ends_at,initial.ends_at);
+  const web=await ok(await request('/api/products/orna/billing/v1/trial',undefined,{cookie:newCookie}));
+  assert.equal(web.effective_plan,billing.effective_plan);assert.equal(web.trial.ends_at,billing.trial.ends_at);
+  assert.equal((await ok(await request('/api/products/orna/devices',undefined,{cookie:newCookie}))).limit,10);
+  // Legacy activation remains read-only for compatibility and cannot extend
+  // this trial or grant one to a pre-migration account.
+  const legacy=await ok(await request('/api/products/orna/billing/v1/trial',{confirm:true},{cookie:newCookie}));
+  assert.equal(legacy.trial.ends_at,initial.ends_at);assert.deepEqual(await trialRow(),initial);
+  assert.equal((await request('/api/products/orna/billing/v1/trial',{confirm:true},{cookie})).status,409);
+  assert.equal(await db.prepare('SELECT * FROM orna_trials WHERE user_id=?').bind(user).first(),null);
+  // Move the disposable trial to its exact expiry; both clients observe Free
+  // and the account's device limit changes without deleting reading data.
+  const expiredAt=Date.now()-1;
+  await db.prepare('UPDATE orna_trials SET started_at=?,ends_at=? WHERE user_id=?').bind(expiredAt-7*86400000,expiredAt,newUser.id).run();
+  const ended=await newDevice.client.billingStatus(newUser.id);
+  assert.equal(ended.effective_plan,'free');assert.equal(ended.trial.status,'expired');
+  assert.equal((await ok(await request('/api/products/orna/devices',undefined,{cookie:newCookie}))).limit,1);
+  assert.deepEqual(newDevice.local.books,[{id:'local-record'}]);
+  console.log('PASS real Worker invited registration, email verification, automatic Pro trial, read-only legacy activation, web/extension agreement, expiry and device limits');
   console.log('PASS actual Orna client + Website Worker + D1: Free/Plus/Pro admission and downgrade, Cloud Sync Off, IPv6, expiry/reconnect, Console removal, revocation, logout, independent of commercial and checkout gates');
-}finally{await Promise.allSettled(tasks);await mf.dispose();}
+}finally{globalThis.fetch=oldFetch;await Promise.allSettled(tasks);await mf.dispose();}
