@@ -26,3 +26,22 @@ test('context page discovery waits for delayed target attachment and navigation'
   assert.equal(calls,3);
   await assert.rejects(waitForContextPage(context,'http://missing.invalid/',{polling:1,timeout:15}),/timed out/);
 });
+
+test('cloud mode readiness waits through stale account cache and active refresh',async()=>{
+  const {waitForCloudMode}=await import('./browser-wait.mjs');
+  const snapshots=[
+    {state:'unavailable',syncState:'idle'},
+    {state:'enabled',mode:'orna_cloud',syncState:'syncing'},
+    {state:'enabled',mode:'orna_cloud',syncState:'never',consentRequired:true}
+  ];
+  let reads=0;
+  assert.deepEqual(await waitForCloudMode(async()=>snapshots[reads++],'orna_cloud',{timeout:1000,polling:1}),snapshots[2]);
+  assert.equal(reads,3);
+});
+
+test('cloud mode readiness fails closed on persistent unavailable or wrong mode',async()=>{
+  const {waitForCloudMode}=await import('./browser-wait.mjs');
+  await assert.rejects(waitForCloudMode(async()=>({state:'unavailable',syncState:'error',secret:'do-not-log'}),'orna_cloud',{timeout:15,polling:1}),error=>/cloud mode.*orna_cloud.*unavailable.*error/i.test(error.message)&&!error.message.includes('do-not-log'));
+  await assert.rejects(waitForCloudMode(async()=>({state:'disabled',mode:'off',syncState:'idle'}),'orna_cloud',{timeout:15,polling:1}),/disabled/);
+  assert.equal((await waitForCloudMode(async()=>({state:'disabled',mode:'off',syncState:'idle'}),'off')).state,'disabled');
+});
