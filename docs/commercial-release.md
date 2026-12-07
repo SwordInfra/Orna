@@ -15,7 +15,7 @@ delivery. Keep the outstanding items open until there is evidence.
 | Production signed extension | [1.0.85 release workflow](https://github.com/SwordInfra/Orna/actions/runs/47731834408), fresh macOS and Windows Edge acceptance and CRX publish passed; public update feed reports 1.0.85 |
 | Production database | Read-only migration list reports no pending migrations; D1 migration journal contains 0030 and 0031; automatic trial registration table and both triggers exist |
 | Production discovery | Account config HTTP 200, account and registration available, inviteRequired true; anonymous billing config HTTP 200, enabled true |
-| Real independent production hosts | [1.0.85 library/archive acceptance](https://github.com/SwordInfra/Orna/actions/runs/47733459757) dispatched on main with the dedicated acceptance account; result pending at this checkpoint |
+| Real independent production hosts | [1.0.85 mixed Edge/Chrome library/archive acceptance](https://github.com/SwordInfra/Orna/actions/runs/47733756323) dispatched on main with the dedicated acceptance account; result pending. The earlier [Edge-only dispatch](https://github.com/SwordInfra/Orna/actions/runs/47733459757) failed the scenario/pair parameter guard before browser storage acceptance, not a product test failure |
 
 The reviewed main configuration enables invitations, commercialization,
 checkout and entitlement enforcement. This is a closed beta, not unrestricted
