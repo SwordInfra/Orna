@@ -1,9 +1,10 @@
 # Commercial release acceptance (#200)
 
 This checklist distinguishes merged implementation, isolated CI, deployed
-configuration, real production device acceptance and operator-only payment
+configuration, real production device acceptance and externally owned payment
 acceptance. A passing build does not establish successful payment or email
-delivery. Keep the outstanding items open until there is evidence.
+delivery. Track the Orna business workstream separately from Paddle #99;
+keep unverified requirements explicit.
 
 ## Verified baseline (2026-12-07)
 
@@ -13,8 +14,13 @@ delivery. Keep the outstanding items open until there is evidence.
 | Extension account/trial/quota UI | [#231](https://github.com/SwordInfra/Orna/pull/231), [#232](https://github.com/SwordInfra/Orna/pull/232), [#233](https://github.com/SwordInfra/Orna/pull/233) merged |
 | Cross-repository contract | [#234](https://github.com/SwordInfra/Orna/pull/234), actual Worker and migrated disposable D1; invited registration, generated verification URL, automatic trial, expiry and Free/Plus/Pro device limits |
 | Production signed extension | [1.0.85 release workflow](https://github.com/SwordInfra/Orna/actions/runs/47731834408), fresh macOS and Windows Edge acceptance and CRX publish passed; public update feed reports 1.0.85 |
-| Production database | Read-only migration list reports no pending migrations; D1 migration journal contains 0030 and 0031; automatic trial registration table and both triggers exist |
+| Production database | Read-only migration list reports no pending migrations; D1 migrations 0030–0032 applied; automatic trial registration table and both triggers exist; reusable invitation type column present |
 | Production discovery | Account config HTTP 200, account and registration available, inviteRequired true; anonymous billing config HTTP 200, enabled true |
+| Registration business acceptance | Website [#188](https://github.com/SwordInfra/swordlab-website/pull/188), [#189](https://github.com/SwordInfra/swordlab-website/pull/189); [main CI](https://github.com/SwordInfra/swordlab-website/actions/runs/47840181369) passed. Real Worker/disposable D1, ordinary/test invitation issuance and revocation, two independent registrations on one test code, generated verification links, automatic Pro trials and replay protection |
+| Production registration security | [47840344014](https://github.com/SwordInfra/swordlab-website/actions/runs/47840344014) passed on Website main 9261642: invite-only configuration, anonymous session and entitlement isolation, dummy Turnstile rejection and real Siteverify test-key success/invalid/replay. One active reusable test invitation exists; the configured CI secret is present. This negative probe cannot establish code validity, successful production signup or live mail delivery |
+| Production account and usage data | Read-only dedicated-account D1 audit: verified account, active Pro grant, Orna Cloud mode, nonnegative integer logical storage, matching record classification counts and nonnegative progress count. Account ID was matched privately against the existing acceptance identity. No grant or account mutation |
+| Production access boundaries | Anonymous account/billing config HTTP 200; usage, cloud usage and devices HTTP 401 (no-store); legacy /api/admin/orna/users HTTP 404; both protected Admin users and invitation APIs redirect to Access login with no-store. This is not authenticated Admin response acceptance |
+| External payment evidence (reference only) | Website [#177](https://github.com/SwordInfra/swordlab-website/issues/177), [#152](https://github.com/SwordInfra/swordlab-website/issues/152), [#178](https://github.com/SwordInfra/swordlab-website/issues/178) closed: real-card zero-total Plus, signed events and canonical entitlement, Retain configured, test subscription canceled and discount archived. Dashboard-only settings/archival were accepted by owner attestation. Further Paddle tasks stay in Website #99 |
 | Production online PDF archive | [47746601275](https://github.com/SwordInfra/Orna/actions/runs/47746601275) passed on main ac601ed (1.0.85): independent Edge/Chrome hosts, catalog restore, R2 byte integrity and reverse metadata sync |
 | Production local PDF archive | [47749204677](https://github.com/SwordInfra/Orna/actions/runs/47749204677) passed on the same release: missing local source, R2 integrity, shared record ID and native page 7 to page 3 round trip on independent hosts |
 | Acceptance harness | [#236](https://github.com/SwordInfra/Orna/pull/236) and [#237](https://github.com/SwordInfra/Orna/pull/237) merged, all applicable PR checks green; main 7e3682e [CI](https://github.com/SwordInfra/Orna/actions/runs/47750369991) passed |
@@ -45,25 +51,34 @@ in isolated Worker/D1 and browser tests. The merged preflight checks the
 real entitlement before settings mutation; never relax the production gate
 or alter actual customer entitlements to make a test pass.
 
-## Remaining acceptance
+## Remaining Orna acceptance
 
 - Website [#179](https://github.com/SwordInfra/swordlab-website/issues/179):
-  owner-assisted real invitation issuance and verified signup, including
-  email delivery and Turnstile. The production schema and feature discovery
-  are verified, but the isolated Worker test does not establish live delivery.
-- Website [#99](https://github.com/SwordInfra/swordlab-website/issues/99):
-  consume the independent Paddle acceptance record, including runtime key
-  least privilege (#148), payout/Retain configuration (#152), genuine signed
-  webhook and checkout/lifecycle evidence (#153/#177), and test subscription
-  and discount cleanup (#178). Do not use an artificial customer or submit
-  a real payment to finish a checklist.
-- Confirm support/monitoring readiness and authenticated Admin usage reporting
-  for the dedicated test account. The owner-operated Pro grant and its effect
-  on production acceptance have been verified. Keep customer data, invite codes, payment
-  identities, secrets and private artifacts out of public issues and CI logs.
-- Record owner approval for closing #200 and for any later change to public
-  registration. No automatic opening of registration or deletion of retained
-  data is part of completing this checklist.
+  a read-only production aggregate on 2026-12-07 found one ordinary invite
+  (unclaimed), one active test invite, no pending new registrations and no
+  automatic trial rows. Positive production invitation signup and inbox
+  delivery are not established by the completed API tests. For final evidence,
+  complete one genuine production signup with an owner-controlled mailbox,
+  follow the real verification link, then check the effective Pro trial and
+  seven-day duration through the entitlement API or scoped read-only D1
+  audit. Do not require this manual challenge on every commit; do not bypass
+  production Turnstile or manufacture verified users. If explicitly deferred,
+  record the limitation and owner decision rather than marking it passed.
+- Operational readiness: the dedicated-account production data and anonymous
+  Access boundaries have been checked; authorized invitation issuance and
+  the owner-operated Pro grant have succeeded. The authenticated Admin
+  usage view remains independently covered by Worker and UI CI, not by a
+  production authenticated read. Keep this distinction and record any
+  outstanding production monitoring/support ownership confirmation.
+- Website [#99](https://github.com/SwordInfra/swordlab-website/issues/99)
+  remains an external payment acceptance dependency, tracked by its own
+  owner/workstream. Consume its conclusions; do not duplicate or mutate
+  Paddle acceptance, credentials, subscriptions or operational settings
+  here. Orna business implementation completion and public release
+  authorization are separate from that external workstream.
+- Record owner approval for closing #200, and separate explicit authorization
+  before any later change to public registration. No automatic opening of
+  registration or deletion of retained data is part of this checklist.
 
 ## Operations and rollback
 
