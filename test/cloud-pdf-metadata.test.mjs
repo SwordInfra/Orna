@@ -29,3 +29,20 @@ test('backfills existing cached PDF metadata independently of archive flags; res
   assert.equal(await api.restoreCover(data.books[0]),false);
   assert.equal(calls.length,2);
 });
+
+test('metadata requests use the same dataset as the settings and catalog snapshots',async()=>{
+  const userId='fixture',id=crypto.randomUUID(),epoch=crypto.randomUUID();
+  const book={id,tracked:true,kind:'pdf',type:'local',url:'file:///private/a.pdf',cloudLocalId:id,pdfMetadata:{url:'file:///private/a.pdf',pageCount:40}};
+  const p={kind:'record',source:'local_pdf',local_id:id,url:book.url},key=await libraryKey(userId,p);
+  const data={books:[book],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6},
+    ornaCloudProgressV1:{userId,mode:'orna_cloud',settingsScope:'scope',datasetEpoch:epoch},
+    [LIBRARY_KEY]:{userId,mode:'orna_cloud',metadataSupported:true,known:{[key]:{payload:p,mutation_id:crypto.randomUUID()}}}};
+  const calls=[];
+  const api=createCloudPdfMetadata({storage:{local:fixtureStorage(data)}},async(url,options)=>{
+    calls.push(options.headers['X-Orna-Dataset-Epoch']);
+    return Response.json({page_count:40,cover_id:null});
+  },{getScope:async()=>'scope',cache:{getCoverBlob:async()=>null}});
+  await api.sync();assert.deepEqual(calls,[]);
+  data[LIBRARY_KEY].datasetEpoch=epoch;
+  await api.sync();assert.deepEqual(calls,[epoch]);
+});

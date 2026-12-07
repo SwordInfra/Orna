@@ -22,7 +22,7 @@ async function setup(bookInput=book){
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const fetcher=async(url,options)=>{
-    requests.push([url,options.method,options.headers?.Authorization]);
+    requests.push([url,options.method,options.headers?.Authorization,options.headers?.['X-Orna-Dataset-Epoch']]);
     if(url===book.url){
       assert.equal(options.credentials,'omit');assert.equal(options.headers?.Authorization,undefined);
       if(hold)await hold;
@@ -279,4 +279,19 @@ test('storage capacity exhaustion is preserved as a distinct retryable reason',a
  s.quota(false);await s.api.retry(book.id);
  for(let i=0;i<100&&(await s.api.snapshot()).records.book.status!=='stored';i++)await new Promise(r=>setTimeout(r,10));
  assert.equal((await s.api.snapshot()).records.book.status,'stored');
+});
+
+test('fresh dataset resets archive status and fences requests against stale catalog state',async()=>{
+  const {api,data,requests}=await setup();
+  await api.configure(settings);await api.sync();
+  assert.equal((await api.snapshot()).records.book.status,'stored');
+  const epoch=crypto.randomUUID();
+  await api.configure({...settings,dataset_epoch:epoch});
+  assert.deepEqual((await api.snapshot()).records,{});
+  const before=requests.length;
+  await api.sync();
+  assert.equal(requests.length,before,'stale catalog cannot start uploads');
+  data[LIBRARY_KEY].datasetEpoch=epoch;
+  await api.sync();
+  assert.equal(requests.at(-1)[3],epoch);
 });

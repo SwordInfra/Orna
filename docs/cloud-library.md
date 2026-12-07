@@ -106,3 +106,20 @@ reader. The online test shuts down and restarts Edge with expired credentials
 and no open PDF, then waits for production background alarms without manual
 sync. The fixture simulates unavailable API/PDF endpoints and token rotation;
 it does not demonstrate independent physical hosts or production R2 transfer.
+
+### Expired cloud datasets
+
+A server can return an optional account-scoped `dataset_epoch` UUID in its
+settings response after a retained dataset expires and the account explicitly
+starts a new cloud library. The extension carries that observed epoch in
+`X-Orna-Dataset-Epoch` on catalog, progress, PDF archive and metadata requests.
+The first dataset and older servers omit the field/header. An ordinary Off/On
+pause never changes the epoch.
+
+A changed epoch resets cloud-only cursor, CAS, pending mutations, tombstones
+and PDF status baselines. Existing account-owned device records and source
+files remain intact and are eligible for enrollment under the new catalog's
+consent. A cached remote record missing from the actual device library must not
+be recreated from the retired baseline. In-flight requests and asynchronous
+PDF/cover work remain scoped to their original epoch. This protocol support
+must ship before the website allows a new dataset to be opened.
