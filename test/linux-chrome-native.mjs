@@ -13,7 +13,7 @@ import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-export async function runChromeNative({acceptance,prepareManifest,oldPayload,extensionIdentity}={}){
+export async function runChromeNative({acceptance,prepareManifest,oldPayload,extensionIdentity,grantInitialVisualAccess=true}={}){
 const apiProbe=process.env.ORNA_CHROME_PAGE_API_PROBE==='1';
 const crossSmoke=process.env.ORNA_CHROME_CROSS_SMOKE==='1';
 const visualAcceptance=process.env.ORNA_CHROME_VISUAL_ACCEPTANCE==='1'||crossSmoke||Boolean(acceptance);
@@ -379,7 +379,7 @@ try{
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
-  if(visualAcceptance)await grantVisualAccess(id,lib);
+  if(visualAcceptance&&grantInitialVisualAccess)await grantVisualAccess(id,lib);
   if(acceptance){
     // Reuse the same installed real browser and visual tracking used by smoke.
     // Generic page operations keep browser orchestration independent of auth.

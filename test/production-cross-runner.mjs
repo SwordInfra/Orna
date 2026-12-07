@@ -1,4 +1,4 @@
-import {waitForAsync} from './browser-wait.mjs';
+import {waitForAsync,waitForCloudMode} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // One real Edge browser per independently hosted runner. Only production
 // Orna Cloud can carry page state between the hosts; no profile/backup artifact.
@@ -240,6 +240,7 @@ async function acceptLibraryStorage(d){
       await tab.close();
     }
     assert.equal((await book(d)).url,url,'archive must not replace source URL');
+    assert.equal(await d.lib.evaluate(()=>chrome.permissions.contains({origins:['https://mozilla.github.io/*']})),false,'receiver must remain unable to independently upload source PDF');
     passed(brand+' opened native reader from R2');
     // Drain reader-close background work before issuing the metadata edit.
     // Validate the local mutation independently of the network round trip.
@@ -429,8 +430,7 @@ async function acceptUpgrade(d){
     await setAcceptanceCredential(d,session.credential);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
-    const cloud=await call(d,'orna-cloud','status');
-    assert.equal(cloud.state,'disabled');assert.equal(cloud.mode,'off');
+    await waitForCloudMode(()=>call(d,'orna-cloud','status'),'off');
   }
   await mkdir(localDir);localFixtureCreated=true;
   await writeFile(localPath,fixturePdf('Orna upgrade fixture'));
@@ -583,8 +583,7 @@ async function accept(d){
     report.account=digest(session.userId);
     const auth=await call(d,'swordlab-account','status');
     assert.equal(auth.state,'signed-in');assert.equal(auth.user.id,session.userId);
-    const settings=await call(d,'orna-cloud','status');
-    assert.equal(settings.state,'enabled');
+    await waitForCloudMode(()=>call(d,'orna-cloud','status'),'orna_cloud');
     passed('production authenticated account and cloud enabled');
     if(scenario==='library_storage'){await acceptLibraryStorage(d);return;}
     if(scenario==='local_pdf_storage'||cloudUpgrade){await acceptLocalPdfStorage(d);return;}
@@ -678,6 +677,9 @@ try{
     await runChromeNative({
       oldPayload:withUpgrade?oldPayload:undefined,
       extensionIdentity:productionIdentity,
+      // The archive receiver needs only R2 access, not source-site access.
+      // Other native page-capture scenarios retain the real broad grant.
+      grantInitialVisualAccess:!(scenario==='library_storage'&&role!==uploader),
       prepareManifest(manifest){
         if(production&&!manifest.host_permissions.includes('https://swordlab.dev/*'))manifest.host_permissions.push('https://swordlab.dev/*');
         if(scenario==='library_storage'&&role===uploader)manifest.host_permissions.push('https://mozilla.github.io/*');

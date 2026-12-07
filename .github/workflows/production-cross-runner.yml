@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'test/production-cross-runner.mjs'
+      - 'test/browser-wait*.mjs'
       - 'test/linux-chrome-native.mjs'
       - 'test/chrome-acceptance-wait*.mjs'
       - 'test/native-pdf-fixture.mjs'
