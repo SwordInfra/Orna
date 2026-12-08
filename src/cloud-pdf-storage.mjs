@@ -1,3 +1,4 @@
+import {entitlementLimits} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from './account-client.mjs';
@@ -79,16 +80,24 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     await serial(async()=>{
       if(!sameCredential(await credential(),c))return;
       const state=await rawSnapshot();
-      if(config&&JSON.stringify(config)===JSON.stringify(next)&&state.scope===scope)return;
+      const sameDataset=state.userId===next.userId&&state.scope===scope&&state.datasetEpoch===next.datasetEpoch;
+      const storageLimit=entitlementLimits(remote)?.storage_bytes??(sameDataset?state.storageLimit:undefined);
+      const capacityExpanded=sameDataset&&storageLimit!==undefined&&storageLimit>(state.storageLimit??0);
+      const {storageLimit:oldLimit,records:oldRecords,...persisted}=state;
+      if(config&&JSON.stringify(config)===JSON.stringify(next)&&sameDataset&&oldLimit===storageLimit)return;
       if(state.datasetEpoch!==next.datasetEpoch)pendingRetries.clear();
-      config=next;
-      const {records:oldRecords,...persisted}=state;
-      if(JSON.stringify(persisted)===JSON.stringify(next))return;
+      // Capacity changes alone do not invalidate an in-flight archive.
+      if(!config||JSON.stringify(config)!==JSON.stringify(next))config=next;
+      if(JSON.stringify(persisted)===JSON.stringify(next)&&oldLimit===storageLimit)return;
       const records=anyEnabled(next)&&state.userId===next.userId&&state.scope===scope&&state.datasetEpoch===next.datasetEpoch?Object.fromEntries(
         Object.entries(state.records).filter(([,entry])=>entry.source==='local_pdf'?next.localEnabled:next.enabled)):{};
+      if(capacityExpanded)for(const [id,entry] of Object.entries(records)){
+        if(entry.status==='error'&&entry.reason==='storage_quota_exceeded')
+          records[id]={...entry,attempts:0,retryAt:0};
+      }
       // Do not write status for legacy servers that do not advertise PDF storage.
       if(remote.store_online_pdfs!==undefined||remote.sync_local_pdfs!==undefined||state.scope===scope)
-        await storage.set({[PDF_STORAGE_KEY]:{...next,records}});
+        await storage.set({[PDF_STORAGE_KEY]:{...next,...(storageLimit!==undefined?{storageLimit}:{}),records}});
       if(next.localEnabled&&!state.localEnabled)onLocalEnabled();
     });
   }
@@ -117,7 +126,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         if(status==='uploading'||status==='stored')pendingRetries.delete(book.id);
       }
       records[book.id].source=descriptor(book).source;
-      await storage.set({[PDF_STORAGE_KEY]:{...cfg,records}});
+      await storage.set({[PDF_STORAGE_KEY]:{...cfg,...(state.storageLimit!==undefined?{storageLimit:state.storageLimit}:{}),records}});
     });
   }
   async function eligible(c,cfg,book,key){

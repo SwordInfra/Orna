@@ -295,3 +295,17 @@ test('fresh dataset resets archive status and fences requests against stale cata
   await api.sync();
   assert.equal(requests.at(-1)[3],epoch);
 });
+
+test('capacity increase rearms exhausted quota retries but preserves ordinary errors',async()=>{
+  const {api,data,quota,requests}=await setup();
+  const plus={...settings,entitlement_limits:{synced_records:1000,storage_bytes:20_000_000_000}};
+  await api.configure(plus);quota(true);await api.sync();
+  const saved=data[PDF_STORAGE_KEY];assert.equal(saved.records.book.reason,'storage_quota_exceeded');
+  saved.records.book={...saved.records.book,attempts:6,retryAt:Number.MAX_SAFE_INTEGER};
+  saved.records.other={source:'online_pdf',status:'error',reason:'invalid_pdf',attempts:6,retryAt:Number.MAX_SAFE_INTEGER};
+  quota(false);await api.configure(plus);await api.sync();assert.equal(data[PDF_STORAGE_KEY].records.book.status,'error');
+  await api.configure({...plus,entitlement_limits:{synced_records:null,storage_bytes:100_000_000_000}});
+  assert.equal(data[PDF_STORAGE_KEY].records.other.retryAt,Number.MAX_SAFE_INTEGER);
+  await api.sync();assert.equal(data[PDF_STORAGE_KEY].records.book.status,'stored');
+  await api.sync();assert.equal(requests.filter(r=>r[1]==='PUT').length,1);
+});

@@ -168,7 +168,7 @@ Removing a device revokes its login without deleting its local library. See
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
 
-Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design](docs/cloud-progress.md), and [online PDF storage](docs/online-pdf-storage.md).
+Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design and automatic entitlement reconciliation](docs/cloud-progress.md), and [online PDF storage](docs/online-pdf-storage.md).
 
 ## Web distribution on macOS and Windows
 

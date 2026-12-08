@@ -30,14 +30,13 @@ Startup, network recovery (when the worker is awake), and a two-minute
 fallback alarm, record-list refresh and Sync now reconcile all saved online PDFs
 in requests of up to 20 records each. Adding an online PDF schedules
 a targeted sync; Continue reading first reconciles the selected record (even
-outside any other batch), using the last account-scoped settings snapshot. A separate 30-second alarm refreshes settings only, not the full catalog or progress. Explicit Sync now and account attachment refresh settings immediately. Startup/login refresh a missing snapshot; an invalidated server mode schedules a refresh. A stale snapshot never blocks opening; without a matching snapshot, open locally and schedule settings refresh. Every new online reader performs a fresh pull-only request bounded to 650 ms (1.5 s when no saved page exists) while Cloud Sync is enabled; pushes are deferred. A recently observed page is never treated as authoritative because another device may immediately change it, including moving backward. If the request times out, the last local page is used, and the background cycle retries without moving an open reader. An already open reader is focused without navigation.
+outside any other batch), using the last account-scoped settings snapshot. A separate 30-second alarm refreshes settings. When the effective cloud mode is enabled or the server-advertised entitlement limits/capabilities expand, it schedules one coalesced full reconciliation; unchanged settings do not scan the catalog. Explicit Sync now and account attachment refresh settings immediately. Startup/login refresh a missing snapshot; an invalidated server mode schedules a refresh. A stale snapshot never blocks opening; without a matching snapshot, open locally and schedule settings refresh. Every new online reader performs a fresh pull-only request bounded to 650 ms (1.5 s when no saved page exists) while Cloud Sync is enabled; pushes are deferred. A recently observed page is never treated as authoritative because another device may immediately change it, including moving backward. If the request times out, the last local page is used, and the background cycle retries without moving an open reader. An already open reader is focused without navigation.
 Captured native page changes trigger a two-second debounce, then targeted
 sync in batches of 20; closing a tab triggers a native snapshot and flush.
 Edge native page capture still depends on the 30-second sampling alarm or
 explicit refresh/close; Chromium exposes no direct native PDF page-change
 event. The service worker can suspend, so the periodic alarm is retained as
-a durable fallback; local progress remains in storage. Only new observed progress is pushed. Local PDFs require the separate local
-sync preference; ordinary webpages have no PDF page progress.
+a durable fallback; local progress remains in storage. Only new observed progress is pushed. Commercial Plus and Pro both synchronize local PDF page progress when Cloud Sync is enabled and catalog consent is present. Only Pro can archive local PDF bytes, and only when the user has explicitly enabled that preference. Ordinary webpages have no PDF page progress.
 
 Each newly captured native page change stores its observation time as
 `progress.operationAt` (Unix UTC milliseconds). The cloud wire field is
@@ -189,3 +188,9 @@ requiring the account page. Explicit sign-out clears active credentials locally
 and durably queues remote revocation when offline. Account-owned local data
 isolation is tracked separately in #204 and lossless reconciliation in #203;
 do not publish this authentication change alone.
+
+### Entitlement transitions
+
+The existing settings response exposes effective record and storage limits (null record limit means unlimited). The account-scoped snapshot detects expansions independently of the preference CAS timestamp, including paid upgrades, trials, and admin grants. No new polling endpoint or connection is required. Off stays Off; archive preferences, file access, library consent and the server-authoritative access and dataset gates remain unchanged. On capacity expansion, only PDF storage quota errors are rearmed, including exhausted retries; other errors keep their backoff. The existing upload pipeline checks for stored bytes first. After interruption, the persisted snapshot and periodic reconciliation provide fallback recovery.
+
+The cross-repository contract test (`ORNA_WEBSITE_DIR=/path/to/swordlab-website node test/cross-repo-entitlement-sync.mjs`) runs the extension domain controller against a real Worker, disposable D1 and R2 bindings, without UI automation or live payments. It verifies Free→Plus→Pro, historical records/categories/page progress/covers, local-file gating, a real quota rejection with exhausted retry state, restart, unchanged preference revision and byte integrity.
