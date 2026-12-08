@@ -504,3 +504,35 @@ test('enabling local PDF storage starts upload from settings alarm without a ful
     assert.equal(calls.filter(url=>url.endsWith('/library/list')).length,before);
   }finally{globalThis.fetch=originalFetch;}
 });
+
+// The server can change effective limits without writing the preference row.
+test('settings alarm alone reconciles effective entitlement expansion and resume',async()=>{
+  const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),scope:'device:stable',expiresAt:Date.now()+1e6}};
+  let mode='off',limits={synced_records:0,storage_bytes:0};const calls=[],original=globalThis.fetch;
+  globalThis.fetch=async url=>{calls.push(url);
+    if(url.endsWith('/settings'))return Response.json({user_id:'u',sync_mode:mode,updated_at:1,entitlement_limits:limits,local_pdf_progress_sync:mode==='orna_cloud',sync_local_pdfs:false,store_online_pdfs:false});
+    if(url.endsWith('/library/list'))return Response.json({records:[],next_cursor:0,has_more:false});
+    if(url.endsWith('/progress/pull'))return Response.json({records:[]});
+    assert.fail('unexpected '+url);
+  };
+  globalThis.chrome={storage:{local:fixtureStorage(data)},permissions:{onAdded:event(),contains:async()=>false},extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async()=>{},onAlarm:event()},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:event(),onInstalled:event(),onStartup:event()},tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[]}};
+  try{
+    const controller=startDomainController();
+    const scanCount=()=>calls.filter(url=>url.endsWith('/library/list')).length;
+    await controller.scheduleSettingsRefresh();assert.equal(scanCount(),0);
+    const poll=async()=>{await controller.scheduleSettingsRefresh();await new Promise(r=>setTimeout(r,750));};
+    mode='orna_cloud';limits={synced_records:1000,storage_bytes:20_000_000_000};await poll();assert.equal(scanCount(),1,'Free to Plus');
+    await poll();assert.equal(scanCount(),1,'unchanged Plus');
+    limits={synced_records:null,storage_bytes:100_000_000_000};await poll();assert.equal(scanCount(),2,'Plus to Pro even with unchanged flags and timestamp');
+    await poll();assert.equal(scanCount(),2,'unchanged Pro');
+    mode='off';await poll();assert.equal(scanCount(),2,'opt-out');
+    limits={synced_records:0,storage_bytes:0};await poll();
+    mode='orna_cloud';limits={synced_records:null,storage_bytes:100_000_000_000};await poll();
+    assert.equal(scanCount(),3,'direct Free to Pro with retained opt-in');
+    mode='off';await poll();assert.equal(scanCount(),3);
+    limits={synced_records:0,storage_bytes:0};await poll();
+    limits={synced_records:null,storage_bytes:100_000_000_000};await poll();
+    assert.equal(scanCount(),3,'Free to Pro with explicit Sync Off stays local');
+    mode='orna_cloud';await poll();assert.equal(scanCount(),4,'enabled Pro reconciles');
+  }finally{globalThis.fetch=original;}
+});

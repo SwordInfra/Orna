@@ -6,7 +6,7 @@ import {createLibraryServices} from '../src/account-library-services.mjs';
 import {createAccountClient} from '../src/account-client.mjs';
 import {ensureSchema} from '../src/data-schema.mjs';
 
-export function startDomainController(browser=chrome){
+export function startDomainController(browser=chrome,{cache}={}){
   const account=createAccountClient(browser),abort=new AbortController();
   const schemaReadyPromise=(async()=>{
     const version=await ensureSchema(browser.storage.local);
@@ -20,7 +20,7 @@ export function startDomainController(browser=chrome){
   api.runtime.getURL ||= p=>'chrome-extension://'+api.runtime.id+'/'+p;
   let controller;
   const services=createLibraryServices(api,{
-    authorizedFetch:account.authorizedFetch,
+    authorizedFetch:account.authorizedFetch,cache,
     onSettingsInvalidated:()=>controller?.scheduleSettingsRefresh(),
     onLocalEnabled:()=>controller?.scheduleLibrarySync().catch(()=>{}),
     onMissingCount:book=>controller?.scheduleCover(book,{force:true}).catch(()=>{})

@@ -1,3 +1,4 @@
+import {entitlementLimits} from './cloud-entitlements.mjs';
 import {createRecordStore,bookKey} from './record-store.mjs';
 import {ACCOUNT_KEY,cloudCredential,sameCredential} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
@@ -155,7 +156,8 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     signal?.throwIfAborted();
     if(pdfStorage)await pdfStorage.configure(remote,c.scope?c:c.token);
     if(!sameCredential(await credential(),c))return {state:'signed-out'};
-    cfg={...cfg,localEnabled:Object.hasOwn(remote,'local_pdf_progress_sync')?remote.local_pdf_progress_sync===true:remote.sync_local_pdfs===true,settingsCheckedAt:Date.now(),settingsScope};
+    const limits=entitlementLimits(remote);
+    cfg={...cfg,localEnabled:Object.hasOwn(remote,'local_pdf_progress_sync')?remote.local_pdf_progress_sync===true:remote.sync_local_pdfs===true,onlineArchiveEnabled:remote.store_online_pdfs===true,settingsCheckedAt:Date.now(),settingsScope,...(limits?{entitlementLimits:limits}:{})};
     await storage.set({[CLOUD_KEY]:cfg});
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
     return {state,mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId};

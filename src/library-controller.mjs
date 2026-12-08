@@ -1,3 +1,4 @@
+import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 import {cloudPdfUrl,cloudLocalPdf,CLOUD_KEY,recordKey} from './cloud-progress.mjs';
@@ -276,8 +277,19 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
     await ready;
     const scope=await pdfStorage.sessionScope();
     if(!scope)return;
-    if(onlyMissing){const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);if(cfg?.settingsScope===scope&&typeof cfg.mode==='string')return;}
-    return cloudProgress.refreshSettings(AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+    const {[CLOUD_KEY]:before}=await chrome.storage.local.get(CLOUD_KEY);
+    if(onlyMissing&&before?.settingsScope===scope&&typeof before.mode==='string')return;
+    const result=await cloudProgress.refreshSettings(AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+    const {[CLOUD_KEY]:after}=await chrome.storage.local.get(CLOUD_KEY);
+    // The authoritative settings refresh updates the persisted, scoped snapshot.
+    // A legacy server without the additive limits contract retains its old
+    // periodic sync behavior (local archive enablement still has its callback).
+    if(after?.settingsScope===scope&&after.mode==='orna_cloud'&&after.entitlementLimits&&
+      (before?.settingsScope!==scope||before.userId!==after.userId||before.datasetEpoch!==after.datasetEpoch||
+        before.mode!=='orna_cloud'||limitsExpanded(before.entitlementLimits,after.entitlementLimits)||
+        after.localEnabled&&!before.localEnabled||after.onlineArchiveEnabled&&!before.onlineArchiveEnabled))
+      void scheduleLibrarySync().catch(()=>{});
+    return result;
   },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
   return settingsRefresh;
 }
