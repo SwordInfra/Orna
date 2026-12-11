@@ -105,8 +105,10 @@ acceptance. Keep additive D1 migrations and R2 objects intact. Check schema
 compatibility before rolling back a Worker version. Local data must remain
 readable even if synchronization or billing services fail.
 
-Cloud Sync Off pauses synchronization, not deletion. Entitlement loss
-starts a 60-day retention window. Restoration within that window resumes
-access; expired old datasets remain logically inaccessible even after a later
-grant. Physical deletion and a new post-expiry dataset lifecycle remain
-separate decisions. Never erase data as a rollback measure.
+Cloud Sync Off pauses synchronization without deleting data. Loss of Cloud
+Sync entitlement restricts access, not data lifetime. Restoring eligibility
+at any later time restores access to existing cloud data according to the
+current plan and sync settings. Historical archived data and compatibility
+tokens are handled separately in SwordInfra/swordlab-website#211 and #248.
+Explicit user-requested cloud erasure is separate from entitlement loss.
+Never erase data as a rollback measure.
