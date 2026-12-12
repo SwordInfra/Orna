@@ -1,5 +1,5 @@
 // Two independent Chromium profiles and SQLite fixtures with the real Edge
-// schema. This tests the extension/backup path, not Edge's proprietary writer.
+// schema. This tests the extension progress and native resume path, not Edge's proprietary writer.
 import {chromium} from 'playwright';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtemp,cp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
@@ -111,27 +111,30 @@ try{
  assert.equal(refreshed.sampled,true,JSON.stringify(refreshed));
  await page.locator('.pdf-reading-progress').filter({hasText:'Page 8'}).waitFor();
  updateDb(dbA,urlA,9,1235);
- // The export path itself must refresh before serializing.
- await page.locator('#open-settings').click();
- const download=page.waitForEvent('download');
- await page.locator('#export-backup').click();
- const downloaded=await download;
- const backupPath=join(temp,'portable.json');await downloaded.saveAs(backupPath);
- const snapshot=JSON.parse(await readFile(backupPath,'utf8'));
- assert.equal(snapshot.schemaVersion,4);assert.equal(snapshot.records[0].progress.page,9);
- assert.ok(!JSON.stringify(snapshot).includes('nativeProgressDb'));
- assert.ok(!JSON.stringify(snapshot).includes('nativeProgressProfileMarker'));
+ // Verify real local capture, then a different profile with already-restored
+ // cloud metadata. Seed the latter through the test-only record store, not a
+ // product import path. Preserve the stale-native-row acceptance below.
+ await send(page,'refresh-native-progress');
+ await page.locator('.pdf-reading-progress').filter({hasText:'Page 9'}).waitFor();
+ const snapshot=await page.evaluate(async()=>{
+   const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+   const {books,shelves}=await (await records()).list(['shelves']);
+   return {books,shelves};
+ });
+ assert.equal(snapshot.books[0].progress.page,9);
  await ctx.close();ctx=undefined;
  page=await launch('browser-b');
  await seedLegacyHint(page,dbB);
- // Import the actual exported JSON, into an independent profile.
- page.on('dialog',d=>d.accept());
- await page.locator('#open-settings').click();
- await page.locator('#backup-file').setInputFiles(backupPath);
- await page.locator('#backup-status').filter({hasText:/Restore complete|恢复完成|Restored/}).waitFor();
- await page.locator('#exit-settings').click();
+ await page.evaluate(async ({books,shelves})=>{
+   const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+   const restored=books.map(book=>{
+     const next={...book,nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
+     delete next.nativeProgressSample;delete next.nativeReaderKey;return next;
+   });
+   await (await records()).replace(restored,{shelves});
+ },snapshot);
  // The restored source is accessible, so wait for the actual 12-page PDF
- // metadata as well as the imported reading page before checking stale rows.
+ // metadata as well as the restored reading page before checking stale rows.
  await page.locator('.pdf-reading-progress').filter({hasText:/^Page 9 \/ 12$/}).waitFor();
  const saved=await send(page,'refresh-native-progress');
  assert.equal(saved.sampled,true,JSON.stringify(saved));
@@ -150,15 +153,12 @@ try{
  assert.equal(await page.locator('.pdf-reading-progress').textContent(),'Page 9 / 12');
  updateDb(dbB,urlA,6,779);await send(page,'refresh-native-progress');
  await page.locator('.pdf-reading-progress').filter({hasText:/^Page 6 \/ 12$/}).waitFor();
- const newBackup=await send(page,'export-backup');
- assert.equal(newBackup.backup.records[0].progress.page,6);
- assert.equal(newBackup.backup.records[0].url,urlA);
- // An old backup for the same restored source path must not overwrite later capture.
- const old=structuredClone(snapshot);old.records[0].url=urlA;
- await send(page,'import-backup',{backup:old});
- assert.equal((await send(page,'export-backup')).backup.records[0].progress.page,6);
- // The live reader has a different page from the saved backup. Reuse it
- // even across windows and never replace its URL with #page=6.
+ const current=await page.evaluate(async()=>{
+   const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+   return (await (await records()).list()).books[0];
+ });
+ assert.equal(current.progress.page,6);assert.equal(current.url,urlA);
+ // Reuse an existing native reader without replacing its current page.
  const pdfUrl=urlA+'#page=11';
  const pdfWindow=await page.evaluate(url=>chrome.windows.create({url,focused:true,type:'normal'}),pdfUrl);
  const pdfTab=pdfWindow.tabs[0].id;
@@ -201,5 +201,5 @@ try{
  assert.equal(await webPage.locator('#state').textContent(),'Preserved');
  await popup.close();
  console.log('PASS existing PDF and webpage tabs reused across windows, original page and DOM preserved, both record interfaces');
- console.log('PASS two independent browser profiles: actual file fetch, display, export/import, stale guard, source path restore, native resume URL, backward reading and re-export');
+ console.log('PASS two independent browser profiles: actual file fetch, display, persisted cloud restore guard, source path restore, native resume URL and backward reading');
 }finally{await ctx?.close();await new Promise(resolve=>server.close(resolve));await rm(temp,{recursive:true,force:true});}

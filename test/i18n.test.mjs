@@ -65,22 +65,7 @@ test('manifest has native store localization in all four supported languages',as
     assert.ok(messages.extensionDescription.message.length>0);
   }
 });
-test('backup guidance is on demand rather than a permanent footer',async()=>{
-  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
-  assert.equal(doc.querySelector('.backup-hint'),null);
-  const group=doc.querySelector('.record-data-actions .export-backup-group');
-  assert.ok(group);
-  assert.equal(group.getAttribute('role'),'group');
-  assert.deepEqual([...group.children].map(el=>el.id),['export-backup','backup-info']);
-  assert.equal(group.querySelector('button button'),null);
-  assert.ok(doc.querySelector('#backup-info-dialog'));
-  try {
-    setLocale('en');
-    localizeStatic(doc);
-    assert.equal(doc.querySelector('#backup-info').getAttribute('aria-label'),'Backup information');
-    assert.match(doc.querySelector('#backup-info-dialog').textContent,/local file paths/);
-  }finally{setLocale('zh-CN');}
-});
+
 
 test('new locale catalogs cover all existing message keys and preserve interpolations',async()=>{
   const {EN}=await import('../src/i18n-en.mjs');

@@ -1,4 +1,4 @@
-// Independent of manifest, backup and server schema versions.
+// Independent of manifest and server schema versions.
 import {BOOK_INDEX,BOOK_PREFIX,bookKey,identity} from './record-store.mjs';
 export const SCHEMA_KEY='ornaDataSchema';
 export const JOURNAL_KEY='ornaDataMigration';

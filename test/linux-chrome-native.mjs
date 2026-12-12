@@ -538,15 +538,19 @@ try{
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
   passed('local and online #page=N restore actual native page');
 
-  const snapshot=(await command(lib,'export-backup')).backup;
-  snapshot.records.find(b=>b.id===online.id).progress={version:2,page:7,updatedAt:Date.now()};
-  await command(lib,'import-backup',{backup:snapshot});
+  // Seed persisted restored progress through the disposable fixture's record
+  // store; actual native navigation and restart remain under test.
+  await evaluate(lib.sessionId,`(async()=>{
+    const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const store=await records(),book=await store.get(${JSON.stringify(online.id)});
+    await store.update({...book,progress:{version:2,page:7,updatedAt:Date.now()},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'},book);
+  })()`);
   await command(lib,'open-record',{bookId:online.id});
-  await visiblePage('Orna Continue reading restores imported page',7);
+  await visiblePage('Orna Continue reading restores saved page',7);
   const opened=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url+'#page=7'),'restored tab');
   await closeTab(opened.targetId);await wait(async()=>!(await viewer()),'restored viewer closed');
   assert.equal((await findBook(lib,online.id)).progress.page,7);
-  passed('imported progress restored by Orna and preserved without native capture');
+  passed('saved progress restored by Orna and preserved without native capture');
 
   await chrome.stop();chrome=undefined;
   // Inspect only names in the disposable profile, never real user files.

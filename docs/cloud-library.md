@@ -81,16 +81,14 @@ Cloud progress CAS and its native restore guards are unchanged.
 Each request has a bounded batch of 20. The backend limits accounts to 5,000
 catalog rows including tombstones. Browser-local storage has its own quota;
 a failed write or interrupted sync is reported and retried, not represented
-as successful deletion. Local backups keep the existing v4 format unless
-a cloud local PDF identity is present, in which case v5 preserves unlinked
-descriptors and local identity. Imports still accept earlier versions.
+as successful deletion. Owner-authorized Console export preserves cloud record descriptors and progress in its own versioned metadata JSON; it is not an import/restore mechanism.
 
 ## Verification
 
 Unit and mocked background tests cover empty-device restore (including more
 than one page of results), consent, metadata edits, category and record
 deletion, offline/lost-response retries, conflict handling, account and
-mode isolation, local PDF source path restoration, backup/source restore and post-restore
+mode isolation, local PDF source path restoration, source restore and post-restore
 page pull. Independent-host production acceptance remains tracked by #64.
 
 PDF metadata is returned alongside catalog rows. Page counts are available before the cover is downloaded or PDF bytes are read. Private R2 JPEGs are cached in local IndexedDB; missing metadata is filled from existing authorized local caches or newly rendered PDFs. Metadata synchronization is independent of the full PDF archive opt-ins.

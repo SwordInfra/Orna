@@ -505,7 +505,7 @@ async function acceptUpgrade(d){
   await activateUpgrade(d);
   const after=await snapshot({quarantine:true});
   verifyUpgradeRetention(before,after,expected,{signedInOff:offUpgrade});
-  assert.equal((await command(d,'export-backup')).backup.records.length,0,'legacy shared records must be locked, not silently assigned');
+  assert.equal((await d.lib.evaluate(async()=>{const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));return (await (await records()).list()).books.length;})),0,'legacy shared records must be locked, not silently assigned');
   passed(brand+' automatic reload preserved the locked legacy bytes and permissions',{from:before.version,to:after.version});
   // Establish a new active account/guest baseline through ordinary commands.
   const baselineCategory=(await command(d,'create-category',{name:'Scoped upgrade baseline'})).category;

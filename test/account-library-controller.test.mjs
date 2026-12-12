@@ -33,35 +33,36 @@ function fixture(){
   return {data,raw,browser,login,client,open,send,opened,cache};
 }
 
-test('scoped worker commands and backups isolate accounts and reject stale page commands',async()=>{
+test('scoped worker commands and record storage isolate accounts and reject stale page commands',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const read=async()=>createRecordStore(await openAccountLibrary(f.raw)).list(['shelves']);
   const a=await f.open();
   const created=await f.send(a,'create-category-and-enroll',{url:'file:///tmp/private-a.pdf',title:'A secret',name:'A private category'});
   assert.equal(created.ok,true);
   const id=created.book.id;
-  assert.equal((await f.send(a,'export-backup')).backup.records[0].title,'A secret');
+  assert.equal((await read()).books[0].title,'A secret');
   assert.equal((await f.send(a,'open-record',{bookId:id})).ok,true);
   assert.ok(f.opened.some(t=>t.url.startsWith('file:///tmp/private-a.pdf')));
   await f.client.signOut();a.dispose();
   const guest=await f.open();
-  assert.equal((await f.send(guest,'export-backup')).backup.records.length,0);
+  assert.equal((await read()).books.length,0);
   assert.equal((await f.send(guest,'open-record',{bookId:id})).ok,false);
   assert.equal((await f.send(a,'enroll-link',{url:'https://example.test/old-command'})).ok,false);
   assert.equal((await f.send(guest,'enroll-link',{url:'https://example.test/guest',title:'Guest'})).ok,true);
-  assert.equal((await f.send(guest,'export-backup')).backup.records.length,1);
+  assert.equal((await read()).books.length,1);
   guest.dispose();await f.login('B','b1');
   const b=await f.open();
-  assert.equal((await f.send(b,'export-backup')).backup.records.length,0);
+  assert.equal((await read()).books.length,0);
   assert.equal((await f.send(b,'open-record',{bookId:id})).ok,false);
   assert.equal((await f.send(b,'enroll-link',{url:'https://example.test/foreign'},{id:'foreign',url:'https://example.test'})).ok,false);
   b.dispose();await f.login('A','a2');
   const restored=await f.open();
-  const backup=(await f.send(restored,'export-backup')).backup;
-  assert.equal(backup.records[0].id,id);
-  assert.equal(backup.records[0].title,'A secret');
-  assert.equal(backup.categories.some(s=>s.name==='A private category'),true);
+  const restoredData=await read();
+  assert.equal(restoredData.books[0].id,id);
+  assert.equal(restoredData.books[0].title,'A secret');
+  assert.equal(restoredData.shelves.some(s=>s.name==='A private category'),true);
   assert.equal((await f.send(a,'remove-book',{bookId:id})).ok,false);
-  assert.equal((await f.send(restored,'export-backup')).backup.records.length,1);
+  assert.equal((await read()).books.length,1);
   restored.dispose();
 });
 
@@ -101,21 +102,22 @@ test('worker event router replaces the entire controller; open pages invalidate 
   const id=created.book.id;
   assert.equal((await createRecordStore(page.api.storage.local).get(id)).title,'A secret');
   const scope=await openAccountLibrary(f.raw);
-  const old={namespace:'weblibrary',type:'export-backup',accessId:scope.accessId};
+  const old={namespace:'weblibrary',type:'rename-record',bookId:id,title:'A secret',accessId:scope.accessId};
   const stale=await f.browser.runtime.sendMessage(old);
-  assert.equal(stale.backup.records[0].title,'A secret');
+  assert.equal(stale.ok,true);
+  assert.equal((await createRecordStore(page.api.storage.local).get(id)).title,'A secret');
   await f.client.signOut();
   assert.equal(cleared,1,'remove old views synchronously on account transition event');
-  await assert.rejects(page.send({namespace:'weblibrary',type:'export-backup'}),/scope/i);
+  await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'}),/scope/i);
   assert.equal((await f.browser.runtime.sendMessage(old)).ok,false);
   const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
-  assert.equal((await guest.send({namespace:'weblibrary',type:'export-backup'})).backup.records.length,0);
+  assert.equal((await createRecordStore(guest.api.storage.local).list()).books.length,0);
   await f.login('B','b1');
   const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
   assert.equal((await b.send({namespace:'weblibrary',type:'open-record',bookId:id})).ok,false);
   await f.login('A','a2');
   const again=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
-  assert.equal((await again.send({namespace:'weblibrary',type:'export-backup'})).backup.records[0].title,'A secret');
+  assert.equal((await createRecordStore(again.api.storage.local).get(id)).title,'A secret');
   const access=await f.browser.runtime.sendMessage({...old,namespace:'orna-cover-access',type:'check'});
   assert.equal(access.ok,false);
   for(const p of [page,guest,b,again])p.dispose();
@@ -125,9 +127,9 @@ test('worker event router replaces the entire controller; open pages invalidate 
 test('page discards an in-flight response when logout occurs after dispatch',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
   let release,entered;const gate=new Promise(r=>release=r),started=new Promise(r=>entered=r);
-  f.browser.runtime.sendMessage=async()=>{entered();await gate;return {ok:true,backup:{records:[{title:'Secret'}]}};};
+  f.browser.runtime.sendMessage=async()=>{entered();await gate;return {ok:true,book:{title:'Secret'}};};
   let cleared=0;const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++});
-  const result=page.send({namespace:'weblibrary',type:'export-backup'});
+  const result=page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'});
   const rejected=assert.rejects(result,/scope/i);
   await started;await f.client.signOut();release();await rejected;
   assert.equal(cleared,1);page.dispose();
@@ -150,9 +152,7 @@ test('the new baseline never replays cached legacy cloud rows, even for the same
   const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache});
   try{
     const lease=await openAccountLibrary(f.raw);
-    const result=await f.send(lease,'export-backup');
-    assert.equal(result.ok,true);
-    assert.deepEqual(result.backup.records,[]);
+    assert.deepEqual((await createRecordStore(lease).list()).books,[]);
     assert.deepEqual(f.data[libraryStorageKey('quarantine',LIBRARY_KEY)],catalog);
   }finally{router.dispose();}
 });

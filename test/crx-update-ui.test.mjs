@@ -130,7 +130,7 @@ test('full library scroll spy sees the CRX section and About remains last',async
  const x=fixture();
  let navigateUpdate;
  const {doc,settings,ui}=await page('src/library.html',x.api,true,{onOpenUpdate:()=>navigateUpdate()});
- const ids=['general','appearance','permissions','cloud','backup','update','about'];
+ const ids=['general','appearance','permissions','cloud','update','about'];
  assert.deepEqual([...doc.querySelectorAll('#settings-nav [data-settings-section]')].map(b=>b.dataset.settingsSection),ids);
  assert.deepEqual([...settings.querySelectorAll(':scope > .settings-card')].map(s=>s.id),ids.map(id=>'settings-'+id));
  const scroll=doc.querySelector('#view-settings');
@@ -149,7 +149,7 @@ test('full library scroll spy sees the CRX section and About remains last',async
  await x.emit('0.0.60');
  ui.banner.querySelector('[data-open-update]').click();
  assert.equal(opened,1);
- assert.equal(scroll.scrollTop,750);
+ assert.equal(scroll.scrollTop,600);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
 });
 

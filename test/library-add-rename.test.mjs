@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { renameRecord, enrollBook, touchTrackedBook, addReadingSeconds } from '../src/core.mjs';
-import { createBackup, mergeBackup } from '../src/backup.mjs';
 import { createLinkAddForm } from '../src/link-add-form.mjs';
 import { createReadingStatusMenu, createMenuSafeRender } from '../src/reading-status-ui.mjs';
 import { createEditableTitle } from '../src/rename-ui.mjs';
@@ -11,7 +10,7 @@ import { createEditableTitle } from '../src/rename-ui.mjs';
 const shelves = [{id:'reading',name:'未分类'},{id:'ai',name:'AI'}];
 const book = {id:'b',tracked:true,kind:'web',type:'online',url:'https://example.org/a',title:'Old title',shelfId:'ai',firstOpenedAt:1,lastOpenedAt:2,openCount:3,readSeconds:123,readingStatus:'finished',finishedAt:2};
 
-test('rename modifies only title, preserves ID, history, status and existing backup policy',()=>{
+test('rename modifies only title, preserves ID, history, status',()=>{
   const books = [book];
   const updated = renameRecord(books,'b','  我的新标题  ');
   assert.deepEqual(updated,[{...book,title:'我的新标题'}]);
@@ -19,9 +18,6 @@ test('rename modifies only title, preserves ID, history, status and existing bac
   assert.equal(renameRecord(updated,'b','我的新标题'),updated);
   const reopened = addReadingSeconds(touchTrackedBook(updated,book.url,50),book.url,30);
   assert.equal(enrollBook(reopened,{url:book.url,kind:'web',title:'Original page title'},60,'reading').book.title,'我的新标题');
-  const backup = createBackup({books:updated,shelves});
-  assert.equal(mergeBackup({books:[],shelves},backup).books[0].title,'我的新标题');
-  assert.equal(mergeBackup({books:updated,shelves},createBackup({books,shelves})).books[0].title,'我的新标题');
   for (const invalid of ['', '  ', null, 'a'.repeat(1025)]) assert.throws(()=>renameRecord(books,'b',invalid));
   assert.throws(()=>renameRecord(books,'missing','New'));
   assert.throws(()=>renameRecord([{...book,tracked:false}],'b','New'));

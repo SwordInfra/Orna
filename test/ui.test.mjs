@@ -114,14 +114,14 @@ test('cover renderer is declared as a separate MV3 offscreen extension document'
   assert.ok(!html.includes('pdf-viewer'), 'must not replace native PDF rendering');
 });
 
-test('Settings exposes export and import controls without replacing native PDF resume', async () => {
+test('Settings has no manual backup entrypoints and retains native PDF resume', async () => {
   const html = await readFile('src/library.html', 'utf8');
   const js = await readFile('src/library.js', 'utf8');
-  assert.match(html, /id="export-backup"/);
-  assert.match(html, /id="import-backup"/);
-  assert.match(html, /id="backup-file"/);
-  assert.match(js, /export-backup/);
-  assert.match(js, /import-backup/);
+  assert.doesNotMatch(html, /id="export-backup"/);
+  assert.doesNotMatch(html, /id="import-backup"/);
+  assert.doesNotMatch(html, /id="backup-file"/);
+  assert.doesNotMatch(js, /export-backup/);
+  assert.doesNotMatch(js, /import-backup/);
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/library-controller.mjs','utf8');
   assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);

@@ -20,7 +20,7 @@ test('record view keeps sidebar navigation and all filters outside the scrolling
   assert.equal(nav.parentElement,controls.parentElement.parentElement);
   assert.ok(settings.hidden);
   for(const selector of ['#export-backup','#backup-info','#import-backup','#backup-file','#backup-status']) {
-    assert.ok(settings.querySelector(selector),selector);
+    assert.equal(settings.querySelector(selector),null,selector);
     assert.equal(controls.querySelector(selector),null);
   }
   assert.equal(doc.querySelector('#view-add .page-intro'),null);
@@ -35,17 +35,7 @@ test('record view keeps sidebar navigation and all filters outside the scrolling
   assert.doesNotMatch(js,/\$\('#reading-views'\)\.scrollIntoView/);
 });
 
-test('export is silent on success and shows only a temporary error toast',async()=>{
-  const html=await readFile('src/library.html','utf8');
-  const doc=new JSDOM(html).window.document;
-  const toast=doc.querySelector('#export-error');
-  assert.ok(toast?.hidden);
-  assert.equal(toast.getAttribute('role'),'alert');
-  const js=await readFile('src/library.js','utf8');
-  const handler=js.slice(js.indexOf("$('#export-backup').addEventListener"),js.indexOf("$('#import-backup').addEventListener"));
-  assert.doesNotMatch(handler,/records-status|备份已生成/);
-  assert.match(handler,/showExportError/);
-});
+
 
 test('all full-library views share the original centered maximum width',async()=>{
   const css=await readFile('src/styles.css','utf8');

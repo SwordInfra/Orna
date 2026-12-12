@@ -26,7 +26,6 @@
       <button type="button" class="settings-nav-item" data-settings-section="appearance" aria-controls="settings-appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>外观</span></button>
       <button type="button" class="settings-nav-item" data-settings-section="permissions" aria-controls="settings-permissions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>访问权限</span></button>
       <button type="button" class="settings-nav-item" data-settings-section="cloud" aria-controls="settings-cloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19h11a4 4 0 0 0 0-8h-1A6 6 0 0 0 5 10a4.5 4.5 0 0 0 2 9z"/></svg><span>Cloud Sync</span></button>
-      <button type="button" class="settings-nav-item" data-settings-section="backup" aria-controls="settings-backup"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>备份与恢复</span></button>
       <button type="button" class="settings-nav-item" data-settings-section="about" aria-controls="settings-about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span></button>
     </nav>
     <section id="view-add" class="tab-view" hidden>
@@ -95,41 +94,13 @@
     </section>
     <section id="view-settings" class="tab-view" role="region" aria-labelledby="settings-title" tabindex="0" hidden>
       <div id="settings-mount"></div>
-      <section id="settings-backup" class="settings-card" aria-labelledby="backup-settings-title">
-        <h3 id="backup-settings-title">备份与恢复</h3>
-        <div class="settings-item">
-          <div><strong>导出备份</strong><p>将阅读记录、类别及阅读进度保存为备份文件</p></div>
-          <div class="record-data-actions">
-            <div class="export-backup-group" role="group" aria-label="导出备份">
-              <button id="export-backup" class="outline" type="button" title="保存当前阅读记录和类别">导出备份</button>
-              <button id="backup-info" class="backup-info-button" type="button" aria-label="备份说明" title="备份说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>
-            </div>
-          </div>
-        </div>
-        <div class="settings-item">
-          <div><strong>导入备份</strong><p>从已有备份文件恢复阅读记录</p></div>
-          <div class="record-data-actions">
-            <button id="import-backup" class="outline" type="button" title="从旧版本或其他设备恢复记录">导入备份</button>
-            <input id="backup-file" type="file" accept=".json,application/json" aria-label="选择 Orna 备份文件" hidden>
-          </div>
-        </div>
-        <p id="backup-status" class="status" role="status" aria-live="polite"></p>
-      </section>
     </section>
   </main>
-  <div id="export-error" class="export-error" role="alert" hidden></div>
-  <dialog id="record-details-dialog" class="backup-info-dialog" aria-labelledby="record-details-title">
+  <dialog id="record-details-dialog" class="record-details-dialog" aria-labelledby="record-details-title">
     <button class="about-close" type="button" aria-label="关闭">×</button>
     <h2 id="record-details-title">详细信息</h2>
     <strong id="record-details-name"></strong>
     <div id="record-details-content"></div>
-  </dialog>
-  <dialog id="backup-info-dialog" class="backup-info-dialog" aria-labelledby="backup-info-title">
-    <button class="about-close" type="button" data-close-backup-info aria-label="关闭">×</button>
-    <h2 id="backup-info-title">备份说明</h2>
-    <p>备份文件包含网页和 PDF 链接、本地文件路径和阅读记录，请妥善保管。</p>
-    <p>备份不包含封面图片或 PDF 原文。</p>
-    <p>浏览器会自动更新插件，无需卸载。</p>
   </dialog>
   <script type="module" src="record-entry.mjs"></script>
 </body>
