@@ -82,3 +82,26 @@ entries, stable extension ID, record/category/status, page, cover and
 permissions across actual payload replacement, automatic reload and restart.
 The final verifier checks both independent host reports and disjoint fixture
 URLs. Signed CRX browser-managed upgrade transport is covered separately by the CRX acceptance workflow.
+
+## Production cloud metadata export
+
+After Website #200 is deployed and its additive D1 migration is confirmed,
+run the **Production cloud metadata export** workflow from reviewed `main`:
+
+```sh
+gh workflow run production-cloud-export.yml --ref main
+```
+
+This main-only manual workflow shares the existing protected
+`orna-production-acceptance` environment and concurrency group. It signs in
+with the dedicated acceptance account, opens the production Console Data
+Management page, confirms the password and downloads the actual JSON using
+Chromium. The validator accepts an empty library and verifies the versioned
+metadata-only schema, rejecting unexpected fields (including PDF/cover bytes,
+credentials and device IDs). No sync settings, catalog entries, subscription
+or membership are changed. Only aggregate counts and pass/fail are logged;
+the temporary download and browser session are removed. No artifacts or
+screenshots are uploaded. This does not replace the isolated backend tests
+for concurrent mutation, retained Free data and cross-account isolation.
+Confirm this acceptance before releasing the removal of local backup/import
+(Orna #263).
