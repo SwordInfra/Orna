@@ -24,7 +24,7 @@ export async function recordKey(userId,book){
 }
 // The storage API returns a cloned identity index on every read. Cache
 // identity metadata only, never page objects. Validate the identity snapshot
-// before each use so deletion, import, reorder and duplicate keys cannot
+// before each use so deletion, reconciliation, reorder and duplicate keys cannot
 // reuse an outdated index, even without storage change notifications.
 function createProgressIndex(){
   let cached;

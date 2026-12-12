@@ -243,9 +243,6 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .cover-info { display: block; font-size: 11px; color: var(--muted); margin-top: 7px; }
 .cover-error { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Quiet, explicit backup controls — protect reading history during upgrades. */
-.record-data-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.record-data-actions .outline { font-size: 12px; padding: 8px 13px; border-radius: 8px; font-weight: 500; }
 
 .pdf-kind-check { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 11px; color: var(--muted); }
 .pdf-kind-check input { width: 14px; height: 14px; flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
@@ -409,7 +406,6 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .settings-item > div:first-child { min-width:0; }
 .settings-item p { margin:4px 0 0; color:var(--muted); font-size:12px; }
 .settings-item .outline { font-size:12px; padding:8px 13px; font-weight:500; }
-.settings-card #backup-status:empty { display:none; }
 .settings-card .about-links { margin-top:0; }
 /* Shared permission row; keep the existing settings card geometry. */
 .settings-permission-row { border-top:0; }
@@ -421,7 +417,6 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .permission-state[data-granted="true"] { color:var(--accent-dark); }
 .settings-permission-row .outline { min-width:64px; }
 .settings-dialog:not(.settings-page) .settings-card { border:0; border-bottom:1px solid var(--line); border-radius:0; padding:12px 0; margin:0; }
-.settings-backup-link a { text-decoration:none; color:var(--accent-dark); }
 .settings-page .settings-cloud { padding:18px 23px; }
 .settings-page .settings-cloud-heading h3 { font-size:16px; }
 .settings-page .settings-cloud-heading a { padding:8px 13px; border:1px solid var(--line); border-radius:8px; }
@@ -552,17 +547,10 @@ html:has(> body.popup .cover-authorization-dialog[open]) { height:580px; }
 #ui-language .category-popover, #ui-theme .category-popover { position:fixed; width:160px; max-width:100%; overflow-y:auto; text-align:left; }
 #ui-language .category-option, #ui-theme .category-option { padding:7px 9px; }
 .language-error { color:var(--danger); font-size:12px; margin:8px 0 0; }
-.export-backup-group { position:relative; display:inline-flex; flex:0 0 auto; }
-.record-data-actions .export-backup-group #export-backup { padding-right:37px; }
-.export-backup-group:hover #export-backup:not(:disabled) { border-color:var(--accent-border); background:var(--accent-pale); }
-.backup-info-button { position:absolute; top:50%; right:13px; transform:translateY(-50%); display:grid; place-items:center; width:16px; height:16px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted-icon); }
-.backup-info-button:hover { color:var(--accent-dark); }
-.backup-info-button:focus-visible { outline-offset:2px; }
-.backup-info-button svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
-.backup-info-dialog { position:fixed; margin:auto; width:min(420px,calc(100% - 26px)); max-height:calc(100% - 26px); overflow:auto; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:14px; padding:25px; box-shadow:var(--modal-shadow); }
-.backup-info-dialog::backdrop { background:var(--modal-backdrop); }
-.backup-info-dialog h2 { margin:0 0 15px; font-size:19px; }
-.backup-info-dialog p { color:var(--muted); font-size:13px; line-height:1.8; }
+.record-details-dialog { position:fixed; margin:auto; width:min(420px,calc(100% - 26px)); max-height:calc(100% - 26px); overflow:auto; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:14px; padding:25px; box-shadow:var(--modal-shadow); }
+.record-details-dialog::backdrop { background:var(--modal-backdrop); }
+.record-details-dialog h2 { margin:0 0 15px; font-size:19px; }
+.record-details-dialog p { color:var(--muted); font-size:13px; line-height:1.8; }
 html[lang="en"] .popup .reading-view { font-size:10px; padding-inline:3px; }
 html[lang="en"] .popup .reading-views { gap:4px; }
 html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px; }
@@ -605,7 +593,6 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 .library .category-popover > .category-options { min-height:0; flex:1 1 auto; overflow-y:auto; }
 .library .category-popover > .category-create, .library .category-popover > .category-footer-action { flex-shrink:0; }
 .library .reading-menu-panel { z-index:80; }
-.export-error { position:fixed; z-index:100; top:16px; right:24px; max-width:min(380px,calc(100% - 48px)); padding:12px 16px; border:1px solid var(--line); border-radius:9px; color:var(--danger); background:var(--card); box-shadow:var(--small-shadow); font-size:13px; overflow-wrap:anywhere; }
 
 /* First-install guide, using the same palette and actual product icon. */
 .welcome { min-height:100dvh; display:grid; place-items:center; }

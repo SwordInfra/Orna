@@ -7,7 +7,7 @@ import {ACCOUNT_KEY} from './account-client.mjs';
 import {focusOpenRecord} from './open-record.mjs';
 import {createPriorityQueue} from './priority-queue.mjs';
 import {getBrowserAdapter} from './browser/index.mjs';
-import {markImportedProgress,armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
+import {armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
 import { updateReadingStatus } from './reading-status.mjs';
@@ -17,7 +17,6 @@ import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-li
 import {
   normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
-import { createBackup, mergeBackup } from './backup.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
@@ -509,25 +508,6 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       catch(error){if(armed!==book)await records.update(book,armed);throw error;}
       return finish();
     }
-    case 'export-backup': {
-      const progress=await refreshNativeProgress();
-      const existing = await records.list(['shelves']);
-      return { backup: createBackup(existing), ...(progress.warning?{warning:progress.warning}:{}) };
-    }
-    case 'import-backup': {
-      // Validate entire file and build a merge before touching persistent data.
-      const existing = await records.list(['shelves']);
-      const merged = mergeBackup(existing, message.backup);
-      const prior=new Map(existing.books.map(b=>[b.id,b]));
-      // Imported historical records have unknown original operation times.
-      const restored=markImportedProgress(existing.books,merged.books).map(b=>prior.has(b.id)?stampRecordFields(b,prior.get(b.id)):b);
-      await records.replace(restored,{shelves:merged.shelves},existing.books);
-      return {
-        addedRecords: merged.addedRecords,
-        existingRecords: merged.existingRecords,
-        addedCategories: merged.addedCategories
-      };
-    }
     case 'enroll-current': {
       const tab = await chrome.tabs.get(message.tabId);
       const input = describeRecordUrl(tab?.url || tab?.pendingUrl);
@@ -667,7 +647,7 @@ listen(chrome.runtime.onInstalled,details => {
   if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
-const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book','import-backup']);
+const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book']);
 let libraryTimer=null;
 async function scheduleLibrarySync(){
   await ready;
@@ -692,11 +672,6 @@ listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
           signal.throwIfAborted();
           if(cloudPdfUrl(result.book)||cloudLocalPdf(result.book))await cloudProgress.sync({bookIds:[result.book.id],signal});
         },{background:true}).catch(()=>{});
-      }
-      if (message.type === 'import-backup') {
-        records.list().then(({books = []}) => {
-          for (const book of books) if (recordKind(book) === 'web') scheduleCover(book).catch(reportError);
-        }).catch(reportError);
       }
     })
     .catch(error => sendResponse({ ok: false, error: error.message || String(error) }));

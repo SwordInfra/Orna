@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
-import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,markImportedProgress,armRestore,prepareReaderHandoff,readingUrl,fetchNativeSnapshot} from '../src/native-progress.mjs';
-import {createBackup,mergeBackup} from '../src/backup.mjs';
+import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,armRestore,prepareReaderHandoff,readingUrl,fetchNativeSnapshot} from '../src/native-progress.mjs';
 
 const source='file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf';
 const record={id:'a',url:source,kind:'pdf',type:'local',tracked:true,title:'Test PDF',shelfId:'reading',firstOpenedAt:1,lastOpenedAt:2,readSeconds:0,openCount:1};
@@ -40,7 +39,7 @@ test('read snapshots twice, reject inconsistent data, never fetch other paths',a
  await assert.rejects(fetchNativeSnapshot(url,new Set([edgePdfRecordId(source)]),async()=>new Response(++i===1?bytes:Buffer.concat([bytes,Buffer.from([0])]))));
  await assert.rejects(fetchNativeSnapshot('https://evil.test/Pdf/pdfSQLite',new Set([edgePdfRecordId(source)]),fetcher));
 });
-test('new page captures, unchanged native row does not advance backup timestamp; user can read backwards',()=>{
+test('new page captures, unchanged native row does not advance progress timestamp; user can read backwards',()=>{
  const first=applyNativeProgress([record],sample(8,100),1000);
  assert.deepEqual(first[0].progress,{version:2,page:8,updatedAt:1000,operationAt:1000});
  assert.equal(applyNativeProgress(first,sample(8,100),2000),first);
@@ -50,13 +49,10 @@ test('new page captures, unchanged native row does not advance backup timestamp;
  const web={...record,kind:'web'};
  assert.equal(applyNativeProgress([web],sample(8,100),1000)[0],web);
 });
-test('backup v4 round-trips page-only progress without internal samples; imports guard stale local state',()=>{
+test('persisted restored progress guards stale local state',()=>{
  const a=applyNativeProgress([record],sample(8,100),1000);
- const backup=createBackup({books:a,shelves:[{id:'reading',name:'未分类'}]});
- assert.equal(backup.schemaVersion,4);
- assert.deepEqual(backup.records[0].progress,{version:2,page:8,updatedAt:1000,operationAt:1000});
- assert.ok(!JSON.stringify(backup).includes('nativeProgress'));
- const imported=markImportedProgress([],mergeBackup({books:[],shelves:[]},backup).books);
+ const imported=[{...record,progress:a[0].progress,nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}];
+ assert.deepEqual(imported[0].progress,{version:2,page:8,updatedAt:1000,operationAt:1000});
  assert.equal(imported[0].nativeProgressRestore,'pending');
  const observed=applyNativeProgress(imported,sample(2,200),2000);
  assert.equal(observed[0].progress.page,8);
@@ -69,15 +65,11 @@ test('backup v4 round-trips page-only progress without internal samples; imports
  assert.equal(confirmed[0].progress.updatedAt,1000);
  const later=applyNativeProgress(confirmed,sample(9,203),3000);
  assert.equal(later[0].progress.page,9);
- assert.equal(mergeBackup({books:later,shelves:[]},backup).books[0].progress.page,9);
- assert.equal(markImportedProgress(later,mergeBackup({books:later,shelves:[]},backup).books)[0].nativeProgressRestore,undefined);
  assert.equal(readingUrl(imported[0]),source+'#page=8');
  assert.equal(readingUrl({...record,kind:'web',url:'https://example.org/#hello'}),'https://example.org/#hello');
- const re=markImportedProgress(a,mergeBackup({books:a,shelves:[]},createBackup({books:[{...record,progress:{version:2,page:4,updatedAt:4000}}],shelves:[]})).books);
- assert.equal(re[0].progress.page,4);assert.equal(re[0].nativeProgressRestore,'pending');
 });
 test('Edge can restore a page without persisting it; a new native row after resume is valid but unchanged stale row never wins',()=>{
- const imported=markImportedProgress([],[{...record,progress:{version:2,page:8,updatedAt:1000}}]);
+ const imported=[{...record,progress:{version:2,page:8,updatedAt:1000},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}];
  const before=applyNativeProgress(imported,sample(2,200),2000);
  const armed=armRestore(before[0]);
  assert.equal(applyNativeProgress([armed],sample(2,200),2100)[0],armed);

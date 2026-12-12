@@ -10,7 +10,7 @@ starts at V1; migrating pre-baseline releases is out of scope.
 ## Version boundaries
 
 The local data schema marker `ornaDataSchema` is an integer independent
-of the manifest version, JSON backup format, cloud API and D1 migrations.
+of the manifest version, cloud API and D1 migrations.
 Current and minimum supported schema are both 1. Compatible additions
 do not bump the schema; incompatible layout or semantic changes require
 a consecutive migration and frozen historical fixtures. Future releases

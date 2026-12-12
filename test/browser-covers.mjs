@@ -147,7 +147,7 @@ try {
   await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   await welcome.close();
   console.log('PASS fresh install welcome: permission gate and direct library entry blocked');
-  // Real browser defaults, preference persistence, synchronized UI and backup help.
+  // Real browser defaults, preference persistence, synchronized UI and settings navigation.
   const localePage=await context.newPage();
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
@@ -188,52 +188,12 @@ try {
   await localePage.locator('.empty-state-content .primary').click();
   assert.equal(await localePage.locator('#view-add').isVisible(),true);
   await localePage.locator('.top-tab[data-view="records"]').click();
-  // The export button spans its entire outline. Only the 16px info
-  // icon overlays its hit area; surrounding padding still exports.
+  // The settings and popup must no longer offer local file export/import.
   await localePage.locator('#open-settings').click();
   assert.equal(await localePage.locator('#view-records').isVisible(),false);
   assert.equal(await localePage.locator('#view-settings').isVisible(),true);
   assert.equal(await localePage.locator('#settings-dialog').evaluate(el=>el.matches(':modal')),false);
-  const exportGroup=localePage.locator('.export-backup-group');
-  // Settings can extend below the viewport; hit-testing requires a visible row.
-  await exportGroup.scrollIntoViewIfNeeded();
-  const exportGeometry=await exportGroup.evaluate(el=>{
-    const exp=el.querySelector('#export-backup'), info=el.querySelector('#backup-info');
-    const group=el.getBoundingClientRect(), a=exp.getBoundingClientRect(), b=info.getBoundingClientRect();
-    const other=document.querySelector('#import-backup').getBoundingClientRect();
-    const hit=(x,y)=>document.elementFromPoint(x,y)?.closest('button')?.id;
-    return {width:group.width, exportWidth:a.width, height:group.height, importHeight:other.height,
-      infoWidth:b.width, infoHeight:b.height, iconWidth:info.querySelector('svg').getBoundingClientRect().width,
-      iconHit:hit(b.x+b.width/2,b.y+b.height/2),
-      paddingHits:[hit(b.x+b.width/2,a.top+3),hit(b.x+b.width/2,a.bottom-3),hit(a.right-3,b.y+b.height/2)],
-      exportBorder:getComputedStyle(exp).borderTopWidth, infoBorder:getComputedStyle(info).borderTopWidth,
-      paddingPoint:{x:a.right-3,y:b.y+b.height/2}};
-  });
-  assert.equal(exportGeometry.width,exportGeometry.exportWidth);
-  assert.ok(Math.abs(exportGeometry.height-exportGeometry.importHeight)<1,JSON.stringify(exportGeometry));
-  assert.equal(exportGeometry.infoWidth,exportGeometry.iconWidth);
-  assert.equal(exportGeometry.infoHeight,exportGeometry.iconWidth);
-  assert.equal(exportGeometry.iconHit,'backup-info');
-  assert.deepEqual(exportGeometry.paddingHits,['export-backup','export-backup','export-backup']);
-  assert.equal(exportGeometry.exportBorder,'1px');assert.equal(exportGeometry.infoBorder,'0px');
-  let infoDownloads=0;
-  const countDownload=()=>infoDownloads++;
-  localePage.on('download',countDownload);
-  await localePage.locator('#backup-info').click();
-  const backupHelp=localePage.locator('#backup-info-dialog');
-  await backupHelp.waitFor({state:'visible'});
-  assert.match(await backupHelp.textContent(),/local file paths/);
-  assert.equal(await localePage.locator('.backup-hint').count(),0);
-  await backupHelp.locator('[data-close-backup-info]').click();
-  assert.equal(infoDownloads,0);
-  localePage.off('download',countDownload);
-  const paddingDownload=localePage.waitForEvent('download');
-  await localePage.mouse.click(exportGeometry.paddingPoint.x,exportGeometry.paddingPoint.y);
-  const exportedPadding=await paddingDownload;
-  assert.match(exportedPadding.suggestedFilename(),/^Orna-backup-.*\.json$/);
-  assert.equal(await backupHelp.isVisible(),false);
-
-
+  for(const selector of ['#settings-backup','#export-backup','#import-backup','#backup-info-dialog'])assert.equal(await localePage.locator(selector).count(),0);
   // The Settings header now replaces its entry button with My Records.
   // Return through the real navigation before reopening Settings.
   await localePage.locator('#exit-settings').click();
@@ -249,12 +209,11 @@ try {
   await localePage.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   await sibling.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await sibling.locator('[data-view="add"]').textContent(),'添加记录');
-  await localePage.locator('#backup-info').click();
-  assert.match(await backupHelp.textContent(),/本地文件路径/);
-  await backupHelp.locator('[data-close-backup-info]').click();
+  assert.equal(await localePage.locator('#settings-backup').count(),0);
+  assert.equal(await sibling.locator('.settings-backup-link').count(),0);
   await sibling.close();
   await localePage.close();
-  console.log('PASS browser default locale, synchronized language switch and localized backup help');
+  console.log('PASS browser default locale, synchronized language switch and settings without backup controls');
 
   // Normal use never opens an authorization dialog; it remains accessible from Settings.
   const intro=await context.newPage();
@@ -629,7 +588,7 @@ try {
   assert.equal(await consoleLink.getAttribute('target'),'_blank');
   assert.match(await consoleLink.textContent(),/Console/);
   assert.deepEqual(await page.locator('#settings-dialog > .settings-card').evaluateAll(cards=>cards.map(card=>card.id)),
-    ['settings-general','settings-appearance','settings-permissions','settings-cloud','settings-backup','settings-about']);
+    ['settings-general','settings-appearance','settings-permissions','settings-cloud','settings-about']);
   // A short viewport guarantees that every anchor is exercised in a real scroller.
   await page.setViewportSize({width:1600,height:480});
   const navBounds=await page.locator('#settings-nav').boundingBox();
@@ -643,8 +602,6 @@ try {
     const viewport=scroller.getBoundingClientRect();
     return scroller.scrollTop>0&&card.bottom>viewport.top&&card.top<viewport.bottom;
   });
-  await page.locator('[data-settings-section="backup"]').click();
-  assert.equal(await activeSetting(),'backup');
   await page.locator('[data-settings-section="about"]').click();
   assert.equal(await activeSetting(),'about');
   await page.waitForFunction(()=>{const el=document.querySelector('#view-settings');return el.scrollTop>=el.scrollHeight-el.clientHeight-1;});
@@ -711,30 +668,13 @@ try {
   assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
   assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
   assert.deepEqual(await headerRects(),headerBefore);
-  // Export success has no page status. Failure is shown once and disappears.
   const statusBefore=await page.locator('#records-status').textContent();
   await page.locator('#open-settings').click();
-  const downloading=page.waitForEvent('download');
-  await page.locator('#export-backup').click();
-  const downloaded=await downloading;
-  assert.match(downloaded.suggestedFilename(),/^Orna-backup-.*\.json$/);
+  assert.equal(await page.locator('#settings-backup,#export-backup,#import-backup,#export-error').count(),0);
   assert.equal(await page.locator('#records-status').textContent(),statusBefore);
-  assert.equal(await page.locator('#export-error').isVisible(),false);
-  await page.evaluate(()=>{
-    const original=chrome.runtime.sendMessage.bind(chrome.runtime);
-    window.restoreExportMessage=()=>{chrome.runtime.sendMessage=original;};
-    chrome.runtime.sendMessage=(message,...args)=>message.type==='export-backup'
-      ? Promise.resolve({ok:false,error:'simulated export error'}) : original(message,...args);
-  });
-  await page.locator('#export-backup').click();
-  await page.locator('#export-error').waitFor({state:'visible'});
-  assert.match(await page.locator('#export-error').textContent(),/模拟|simulated export error/);
-  await page.locator('#export-error').waitFor({state:'hidden',timeout:7000});
-  assert.equal(await page.locator('#records-status').textContent(),statusBefore);
-  await page.evaluate(()=>window.restoreExportMessage());
   await page.locator('#exit-settings').click();
   if(originalViewport) await page.setViewportSize(originalViewport);
-  console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and transient export error');
+  console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and settings');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
   await page.locator('[data-page="3"]').click();
   assert.equal(await rows.count(),2);
@@ -953,8 +893,6 @@ try {
   const after=await page.evaluate(async bookId=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.id===bookId),before.id);
   for(const key of ['id','url','kind','shelfId','firstOpenedAt']) assert.equal(after[key],before[key]);
   assert.equal(after.title,'Renamed Full Article');
-  const exported=await send('export-backup');
-  assert.equal(exported.backup.records.find(b=>b.id===before.id).title,'Renamed Full Article');
   const renamePopup=await context.newPage();
   await renamePopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(renamePopup);

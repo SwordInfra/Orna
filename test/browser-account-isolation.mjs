@@ -77,7 +77,12 @@ try{
     const lease=await openAccountLibrary(chrome.storage.local);
     return chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId:lease.accessId,...fields});
   },{type,fields});
-  assert.equal((await send('export-backup')).backup.records.length,0);
+  const books=()=>control.evaluate(async()=>{
+    const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
+    return (await createRecordStore(await openAccountLibrary(chrome.storage.local)).list()).books;
+  });
+  assert.equal((await books()).length,0);
   let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
   await firstLogin.locator('#category-filter .category-trigger').waitFor();
   firstLogin=await setFixtureCredential(firstLogin,{user:{id:'A',name:'A',email:'A@test.invalid'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:A',expiresAt:Date.now()+3600000});
@@ -107,7 +112,7 @@ try{
     const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
     await chrome.storage.local.set({swordlabAccountCredential:{...c,expiresAt:0}});
   });
-  assert.equal((await send('export-backup')).backup.records[0].title,'A secret');
+  assert.equal((await books())[0].title,'A secret');
   online=false;
   const logout=await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
   assert.equal(logout.state,'signed-out');assert.equal(logout.revoked,false);
@@ -116,9 +121,9 @@ try{
     await page.locator('#category-filter .category-trigger').waitFor();
     assert.equal(await page.getByText('A secret',{exact:true}).count(),0);
   }
-  assert.equal((await send('export-backup')).backup.records.length,0);
+  assert.equal((await books()).length,0);
   assert.equal((await send('open-record',{bookId:created.book.id})).ok,false);
-  assert.equal((await send('export-backup',{accessId:stale})).ok,false);
+  assert.equal((await send('open-record',{accessId:stale,bookId:created.book.id})).ok,false);
   assert.equal((await send('enroll-link',{title:'Guest record',url:'https://example.test/guest'})).ok,true);
   await library.getByText('Guest record',{exact:true}).first().waitFor();
   // Verify the same fixture login helper used by real Edge acceptance can
@@ -128,12 +133,12 @@ try{
   probe=await setFixtureCredential(probe,{user:{id:'B',name:'B',email:'B@test.invalid'},token:'b'.repeat(43),refreshToken:'s'.repeat(43),scope:'device:B',expiresAt:Date.now()+3600000});
   await probe.close();
   await library.getByText('Guest record',{exact:true}).first().waitFor({state:'detached'});
-  assert.equal((await send('export-backup')).backup.records.length,0);
+  assert.equal((await books()).length,0);
   await login('A','a2');
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor();
-  assert.equal((await send('export-backup')).backup.records[0].title,'A secret');
+  assert.equal((await books())[0].title,'A secret');
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
-  assert.equal((await send('export-backup')).backup.records.length,1);
+  assert.equal((await books()).length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
   await library.close();await second.close();
   // A fresh identity has no records or cache. Hold both cloud GETs to

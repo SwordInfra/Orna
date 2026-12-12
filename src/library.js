@@ -27,7 +27,6 @@ import {createRecordMetadata,createRecordEmptyState} from './record-presentation
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { recordKind } from './core.mjs';
-import { BACKUP_MAX_BYTES, inspectBackup } from './backup.mjs';
 import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import { createCategoryPicker, createOptionPicker } from './categories.mjs';
 import {
@@ -63,9 +62,6 @@ installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
 installLibraryConsent(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
-const backupInfo = $('#backup-info-dialog');
-$('#backup-info').addEventListener('click',()=>backupInfo.showModal());
-backupInfo.querySelector('[data-close-backup-info]').addEventListener('click',()=>backupInfo.close());
 
 installReadingMenuDismiss(document);
 const state = {
@@ -226,75 +222,6 @@ async function enroll(details,choice) {
   return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
-
-// Backups are deliberately explicit: never send private PDF paths or links
-// to any server, and never clear existing records during an import.
-let exportErrorTimer;
-function clearExportError() {
-  clearTimeout(exportErrorTimer);
-  $('#export-error').hidden = true;
-  $('#export-error').textContent = '';
-}
-function showExportError(message) {
-  clearExportError();
-  $('#export-error').hidden = false;
-  $('#export-error').textContent = message;
-  exportErrorTimer = setTimeout(clearExportError, 4000);
-}
-$('#export-backup').addEventListener('click', async () => {
-  const button = $('#export-backup');
-  button.disabled = true;
-  clearExportError();
-  try {
-    const { backup,warning } = await command('export-backup');
-    await pageLibrary.assertActive();
-    inspectBackup(backup);
-    const data = new Blob([JSON.stringify(backup)], { type: 'application/json' });
-    const url = URL.createObjectURL(data);
-    try {
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = 'Orna-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-    } finally {
-      // Keep the blob URL alive until the browser has started the download.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    }
-    if(warning)showExportError(t('未能刷新页码，已导出上次记录的进度。'));
-  } catch (error) {
-    showExportError(t('导出失败：{0}',translateError(error)));
-  } finally {
-    button.disabled = false;
-  }
-});
-
-$('#import-backup').addEventListener('click', () => $('#backup-file').click());
-$('#backup-file').addEventListener('change', async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  const button = $('#import-backup');
-  button.disabled = true;
-  try {
-    if (file.size > BACKUP_MAX_BYTES) throw new Error(t('备份文件超过 10 MB 限制'));
-    let backup;
-    try { backup = JSON.parse(await file.text()); }
-    catch { throw new Error(t('备份 JSON 文件无法解析')); }
-    const details = inspectBackup(backup);
-    if (!confirm(t('即将导入 {0} 条阅读记录和 {1} 个类别。将与当前数据合并，不会删除现有记录。是否继续？',details.records,details.categories))) return;
-    $('#backup-status').textContent = t('正在恢复阅读记录…');
-    const result = await command('import-backup', { backup });
-    await load();
-    $('#backup-status').textContent = t('恢复完成：新增 {0} 条记录、{1} 个类别；{2} 条已有记录已安全合并。',result.addedRecords,result.addedCategories,result.existingRecords);
-  } catch (error) {
-    $('#backup-status').textContent = t('导入失败：{0}',translateError(error));
-  } finally {
-    button.disabled = false;
-    event.target.value = '';
-  }
-});
-
 
 function renderFilters() {
   const counts = categoryCounts(state.records);

@@ -51,7 +51,7 @@ The `Linux Chrome native PDF acceptance` workflow installs Google Chrome
 stable (not Chromium) and tests the signed-distribution layout with its
 stable manifest key, local/online PDF and webpage enrollment, the identity
 redirect API, actual PDF viewer page, scrolling vs tab URL, explicit
-`#page=N` resume, reopen without a fragment, backup-based restore, and
+`#page=N` resume, reopen without a fragment, saved-progress restore, and
 browser restart. The report records the exact browser version, observed
 pages and relevant names in the isolated profile. The test driver alone
 uses CDP to observe the viewer; the actual extension never gets that

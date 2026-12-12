@@ -94,15 +94,12 @@ test('remote apply preserves local IDs, native progress and linked paths; delete
   await a.sync();await b.sync();assert.equal(b.data.books.length,0);
 });
 
-test('restored local source paths survive backup and existing device associations do not overwrite the source',async()=>{
+test('restored local source paths and existing device associations do not overwrite the source',async()=>{
   const f=fixture(),local=book('file:///a/private.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves}),b=f.device();
   await a.sync({consent:true});await b.sync();
   const placeholder=b.data.books[0];
   const {applyNativeProgress}=await import('../src/native-progress.mjs');
-  assert.equal(placeholder.url,local.url);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
-  const {createBackup,mergeBackup}=await import('../src/backup.mjs');
-  const backup=createBackup(b.data);assert.equal(backup.schemaVersion,5);assert.equal(backup.records[0].url,local.url);
-  assert.equal(mergeBackup(base(),backup).books[0].cloudLocalId,local.id);
+  assert.equal(placeholder.url,local.url);assert.equal(placeholder.cloudLocalId,local.id);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
   // A preexisting device-specific association from an earlier installation.
   b.data.books=[{...placeholder,url:'file:///b/private.pdf'}];
   await b.sync();await a.sync();

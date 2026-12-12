@@ -80,7 +80,7 @@ The persistent layout is now one `book:<id>` key per record, plus an
 identity-only `bookIndex`. Both sync modes use the same local store.
 The foreground pull reads only selected records; page changes persist only
 changed record keys and the corresponding cloud CAS state. Background
-native recovery, catalog views and backup operations can still enumerate
+native recovery and catalog views can still enumerate
 records. The old books array is not read or migrated: reinstall required.
 
 First run of the same warm, zero-injected-delay harness, ms:

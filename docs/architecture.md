@@ -21,7 +21,7 @@ remain shared and unwrapped. The background owns serialization and cloud
 synchronization, not browser-private discovery or record-key derivation.
 
 `src/pdf-progress.mjs` owns portable progress validation and page updates for
-native capture, backup import/export and cloud reconciliation. Existing
+native capture and cloud reconciliation. Existing
 version 1 (detailed legacy position) and version 2 (page only) remain
 compatible; page-only observations never fabricate detail or discard detail
 on an unchanged page. The cloud protocol remains page-only. Orna uses the
@@ -33,9 +33,9 @@ investigation and dual-browser CI acceptance are tracked in
 
 ## Local record storage (0.0.26)
 
-Both local-only and cloud-enabled reading use the same durable local record store. Each full record is stored under `book:<id>`; `bookIndex` stores only record identity metadata for enumeration, duplicate detection and native reader matching. Single-record reads and progress writes do not deserialize the library. Membership and identity changes update the index and affected records together. Deletion commits a null tombstone with the index before best-effort cleanup, so a failed cleanup cannot resurrect a record. Full catalog views, backups and background capture may still enumerate records. Cloud Sync retains local pages and unsent edits; online progress still checks the server revision.
+Both local-only and cloud-enabled reading use the same durable local record store. Each full record is stored under `book:<id>`; `bookIndex` stores only record identity metadata for enumeration, duplicate detection and native reader matching. Single-record reads and progress writes do not deserialize the library. Membership and identity changes update the index and affected records together. Deletion commits a null tombstone with the index before best-effort cleanup, so a failed cleanup cannot resurrect a record. Full catalog views and background capture may still enumerate records. Cloud Sync retains local pages and unsent edits; online progress still checks the server revision.
 
-**Breaking local layout:** the former `books` array is neither read nor migrated. This release requires a clean reinstall; export local-only data before uninstall if needed. Cloud catalog and backup wire formats are unchanged.
+**Breaking local layout:** the former `books` array is neither read nor migrated. This historical layout transition quarantines older unscoped data. Current in-place updates preserve the active scoped store; do not uninstall to upgrade.
 
 ## Main components
 
@@ -46,9 +46,8 @@ Both local-only and cloud-enabled reading use the same durable local record stor
 - `src/library.html`/`library.js`: two tabs, opened-page list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Does not interact with the native viewer.
 - The service worker schedules a PDF cover after explicit PDF enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
-- `src/backup.mjs`: portable, versioned JSON export and merge; strict validation before writing, URL-based deduplication, category-ID collision handling, and preservation of newer local reading metadata.
-- `src/library.js`: explicit Export/Import Backup controls inside Settings → Backup and Restore. Import uses `chrome.runtime.sendMessage` to the background's serialized mutation queue, so all valid changes are submitted together through a single record-store commit containing changed record keys, the identity index and categories.
-- `test/`: unit tests for backups and simulated background lifecycle, UI shell and category-picker tests.
+- `src/library.js`: library views and explicit record actions. Local manual export/import is removed. Cloud metadata export lives in the [Console Data Management page](https://swordlab.dev/console/orna/data/).
+- `test/`: unit tests for scoped storage and simulated background lifecycle, UI shell and category-picker tests.
 
 ## Permission and failure behavior
 
@@ -70,7 +69,7 @@ Both local-only and cloud-enabled reading use the same durable local record stor
 
 The [official Web installation](https://swordlab.dev/products/orna/download/) uses a stable, signed CRX3 extension identity. The browser verifies and applies updates using the official update feed; updating in place retains extension-scoped storage and IndexedDB. See [CRX release operations](crx-release.md) for signing and distribution requirements.
 
-Uninstalling or changing the extension identity may erase extension-local data. Before reinstalling, export a versioned JSON backup of local records, categories, reading statistics and optional progress. The backup does not include PDF bytes or IndexedDB JPEG covers. Import validates and merges records while preserving record IDs. Cloud Sync remains a separate, opt-in recovery mechanism.
+Uninstalling or changing the extension identity may erase extension-local data. Cloud Sync is the optional recovery mechanism for synchronized records; unsynchronized local-only records cannot be recovered by Orna after local storage loss. Console exports retained cloud metadata only, not PDF bytes or covers, and does not import files. Existing local records and schema are unchanged by removing manual export/import.
 
 Disposable browser acceptance fixtures use their own test identity and are not production distribution packages. See [upgrade retention acceptance](upgrade-acceptance.md).
 
@@ -84,9 +83,7 @@ Webpage and PDF records both use the cover generation and site-permission path. 
 `describeRecordUrl` validates permitted URL schemes, strips PDF fragments only
 and preserves web fragments. `findTrackedRecord` matches exact web URLs first,
 then normalized legacy/PDF URLs. `enroll-link` auto-classifies .pdf paths,
-otherwise defaults to web. All new enrollment commands use the same suffix rule, without a manual override. Existing suffixless PDF records retain their type and remain supported by tracking and backup import.
-The backup format is v4 and validates/imports both kinds; v1 PDF-only files
-remain supported.
+otherwise defaults to web. All new enrollment commands use the same suffix rule, without a manual override. Existing suffixless PDF records retain their type and remain supported by tracking.
 
 ## Cover renderer reliability
 
@@ -98,7 +95,7 @@ Cover states include a renderer version. Startup schedules legacy failures, inte
 
 ### Native PDF page capture
 
-`src/native-progress.mjs` implements the experimentally observed Edge 158 URL hash and a bounded read-only parser for the `pdf_view_recovery_data` table. `src/edge-profile.mjs` discovers the active macOS/Linux Edge profile from conventional configuration roots and optional saved-path hints. A fresh random marker in this extension's own local storage journal proves profile identity before reading the native database. Positive results are cached for the browser session; unverified previous paths are only hints, and failed discovery is rate limited. No manual configuration or debugger is exposed. The profile path and marker are never exported; only keys of saved PDFs are retained. Stable double-read snapshots and validation reject malformed, unsupported and changing files. Reads run through the serialized background queue at refresh/export/open and on the existing reading alarm. Capture requires the existing local file access grant, an enrolled PDF, and a verified Edge profile. Unsupported or ambiguous locations fail closed. Backup schema v4 adds page-only progress version 2 without fabricating page counts or offsets, accepts v1–v3, and excludes native sampling metadata and pending-restore guards. Imported newer progress is protected until opening via the extension and observing either the restored page or a changed native row relative to a valid pre-open baseline. A newly signed reader URL is sampled by its exact destination key before opening, with a bounded 250 ms deadline. Only a successful read proves that no prior row exists. If the database was unavailable before opening, a successful later read covering the exact destination key can establish an empty baseline without modifying the restored page. If no pre-open snapshot is available, the first nonmatching row is a baseline, not a new page. The cloud catalog restores saved local source paths; an available cloud archive is opened directly. There is no manual path reassociation action. See README for the test procedure and limitations; this is a preliminary validation for #32, not server synchronization.
+`src/native-progress.mjs` implements the experimentally observed Edge 158 URL hash and a bounded read-only parser for the `pdf_view_recovery_data` table. `src/edge-profile.mjs` discovers the active macOS/Linux Edge profile from conventional configuration roots and optional saved-path hints. A fresh random marker in this extension's own local storage journal proves profile identity before reading the native database. Positive results are cached for the browser session; unverified previous paths are only hints, and failed discovery is rate limited. No manual configuration or debugger is exposed. The profile path and marker are never exported; only keys of saved PDFs are retained. Stable double-read snapshots and validation reject malformed, unsupported and changing files. Reads run through the serialized background queue at refresh/open and on the existing reading alarm. Capture requires the existing local file access grant, an enrolled PDF, and a verified Edge profile. Unsupported or ambiguous locations fail closed. Page-only progress version 2 does not fabricate page counts or offsets. Restored newer progress is protected until opening via the extension and observing either the restored page or a changed native row relative to a valid pre-open baseline. A newly signed reader URL is sampled by its exact destination key before opening, with a bounded 250 ms deadline. Only a successful read proves that no prior row exists. If the database was unavailable before opening, a successful later read covering the exact destination key can establish an empty baseline without modifying the restored page. If no pre-open snapshot is available, the first nonmatching row is a baseline, not a new page. The cloud catalog restores saved local source paths; an available cloud archive is opened directly. There is no manual path reassociation action. See README for the test procedure and limitations; this is a preliminary validation for #32, not server synchronization.
 
 ### Existing reading tabs
 
@@ -131,7 +128,7 @@ without exposing credentials or callback parameters.
   `/me` and revokes the scoped credential using `/logout`.
 - The opaque credential and expiration are stored under
   `swordlabAccountCredential` in extension-local storage, separate from books,
-  shelves, progress and backups. UI messages never return a credential.
+  shelves and progress. UI messages never return a credential.
   Signed-out and unavailable states leave local reading functional.
 - Account ownership is independent of a local library. No records, files,
   URLs, thumbnails, paths, or Google Drive credentials are transmitted to
