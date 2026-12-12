@@ -1,0 +1,30 @@
+name: Production cloud metadata export
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: orna-production-acceptance
+  cancel-in-progress: false
+jobs:
+  download:
+    # Use only reviewed main and the existing main-only protected environment.
+    if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main'
+    environment: orna-production-acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Download and validate metadata using the dedicated acceptance account
+        env:
+          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
+          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+        run: node test/production-cloud-export.mjs
