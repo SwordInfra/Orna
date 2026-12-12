@@ -138,7 +138,7 @@ export function addReadingSeconds(books, raw, seconds) {
 }
 
 // A user-supplied title is the existing record's title, not a new record.
-// All background activity and backup merges preserve this field.
+// All background activity and cloud reconciliation preserve this field.
 export const MAX_RECORD_TITLE_LENGTH = 1024;
 export function renameRecord(books, bookId, rawTitle) {
   const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';

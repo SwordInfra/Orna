@@ -80,7 +80,7 @@ export async function captureChromePage(api,tab){
 }
 export const VISUAL_SESSIONS='chromeVisualProgressSessions';
 export const matchVisualBook=matchTrackedPdfTab;
-// A fresh remote/imported revision must not be overwritten by an old open tab.
+// A fresh remote restored revision must not be overwritten by an old open tab.
 // Require a genuine observed page change after baselining that revision.
 export function applyVisualPage(book,page,previous,now=Date.now()){
   if(!validPage(page))return {book,observation:previous};

@@ -71,7 +71,7 @@ including delayed writes, lost responses, offline/reconnect, native restore
 samples and account changes. Server D1 SQL/auth tests live in swordlab-website;
 physical-device acceptance is still required.
 A record list refresh pulls cloud pages even for unopened PDFs. Turning sync off
-releases cloud restore guards (not explicit backup-import guards) so the next
+releases cloud restore guards (existing legacy local guards are preserved) so the next
 read-only native sample becomes authoritative again.
 The extension never opens or changes a reader tab as a side effect of sync.
 Edge owns its internal Pdf/pdfSQLite database: Orna reads byte snapshots only,

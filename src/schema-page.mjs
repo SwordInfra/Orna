@@ -9,10 +9,10 @@ export async function requestSchemaReady(api=chrome){
   return response.version;
 }
 const messages={
-  en:['Preparing your library…','Your library could not be opened','Your data has not been reset. Do not uninstall Orna or clear extension data. Try reloading. If the problem persists, contact SwordLab support to recover or back up your records before making changes.','Reload'],
-  'zh-CN':['正在准备阅读记录…','暂时无法打开阅读记录','你的数据未被重置。请勿卸载 Orna 或清除扩展数据。请重新加载；若问题仍然存在，请联系 SwordLab 支持，先恢复或备份阅读记录。','重新加载'],
-  'zh-TW':['正在準備閱讀紀錄…','暫時無法開啟閱讀紀錄','你的資料未被重設。請勿解除安裝 Orna 或清除擴充功能資料。請重新載入；若問題仍然存在，請聯絡 SwordLab 支援，先復原或備份閱讀紀錄。','重新載入'],
-  ja:['読書記録を準備しています…','読書記録を開けませんでした','データはリセットされていません。Orna のアンインストールや拡張機能データの削除は行わないでください。再読み込みしても解決しない場合は、記録の復元やバックアップについて SwordLab サポートにお問い合わせください。','再読み込み']
+  en:['Preparing your library…','Your library could not be opened','Your data has not been reset. Do not uninstall Orna or clear extension data. Try reloading. If the problem persists, contact SwordLab support before making changes.','Reload'],
+  'zh-CN':['正在准备阅读记录…','暂时无法打开阅读记录','你的数据未被重置。请勿卸载 Orna 或清除扩展数据。请重新加载；若问题仍然存在，请联系 SwordLab 支持，不要清除阅读记录。','重新加载'],
+  'zh-TW':['正在準備閱讀紀錄…','暫時無法開啟閱讀紀錄','你的資料未被重設。請勿解除安裝 Orna 或清除擴充功能資料。請重新載入；若問題仍然存在，請聯絡 SwordLab 支援，不要清除閱讀紀錄。','重新載入'],
+  ja:['読書記録を準備しています…','読書記録を開けませんでした','データはリセットされていません。Orna のアンインストールや拡張機能データの削除は行わないでください。再読み込みしても解決しない場合は、記録を削除せずに SwordLab サポートにお問い合わせください。','再読み込み']
 };
 export async function gateSchemaPage(doc=document,api=chrome){
   const browser=api.i18n?.getUILanguage?.()||'en';

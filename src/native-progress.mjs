@@ -202,7 +202,7 @@ export function applyNativeProgress(books,samples,now=Date.now(),sampledKeys){
     const observe=()=>{if(same)return book;changed=true;return {...book,nativeProgressSample:sample};};
     if(book.nativeProgressRestore==='pending'){
       // Remember the latest destination-device baseline without changing the
-      // imported page. An explicit Continue reading must precede updates.
+      // restored page. An explicit Continue reading must precede updates.
       return observe();
     }
     if(handoff){
@@ -243,14 +243,6 @@ export function applyNativeProgress(books,samples,now=Date.now(),sampledKeys){
       ...(book.progress?.page===row.page?{}:{progress:pageProgress(book.progress,row.page,now)})};
   });
   return changed?next:books;
-}
-export function markImportedProgress(previous,next){
-  const old=new Map(previous.map(b=>[b.id,b]));
-  return next.map(b=>{
-    const p=old.get(b.id);
-    if(recordKind(b)!=='pdf'||!b.progress||(p?.progress&&b.progress.updatedAt<=p.progress.updatedAt))return b;
-    const out={...b,nativeProgressRestore:'pending',nativeProgressRestoreSource:'import'};delete out.nativeProgressSample;return out;
-  });
 }
 export function armRestore(book,baselineKnown=true){
   if(book.nativeProgressRestore!=='pending'&&book.nativeProgressRestore!=='armed')return book;

@@ -132,8 +132,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal((await action('rename-record',{bookId:'missing',title:'X'})).ok,false);
   assert.equal((await action('enroll-current',{tabId:101,expectedUrl:'file:///wrong.pdf',shelfId:'reading'})).ok,false);
   assert.equal((await action('enroll-current',{tabId:101,shelfId:'reading'})).book.title,'新 PDF 标题');
-  const renamedBackup=await action('export-backup');
-  assert.equal(renamedBackup.backup.records[0].title,'新 PDF 标题');
+  assert.equal(local.books[0].title,'新 PDF 标题');
 
   currentTab.url = 'https://host.test/download.pdf?id=123';
   response = await action('enroll-online', { url: currentTab.url, title: 'Web PDF' });
@@ -409,48 +408,15 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(invalidLegacy.ok,false);
   onlinePermission=true;
 
-  // Backups are created from committed storage, and importing is a single
-  // non-destructive write. Both are serialized behind normal mutations.
-  const beforeBackupCount = local.books.length;
+  // Obsolete commands fail closed without changing the saved library.
   assert.equal((await action('set-reading-status',{bookId:webId,status:'reading'})).ok,true);
-  assert.equal(local.books.find(b => b.id === webId).finishedAt,undefined);
-  const exported = await action('export-backup');
-  assert.equal(exported.ok, true);
-  assert.equal(exported.backup.format, 'weblibrary-records');
-  assert.equal(exported.backup.records.length, beforeBackupCount);
-  assert.equal(exported.backup.records.find(b=>b.id===webId).readingStatus,'reading');
-  assert.ok(exported.backup.categories.some(cat => cat.name === '收藏资料'));
-
-  const copy = structuredClone(exported.backup);
-  copy.categories.push({ id: 'new-from-backup', name: 'Imported Category' });
-  copy.records.push({
-    id: 'import-record', url: 'https://example.org/imported.pdf',
-    title: 'Imported Book', tracked: true, type: 'online',
-    shelfId: 'new-from-backup', firstOpenedAt: 1, lastOpenedAt: 100,
-    readSeconds: 999, openCount: 3
-  });
-  const restored = await action('import-backup', { backup: copy });
-  assert.equal(restored.ok, true, restored.error);
-  assert.equal(restored.addedRecords, 1);
-  assert.equal(restored.addedCategories, 1);
-  assert.ok(storageWrites.at(-1).includes('shelves')&&storageWrites.at(-1).some(k=>k.startsWith('book:')),
-    'restore must write records and categories in one storage operation');
-  assert.equal(local.books.length, beforeBackupCount + 1);
-  assert.equal(local.books.find(b => b.id === 'import-record')?.readSeconds, 999);
-  assert.equal(local.books.find(b => b.id === 'import-record')?.shelfId, 'new-from-backup');
-  const repeated = await action('import-backup', { backup: copy });
-  assert.equal(repeated.ok, true);
-  assert.equal(repeated.addedRecords, 0);
-  assert.equal(local.books.length, beforeBackupCount + 1);
-
-  const beforeInvalid = JSON.stringify(local.books);
-  const invalid = await action('import-backup', {
-    backup: { ...copy, schemaVersion: 999 }
-  });
-  assert.equal(invalid.ok, false);
-  assert.equal(JSON.stringify(local.books), beforeInvalid);
+  assert.equal(local.books.find(b=>b.id===webId).finishedAt,undefined);
+  const prior=structuredClone({books:local.books,shelves:local.shelves});
+  assert.equal((await action('export-backup')).ok,false);
+  assert.equal((await action('import-backup',{backup:{records:[]}})).ok,false);
+  assert.deepEqual({books:local.books,shelves:local.shelves},prior);
   // Read a fixture with the real Edge schema through the background API.
-  // Import must retain page 12 even though this device's database has page 8.
+  // An existing restored cloud page must survive an older native database sample.
   const fixture=await readFile(new URL('./fixtures/edge-progress.sqlite',import.meta.url));
   let sqliteReads=0;
   const originalFetch=globalThis.fetch;
@@ -478,13 +444,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     assert.equal((await action('refresh-native-progress')).sampled,true);
     assert.equal(local.nativeProgressDb,profile+'Pdf/pdfSQLite');
     assert.equal(local.books.find(b=>b.id===id).progress.page,8);
-    const exportWithPage=await action('export-backup');
-    assert.equal(exportWithPage.backup.records.find(b=>b.id===id).progress.page,8);
-    assert.ok(!JSON.stringify(exportWithPage.backup).includes('nativeProgress'));
-    const newer=structuredClone(exportWithPage.backup);
-    const progress=newer.records.find(b=>b.id===id).progress;
-    progress.page=12;progress.updatedAt++;
-    assert.equal((await action('import-backup',{backup:newer})).ok,true);
+    const stored=local.books.find(b=>b.id===id);
+    const restored={...stored,progress:{...stored.progress,page:12,updatedAt:stored.progress.updatedAt+1},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
+    delete restored.nativeProgressSample;
+    await chrome.storage.local.set({['book:'+id]:restored});
     assert.equal((await action('refresh-native-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
     const beforeOpenCount=openedTabs.length;

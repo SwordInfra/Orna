@@ -3,7 +3,7 @@ import { EN } from './i18n-en.mjs';
 import { ZH_TW } from './i18n-zh-tw.mjs';
 import { JA } from './i18n-ja.mjs';
 
-// UI preference is deliberately separate from records, categories and backups.
+// UI preference is deliberately separate from records and categories.
 export const LANGUAGE_KEY = 'uiLanguage';
 export const LANGUAGES = Object.freeze(['en', 'zh-CN', 'zh-TW', 'ja']);
 const SUPPORTED = ['auto', ...LANGUAGES];

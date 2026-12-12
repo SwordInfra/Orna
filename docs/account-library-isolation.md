@@ -39,8 +39,7 @@ account's existing server data through its normal path. The old shared
 bytes and cover blobs remain locked, not deleted. The library does not expose
 internal quarantine state; initial cloud synchronization shows only transient
 progress or an actionable sync failure. No bulk reassignment or compatibility wizard is
-provided. A backup exported by its legitimate owner before the upgrade can
-be explicitly imported into the intended account.
+provided. Manual backup import is no longer supported. Existing active scoped records are retained; previously quarantined data remains isolated.
 
 ## Runtime and page integration
 
