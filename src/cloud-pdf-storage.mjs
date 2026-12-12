@@ -76,20 +76,20 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     const c=await credential();if(!c||expectedToken&&(typeof expectedToken==='string'?c.token!==expectedToken:!sameCredential(c,expectedToken)))return;
     if(c.user?.id&&c.user.id!==remote.user_id)throw Error('Account changed');
     const scope=await credentialScope(c);
-    const next={scope,userId:remote.user_id,enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source',...(remote.dataset_epoch?{datasetEpoch:remote.dataset_epoch}:{})};
+    const next={scope,userId:remote.user_id,enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source'};
     await serial(async()=>{
       if(!sameCredential(await credential(),c))return;
       const state=await rawSnapshot();
-      const sameDataset=state.userId===next.userId&&state.scope===scope&&state.datasetEpoch===next.datasetEpoch;
-      const storageLimit=entitlementLimits(remote)?.storage_bytes??(sameDataset?state.storageLimit:undefined);
-      const capacityExpanded=sameDataset&&storageLimit!==undefined&&storageLimit>(state.storageLimit??0);
+      const sameAccount=state.userId===next.userId&&state.scope===scope;
+      const storageLimit=entitlementLimits(remote)?.storage_bytes??(sameAccount?state.storageLimit:undefined);
+      const capacityExpanded=sameAccount&&storageLimit!==undefined&&storageLimit>(state.storageLimit??0);
       const {storageLimit:oldLimit,records:oldRecords,...persisted}=state;
-      if(config&&JSON.stringify(config)===JSON.stringify(next)&&sameDataset&&oldLimit===storageLimit)return;
-      if(state.datasetEpoch!==next.datasetEpoch)pendingRetries.clear();
+      if(config&&JSON.stringify(config)===JSON.stringify(next)&&sameAccount&&oldLimit===storageLimit)return;
+      if(!sameAccount)pendingRetries.clear();
       // Capacity changes alone do not invalidate an in-flight archive.
       if(!config||JSON.stringify(config)!==JSON.stringify(next))config=next;
       if(JSON.stringify(persisted)===JSON.stringify(next)&&oldLimit===storageLimit)return;
-      const records=anyEnabled(next)&&state.userId===next.userId&&state.scope===scope&&state.datasetEpoch===next.datasetEpoch?Object.fromEntries(
+      const records=anyEnabled(next)&&sameAccount?Object.fromEntries(
         Object.entries(state.records).filter(([,entry])=>entry.source==='local_pdf'?next.localEnabled:next.enabled)):{};
       if(capacityExpanded)for(const [id,entry] of Object.entries(records)){
         if(entry.status==='error'&&entry.reason==='storage_quota_exceeded')
@@ -102,14 +102,14 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     });
   }
   const active=async(c,cfg)=>config===cfg&&sameCredential(await credential(),c);
-  async function request(key,c,method='GET',body,op='',signal,datasetEpoch){
+  async function request(key,c,method='GET',body,op='',signal){
     signal?.throwIfAborted();
     const deadline=AbortSignal.timeout(20000);
-    const response=await authorizedFetch(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(datasetEpoch?{'X-Orna-Dataset-Epoch':datasetEpoch}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,deadline]):deadline},c);
+    const response=await authorizedFetch(API+key+op,{method,headers:{Authorization:'Bearer '+c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,deadline]):deadline},c);
     signal?.throwIfAborted();
     if(!response.ok){
       const code=await response.json().then(v=>v?.error).catch(()=>null);
-      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','cloud_dataset_changed','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
+      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
     }
     return response.json();
   }
@@ -134,14 +134,14 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     const {[LIBRARY_KEY]:catalog}=await storage.get(LIBRARY_KEY);
     const saved=await recordStore.get(book.id);
     const p=catalog?.known?.[key]?.payload,d=descriptor(book);
-    return enabledFor(cfg,book)&&catalog?.userId===cfg.userId&&catalog.datasetEpoch===cfg.datasetEpoch&&catalog.mode==='orna_cloud'&&!catalog.consentRequired&&p?.source===d?.source&&
+    return enabledFor(cfg,book)&&catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired&&p?.source===d?.source&&
       (localPdf(book)?p.local_id===book.cloudLocalId&&saved?.cloudLocalId===book.cloudLocalId&&saved.url===book.url: p.url===book.url&&cloudPdfUrl(saved)===book.url);
   }
   async function process(c,cfg,book,key,force=false){
     let session,controller;
     try{
       if(!await eligible(c,cfg,book,key))return;
-      const result=await request(key,c,'GET',undefined,'',undefined,cfg.datasetEpoch);
+      const result=await request(key,c,'GET',undefined,'');
       if(result.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
       if(result.status!=='missing')throw fail('storage_unavailable');
       const previous=(await rawSnapshot()).records[book.id];
@@ -151,7 +151,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&hasFileSchemeAccess(browser):browser.permissions.contains({origins});
       if(!await permitted()){await setRecord(c,cfg,book,'missing',localPdf(book)?'local_file_permission_required':undefined);return;}
       await setRecord(c,cfg,book,'uploading');
-      const start=await request(key,c,'POST',{},'/upload-start',undefined,cfg.datasetEpoch);
+      const start=await request(key,c,'POST',{},'/upload-start');
       if(start.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
       if(typeof start.session!=='string'||start.partSize!==PART_SIZE||start.maxBytes!==LIMIT)throw fail('storage_unavailable');
       session=start.session;
@@ -166,7 +166,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       for await(const bytes of readPdfParts(response,controller)){
         if(!await eligible(c,cfg,book,key)||!await permitted())throw fail('cancelled');
         const partNumber=parts.length+1;
-        const signed=await request(key,c,'POST',{session,partNumber,size:bytes.byteLength},'/upload-part',undefined,cfg.datasetEpoch);
+        const signed=await request(key,c,'POST',{session,partNumber,size:bytes.byteLength},'/upload-part');
         if(signed.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
         const url=r2Url(signed.url,cfg.userId,key);
         if(!url.searchParams.get('uploadId')||url.searchParams.get('partNumber')!==String(partNumber))throw fail('invalid_signed_url');
@@ -182,18 +182,18 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         parts.push({partNumber,etag:etag.replace(/^"|"$/g,'')});size+=bytes.byteLength;
       }
       if(!await eligible(c,cfg,book,key))throw fail('cancelled');
-      if((await request(key,c,'POST',{session,parts,size},'/upload-complete',undefined,cfg.datasetEpoch)).status!=='stored')throw fail('archive_not_confirmed');
+      if((await request(key,c,'POST',{session,parts,size},'/upload-complete')).status!=='stored')throw fail('archive_not_confirmed');
       session=null;
       await setRecord(c,cfg,book,'stored');
     }catch(error){
       const previous=(await rawSnapshot()).records[book.id];
-      if(previous?.status==='stored'&&!session&&!['pdf_storage_inactive','sync_mode_inactive','cloud_dataset_changed'].includes(error.code))return;
-      if(['pdf_storage_inactive','sync_mode_inactive','cloud_dataset_changed'].includes(error.code))onSettingsInvalidated();
+      if(previous?.status==='stored'&&!session&&!['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))return;
+      if(['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))onSettingsInvalidated();
       await setRecord(c,cfg,book,'error',error.code==='cancelled'?'transfer_interrupted':error.code);
     }
     finally{
       controller?.abort();
-      if(session)await request(key,c,'POST',{session},'/upload-abort',undefined,cfg.datasetEpoch).catch(()=>{});
+      if(session)await request(key,c,'POST',{session},'/upload-abort').catch(()=>{});
     }
   }
   async function runBook(c,cfg,book,force=false){
@@ -224,7 +224,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         const cfg=config,c=await credential();
         if(anyEnabled(cfg)&&c&&await active(c,cfg)){
           const {books=[],[LIBRARY_KEY]:catalog}=await recordStore.list([LIBRARY_KEY]);
-          if(catalog?.userId===cfg.userId&&catalog.datasetEpoch===cfg.datasetEpoch&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
+          if(catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
             const state=await rawSnapshot();
             const list=books.filter(b=>descriptor(b)&&enabledFor(cfg,b)).sort((a,b)=>{
               const at=state.records[a.id],bt=state.records[b.id];
@@ -247,7 +247,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!config)await serial(async()=>{
       if(config)return;
       const state=await rawSnapshot();
-      if(state.scope&&anyEnabled(state))config={scope:state.scope,userId:state.userId,enabled:state.enabled,localEnabled:Boolean(state.localEnabled),preference:state.preference,...(state.datasetEpoch?{datasetEpoch:state.datasetEpoch}:{})};
+      if(state.scope&&anyEnabled(state))config={scope:state.scope,userId:state.userId,enabled:state.enabled,localEnabled:Boolean(state.localEnabled),preference:state.preference};
     });
     return anyEnabled(config)||running?start(true):undefined;
   }
@@ -258,7 +258,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     // A suspended MV3 service worker may have lost the in-memory config.
     // The authenticated status/start endpoints recheck server consent before
     // any source download, even when restoring this scoped local snapshot.
-    if(!config)config={scope:state.scope,userId:state.userId,enabled:state.enabled,localEnabled:state.localEnabled,preference:state.preference,...(state.datasetEpoch?{datasetEpoch:state.datasetEpoch}:{})};
+    if(!config)config={scope:state.scope,userId:state.userId,enabled:state.enabled,localEnabled:state.localEnabled,preference:state.preference};
     if(!anyEnabled(config)||config.scope!==state.scope)return {accepted:false};
     pendingRetries.set(id,state.scope);
     start(false).catch(()=>{});
@@ -272,13 +272,13 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!usable(state))return null;
     try{
       const key=await libraryKey(state.userId,descriptor(book));
-      const {url}=await request(key,c,'POST',undefined,'/open-direct',signal,state.datasetEpoch);
+      const {url}=await request(key,c,'POST',undefined,'/open-direct',signal);
       const u=r2Url(url,state.userId,key);
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||!sameCredential(await credential(),c)||
-         latest.scope!==state.scope||latest.datasetEpoch!==state.datasetEpoch||!usable(latest))return null;
+         latest.scope!==state.scope||!usable(latest))return null;
       return {url:u.href,scope:state.scope};
-    }catch(error){if(['pdf_storage_inactive','sync_mode_inactive','cloud_dataset_changed'].includes(error?.code))onSettingsInvalidated();return null;}
+    }catch(error){if(['pdf_storage_inactive','sync_mode_inactive'].includes(error?.code))onSettingsInvalidated();return null;}
   }
   return {configure,snapshot,sync,retry,open,sessionScope};
 }

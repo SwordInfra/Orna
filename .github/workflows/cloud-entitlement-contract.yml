@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SwordInfra/swordlab-website
-          ref: 8b5dfd22b5c1f2e72fae08a40791c5a8ecc89877 # Website #202, additive entitlement limits
+          ref: d849431b515851ae9732bb6383064c7bd164e1bc # Website #218, retention-independent runtime
           path: website-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4

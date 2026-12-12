@@ -285,7 +285,7 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
     // A legacy server without the additive limits contract retains its old
     // periodic sync behavior (local archive enablement still has its callback).
     if(after?.settingsScope===scope&&after.mode==='orna_cloud'&&after.entitlementLimits&&
-      (before?.settingsScope!==scope||before.userId!==after.userId||before.datasetEpoch!==after.datasetEpoch||
+      (before?.settingsScope!==scope||before.userId!==after.userId||
         before.mode!=='orna_cloud'||limitsExpanded(before.entitlementLimits,after.entitlementLimits)||
         after.localEnabled&&!before.localEnabled||after.onlineArchiveEnabled&&!before.onlineArchiveEnabled))
       void scheduleLibrarySync().catch(()=>{});
