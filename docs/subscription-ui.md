@@ -4,9 +4,10 @@ The first-install permissions guide remains unchanged when the anonymous Website
 billing discovery endpoint returns 404, times out, or returns malformed data.
 Once enabled, completing permissions on a fresh install leads to the approved
 Pro trial offer. Continue with Free opens the library without an account or
-activation. Sign in or create an account opens the existing account flow. New accounts
-automatically receive seven days of Pro when their email is first verified
-(Website migration 0031). The extension reads the resulting entitlement.
+activation. Sign in or create an account opens the existing account flow. Before the Website membership cutover, new accounts receive seven days of Pro
+after first email verification (migration 0031). After cutover, the Website
+grants the trial on first product activation instead. The extension reads
+existing entitlements; the onboarding text does not promise a trial at signup.
 Existing accounts are not backfilled and cannot manually claim a trial.
 There is no payment card, automatic charge or manual activation control.
 
