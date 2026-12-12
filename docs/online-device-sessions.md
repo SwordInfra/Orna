@@ -40,3 +40,23 @@ or data are used. The separate real Edge workflow verifies the one-minute
 heartbeat with Cloud Sync Off. The production cross-runner fixture now
 requests protocol v2 and passes the entire session credential into each
 browser, including when testing upgrade from the old release.
+
+## Product admission defensive handling (#262)
+
+Initial Orna activation and installation are website responsibilities.
+The extension has no product activation page or activation link. The
+existing account error display recognizes HTTP 403
+`orna_activation_required` with `schema_version:1`. Unexpected token
+exchange denial does not save a new account or change the local library.
+
+For an existing credential, denial persists an admission-blocked flag in
+the account credential without changing the identity or access epoch.
+Refresh, upgrade, heartbeat and cloud authorization stop sending requests
+for this session. The original credential, pending rotation, account-owned
+records and PDFs remain intact. Ordinary 403 responses retain their
+existing semantics. A stale response for a different session cannot
+block the current one. The existing Account retry button explicitly
+rechecks server authorization and clears the flag only after a verified
+successful account response. Focus events, background alarms and worker
+restart do not implicitly retry a blocked session. Sign-out is still
+available. All four supported locales use the existing error presentation.

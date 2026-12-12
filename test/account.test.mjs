@@ -292,3 +292,76 @@ test('read-only trial status rejects malformed feature discovery',async()=>{
  assert.equal(client.startTrial,undefined);
  assert.equal(count,1);
 });
+
+const activationDenied=()=>Response.json({error:'orna_activation_required',schema_version:1,activation_url:'https://swordlab.dev/products/orna/activate/'},{status:403});
+test('product admission denial at token exchange preserves guest library and reports exact error',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,async()=>activationDenied());
+ await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+ const result=await client.completeSignIn(tabId,url);
+ assert.equal(result.error,'orna_activation_required');
+ assert.equal(x.local[ACCOUNT_KEY],undefined);
+ assert.equal(x.pending(),undefined);
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+});
+for(const first of ['heartbeat','status','refresh','upgrade','cloud']){
+ test('activation denial via '+first+' suspends cloud access without losing identity; explicit retry recovers',async()=>{
+  const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+  if(first==='refresh')saved.expiresAt=Date.now()-1000;
+  if(first==='upgrade')delete saved.refreshToken;
+  x.local[ACCOUNT_KEY]=saved;x.local[ACCOUNT_EPOCH_KEY]='epoch';
+  let active=false;const requests=[];
+  const client=createAccountClient(x.browser,async(url,opts)=>{
+   const op=url.split('/').at(-1);requests.push(op);
+   if(!active)return activationDenied();
+   if(['upgrade','refresh'].includes(op)){const b=JSON.parse(opts.body);return Response.json({token_type:'Bearer',access_token:b.next_access_token,refresh_token:b.next_refresh_token,expires_at:Date.now()+3600000,user,device_id:'device'});}
+   if(op==='me')return Response.json({user});
+   if(op==='heartbeat'||op==='settings')return Response.json({ok:true});
+   assert.fail(op);
+  });
+  if(first==='heartbeat')await client.heartbeat();
+  else if(first==='status')await client.status();
+  else if(first==='cloud')await assert.rejects(client.authorizedFetch('https://swordlab.dev/api/orna/v1/settings',{},saved),e=>e.code==='orna_activation_required');
+  else await client.maintain();
+  assert.equal(x.local[ACCOUNT_KEY].activationRequired,true);
+  assert.equal(x.local[ACCOUNT_EPOCH_KEY],'epoch');
+  assert.deepEqual(x.local.books,[{id:'original'}]);
+  assert.equal((await client.localStatus()).error,'orna_activation_required');
+  const n=requests.length;
+  assert.equal((await client.status()).state,'activation-required');
+  await client.heartbeat();await client.maintain();
+  await assert.rejects(client.authorizedFetch('https://swordlab.dev/api/orna/v1/settings',{},saved),e=>e.code==='orna_activation_required');
+  assert.equal(requests.length,n);
+  assert.equal((await client.retryStatus()).state,'activation-required');
+  active=true;
+  assert.equal((await client.retryStatus()).state,'signed-in');
+  assert.equal(x.local[ACCOUNT_KEY].activationRequired,undefined);
+  assert.equal(x.local[ACCOUNT_EPOCH_KEY],'epoch');
+  assert.deepEqual(x.local.books,[{id:'original'}]);
+  assert.ok((await client.authorizedFetch('https://swordlab.dev/api/orna/v1/settings',{},x.local[ACCOUNT_KEY])).ok);
+ });
+}
+test('unrelated 403 is not misclassified as a product admission error',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,async()=>Response.json({error:'orna_activation_required',schema_version:2,activation_url:'https://evil.test/'},{status:403}));
+ await client.signIn(source);const {tabId}=x.pending(),url=x.callback();x.tabs.get(tabId).url=url;
+ assert.equal((await client.completeSignIn(tabId,url)).error,'access_denied');
+});
+
+test('admission denial persists across worker restarts and cannot block a different account',async()=>{
+ const x=fixture(),saved={token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:device',user};
+ x.local[ACCOUNT_KEY]=saved;x.local[ACCOUNT_EPOCH_KEY]='old';
+ let finish;const waiting=new Promise(r=>finish=r);
+ let sent;const started=new Promise(r=>sent=r);
+ const client=createAccountClient(x.browser,async()=>{sent();return waiting;});
+ const pending=client.authorizedFetch('https://swordlab.dev/api/orna/v1/settings',{},saved);
+ await started;
+ x.local[ACCOUNT_KEY]={...saved,token:'n'.repeat(43),scope:'device:other',user:{...user,id:'other'}};
+ x.local[ACCOUNT_EPOCH_KEY]='new';finish(activationDenied());
+ await assert.rejects(pending);
+ assert.equal(x.local[ACCOUNT_KEY].activationRequired,undefined);
+ assert.equal(x.local[ACCOUNT_EPOCH_KEY],'new');
+ x.local[ACCOUNT_KEY]={...saved,activationRequired:true};
+ const restarted=createAccountClient(x.browser,()=>assert.fail('blocked credential must not send network requests'));
+ assert.equal((await restarted.status()).state,'activation-required');
+ await restarted.heartbeat();await restarted.maintain();
+ assert.deepEqual(x.local.books,[{id:'original'}]);
+});

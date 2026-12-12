@@ -2,7 +2,8 @@
 // transient popup/options documents. No alarm or persistent keepalive is added.
 export const UPDATE_URL='https://assets.swordlab.dev/orna/crx/update.xml';
 export const RELEASE_ORIGIN='https://swordlab.dev/*';
-export const RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/install/crx';
+export const RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/update/version';
+const LEGACY_RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/install/crx';
 export const UPDATE_STATE_KEY='ornaCrxUpdateStateV2';
 export const UPDATE_NAMESPACE='orna-crx-update';
 // Session storage is cleared when an extension updates or reloads. Only the
@@ -29,12 +30,17 @@ export async function fetchPublishedVersion(id,fetcher=fetch,timeout=5000){
   return await Promise.race([
    new Promise((_,reject)=>{timer=setTimeout(()=>{abort.abort();reject(Error('Release check timed out'));},timeout);}),
    (async()=>{
-    const response=await fetcher(RELEASE_ENDPOINT,{cache:'no-store',credentials:'omit',redirect:'error',signal:abort.signal});
+    const options={cache:'no-store',credentials:'omit',redirect:'error',signal:abort.signal};
+    let response=await fetcher(RELEASE_ENDPOINT,options);
+    // During rolling deployment, a pre-version-endpoint server may return
+    // 404. Never fall back on an authorization error or service failure.
+    const legacy=response.status===404;
+    if(legacy)response=await fetcher(LEGACY_RELEASE_ENDPOINT,options);
     if(!response.ok)throw Error('Release unavailable');
     const r=await response.json();
-    if(!/^[a-p]{32}$/.test(id)||r?.id!==id||!valid(r.version)||
-       typeof r.url!=='string'||!/^https:\/\/assets\.swordlab\.dev\/orna\/crx\/releases\/[a-f0-9]{64}\/Orna-[0-9.]+\.crx$/.test(r.url)||
-       !r.url.endsWith('/Orna-'+r.version+'.crx'))throw Error('Invalid release metadata');
+    if(!/^[a-p]{32}$/.test(id)||r?.id!==id||!valid(r.version))throw Error('Invalid release metadata');
+    if(legacy&&(typeof r.url!=='string'||!/^https:\/\/assets\.swordlab\.dev\/orna\/crx\/releases\/[a-f0-9]{64}\/Orna-[0-9.]+\.crx$/.test(r.url)||
+       !r.url.endsWith('/Orna-'+r.version+'.crx')))throw Error('Invalid legacy release metadata');
     return r.version;
    })()
   ]);

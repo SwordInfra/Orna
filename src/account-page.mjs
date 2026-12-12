@@ -20,6 +20,7 @@ const errorMessages={
   storage_error:'无法保存登录凭据，请检查浏览器设置。',
   rate_limited:'请求过于频繁，请稍后重试。',
   device_limit_reached:'在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。',
+  orna_activation_required:'此账号尚未获得 Orna 使用资格。',
   device_session_required:'请更新 Orna 后重新登录。',
   billing_unavailable:'暂时无法获取订阅信息，请稍后重试。',
   permission_denied:'需要允许 Orna 访问 SwordLab 才能登录。'
@@ -61,7 +62,7 @@ async function refreshBilling(user){
 }
 function render(result){
   hideBilling();manage.hidden=true;login.classList.add('primary');login.classList.remove('outline');
-  const signedIn=result?.state==='signed-in', unavailable=result?.state==='unavailable';
+  const blocked=result?.state==='activation-required',signedIn=result?.state==='signed-in'||blocked&&!!result.user, unavailable=result?.state==='unavailable'||blocked&&!result.user;
   authorizing=result?.state==='authorizing';
   $('account-profile').hidden=!signedIn;
   $('account-name').textContent=signedIn?result.user.name:'';
@@ -69,7 +70,8 @@ function render(result){
   login.hidden=signedIn||unavailable;logout.hidden=!signedIn&&!unavailable;retry.hidden=!unavailable;
   $('account-avatar').textContent=signedIn?(Array.from(result.user.name.trim()||result.user.email)[0]||'?').toUpperCase():'';
   $('account-website').hidden=!signedIn;
-  if(signedIn&&result.offline){showError(result.error||'network_error');if(result.error==='device_limit_reached')retry.hidden=false;}
+  if(blocked){showError('orna_activation_required');retry.hidden=false;}
+  else if(signedIn&&result.offline){showError(result.error||'network_error');if(result.error==='device_limit_reached')retry.hidden=false;}
   else if(unavailable&&result.error)showError(result.error);
   else setStatus(unavailable?'暂时无法验证账号，请重试。':signedIn?'已登录':authorizing?'请在浏览器标签页完成登录或注册。':'尚未登录',unavailable?'error':signedIn?'success':'info');
 }
@@ -97,7 +99,7 @@ login.onclick=async()=>{
     }
     await action('login');
   }catch{showError('permission_denied');}
-};logout.onclick=()=>action('logout');retry.onclick=()=>action('status');
+};logout.onclick=()=>action('logout');retry.onclick=()=>action('retry-status');
 await action('status');
 const loginError=new URLSearchParams(window.location.hash.slice(1)).get('login-error');
 if(loginError&&Object.hasOwn(errorMessages,loginError)){
@@ -110,6 +112,6 @@ chrome.storage.onChanged.addListener((changes,area)=>{
   if(area==='local'&&changes.swordlabAccountCredential){
     const change=changes.swordlabAccountCredential;
     if(change.oldValue?.user?.id!==change.newValue?.user?.id)hideBilling();
-    if(!busy&&(Boolean(change.oldValue?.onlineLeaseBlocked)!==Boolean(change.newValue?.onlineLeaseBlocked)||Boolean(change.oldValue?.token)!==Boolean(change.newValue?.token)))void action('status');
+    if(!busy&&(Boolean(change.oldValue?.activationRequired)!==Boolean(change.newValue?.activationRequired)||Boolean(change.oldValue?.onlineLeaseBlocked)!==Boolean(change.newValue?.onlineLeaseBlocked)||Boolean(change.oldValue?.token)!==Boolean(change.newValue?.token)))void action('status');
   }
 });

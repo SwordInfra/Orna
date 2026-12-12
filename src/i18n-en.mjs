@@ -26,6 +26,7 @@ export const EN = Object.freeze({
   "暂时无法获取订阅信息，请稍后重试。": "Subscription information is temporarily unavailable. Try again later.",
   "当前账号无法领取免费试用。": "This account is not eligible for a free trial.",
   "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。": "Online device limit reached. Remove a device in device management and try again.",
+  "此账号尚未获得 Orna 使用资格。": "This account does not have access to Orna yet.",
   "请更新 Orna 后重新登录。": "Update Orna and sign in again.",
   "管理设备": "Manage devices",
   "展示方式": "Display mode",
