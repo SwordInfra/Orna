@@ -252,21 +252,16 @@ test('local PDF page progress is independent of file cloud storage when server a
   assert.ok(count()>before,'legacy storage-on remains compatible');
 });
 
-test('dataset epoch changes reset progress baselines and fence requests to the observed dataset',async()=>{
+test('settings refresh does not reset existing progress or send retired epoch headers',async()=>{
   const s=setup();
   s.setMode('orna_cloud');await s.client.sync();
-  const previous=s.data[CLOUD_KEY];
-  assert.ok(Object.keys(previous.known).length);
-  const epoch=crypto.randomUUID();
-  s.setLocalSettings({dataset_epoch:epoch});s.setMode('off');
+  const previous=structuredClone(s.data[CLOUD_KEY]),remote=structuredClone(s.getRemote());
+  s.setLocalSettings({dataset_epoch:crypto.randomUUID()});s.setMode('off');
   await s.client.sync();
-  assert.deepEqual(s.data[CLOUD_KEY].known,{});
-  assert.deepEqual(s.data[CLOUD_KEY].pending,{});
-  assert.equal(s.data[CLOUD_KEY].datasetEpoch,epoch);
+  assert.deepEqual(s.data[CLOUD_KEY].known,previous.known);
+  assert.deepEqual(s.data[CLOUD_KEY].pending,previous.pending);
   assert.equal(s.data[CLOUD_KEY].deviceId,previous.deviceId);
-  s.setRemote(null);s.setMode('orna_cloud');
-  await s.client.sync();
-  assert.equal(s.getRemote().page,12);
-  assert.equal(s.calls.filter(([path])=>path.endsWith('/pull')).at(-1)[2],epoch);
-  assert.equal(s.calls.filter(([path])=>path.endsWith('/push')).at(-1)[2],epoch);
+  s.setMode('orna_cloud');await s.client.sync();
+  assert.deepEqual(s.getRemote(),remote);
+  assert.ok(s.calls.every(([, ,epoch])=>epoch===undefined));
 });

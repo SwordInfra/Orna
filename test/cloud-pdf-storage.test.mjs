@@ -281,19 +281,14 @@ test('storage capacity exhaustion is preserved as a distinct retryable reason',a
  assert.equal((await s.api.snapshot()).records.book.status,'stored');
 });
 
-test('fresh dataset resets archive status and fences requests against stale catalog state',async()=>{
-  const {api,data,requests}=await setup();
+test('unrelated settings fields do not reset stored PDF status or introduce retired headers',async()=>{
+  const {api,requests}=await setup();
   await api.configure(settings);await api.sync();
   assert.equal((await api.snapshot()).records.book.status,'stored');
-  const epoch=crypto.randomUUID();
-  await api.configure({...settings,dataset_epoch:epoch});
-  assert.deepEqual((await api.snapshot()).records,{});
-  const before=requests.length;
+  await api.configure({...settings,dataset_epoch:crypto.randomUUID()});
+  assert.equal((await api.snapshot()).records.book.status,'stored');
   await api.sync();
-  assert.equal(requests.length,before,'stale catalog cannot start uploads');
-  data[LIBRARY_KEY].datasetEpoch=epoch;
-  await api.sync();
-  assert.equal(requests.at(-1)[3],epoch);
+  assert.ok(requests.every(r=>r[3]===undefined));
 });
 
 test('capacity increase rearms exhausted quota retries but preserves ordinary errors',async()=>{
