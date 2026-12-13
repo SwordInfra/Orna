@@ -83,3 +83,19 @@ the existence of this probe.
   Chrome 7–9 ms, Edge 5–10 ms. Not a production benchmark.
 - Follow-up probe records request methods/ranges, checks real native viewer DOM through test-only
   CDP, verifies manifest enabled:false initialization, and completes Edge disable/re-enable.
+
+## Confirmed cross-browser gate (run 49087730473)
+
+Both branded browser jobs succeeded. Manifest `enabled:false` was honored on both (initial
+state false), and runtime off/on worked. Actual native PDF viewer rendered page 1 after denial,
+post-buffer fallback and handler disable. Chrome fallback made a single GET; Edge made
+two full GETs (neither was a range request), so never assume Edge fallback is safe for one-time
+or POST responses. Treat Edge fallback from such a source as an explicit recovery condition
+rather than silent retry; prefer rendering or handling password within Reader first.
+The API is viable for a single shared reader on the tested 158 versions; use feature detection
+and separately qualify the minimum version rather than assuming Edge 151 support.
+
+The next transport probe adds a native initial-state check, cookie-authenticated PDF,
+redirects, 32 MiB synthetic padded PDF on a range-capable endpoint, anchor observation,
+iframe exclusion and attachment handling. This remains an isolated feasibility test,
+not real account/Cloud Sync or a large-document render benchmark.

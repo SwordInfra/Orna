@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, cp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, cp, writeFile, rm, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,19 +17,38 @@ const payload=join(root,'extension');
 const report={browser:execFileSync(executable,['--version'],{encoding:'utf8'}).trim(),cases:[],status:'failed'};
 assert.match(report.browser,/^(Google Chrome|Microsoft Edge)/);
 const bytes=fixturePdf('Orna Reader');
+// Valid synthetic PDF with a larger comment before the xref table. Tests transport
+// and buffering, not representative scan/decode or complex rendering performance.
+const marker=Buffer.from('xref\n0 ');
+const xref=bytes.indexOf(marker);
+assert.ok(xref>0);
+const padding=Buffer.from(('%'+ 'x'.repeat(1022)+'\n').repeat(32768));
+const largeBytes=Buffer.concat([bytes.subarray(0,xref),padding,
+  Buffer.from(bytes.subarray(xref).toString().replace(/startxref\n\d+/, 'startxref\n'+(xref+padding.length)))]);
+
 const counts={}, requestDetails={};
 const server=createServer((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   counts[path]=(counts[path]??0)+1;
   (requestDetails[path]??=[]).push({method:req.method,range:req.headers.range??null});
+  if(path==='/login'){res.writeHead(200,{'content-type':'text/html','set-cookie':'fixture_session=ok; HttpOnly; SameSite=Lax; Path=/'});return res.end('<title>Fixture session</title>');}
+  if(path==='/auth.pdf'&&!req.headers.cookie?.includes('fixture_session=ok')){res.writeHead(403);return res.end();}
   if(path==='/redirect'){res.writeHead(302,{location:'/suffixless'});return res.end();}
   if(path==='/embedded'){res.writeHead(200,{'content-type':'text/html'});return res.end('<iframe src="/book.pdf"></iframe>');}
   if(path==='/once' && counts[path]>1){res.writeHead(410);return res.end();}
   if(path==='/post' && req.method!=='POST'){res.writeHead(405);return res.end();}
   if(path==='/form'){res.writeHead(200,{'content-type':'text/html'});return res.end('<form action="/post" method="post"><button>Open</button></form>');}
-  res.writeHead(200,{'content-type':'application/pdf','content-length':bytes.length,
-    'cache-control':'no-store',...(path==='/download'?{'content-disposition':'attachment; filename="book.pdf"'}:{})});
-  res.end(bytes);
+  const data=path==='/large.pdf'?largeBytes:bytes;
+  const range=path==='/large.pdf'&&req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+  if(range){
+    const start=Number(range[1]), end=range[2]?Math.min(Number(range[2]),data.length-1):data.length-1;
+    if(start>end){res.writeHead(416,{'content-range':'bytes */'+data.length});return res.end();}
+    res.writeHead(206,{'content-type':'application/pdf','accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${data.length}`,'content-length':end-start+1});
+    return res.end(data.subarray(start,end+1));
+  }
+  res.writeHead(200,{'content-type':'application/pdf','content-length':data.length,
+    'cache-control':'no-store',...(path==='/large.pdf'?{'accept-ranges':'bytes'}:{}),...(path==='/download'?{'content-disposition':'attachment; filename="book.pdf"'}:{})});
+  res.end(data);
 });
 let proc,send;
 function launch(){
@@ -130,14 +149,14 @@ try{
     await ctl('(globalThis.browser?.mimeHandler??chrome.mimeHandler).setMimeHandlerOptions("application/pdf",'+JSON.stringify({enabled:value})+')');
     assert.equal((await options()).enabled,value);
   };
-  const run=async(name,url,initial=1)=>{
+  const run=async(name,url,initial=1,expectedBytes=bytes.length)=>{
     await set(true);
     const t=await tab(url);
     try{
       const r=await waitResult('advanced');
       assert.equal(r.initialPage,initial);assert.equal(r.total,12);
       assert.equal(r.page,initial===1?2:1);assert.match(r.text,new RegExp('page '+initial+'$'));
-      assert.equal(r.bytes,bytes.length);pass(name,r);
+      assert.equal(r.bytes,expectedBytes);pass(name,r);
       return r;
     }finally{await close(t);}
   };
@@ -145,6 +164,11 @@ try{
   if(hasApi){
     report.initialHandlerEnabled=(await options()).enabled;
     report.manifestDefaultOffHonored=report.initialHandlerEnabled===false;
+    assert.equal(report.initialHandlerEnabled,false,'manifest default disabled');
+    await set(false);
+    const initiallyNative=await tab(origin+'/initial-native');
+    try{const page=await nativePage('initial disabled native PDF');assert.equal(await get(),null);pass('initial manifest disabled native viewer renders',{page});}
+    finally{await close(initiallyNative);}
     await enable(true);
     await set(false);
     const denied=await tab(origin+'/denied');
@@ -158,6 +182,37 @@ try{
     await enable(true);
     await run('online PDF',origin+'/book.pdf');
     await run('redirected PDF',origin+'/redirect');
+    const login=await tab(origin+'/login');
+    try{await wait(()=>evaluate(login,'document.title==="Fixture session"'),'cookie session ready');}
+    finally{await close(login);}
+    await run('authenticated cookie PDF',origin+'/auth.pdf');
+    assert.equal(counts['/auth.pdf'],1);
+    await run('32 MiB range-capable PDF',origin+'/large.pdf',1,largeBytes.length);
+    pass('large transport request shape',{requests:requestDetails['/large.pdf']});
+    // The MIME stream's original URL may omit the fragment; test actual browser anchor handling.
+    const anchorUrl=origin+'/anchor.pdf#page=7';
+    await set(true);
+    const anchor=await tab(anchorUrl);
+    try{
+      const r=await waitResult('advanced');
+      pass('MIME page anchor observation',{initialPage:r.initialPage,originalUrl:r.originalUrl,expectedPage:7,anchorHonored:r.initialPage===7});
+    }finally{await close(anchor);}
+    await set(true);
+    const beforeEmbed=counts['/book.pdf']??0;
+    const embedded=await tab(origin+'/embedded');
+    try{
+      await wait(()=>counts['/book.pdf']>beforeEmbed,'embedded PDF request');
+      await sleep(1200);assert.equal(await get(),null);
+      pass('can_embed:false excludes iframe');
+    }finally{await close(embedded);}
+    const downloads=join(root,'downloads');await mkdir(downloads);
+    await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads,eventsEnabled:true});
+    await set(true);
+    const download=await tab(origin+'/download');
+    try{
+      await wait(async()=>{const files=await readdir(downloads);return files.includes('book.pdf')&&(await stat(join(downloads,'book.pdf'))).size===bytes.length;},'attachment saved');
+      assert.equal(await get(),null);pass('attachment downloads without MIME interception');
+    }finally{await close(download);}
     const suffixless=await run('suffixless PDF',origin+'/suffixless');
     assert.equal(suffixless.originalUrl,origin+'/suffixless');
     await run('local PDF without explicit file access',pathToFileURL(file).href);
