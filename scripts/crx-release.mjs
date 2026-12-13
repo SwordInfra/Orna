@@ -73,6 +73,17 @@ export async function requestPublic(key,{account=process.env.CLOUDFLARE_ACCOUNT_
  if(!/^[a-f0-9]{32}$/.test(account||'')||dest.origin!=='https://'+account+'.r2.cloudflarestorage.com'||dest.username||dest.password||dest.hash||dest.pathname!=='/'+BUCKET+'/'+key||params.get('X-Amz-Expires')!=='600'||params.get('X-Amz-Algorithm')!=='AWS4-HMAC-SHA256'||!params.get('X-Amz-Credential')||!params.get('X-Amz-Date')||params.get('X-Amz-SignedHeaders')!=='host'||!validHash(params.get('X-Amz-Signature')))throw Error('Invalid R2 redirect');
  try{return await fetcher(dest.href,{...opts,redirect:'error'});}catch{throw Error('Signed R2 download failed');}
 }
+// Installation profiles are admission-gated; the unauthenticated asset route
+// deliberately returns 403. Read the exact fixed profile key using the existing
+// release token's R2 object access. Do not weaken the public access boundary or
+// send release credentials to the public origin.
+export async function requestReleaseObject(key,{account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN,fetcher=fetch}={}){
+ if(!PROFILE_NAMES.some(p=>p.key===key))return requestPublic(key,{account,fetcher});
+ if(!/^[a-f0-9]{32}$/.test(account||'')||!token)throw Error('Missing private CRX profile credentials');
+ const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/r2/buckets/'+BUCKET+'/objects/'+key;
+ try{return await fetcher(url,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});}
+ catch{throw Error('Private CRX profile request failed');}
+}
 async function bounded(response,max){
  if(!response.ok)throw Error('Public CRX endpoint HTTP '+response.status);
  const declared=Number(response.headers.get('content-length'));
@@ -124,19 +135,20 @@ async function main(){
  await writeFile(feed,updateXML(release));
  const profiles=Object.fromEntries(PROFILE_NAMES.map(p=>[p.browser,join(dir,'Orna-'+p.browser+'.mobileconfig')]));
  const verifyPublic=async item=>{
-  const expected=await readFile(item.file),response=await requestPublic(item.key);
-  if(!response.ok)throw Error('Public CRX endpoint HTTP '+response.status+': '+item.key);
-  if(response.headers.get('content-type')?.split(';')[0]!==item.contentType)throw Error('Invalid public CRX artifact MIME: '+item.key);
+  const expected=await readFile(item.file),response=await requestReleaseObject(item.key);
+  if(!response.ok)throw Error('CRX artifact endpoint HTTP '+response.status+': '+item.key);
+  if(!PROFILE_NAMES.some(p=>p.key===item.key)&&response.headers.get('content-type')?.split(';')[0]!==item.contentType)throw Error('Invalid public CRX artifact MIME: '+item.key);
   if(!expected.equals(await bounded(response,expected.length)))throw Error('Public CRX artifact content mismatch: '+item.key);
  };
  const put=async object=>{
   // Content-addressed CRX objects can be reused but never replaced with
   // different bytes. Profiles are deterministic per signing identity.
   if(object.key!==POINTER){
-   const existing=await requestPublic(object.key);
+   const existing=await requestReleaseObject(object.key);
    if(existing.status!==404){
     const expected=await readFile(object.file);
-    if(!existing.ok||!expected.equals(await bounded(existing,expected.length)))throw Error('Immutable CRX artifact conflict: '+object.key);
+    if(!existing.ok)throw Error('CRX artifact inspection HTTP '+existing.status+': '+object.key);
+    if(!expected.equals(await bounded(existing,expected.length)))throw Error('Immutable CRX artifact conflict: '+object.key);
     return;
    }
   }

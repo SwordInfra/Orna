@@ -59,3 +59,19 @@ test('Edge-only public release does not require an unavailable Chrome profile',a
   verifyPublic:async x=>{assert.ok(!x.key.includes('chrome.mobileconfig'));}});
  assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/update.xml']);
 });
+
+test('private installation profile verification uses only the authenticated R2 endpoint',async()=>{
+ const {requestReleaseObject}=await import('../scripts/crx-release.mjs');
+ const account='a'.repeat(32),token='fixture-token',key=PROFILE_NAMES[0].key,calls=[];
+ const fetcher=async(url,options)=>{calls.push({url:String(url),options});return new Response('profile');};
+ assert.equal(await (await requestReleaseObject(key,{account,token,fetcher})).text(),'profile');
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'https://api.cloudflare.com/client/v4/accounts/'+account+'/r2/buckets/swordlab-downloads/objects/'+key);
+ assert.equal(calls[0].options.headers.Authorization,'Bearer '+token);
+ assert.equal(calls[0].options.redirect,'error');
+ await assert.rejects(requestReleaseObject(key,{account,token:'',fetcher}),/credentials/);
+ calls.length=0;
+ await requestReleaseObject('orna/crx/update.xml',{account,token,fetcher});
+ assert.equal(calls[0].url,'https://assets.swordlab.dev/orna/crx/update.xml');
+ assert.equal(calls[0].options.headers,undefined);
+});
