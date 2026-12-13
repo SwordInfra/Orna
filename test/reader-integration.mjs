@@ -1,4 +1,4 @@
-// Exercise the actual Orna payload, worker, account settings and MIME reader in
+// Exercise the actual Orna payload, worker, account settings and explicit record reader in
 // real branded browsers. The temporary fixture points the account API at a
 // local contract server; no production credentials or standalone reader.
 import assert from 'node:assert/strict';
@@ -10,8 +10,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {readerScale,PDF_CSS_SCALE} from '../src/reader/model.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -20,15 +22,20 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader');
+const pdf=fixturePdf('Orna Reader',{outline:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0;
+let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return json({});
-  if(req.url==='/cloud-fixture.pdf'){cloudDownloads++;assert.equal(req.headers.authorization,undefined);res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url==='/cloud-fixture.pdf'){
+    cloudDownloads++;assert.equal(req.headers.authorization,undefined);
+    res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});
+    const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
+    finishCloudDownload=()=>res.end(pdf.subarray(half));return;
+  }
   if(req.url.startsWith('/book.pdf')){res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
@@ -98,28 +105,61 @@ try{
   const control=await send('Target.createTarget',{url:'chrome-extension://'+extension.id+'/src/privacy.html'});
   const ctl=await attach(control.targetId);
   await wait(()=>ctl("chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}).then(x=>x.ok)"),'schema ready');
-  const handler=()=>ctl("(chrome.mimeHandler??globalThis.browser?.mimeHandler).getMimeHandlerOptions('application/pdf').then(x=>x.enabled)");
-  assert.equal(await handler(),false,'guest native by default');
+  const allowed=()=>ctl("import(chrome.runtime.getURL('src/reader/runtime.mjs')).then(m=>m.readerAccess(chrome)).then(x=>x.allowed)");
+  const action=(type,params={})=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send("+JSON.stringify({namespace:'weblibrary',type,...params})+"))");
+  const refresh=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
+  const readerTabs=()=>ctl("chrome.tabs.query({}).then(t=>t.filter(x=>x.url?.includes('/src/reader/reader.html?record=')))");
+  const nativeTab=async source=>wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==="+JSON.stringify(source)+"&&t.status==='complete'))"),'native PDF tab');
+  assert.equal(await ctl("Object.hasOwn(chrome.runtime.getManifest(),'mime_types_handler')"),false);
+  assert.equal(await allowed(),false,'guest not entitled');
   await ctl("chrome.storage.local.set({swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await handler();},'eligible MIME registration');
+  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
   assert.ok(settingsRequests>0,'must obtain authoritative settings through the normal route');
-  const enroll=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'enroll-link',url:"+JSON.stringify(url)+",title:'Fixture PDF',shelfId:'reading'}))");
-  assert.equal(enroll.ok,true,JSON.stringify(enroll));
   await send('Target.createTarget',{url:url+'#page=7'});
-  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url.includes(extension.id+'/src/reader/reader.html')),'Orna Reader MIME target');
+  const originalTab=await nativeTab(url+'#page=7');
+  assert.equal((await readerTabs()).length,0,'ordinary PDF must stay native even when entitled');
+  const enroll=await action('enroll-current',{tabId:originalTab.id,expectedUrl:url,shelfId:'reading'});
+  assert.equal(enroll.ok,true,JSON.stringify(enroll));assert.equal(enroll.readerOpened,true);
+  await wait(()=>ctl("chrome.tabs.get("+originalTab.id+").then(t=>t.url?.includes('/src/reader/reader.html?record='))"),'same-tab enrollment switch');
+  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'Orna Reader record target');
   const read=await attach(target.targetId);
   const state=()=>read(`({page:document.querySelector('#page-number')?.value,rendered:!!document.querySelector('[data-page="7"][data-rendered="true"]'),text:document.querySelector('[data-page="7"] .textLayer')?.textContent,toolbar:getComputedStyle(document.querySelector('#toolbar')).backgroundColor,palette:document.documentElement.dataset.palette,status:document.querySelector('#status')?.hidden})`);
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
-  const before=await geometry();assert.ok(Math.abs(before.width-(before.available-40))<=2,'initial PDF fits available width');
+  const before=await geometry();
+  const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
+  const expected=612*readerScale('auto',612,792,before.available,viewportHeight);
+  assert.ok(Math.abs(before.width-expected)<=2,'initial PDF uses bounded automatic zoom');
+  assert.equal(await read("document.querySelector('#fit').dataset.mode"),'auto');
+  assert.equal(await read("document.querySelector('#zoom-label').textContent"),Math.round(expected/612/PDF_CSS_SCALE*100)+'%');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:300,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='false'"),'toolbar auto hides');
   assert.deepEqual(await geometry(),before,'hiding toolbar must not move the PDF');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:2,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='true'"),'toolbar reveals at top');
   assert.deepEqual(await geometry(),before,'revealing toolbar must not move the PDF');
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-(g.available-40))<=2;},'explicit fit width');
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-612*readerScale('page',612,792,g.available,viewportHeight))<=2;},'explicit fit page');
+  await read("document.querySelector('#fit').click()");
+  await wait(()=>read("document.querySelector('#fit').dataset.mode==='auto' && document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')!==null"),'return to auto zoom');
+  await wait(()=>read("!document.querySelector('#outline-toggle').disabled"),'outline resolved');
+  await read("document.querySelector('#outline-toggle').click()");
+  const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('.outline-link')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('.outline-link')).lineHeight),row:document.querySelector('.outline-row').getBoundingClientRect().height,nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width,selected:document.querySelector('.outline-link[aria-current=location]')?.textContent,expanded:document.querySelector('.outline-expand').getAttribute('aria-expanded')})");
+  assert.ok(outline.font===14&&outline.line===20&&outline.row>=32&&outline.nested&&outline.width>=290,JSON.stringify(outline));
+  assert.equal(outline.selected,'Section Seven');assert.equal(outline.expanded,'true');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'false');
+  assert.equal(await read("document.querySelector('#page-number').value"),'7','collapse must not navigate');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'true');
+  await read("document.querySelector('#outline-close').click()");
+  assert.equal(await read("document.querySelector('#outline').hidden"),true);
+  await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
+
   const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
   await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
   await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
@@ -135,8 +175,14 @@ try{
   await wait(()=>savedPage(3),'backward page persisted');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;
+  await ctl("chrome.tabs.remove("+originalTab.id+")");
   await send('Target.createTarget',{url});
-  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.url.includes(extension.id+'/src/reader/reader.html')),'reopened Orna Reader');
+  const ordinary=await nativeTab(url);
+  assert.equal((await readerTabs()).length,0,'saved PDF opened outside Orna stays native');
+  const openSaved=await action('open-record',{bookId:enroll.book.id});
+  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));assert.notEqual(openSaved.timings?.reusedTab,true,'native tab must not be reused in Reader mode');
+  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'reopened Orna Reader');
+  assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   const resumed=await attach(restored.targetId);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
   // A view bound to a removed record must not write to a newly enrolled
@@ -153,21 +199,27 @@ try{
   // Change account preference using the real settings refresh path. Chrome
   // ignores saved off while Edge returns to native. Cloud Sync is off throughout.
   preference=false;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return (await handler())===!edge;},'browser-specific saved off');
+  await wait(async()=>{await refresh();return (await allowed())===!edge;},'browser-specific saved off');
+  const nativeOrReader=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(nativeOrReader.ok,true,JSON.stringify(nativeOrReader));
   if(edge){
+    assert.equal(nativeOrReader.timings?.reusedTab,true,'Edge disabled reuses native tab');
+    assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.active)"),true);
     preference=true;
-    await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'Edge re-enabled');
+    await wait(async()=>{await refresh();return await allowed();},'Edge re-enabled');
+  }else{
+    assert.notEqual(nativeOrReader.timings?.reusedTab,true,'Chrome never reuses native PDF');
+    await wait(async()=>(await readerTabs()).some(t=>t.url.includes('record='+reenroll.book.id)),'Chrome ignores saved off');
   }
   eligible=false;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return !(await handler());},'entitlement loss disables Reader');
+  await wait(async()=>{await refresh();return !(await allowed());},'entitlement loss disables Reader');
   eligible=true;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'entitlement recovery re-enables Reader');
+  await wait(async()=>{await refresh();return await allowed();},'entitlement recovery re-enables Reader');
+  // Close all fixture record views so the cloud case must open a fresh tab.
+  await ctl("chrome.tabs.query({}).then(ts=>Promise.all(ts.filter(t=>t.url?.includes('/src/reader/reader.html?record=')).map(t=>chrome.tabs.remove(t.id))))");
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
-  await send('Target.closeTarget',{targetId:oldTarget}).catch(()=>{});
-  await send('Target.closeTarget',{targetId:restored.targetId}).catch(()=>{});
-  // Close the outer PDF tabs too; Target.closeTarget on an OOPIF may fail.
-  await ctl("chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>t.url?.startsWith("+JSON.stringify(url)+")).map(t=>chrome.tabs.remove(t.id))))");
+  assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
   cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
@@ -175,8 +227,14 @@ try{
   assert.equal(cloudOpen.ok,true,JSON.stringify(cloudOpen));
   const top=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record=')),'cloud Reader top-level page');
   const cloudRead=await attach(top.targetId);
+  const loading=await wait(async()=>{const state=await cloudRead("({stage:document.querySelector('#status')?.dataset.stage,visible:!document.querySelector('#status')?.hidden,progress:parseInt(document.querySelector('#loading-detail')?.textContent),logo:document.querySelector('#loading-logo')?.complete,animation:getComputedStyle(document.querySelector('#loading-logo')).animationName,painted:!!document.querySelector('.pdf-page[data-painted=true]')})");return state.stage==='download'&&state.logo&&state.progress>0&&state.progress<100&&state;},'real download progress before first page');
+  assert.ok(loading.visible&&!loading.painted);
+  assert.equal(loading.animation,'orna-breathe');
+  assert.equal(loading.progress,Math.floor(100*Math.floor(pdf.length/2)/pdf.length));
+  finishCloudDownload();
   await wait(()=>cloudRead("!!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'cloud PDF rendered');
   assert.equal(await cloudRead('document.title'),cloudName);
+  assert.equal(await cloudRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready'"),true);
   const browserTab=await wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.includes('/src/reader/reader.html?record=')&&t.title==="+JSON.stringify(cloudName)+"))"),'actual browser tab book title');
   assert.ok(!browserTab.url.includes('X-Amz-'));
   assert.equal(cloudDownloads,1);
@@ -185,8 +243,8 @@ try{
   assert.equal(cloudDownloads,1);
   // Real credential loss must disable interception and invalidate open Reader.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
-  await wait(async()=>!(await handler()),'logout disables MIME handler');
-  console.log('PASS',version.trim(),'actual Orna worker/settings, MIME reader, palette, navigation, tracked progress, search and logout');
+  await wait(async()=>!(await allowed()),'logout revokes Reader access');
+  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search and logout');
 }finally{
   if(send)await send('Browser.close').catch(()=>{});
   if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([once(proc,'exit'),sleep(2000)]);}

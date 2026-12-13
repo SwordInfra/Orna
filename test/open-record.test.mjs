@@ -74,3 +74,18 @@ test('direct Reader reuses only a top-level tab of the same record and account s
   assert.deepEqual(calls,[['tab',2,{active:true}],['window',1,{focused:true}]]);
   assert.equal(await focusOpenRecord(book,api),false,'disabled Reader never focuses a direct Reader route');
 });
+
+test('eligible PDF continue reading does not reuse an ordinary native PDF tab',async()=>{
+ const book={...pdf,id:'record'},route={base:'chrome-extension://test/src/reader/reader.html',accessId:'current'};
+ const {api,calls}=browser([{id:1,windowId:1,url:pdf.url+'#page=2'}]);
+ assert.equal(await focusOpenRecord(book,api,undefined,route),false);
+ assert.deepEqual(calls,[]);
+});
+
+test('Chrome never reuses native PDF even without Reader entitlement; Edge native mode may reuse it',async()=>{
+ const book={...pdf,id:'record'};
+ const {api,calls}=browser([{id:1,windowId:1,url:pdf.url}]);
+ assert.equal(await focusOpenRecord(book,api,undefined,undefined,{allowNative:false}),false);
+ assert.deepEqual(calls,[]);
+ assert.equal(await focusOpenRecord(book,api,undefined,undefined,{allowNative:true}),true);
+});

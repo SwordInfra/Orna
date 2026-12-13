@@ -1,4 +1,4 @@
-export function fixturePdf(label="Orna test"){
+export function fixturePdf(label="Orna test",{outline=false}={}){
   if(!/^[A-Za-z0-9 -]+$/.test(label))throw Error('Invalid fixture label');
   const objects=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],kids=[];
   for(let n=1;n<=12;n++){
@@ -7,6 +7,13 @@ export function fixturePdf(label="Orna test"){
     objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(page+1)+' 0 R >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream');
   }
   objects[1]='<< /Type /Pages /Count 12 /Kids ['+kids.join(' ')+'] >>';
+  if(outline){
+    const root=objects.length+1,chapter=root+1,section=root+2;
+    objects[0]='<< /Type /Catalog /Pages 2 0 R /Outlines '+root+' 0 R >>';
+    objects.push('<< /Type /Outlines /First '+chapter+' 0 R /Last '+chapter+' 0 R /Count 2 >>',
+      '<< /Title (Chapter One) /Parent '+root+' 0 R /First '+section+' 0 R /Last '+section+' 0 R /Count 1 /Dest ['+kids[0]+' /Fit] >>',
+      '<< /Title (Section Seven) /Parent '+chapter+' 0 R /Dest ['+kids[6]+' /Fit] >>');
+  }
   let content='%PDF-1.4\n';const offsets=[];
   for(const [i,o] of objects.entries()){offsets.push(content.length);content+=(i+1)+' 0 obj\n'+o+'\nendobj\n';}
   const pos=content.length;

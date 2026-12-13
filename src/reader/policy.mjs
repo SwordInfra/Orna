@@ -10,11 +10,3 @@ export function readerEnabled(policy,kind,now=Date.now()){
   return Number.isSafeInteger(policy?.validUntil)&&policy.validUntil>now&&
     (kind==='chrome'||kind==='edge'&&policy.enabled===true);
 }
-export function matchingReaderSource(a,b){
-  try{
-    const x=new URL(a),y=new URL(b);
-    if(!['http:','https:','file:'].includes(x.protocol)||x.username||x.password||y.username||y.password)return false;
-    x.hash='';y.hash='';
-    return x.href===y.href;
-  }catch{return false;}
-}

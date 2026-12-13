@@ -16,7 +16,7 @@ export function parseDirectReader(raw,base){
     return /^[A-Za-z0-9_-]{1,128}$/.test(bookId)&&/^[A-Za-z0-9_-]{1,128}$/.test(accessId)?{bookId,accessId}:null;
   }catch{return null;}
 }
-export const readerPage=(raw,base)=>raw===base||Boolean(parseDirectReader(raw,base));
+export const readerPage=(raw,base)=>Boolean(parseDirectReader(raw,base));
 export function createCloudReaderHandoffs(now=Date.now){
   const pending=new Map();
   const prune=()=>{for(const [key,value] of pending)if(value.expires<=now())pending.delete(key);};

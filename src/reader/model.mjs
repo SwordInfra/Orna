@@ -79,3 +79,18 @@ export function readerDocumentTitle(source,recordTitle){
     return name||'PDF';
   }catch{return 'PDF';}
 }
+
+// 1 PDF point = 96/72 CSS pixels at nominal 100%. Automatic reading
+// avoids filling an ultrawide viewport with a narrow portrait book.
+// Landscape pages are fitted within both dimensions; explicit fit modes
+// remain available independently of the default.
+export const PDF_CSS_SCALE=96/72;
+export const READER_PAGE_VERTICAL_GUTTER=44;
+export function readerScale(mode,width,height,availableWidth,availableHeight){
+  const fitWidth=fitReaderScale(width,availableWidth);
+  const fitHeight=Number.isFinite(height)&&height>0&&Number.isFinite(availableHeight)&&availableHeight>0?
+    Math.max(.1,(availableHeight-READER_PAGE_VERTICAL_GUTTER)/height):fitWidth;
+  if(mode==='width')return fitWidth;
+  if(mode==='page')return Math.min(fitWidth,fitHeight);
+  return Math.min(fitWidth,PDF_CSS_SCALE*1.25,width>height?fitHeight:Infinity);
+}
