@@ -10,8 +10,8 @@ There are no production manifest, runtime, subscription, database or release ver
 Chrome's documented [MIME handler API](https://developer.chrome.com/docs/extensions/reference/api/mimeHandler)
 and [manifest key](https://developer.chrome.com/docs/extensions/reference/manifest/mime-types-handler)
 are the preferred transparent interception path if real-browser evidence confirms support.
-The API documentation describes Chrome 151+ support but also labels availability pending;
-version alone must not substitute for a capability check and acceptance.
+The API documentation describes Chrome 151+ support; both Chrome and Edge 158 exposed it in real CI.
+Version alone must not substitute for a capability check and acceptance.
 
 Use one extension-local PDF.js core with two source adapters:
 - Native MIME stream: original URL and one-use response bytes, no duplicate source fetch.
@@ -69,3 +69,17 @@ download/embed/redirect/auth/range behavior, large/scanned/password files and me
 and account transition races, real source permissions and Edge transparent fallback if necessary.
 Platform-specific installation and release remain #274. Do not close #268 or ship based on
 the existence of this probe.
+
+## Observed results (2026-12-13, run 49087548975)
+
+- Chrome 158.0.8127.88: probe passed.
+- Edge 158.0.4370.45: same API and all source/render tests passed through POST; native fallback
+  after complete buffering issued two requests where Chrome issued one. This is a real observed
+  difference, not an assertion to remove without investigation. It can matter for non-repeatable
+  sources; avoid relying on refetch-safe fallback in Edge.
+- Both rendered and advanced a 12-page synthetic PDF, including local file without explicit
+  file-URL access, suffixless HTTP, single-use and POST. Explicit reader route restored page 3.
+  MIME interception timings on this tiny fixture: Chrome 92–102 ms, Edge 94–157 ms; next page
+  Chrome 7–9 ms, Edge 5–10 ms. Not a production benchmark.
+- Follow-up probe records request methods/ranges, checks real native viewer DOM through test-only
+  CDP, verifies manifest enabled:false initialization, and completes Edge disable/re-enable.

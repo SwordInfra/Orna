@@ -17,10 +17,11 @@ const payload=join(root,'extension');
 const report={browser:execFileSync(executable,['--version'],{encoding:'utf8'}).trim(),cases:[],status:'failed'};
 assert.match(report.browser,/^(Google Chrome|Microsoft Edge)/);
 const bytes=fixturePdf('Orna Reader');
-const counts={};
+const counts={}, requestDetails={};
 const server=createServer((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   counts[path]=(counts[path]??0)+1;
+  (requestDetails[path]??=[]).push({method:req.method,range:req.headers.range??null});
   if(path==='/redirect'){res.writeHead(302,{location:'/suffixless'});return res.end();}
   if(path==='/embedded'){res.writeHead(200,{'content-type':'text/html'});return res.end('<iframe src="/book.pdf"></iframe>');}
   if(path==='/once' && counts[path]>1){res.writeHead(410);return res.end();}
@@ -74,6 +75,24 @@ async function evaluate(tab,expression){
   return r.result.value;
 }
 const close=tab=>send('Target.closeTarget',{targetId:tab.targetId});
+async function nativePage(label){
+  return wait(async()=>{
+    const targets=(await send('Target.getTargets',{filter:[{}]})).targetInfos;
+    for(const target of targets){
+      const edge=target.type==='webview'&&target.url.includes('/edge_pdf/');
+      const chrome=target.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/');
+      if(!edge&&!chrome)continue;
+      let sessionId;
+      try{
+        ({sessionId}=await send('Target.attachToTarget',{targetId:target.targetId,flatten:true}));
+        const expression=edge?'Number(document.querySelector("#pageselector")?.value)||null':"(()=>{const v=document.querySelector('pdf-viewer');return v?.getLoadSucceededForTesting?.()?v.viewport.getMostVisiblePage()+1:null;})()";
+        const page=await evaluate({sessionId},expression);
+        if(Number.isInteger(page)&&page>0)return page;
+      }catch{}finally{if(sessionId)await send('Target.detachFromTarget',{sessionId}).catch(()=>{});}
+    }
+    return null;
+  },label,30000);
+}
 function pass(name,details={}){report.cases.push({name,...details});console.log('PASS',name,JSON.stringify(details));}
 try{
   server.listen(0,'127.0.0.1');
@@ -87,7 +106,7 @@ try{
   await writeFile(join(payload,'manifest.json'),JSON.stringify({
     manifest_version:3,name:'Orna Reader test only',version:'0.0.1',permissions:['storage','tabs'],
     host_permissions:['http://127.0.0.1/*'],
-    mime_types_handler:{'application/pdf':{handler_url:'reader/viewer.html',can_embed:false}},
+    mime_types_handler:{'application/pdf':{handler_url:'reader/viewer.html',can_embed:false,enabled:false}},
     content_security_policy:{extension_pages:"script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"}
   }));
   const file=join(root,'local.pdf');await writeFile(file,bytes);
@@ -125,10 +144,11 @@ try{
   // Explicit authorized extension route is a separate capability, not proof of transparent interception.
   if(hasApi){
     report.initialHandlerEnabled=(await options()).enabled;
+    report.manifestDefaultOffHonored=report.initialHandlerEnabled===false;
     await enable(true);
     await set(false);
     const denied=await tab(origin+'/denied');
-    try{const r=await waitResult('denied');pass('entry fails closed before stream fetch',r);}finally{await close(denied);}
+    try{const r=await waitResult('denied');const page=await nativePage('native after denied');pass('entry fails closed before stream fetch',{...r,nativePage:page,requests:requestDetails['/denied']});}finally{await close(denied);}
     await enable(false);
   }
   await run('explicit extension route',base+'/reader/viewer.html?source='+encodeURIComponent(origin+'/book.pdf#page=3'),3);
@@ -137,6 +157,7 @@ try{
   }else{
     await enable(true);
     await run('online PDF',origin+'/book.pdf');
+    await run('redirected PDF',origin+'/redirect');
     const suffixless=await run('suffixless PDF',origin+'/suffixless');
     assert.equal(suffixless.originalUrl,origin+'/suffixless');
     await run('local PDF without explicit file access',pathToFileURL(file).href);
@@ -152,13 +173,17 @@ try{
     }finally{await close(form);}
     await set(true,true);
     const fallback=await tab(origin+'/fallback');
-    try{await waitResult('fallback');await sleep(500);assert.equal(counts['/fallback'],1);pass('fallback invoked after complete stream');}finally{await close(fallback);}
+    try{await waitResult('fallback');const page=await nativePage('native viewer after complete stream fallback');
+      const requests=requestDetails['/fallback'];
+      // Chrome documents buffered reuse. Edge may refetch despite a completed stream; record the observed behavior, not parity.
+      if(report.browser.startsWith('Google Chrome'))assert.equal(requests.length,1);
+      pass('fallback native viewer renders',{page,requests,bufferReused:requests.length===1});}finally{await close(fallback);}
     await enable(false);
     await set(true);
     const native=await tab(origin+'/native');
     try{
-      await wait(()=>counts['/native']>0,'native request');await sleep(1000);
-      assert.equal(await get(),null);pass('disabled handler not invoked');
+      await wait(()=>counts['/native']>0,'native request');const page=await nativePage('native viewer with disabled handler');
+      assert.equal(await get(),null);pass('disabled handler native viewer renders',{page});
     }finally{await close(native);}
     await enable(true);
     await run('re-enabled handler',origin+'/again');
@@ -167,7 +192,7 @@ try{
   }
 }catch(error){report.error=String(error.stack??error);throw error;}
 finally{
-  await writeFile(reportPath,JSON.stringify({...report,requests:counts},null,2)+'\n');
+  await writeFile(reportPath,JSON.stringify({...report,requests:counts,requestDetails},null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
   if(send)await send('Browser.close').catch(()=>{});
   if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(2000)]);}
