@@ -1,0 +1,27 @@
+name: Orna Reader preview
+on:
+  push:
+    branches: [feat/reader-preview-270]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check src/reader/view.mjs
+          node --check test/reader-preview/preview-entry.mjs
+          node --test test/reader-*.test.mjs
+          node test/reader-preview/build.mjs "$RUNNER_TEMP/orna-reader-preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orna-reader-preview
+          path: ${{ runner.temp }}/orna-reader-preview
+          if-no-files-found: error
+          retention-days: 14

@@ -29,3 +29,8 @@ test('aborting a pending render cancels PDF.js and releases the canvas',async()=
   assert.equal(f.canvas.width,0);
   assert.equal(f.canvas.height,0);
 });
+test('passes selected colors to PDF.js without altering the document model',async()=>{
+  const f=fixture(),pageColors={background:'#e5efdf',foreground:'#354936'};
+  await renderReaderPage(f.page,f.canvas,{pageColors});
+  assert.deepEqual(f.renderOptions.pageColors,pageColors);
+});

@@ -2,7 +2,7 @@ import {boundedViewport} from './model.mjs';
 
 // Paint only an allocated, caller-owned canvas. Logical dimensions are
 // independent of the capped raster resolution. No PDF actions are evaluated.
-export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,signal}={}){
+export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,signal,pageColors}={}){
   signal?.throwIfAborted();
   const size=boundedViewport(page,scale,dpr,maxPixels);
   const {viewport,pixelWidth,pixelHeight}=size;
@@ -13,7 +13,7 @@ export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,sign
   const abort=()=>task?.cancel();
   try{
     task=page.render({
-      canvas,viewport,
+      canvas,viewport,...(pageColors?{pageColors}:{}),
       transform:[pixelWidth/viewport.width,0,0,pixelHeight/viewport.height,0,0]
     });
     signal?.addEventListener('abort',abort,{once:true});
