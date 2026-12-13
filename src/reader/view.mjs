@@ -1,13 +1,15 @@
-import {READER_PALETTES,normalizePalette,pageFromAnchor,visiblePage,resolveOutline} from './model.mjs';
+import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
+import {readerInitialObservation} from './observations.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onError=()=>{}}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
-  let palette=normalizePalette(initialPalette),scale=1,current=pageFromAnchor(source,pdf.numPages)??(Number.isInteger(initialPage)&&initialPage>=1&&initialPage<=pdf.numPages?initialPage:1),fit=false;
+  const initial=readerInitialObservation(source,pdf.numPages,initialPage);
+  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,fit=false,observeInitial=initial.observe;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
   let observer,rendering=false,closed=false;
   const failed=new Set();
@@ -40,7 +42,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     let selected=null;
     for(const item of sections)if(item.page<=number&&(!selected||item.page>=selected.page))selected=item;
     for(const item of sections)item.button.setAttribute('aria-current',String(item===selected));
-    if(changed&&notify)onPage(number);
+    if(changed&&notify){observeInitial=false;onPage(number);}
   }
   function jump(number){
     if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;
@@ -79,6 +81,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       await layer.render();state.done=true;markText();
       if(state.abort.signal.aborted)return;
       slot.node.dataset.rendered='true';
+      if(observeInitial&&number===current&&number===initial.page){observeInitial=false;onPage(number);}
     }catch(error){if(!state.abort.signal.aborted&&!closed){failed.add(number);onError(error);}}
     finally{
       if(state.abort.signal.aborted){state.page?.cleanup();}
