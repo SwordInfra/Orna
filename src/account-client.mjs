@@ -23,7 +23,7 @@ export const storedCredential=c=>validToken(c?.token)&&Number.isFinite(c.expires
 export const cloudCredential=c=>{const value=storedCredential(c);return value&&(value.refreshToken||value.renewal||value.expiresAt>Date.now())?value:null;};
 const validUser=u=>typeof u?.id==='string'&&Boolean(u.id)&&typeof u.name==='string'&&typeof u.email==='string';
 const random=()=>base64url(crypto.getRandomValues(new Uint8Array(32)));
-const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited','device_limit_reached','device_session_required','billing_unavailable','trial_ineligible']);
+const errorCodes=new Set(['access_redirect','access_denied','invalid_grant','service_unavailable','network_error','invalid_response','authorization_cancelled','authorization_failed','invalid_callback','storage_error','rate_limited','device_limit_reached','device_session_required','orna_activation_required','billing_unavailable','trial_ineligible']);
 export const accountErrorCode=error=>errorCodes.has(error?.code)?error.code:'authorization_failed';
 const accountError=code=>Object.assign(new Error(code),{code});
 async function readJSON(response){
@@ -31,6 +31,7 @@ async function readJSON(response){
 }
 async function responseError(response){
   if(response.status===409){try{const code=(await response.json())?.error;if(code==='device_limit_reached'||code==='device_session_required')return accountError(code);}catch{}}
+  if(response.status===403){try{const data=await response.clone().json();if(data?.error==='orna_activation_required'&&data.schema_version===1)return accountError('orna_activation_required');}catch{}}
   if(response.status===401||response.status===403)return accountError('access_denied');
   if(response.status===429)return accountError('rate_limited');
   if(response.status>=500)return accountError('service_unavailable');
@@ -138,13 +139,26 @@ export function createAccountClient(browser,fetcher=fetch){
     })().finally(()=>{revoking=null;});
     return revoking;
   }
-  async function ensureAccess({expected,force=false,upgrade=false}={}){
+  async function setActivationBlocked(expected){
+    await serial(async()=>{
+      const latest=await credential();
+      if(sameCredential(latest,expected)&&!latest.activationRequired)await storage.set({[ACCOUNT_KEY]:{...latest,activationRequired:true}});
+    });
+  }
+  async function sessionError(response,expected){
+    const error=await responseError(response);
+    if(error.code==='orna_activation_required')await setActivationBlocked(expected);
+    return error;
+  }
+  const checkActivation=(c,retry)=>{if(c?.activationRequired&&!retry)throw accountError('orna_activation_required');};
+  async function ensureAccess({expected,force=false,upgrade=false,retry=false}={}){
     // One shared renewal per active session. Wait for a concurrent renewal,
     // then recheck the original identity before using its result.
-    if(renewing){await renewing;const c=await serial(credential);return c&&(!expected||sameCredential(c,expected))&&c.expiresAt>Date.now()?c:null;}
+    if(renewing){await renewing;const c=await serial(credential);checkActivation(c,retry);return c&&(!expected||sameCredential(c,expected))&&c.expiresAt>Date.now()?c:null;}
     const operation=(async()=>{
       let c=await serial(credential);
       if(!c||expected&&!sameCredential(c,expected))return null;
+      checkActivation(c,retry);
       if(!c.refreshToken&&!upgrade&&!c.renewal&&c.expiresAt>Date.now())return c;
       if(c.refreshToken&&!force&&!c.renewal&&c.expiresAt>Date.now()+30000)return c;
       if(!c.refreshToken&&!c.renewal&&c.expiresAt<=Date.now())throw accountError('invalid_grant');
@@ -153,6 +167,7 @@ export function createAccountClient(browser,fetcher=fetch){
         c=await serial(async()=>{
           const current=await credential();
           if(!sameCredential(current,old))return null;
+          checkActivation(current,retry);
           if(current.renewal)return current;
           const next={...current,scope:await credentialScope(current),renewal:{client_id:browser.runtime.id,next_access_token:random(),next_refresh_token:random()}};
           await storage.set({[ACCOUNT_KEY]:next});return next;
@@ -165,17 +180,20 @@ export function createAccountClient(browser,fetcher=fetch){
             await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
             throw accountError('invalid_grant');
           }
-          throw await responseError(response);
+          throw await sessionError(response,c);
         }
         const data=await readJSON(response);
         if(data.access_token!==c.renewal.next_access_token||data.refresh_token!==c.renewal.next_refresh_token)throw accountError('invalid_response');
         const next=decode(data,c);
         const saved=await serial(async()=>{
-          if(!sameCredential(await credential(),c)){await enqueueRevocation(next);return false;}
+          const latest=await credential();
+          if(!sameCredential(latest,c)){await enqueueRevocation(next);return false;}
+          if(latest.activationRequired)next.activationRequired=true;
           await storage.set({[ACCOUNT_KEY]:next});return true;
         });
         if(!saved){void drainRevocations();return null;}
         c=next;
+        checkActivation(c,retry);
         if(c.expiresAt>Date.now())return c;
       }
       throw accountError('service_unavailable');
@@ -217,7 +235,7 @@ export function createAccountClient(browser,fetcher=fetch){
           await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
           return null;
         }
-        if(!response.ok)throw await responseError(response);
+        if(!response.ok)throw await sessionError(response,c);
         await setLeaseBlocked(c,false);
         return c;
       }catch(error){
@@ -230,9 +248,12 @@ export function createAccountClient(browser,fetcher=fetch){
   async function authorizedFetch(url,options,expected){
     if(!String(url).startsWith(ORIGIN+'/api/orna/v1/'))throw accountError('access_denied');
     let c;
-    try{c=await ensureAccess({expected});}catch(error){const latest=await serial(credential);if(!latest?.refreshToken&&latest?.expiresAt>Date.now()&&sameCredential(latest,expected))c=latest;else throw error;}
+    try{c=await ensureAccess({expected});}catch(error){const latest=await serial(credential);if(error.code!=='orna_activation_required'&&!latest?.activationRequired&&!latest?.refreshToken&&latest?.expiresAt>Date.now()&&sameCredential(latest,expected))c=latest;else throw error;}
     if(!c||!sameCredential(c,expected))throw accountError('access_denied');
     const send=async value=>{
+      const latest=await serial(credential);
+      if(!sameCredential(latest,value))throw accountError('access_denied');
+      checkActivation(latest,false);
       options.signal?.throwIfAborted();
       const headers={...options.headers,Authorization:'Bearer '+value.token};
       return fetcher(url,{...options,headers});
@@ -244,8 +265,11 @@ export function createAccountClient(browser,fetcher=fetch){
       if(!next||!sameCredential(next,expected))throw accountError('access_denied');
       response=await send(next);
     }
+    if(response.status===403){const error=await sessionError(response,c);if(error.code==='orna_activation_required')throw error;}
     if(response.status===409){try{if((await response.clone().json())?.error==='device_limit_reached')await setLeaseBlocked(c,true);}catch{}}
-    if(!sameCredential(await serial(credential),expected)||response.status===401&&c.refreshToken)throw accountError('access_denied');
+    const latest=await serial(credential);
+    if(!sameCredential(latest,expected)||response.status===401&&c.refreshToken)throw accountError('access_denied');
+    checkActivation(latest,false);
     return response;
   }
   async function billingConfig(){
@@ -272,20 +296,23 @@ export function createAccountClient(browser,fetcher=fetch){
   }
   async function billingStatus(expectedUserId){
     const saved=await serial(credential);
+    checkActivation(saved,false);
     if(!(await billingConfig()).enabled)return {enabled:false};
     if(expectedUserId!==undefined&&saved?.user?.id!==expectedUserId)throw accountError('access_denied');
     if(!saved)return {enabled:true,signed_out:true};
     return trialRequest(saved);
   }
-  async function status(){
+  const blockedStatus=c=>({state:'activation-required',...(validUser(c?.user)?{user:c.user}:{}),error:'orna_activation_required'});
+  async function status(retry=false){
     const saved=await serial(credential);
     if(!saved)return {state:await serial(authorization)?'authorizing':'signed-out'};
+    if(saved.activationRequired&&retry!==true)return blockedStatus(saved);
     try{
-      const c=await ensureAccess({expected:saved});
+      const c=await ensureAccess({expected:saved,upgrade:retry===true&&saved.activationRequired===true,retry:retry===true});
       if(!c)return {state:'signed-out'};
       let response=await request('me',{token:c.token});
       if(response.status===401&&c.refreshToken){
-        const next=await ensureAccess({expected:c,force:true});
+        const next=await ensureAccess({expected:c,force:true,retry:retry===true});
         if(!next)return {state:'signed-out'};
         response=await request('me',{token:next.token});
       }
@@ -293,19 +320,24 @@ export function createAccountClient(browser,fetcher=fetch){
         await serial(async()=>{if(sameCredential(await credential(),c))await clearCredential();});
         return {state:'signed-out'};
       }
-      if(!response.ok)throw await responseError(response);
+      if(!response.ok)throw await sessionError(response,c);
       await setLeaseBlocked(c,false);
       const {user}=await readJSON(response)||{};
       if(!validUser(user)||c.user&&c.user.id!==user.id)throw accountError('invalid_response');
       return await serial(async()=>{
         const latest=await credential();if(!sameCredential(latest,c))return {state:'signed-out'};
-        if(JSON.stringify(latest.user)!==JSON.stringify(user))await storage.set({[ACCOUNT_KEY]:{...latest,user}});
+        if(latest.activationRequired&&retry!==true)return blockedStatus(latest);
+        if(latest.activationRequired||JSON.stringify(latest.user)!==JSON.stringify(user)){
+          const next={...latest,user};delete next.activationRequired;
+          await storage.set({[ACCOUNT_KEY]:next});
+        }
         return {state:'signed-in',user};
       });
     }catch(error){
       if(error?.code==='device_limit_reached')await setLeaseBlocked(saved,true);
       const latest=await serial(credential);
       if(!sameCredential(latest,saved))return {state:'signed-out'};
+      if(latest.activationRequired)return blockedStatus(latest);
       if(validUser(latest.user))return {state:'signed-in',user:latest.user,offline:true,error:accountErrorCode(error)};
       return {state:'unavailable',error:accountErrorCode(error)};
     }
@@ -379,7 +411,7 @@ export function createAccountClient(browser,fetcher=fetch){
       let result,error;
       try{
         result=await exchange(flow.auth,callback,current);
-        if(result.state==='unavailable')error=result.error||'authorization_failed';
+        if(result.state==='unavailable'||result.state==='activation-required')error=result.error||'authorization_failed';
         else if(result.state!=='signed-in')error='invalid_grant';
       }catch(err){error=accountErrorCode(err);}
       const accepted=await serial(async()=>{
@@ -404,6 +436,6 @@ export function createAccountClient(browser,fetcher=fetch){
     });
     return {state:'signed-out',revoked:await drainRevocations()};
   }
-  const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
-  return {status,localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus};
+  const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.activationRequired?{error:'orna_activation_required'}:c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
+  return {status,retryStatus:()=>status(true),localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus};
 }

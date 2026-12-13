@@ -155,7 +155,10 @@ Signed-in extensions renew
 a session lease every minute, regardless of Cloud Sync mode. A full quota blocks
 new sign-ins and links to [Console device management](https://swordlab.dev/console/orna/devices/).
 Offline sessions retain local reading access and can regain a slot on reconnect.
-Removing a device revokes its login without deleting its local library. See
+Removing a device revokes its login without deleting its local library.
+Unexpected product admission denial pauses cloud/device requests without
+removing the account or local data; the existing Account retry control
+rechecks access explicitly. Product activation remains on the website. See
 [online device sessions](docs/online-device-sessions.md).
 
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
@@ -165,7 +168,8 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Web distribution on macOS and Windows
 
-Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to discover the published version without consuming a native update check. **Update now** requests a browser-managed update and activates it when the package is ready, without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to discover the published version through the public read-only update endpoint
+without login or consuming a native update check. **Update now** requests a browser-managed update and activates it when the package is ready, without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Persistent data schema compatibility](docs/data-schema.md) — Schema V1 and migration policy.
 - [Account-owned local library isolation](docs/account-library-isolation.md) — storage foundation and cutover gates.

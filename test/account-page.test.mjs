@@ -96,3 +96,34 @@ test('account subscription panel uses verified server status without a manual ac
    assert.equal(calls.filter(m=>m.type==='start-trial').length,0);
  }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
+
+test('product admission denial uses the existing account error and retry controls without adding activation UI',async()=>{
+ const dom=new JSDOM(await readFile('src/account.html','utf8'),{url:'chrome-extension://orna/src/account.html'});
+ globalThis.document=dom.window.document;globalThis.window=dom.window;
+ const user={id:'reader',name:'Reader',email:'reader@example.test'},calls=[];
+ let blocked=true;
+ globalThis.chrome={i18n:{getUILanguage:()=> 'en'},storage:{local:{get:async()=>({})},onChanged:{addListener(){}}},runtime:{sendMessage:async({type})=>{
+  calls.push(type);
+  if(type==='retry-status')blocked=false;
+  if(type==='billing-status')return {ok:true,enabled:false};
+  return blocked?{ok:true,state:'activation-required',error:'orna_activation_required',user}:{ok:true,state:'signed-in',user};
+ }}};
+ try{
+  await import('../src/account-page.mjs?product-admission');
+  const status=document.getElementById('account-status');
+  assert.equal(status.dataset.tone,'error');
+  assert.equal(status.textContent,'This account does not have access to Orna yet.');
+  assert.equal(document.getElementById('account-profile').hidden,false);
+  assert.equal(document.getElementById('account-retry').hidden,false);
+  assert.equal(document.getElementById('account-logout').hidden,false);
+  assert.equal(document.getElementById('account-manage-devices').hidden,true);
+  assert.equal(document.getElementById('account-subscription').hidden,true);
+  assert.equal(document.querySelector('a[href*="/activate/"]'),null);
+  window.dispatchEvent(new window.Event('focus'));
+  assert.deepEqual(calls,['status']);
+  await document.getElementById('account-retry').onclick();
+  assert.deepEqual(calls,['status','retry-status','billing-status']);
+  assert.equal(status.dataset.tone,'success');
+  assert.equal(document.getElementById('account-retry').hidden,true);
+ }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
+});

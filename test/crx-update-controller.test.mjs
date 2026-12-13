@@ -20,13 +20,26 @@ function fixture({initial={},persistent={},granted=true,installed=manifest,exist
    reply:(status,v,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,v?{version:v}:undefined);delete runtime.lastError;},
    failReload:()=>failReload=true,get fetches(){return fetches;},get data(){return data;}};
 }
-test('release discovery verifies identity and immutable release URL; never sends credentials',async()=>{
+test('release discovery verifies identity and version; legacy fallback only on 404; never sends credentials',async()=>{
  let seen;
- assert.equal(await fetchPublishedVersion(id,async(url,init)=>{seen={url,init};return new Response(JSON.stringify(release()));}),'0.0.65');
- assert.equal(seen.url,'https://swordlab.dev/api/products/orna/install/crx');
+ const current={id,version:'0.0.65'};
+ assert.equal(await fetchPublishedVersion(id,async(url,init)=>{seen={url,init};return Response.json(current);}),current.version);
+ assert.equal(seen.url,'https://swordlab.dev/api/products/orna/update/version');
  assert.equal(seen.init.credentials,'omit');assert.equal(seen.init.redirect,'error');
- for(const bad of [{...release(),id:'c'.repeat(32)},{...release(),url:'https://evil.test/Orna-0.0.65.crx'},release('65536.0.1'),{...release(),version:'0.0.66'}]){
-  await assert.rejects(fetchPublishedVersion(id,async()=>new Response(JSON.stringify(bad))));
+ for(const bad of [{...current,id:'c'.repeat(32)},{...current,version:'65536.0.1'}]){
+  await assert.rejects(fetchPublishedVersion(id,async()=>Response.json(bad)));
+ }
+ const calls=[];
+ assert.equal(await fetchPublishedVersion(id,async(url,init)=>{
+  calls.push(url);assert.equal(init.credentials,'omit');assert.equal(init.redirect,'error');
+  return calls.length===1?new Response(null,{status:404}):Response.json(release());
+ }),current.version);
+ assert.deepEqual(calls,['https://swordlab.dev/api/products/orna/update/version','https://swordlab.dev/api/products/orna/install/crx']);
+ for(const bad of [{...release(),url:'https://evil.test/Orna-0.0.65.crx'},{...release(),version:'0.0.66'}]){
+  await assert.rejects(fetchPublishedVersion(id,async url=>url.endsWith('/version')?new Response(null,{status:404}):Response.json(bad)));
+ }
+ for(const status of [401,403,503]){
+  let n=0;await assert.rejects(fetchPublishedVersion(id,async()=>{n++;return new Response(null,{status});}));assert.equal(n,1);
  }
  await assert.rejects(fetchPublishedVersion(id,()=>new Promise(()=>{}),20),/timed out/);
 });

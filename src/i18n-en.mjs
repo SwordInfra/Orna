@@ -1,6 +1,6 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
-  "新账号验证邮箱后，自动获得 7 天 Pro 试用。": "New accounts automatically receive a 7-day Pro trial after email verification.",
+  "登录后查看你的 Pro 试用权益。": "Sign in to view your Pro trial benefits.",
   "已添加到本地": "Added locally",
   "云同步记录数量已达上限，暂未同步。": "Cloud record limit reached. Not synced yet.",
   "云存储空间不足，PDF 暂未上传。": "Cloud storage is full. PDF not uploaded yet.",
@@ -26,6 +26,7 @@ export const EN = Object.freeze({
   "暂时无法获取订阅信息，请稍后重试。": "Subscription information is temporarily unavailable. Try again later.",
   "当前账号无法领取免费试用。": "This account is not eligible for a free trial.",
   "在线设备数量已达上限。请前往设备管理页面移除一台设备后重试。": "Online device limit reached. Remove a device in device management and try again.",
+  "此账号尚未获得 Orna 使用资格。": "This account does not have access to Orna yet.",
   "请更新 Orna 后重新登录。": "Update Orna and sign in again.",
   "管理设备": "Manage devices",
   "展示方式": "Display mode",
