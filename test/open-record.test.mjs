@@ -61,3 +61,16 @@ test('closed or navigated tabs are skipped; focus failure on a still matching ta
   api.windows.update=async()=>{throw Error('Cannot focus');};
   await assert.rejects(focusOpenRecord(web,api),/Cannot focus/);
 });
+
+test('direct Reader reuses only a top-level tab of the same record and account session',async()=>{
+  const base='chrome-extension://test/src/reader/reader.html',book={...pdf,id:'record'};
+  const route={base,accessId:'current'};
+  const {api,calls}=browser([
+    {id:1,windowId:1,url:base+'?record=record&session=old',lastAccessed:100},
+    {id:2,windowId:1,url:base+'?record=record&session=current',lastAccessed:10},
+    {id:3,windowId:1,url:base+'?record=other&session=current',lastAccessed:200}
+  ]);
+  assert.equal(await focusOpenRecord(book,api,undefined,route),true);
+  assert.deepEqual(calls,[['tab',2,{active:true}],['window',1,{focused:true}]]);
+  assert.equal(await focusOpenRecord(book,api),false,'disabled Reader never focuses a direct Reader route');
+});

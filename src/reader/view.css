@@ -5,13 +5,16 @@
   color: var(--ink); background:var(--workspace);
 }
 * { box-sizing: border-box; }
-body { margin:0; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden; }
+body { margin:0; height:100dvh; display:flex; flex-direction:column; overflow:hidden; position:relative; }
 [hidden] { display:none !important; }
 button,input { font:inherit; }
 button { cursor:pointer; }
 button:disabled { opacity:.4; cursor:default; }
 button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-offset:2px; }
-#toolbar { min-height:48px; display:flex; align-items:center; gap:8px; padding:7px 14px; background:var(--brand); color:white; z-index:2; }
+#toolbar { min-height:48px; display:flex; align-items:center; gap:8px; padding:7px 14px; background:var(--brand); color:white; z-index:4; position:absolute; inset:0 0 auto; transform:translateY(0); transition:transform 160ms ease; }
+#toolbar[data-visible=false] { transform:translateY(-100%); }
+#toolbar-reveal { position:absolute; inset:0 0 auto; height:8px; z-index:5; }
+@media(prefers-reduced-motion:reduce){ #toolbar { transition:none; } }
 #toolbar button { border:0; border-radius:5px; background:transparent; color:inherit; min-width:32px; height:32px; padding:4px 7px; display:inline-grid; place-items:center; }
 #toolbar button:hover:not(:disabled), #toolbar button[aria-expanded=true] { background:#ffffff26; }
 #toolbar svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
@@ -21,7 +24,7 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 .divider { width:1px; height:23px; background:#ffffff42; margin:0 4px; }
 #page-number { width:48px; height:29px; text-align:center; color:white; background:#ffffff22; border:1px solid #ffffff30; border-radius:5px; }
 #zoom-label { min-width:45px; text-align:center; }
-#workspace { display:flex; min-width:0; min-height:0; position:relative; background:var(--workspace); }
+#workspace { display:flex; flex:1; min-width:0; min-height:0; position:relative; background:var(--workspace); }
 #outline { width:252px; flex:0 0 252px; overflow:auto; padding:14px 9px; border-right:1px solid var(--line); background:var(--workspace); scrollbar-color:var(--line) transparent; }
 #outline h2 { font-size:13px; font-weight:600; margin:0 8px 12px; }
 #outline button { display:block; width:100%; text-align:left; border:0; padding:8px 9px; border-radius:5px; background:none; color:inherit; overflow-wrap:anywhere; }
@@ -29,7 +32,7 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 #outline ul { list-style:none; margin:0; padding-left:12px; }
 #outline > ul { padding:0; }
 #outline .heading { display:block; padding:8px 9px; }
-#scroller { min-width:0; flex:1; overflow:auto; scrollbar-color:var(--line) var(--workspace); }
+#scroller { min-width:0; flex:1; overflow:auto; scrollbar-color:var(--line) var(--workspace); scrollbar-gutter:stable; }
 #pages { display:flex; flex-direction:column; align-items:center; gap:14px; padding:16px 20px 28px; min-width:max-content; }
 .pdf-page { position:relative; flex:none; background:var(--paper); box-shadow:0 1px 5px #0002; overflow:hidden; }
 .pdf-page canvas { display:block; position:absolute; inset:0; }
@@ -39,7 +42,7 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 .textLayer .markedContent { display:contents; }
 .textLayer ::selection { background:#7952c855; color:transparent; }
 .textLayer .match { background:#efbb4966; }
-#palette-panel,#search-panel { position:absolute; z-index:3; top:8px; right:12px; background:var(--paper); color:var(--ink); border:1px solid var(--line); box-shadow:0 4px 20px #0002; border-radius:9px; padding:12px; }
+#palette-panel,#search-panel { position:absolute; z-index:3; top:56px; right:12px; background:var(--paper); color:var(--ink); border:1px solid var(--line); box-shadow:0 4px 20px #0002; border-radius:9px; padding:12px; }
 #palette-panel { display:flex; gap:10px; }
 #palette-panel button { background:none; border:0; color:inherit; padding:4px; min-width:44px; text-align:center; }
 .swatch { display:block; width:29px; height:29px; margin:0 auto 4px; border-radius:50%; border:1px solid #999; }

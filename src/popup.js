@@ -18,7 +18,9 @@ import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
+import {parseDirectReader} from './reader/route.mjs';
 import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
+const isReaderTab=url=>Boolean(cloudReaderPath(url)||parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
 import { createOptionPicker } from './categories.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -67,7 +69,7 @@ function targetDescriptor() {
 function renderAdd() {
   const current = mode === 'current';
   const target = targetDescriptor();
-  const alias=current&&cloudReaderPath(activeTab?.url);
+  const alias=current&&isReaderTab(activeTab?.url);
   const aliasBook=alias&&cloudReader?.url===activeTab?.url?records.find(b=>b.id===cloudReader.bookId):null;
   const existing = aliasBook||(target && findTrackedRecord(records,target.url));
   const display = existing || target;
@@ -166,7 +168,7 @@ async function load() {
   if (version !== loadVersion) return;
   const [tab] = tabs;
   let reader=null;
-  if(cloudReaderPath(tab?.url)){
+  if(isReaderTab(tab?.url)){
     try{reader=(await command('resolve-pdf-reader',{tabId:tab.id,expectedUrl:tab.url})).reader;}catch{}
   }
   if(version!==loadVersion)return;
@@ -183,7 +185,7 @@ async function load() {
   pdfStorageStatuses=pdfStatuses||{};
   records = (data.books || []).filter(book=>book.tracked === true);
   picker.refresh(categoryOptions(data.shelves || []));
-  const existing = cloudReaderPath(tab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,tab?.url);
+  const existing = isReaderTab(tab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,tab?.url);
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
   existingIdentity = existing?.id;
   renderAdd();
@@ -331,7 +333,7 @@ $('#add-mode-toggle').addEventListener('click',()=>{
   mode = mode === 'current' ? 'link' : 'current';
   message('');
   if (mode === 'current') {
-    const existing = cloudReaderPath(activeTab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,activeTab?.url);
+    const existing = isReaderTab(activeTab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,activeTab?.url);
     if (existing && picker.value !== NEW_CATEGORY) picker.select(existing.shelfId);
   }
   renderAdd();

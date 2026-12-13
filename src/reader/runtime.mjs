@@ -3,6 +3,7 @@ import {openAccountLibrary} from '../account-library-storage.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
 import {browserKind} from '../browser/identity.mjs';
 import {readerEnabled} from './policy.mjs';
+import {parseDirectReader,readerPage} from './route.mjs';
 
 export function mimeApi(browser){
   return browser.mimeHandler??globalThis.browser?.mimeHandler;
@@ -44,8 +45,10 @@ export function installReaderRuntime(browser,ready){
   browser.runtime.onStartup?.addListener(()=>{void reconcile();});
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='orna-reader'||message.type!=='authorize')return false;
-    if(sender.id!==browser.runtime.id||sender.url!==browser.runtime.getURL('src/reader/reader.html'))return false;
-    access().then(value=>reply({ok:true,...value}),()=>reply({ok:false,allowed:false}));
+    const base=browser.runtime.getURL('src/reader/reader.html');
+    if(sender.id!==browser.runtime.id||!readerPage(sender.url,base))return false;
+    const direct=parseDirectReader(sender.url,base);
+    access().then(value=>reply({ok:true,...(direct&&(sender.frameId!==0||value.accessId!==direct.accessId)?{allowed:false}:value)}),()=>reply({ok:false,allowed:false}));
     return true;
   });
   void reconcile();
