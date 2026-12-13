@@ -100,6 +100,8 @@ All records are user-selected. In Off mode metadata stays in `chrome.storage.loc
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
+See [page performance benchmarks](docs/page-benchmark.md).
+
 ## Development
 
 Node.js 22+:
@@ -113,7 +115,7 @@ npx playwright install --with-deps --no-shell chromium
 npm run test:browser
 ```
 
-See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and [page performance benchmarks](docs/page-benchmark.md). GUI verification in real Edge/Chrome is still necessary before publishing.
+See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [Orna Reader development](docs/orna-reader.md). GUI verification in real Edge/Chrome is still necessary before publishing.
 
 ### Language
 

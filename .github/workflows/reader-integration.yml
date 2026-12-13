@@ -1,0 +1,49 @@
+name: Orna Reader integration
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'manifest.json'
+      - 'test/reader-integration.mjs'
+      - '.github/workflows/reader-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Prepare real browser
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          set -euo pipefail
+          if [ "$BROWSER" = chrome ]; then
+            if ! command -v google-chrome-stable >/dev/null; then
+              curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$RUNNER_TEMP/chrome.deb"
+              sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
+            fi
+            echo "ORNA_READER_BROWSER=$(command -v google-chrome-stable)" >> "$GITHUB_ENV"
+          else
+            if ! command -v microsoft-edge-stable >/dev/null; then
+              curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/orna-edge.gpg >/dev/null
+              echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/orna-edge.gpg] https://packages.microsoft.com/repos/edge stable main' | sudo tee /etc/apt/sources.list.d/orna-edge.list
+              sudo apt-get update -q
+              sudo apt-get install -y --no-install-recommends microsoft-edge-stable
+            fi
+            echo "ORNA_READER_BROWSER=$(command -v microsoft-edge-stable)" >> "$GITHUB_ENV"
+          fi
+          command -v xvfb-run >/dev/null || sudo apt-get install -y xvfb xauth
+      - name: Verify actual Orna Reader
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" node test/reader-integration.mjs

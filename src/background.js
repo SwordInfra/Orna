@@ -6,6 +6,7 @@ import {installAccountBackground} from './account-background.mjs';
 import {createAccountClient,ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from './account-client.mjs';
 import {ensureSchema} from './data-schema.mjs';
 import {initializeAccountLibraries} from './account-library-storage.mjs';
+import {installReaderRuntime} from './reader/runtime.mjs';
 import {createAccountLibraryRouter} from './account-library-router.mjs';
 
 registerWebInstall(chrome);
@@ -26,6 +27,7 @@ const ready=(async()=>{
   return version;
 })();
 const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready});
+installReaderRuntime(chrome,ready);
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-schema'||message.type!=='ready'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
   ready.then(version=>reply({ok:true,version}),()=>reply({ok:false,error:'schema_unavailable'}));

@@ -1,0 +1,68 @@
+// The view owns presentation only. Neither source access nor account state is
+// inferred from document contents or from the browser used to visit Console.
+export const READER_PALETTES=Object.freeze({
+  original:Object.freeze({workspace:'#eae9ed',paper:'#ffffff',ink:'#33343a',line:'#d4d2da',selection:'#dcd9e4'}),
+  warm:Object.freeze({workspace:'#e5dcc8',paper:'#f5eedc',ink:'#514535',line:'#cfc2a8',selection:'#d8cbb0'}),
+  green:Object.freeze({workspace:'#d4e2cc',paper:'#e5efdf',ink:'#354936',line:'#bdcdb5',selection:'#c4d8bc'}),
+  night:Object.freeze({workspace:'#1e2024',paper:'#2b2e33',ink:'#d8dbe0',line:'#43474d',selection:'#41464e'})
+});
+export const normalizePalette=value=>Object.hasOwn(READER_PALETTES,value)?value:'original';
+
+export function pageFromAnchor(source,total){
+  try{
+    const values=new URLSearchParams(new URL(source).hash.slice(1)).getAll('page');
+    if(values.length!==1||!/^\d+$/.test(values[0]))return null;
+    const page=Number(values[0]);
+    return Number.isSafeInteger(page)&&page>=1&&page<=total?page:null;
+  }catch{return null;}
+}
+
+export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
+  if(!Number.isFinite(scale)||scale<=0||!Number.isFinite(dpr)||dpr<=0||
+    !Number.isSafeInteger(maxPixels)||maxPixels<1)throw Error('Invalid render scale or budget');
+  const viewport=page.getViewport({scale});
+  const {width,height}=viewport;
+  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)
+    throw Error('Invalid PDF page dimensions');
+  const outputScale=Math.min(dpr,Math.sqrt(maxPixels/width/height),maxPixels/width,maxPixels/height);
+  const pixelWidth=Math.max(1,Math.floor(width*outputScale));
+  const pixelHeight=Math.max(1,Math.min(Math.floor(height*outputScale),Math.floor(maxPixels/pixelWidth)));
+  return {viewport,outputScale,pixelWidth,pixelHeight};
+}
+
+export function visiblePage(rects,top,bottom){
+  let selected=null,max=0;
+  for(const rect of rects){
+    const overlap=Math.max(0,Math.min(rect.bottom,bottom)-Math.max(rect.top,top));
+    if(overlap>max||(overlap>0&&overlap===max&&rect.page<selected)){
+      selected=rect.page;max=overlap;
+    }
+  }
+  return selected;
+}
+
+// PDF outlines may refer to named destinations, page indices or PDF references.
+// Never execute external links, scripts or launch actions from outline entries.
+export async function resolveOutline(pdf){
+  const roots=await pdf.getOutline();
+  async function visit(items){
+    const result=[];
+    for(const item of items??[]){
+      const children=await visit(item.items);
+      let page=null;
+      try{
+        const dest=typeof item.dest==='string'?await pdf.getDestination(item.dest):item.dest;
+        const ref=Array.isArray(dest)?dest[0]:null;
+        if(ref!==null&&ref!==undefined){
+          const index=Number.isInteger(ref)?ref:await pdf.getPageIndex(ref);
+          if(Number.isInteger(index)&&index>=0&&index<pdf.numPages)page=index+1;
+        }
+      }catch{/* Invalid destinations should not break navigation elsewhere. */}
+      const title=typeof item.title==='string'?item.title.trim():'';
+      if(title&&(page!==null||children.length))result.push({title,page,children});
+      else result.push(...children);
+    }
+    return result;
+  }
+  return visit(roots);
+}

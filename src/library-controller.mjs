@@ -1,3 +1,6 @@
+import {scopedReaderAllowed,mimeApi} from './reader/runtime.mjs';
+import {matchingReaderSource} from './reader/policy.mjs';
+import {readerProgress,trackedReaderBook} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -13,7 +16,7 @@ import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCateg
 import { updateReadingStatus } from './reading-status.mjs';
 import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-library.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
-   foreground time. Never intercept PDF rendering or auto-enroll new URLs. */
+   foreground time. Only entitled Reader sessions intercept PDF rendering; never auto-enroll new URLs. */
 import {
   normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
 } from './core.mjs';
@@ -349,7 +352,13 @@ async function updateKnownTab(tab) {
 
 // All capture and restore writes share the existing serialized queue.
 // Profile discovery is automatic and local; failure never changes a page.
+async function directReaderActive(){
+  const api=mimeApi(chrome);
+  return Boolean(api?.getMimeHandlerOptions&&await scopedReaderAllowed(chrome.storage.local)&&
+    (await api.getMimeHandlerOptions('application/pdf').catch(()=>null))?.enabled);
+}
 async function refreshNativeProgress(includeSamples=false,signal) {
+  if(await directReaderActive())return {sampled:false,updated:0};
   const epoch=nativeEpoch,native=getBrowserAdapter().nativeProgress;
   if(!native)return {sampled:false,updated:0};
   const {books=[],nativeProgressDb:previousDb}=await records.list(['nativeProgressDb']);
@@ -388,9 +397,28 @@ function nativeKeyForCloudReader(url){
   const native=getBrowserAdapter().nativeProgress;
   return native?{nativeKey:native.recordKey(url)}:{};
 }
-async function handleAction(message,signal,receivedAt=performance.now()) {
+async function handleAction(message,signal,receivedAt=performance.now(),sender) {
   await ready;
   switch (message.type) {
+    case 'reader-state':
+    case 'reader-progress': {
+      if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not entitled');
+      if(!Number.isInteger(sender?.tab?.id)||!matchingReaderSource(message.source,sender.tab.pendingUrl||sender.tab.url))throw Error('Reader source changed');
+      const tab=await chrome.tabs.get(sender.tab.id);
+      if(!matchingReaderSource(message.source,tab.pendingUrl||tab.url))throw Error('Reader source changed');
+      const scope=cloudReaderPath(message.source)?await pdfStorage.sessionScope():null;
+      const candidate=trackedReaderBook(await records.identities(),message.source,scope);
+      const book=candidate&&await records.get(candidate.id);
+      if(!trackedReaderBook(book?[book]:[],message.source,scope))return {tracked:false};
+      if(message.type==='reader-state')return {tracked:true,page:book.progress?.page,title:book.title};
+      const next=readerProgress(book,message.page,message.operationAt);
+      if(next!==book){
+        await records.update(next,book);
+        invalidateNativeCache();
+        cloudLifecycle.mark([book.id]);
+      }
+      return {tracked:true};
+    }
     case 'resolve-pdf-reader': {
       const tab=await chrome.tabs.get(message.tabId);
       if(!tab?.active||tab.url!==message.expectedUrl)return {reader:null};
@@ -420,7 +448,7 @@ async function handleAction(message,signal,receivedAt=performance.now()) {
       const useCloud=online&&Boolean(loginScope);
       const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==loginScope?{...existing,cloudReader:undefined}:existing;
       if(await focusOpenRecord(scopedExisting,chrome,assertActive)){timings.reusedTab=true;return finish();}
-      const native=getBrowserAdapter().nativeProgress;
+      const native=await directReaderActive()?null:getBrowserAdapter().nativeProgress;
       let refreshed={sampled:false};
       let start=performance.now();
       if(recordKind(existing)==='pdf'&&native&&(existing.url||existing.cloudReader?.nativeKey)){
@@ -658,9 +686,10 @@ async function scheduleLibrarySync(){
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
+  if(['reader-state','reader-progress'].includes(message.type)&&_sender.url!==chrome.runtime.getURL('src/reader/reader.html'))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
-  serialWrite(signal=>handleAction(message,signal,receivedAt),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
+  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
     .then(async result => {
       await assertActive();
       sendResponse({ ok: true, ...result });
@@ -770,7 +799,7 @@ listen(chrome.alarms.onAlarm,alarm => {
   if(alarm.name===SETTINGS_ALARM)ready.then(()=>scheduleSettingsRefresh()).catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
-    readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);await visualProgress?.sample(signal);},{background:true})).catch(reportError);
+    readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);if(!await directReaderActive())await visualProgress?.sample(signal);},{background:true})).catch(reportError);
   }
 });
 
