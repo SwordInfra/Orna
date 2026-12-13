@@ -113,3 +113,18 @@ test('malformed current data still fails even alongside unrelated fields',async(
     assert.equal(f.writes,0);
   }
 });
+
+test('current schema startup enumerates keys without reading account partition payloads',async()=>{
+ const data={ [SCHEMA_KEY]:1,ornaAccountLibraryLayoutV1:{version:1},
+  'ornaLibrary:account%3AA:book:secret':{title:'Private'},'ornaLibrary:guest:book:guest':{title:'Guest'} };
+ const reads=[];
+ const storage={
+  getKeys:async()=>Object.keys(data),
+  get:async keys=>{reads.push(keys);return structuredClone(keys===null?data:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]])));},
+  set:async patch=>Object.assign(data,patch),
+  remove:async keys=>{for(const key of Array.isArray(keys)?keys:[keys])delete data[key];}
+ };
+ assert.equal(await createSchemaRunner()(storage),1);
+ assert.ok(reads.length);
+ assert.ok(reads.every(keys=>keys!==null&&!keys.some(key=>key.startsWith('ornaLibrary:'))));
+});

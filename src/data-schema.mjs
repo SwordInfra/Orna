@@ -55,8 +55,21 @@ export function validateV1(data,{unversioned=false}={}){
 // A future cross-store transition needs its own durable transaction protocol.
 export function createSchemaRunner({current=CURRENT_SCHEMA,minimum=MIN_SUPPORTED_SCHEMA,migrations=new Map()}={}){
   const inFlight=new WeakMap();
+  async function initialSnapshot(storage){
+    // Only V1's root schema is validated here. Account-owned partitions
+    // are opaque to that validator, so avoid copying their record payloads.
+    // Unversioned layouts and migration journals still need the full snapshot.
+    if(current===1&&typeof storage.getKeys==='function'){
+      const keys=await storage.getKeys();
+      if(keys.includes(SCHEMA_KEY)){
+        const root=await storage.get(keys.filter(key=>key===SCHEMA_KEY||key===JOURNAL_KEY||key==='books'||currentKeys.has(key)||key.startsWith(BOOK_PREFIX)));
+        if(root[SCHEMA_KEY]===1&&root[JOURNAL_KEY]==null)return root;
+      }
+    }
+    return storage.get(null);
+  }
   async function migrate(storage){
-    let data=await storage.get(null);
+    let data=await initialSnapshot(storage);
     if(!own(data,SCHEMA_KEY)){
       requireValid(!data[JOURNAL_KEY],'journal without version');
       validateV1(data,{unversioned:true});
