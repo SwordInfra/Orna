@@ -21,10 +21,11 @@ try {
       await record({ state: 'fallback', originalUrl: info.originalUrl, bytes: data.byteLength });
       await api.abortAndFallbackToNativeHandler();
     } else {
-      const doc = await pdfjs.getDocument({ data, isEvalSupported: false,
+      const task = pdfjs.getDocument({ data, isEvalSupported: false,
         cMapUrl: chrome.runtime.getURL('vendor/cmaps/'), cMapPacked: true,
         standardFontDataUrl: chrome.runtime.getURL('vendor/standard_fonts/'),
-        wasmUrl: chrome.runtime.getURL('vendor/wasm/'), iccUrl: chrome.runtime.getURL('vendor/iccs/') }).promise;
+        wasmUrl: chrome.runtime.getURL('vendor/wasm/'), iccUrl: chrome.runtime.getURL('vendor/iccs/') });
+      const doc = await task.promise;
       const originalUrl = info?.originalUrl ?? explicit;
       const pageNumber = Number(new URL(originalUrl).hash.match(/^#page=(\d+)$/)?.[1] ?? 1);
       const page = await doc.getPage(pageNumber);
@@ -43,7 +44,7 @@ try {
       await record({ state: 'advanced', originalUrl, page: next.pageNumber,
         initialPage: pageNumber, total: doc.numPages, text, bytes: data.byteLength,
         firstPageMs: Math.round(before-started), nextPageMs: Math.round(performance.now()-before) });
-      await doc.destroy();
+      await task.destroy();
     }
   }
 } catch (error) {

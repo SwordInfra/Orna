@@ -1,11 +1,7 @@
 name: Orna Reader MIME feasibility
 on:
-  pull_request:
-    paths:
-      - 'test/reader-spike/**'
-      - 'test/native-pdf-fixture.mjs'
-      - 'vendor/**'
-      - '.github/workflows/reader-mime-spike.yml'
+  push:
+    branches: [research/orna-reader-mime-268]
   workflow_dispatch:
 permissions:
   contents: read
