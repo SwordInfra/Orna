@@ -66,3 +66,16 @@ export async function resolveOutline(pdf){
   }
   return visit(roots);
 }
+
+export const READER_PAGE_GUTTER=40;
+export function fitReaderScale(pageWidth,availableWidth){
+  if(!Number.isFinite(pageWidth)||pageWidth<=0||!Number.isFinite(availableWidth)||availableWidth<=0)return 1;
+  return Math.min(8,Math.max(.1,(availableWidth-READER_PAGE_GUTTER)/pageWidth));
+}
+export function readerDocumentTitle(source,recordTitle){
+  if(typeof recordTitle==='string'&&recordTitle.trim())return recordTitle.trim();
+  try{
+    const name=decodeURIComponent(new URL(source).pathname.split('/').pop()||'').replace(/\.pdf$/i,'').replace(/\s+/g,' ').trim();
+    return name||'PDF';
+  }catch{return 'PDF';}
+}

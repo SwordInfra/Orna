@@ -30,6 +30,17 @@ const initializing=new WeakMap();
 export function initializeAccountLibraries(raw){
   if(initializing.has(raw))return initializing.get(raw);
   const work=(async()=>{
+    if(typeof raw.getKeys==='function'){
+      const {[LIBRARY_LAYOUT_KEY]:marker}=await raw.get(LIBRARY_LAYOUT_KEY);
+      if(marker!==undefined){
+        if(marker?.version!==VERSION)throw Error('Unsupported account library layout');
+        // The migration is already committed. Only legacy root keys can
+        // need cleanup; no account payload needs to be materialized.
+        const oldKeys=(await raw.getKeys()).filter(isLibraryStorageKey);
+        if(oldKeys.length)await raw.remove(oldKeys);
+        return marker;
+      }
+    }
     let data=await raw.get(null);
     const marker=data[LIBRARY_LAYOUT_KEY];
     if(marker!==undefined&&marker?.version!==VERSION)throw Error('Unsupported account library layout');

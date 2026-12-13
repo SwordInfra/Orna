@@ -21,8 +21,12 @@ export function createRecordStore(storage){
     const values=await storage.get(ids.map(bookKey));
     return ids.map(id=>values[bookKey(id)]).filter(Boolean);
   }
-  async function list(extras=[]){
+  async function readIndex(extras=[]){
     const {[BOOK_INDEX]:index=[],...rest}=await storage.get([BOOK_INDEX,...extras]);
+    return {index,...rest};
+  }
+  async function list(extras=[]){
+    const {index,...rest}=await readIndex(extras);
     return {...rest,books:await getMany(index.map(e=>e.id))};
   }
   async function update(book,previous,extras={}){
@@ -50,5 +54,39 @@ export function createRecordStore(storage){
     if(Object.keys(patch).length)await storage.set(patch);
     if(removed.length)await storage.remove(removed).catch(()=>{});
   }
-  return {get,getMany,list,identities,update,replace};
+  return {get,getMany,list,readIndex,identities,update,replace};
+}
+
+// A page-local cache, never shared between account leases. The authoritative
+// index is reread on every refresh; record change events only invalidate
+// keys. Read actual values from storage rather than trusting event payloads.
+export function createLibrarySnapshotReader(store){
+  let cache=null,dirty=new Set(),tail=Promise.resolve();
+  function invalidate(changes){
+    for(const key of Object.keys(changes))if(key.startsWith(BOOK_PREFIX))dirty.add(key.slice(BOOK_PREFIX.length));
+  }
+  function read(extras=[],{full=true}={}){
+    const task=tail.then(async()=>{
+      const changed=dirty;dirty=new Set();
+      try{
+        const {index,...rest}=await store.readIndex(extras);
+        const previous=full||!cache?new Map():cache;
+        const ids=index.filter(entry=>entry.tracked===true).map(entry=>entry.id);
+        const needed=ids.filter(id=>!previous.has(id)||changed.has(id));
+        const fresh=new Map((await store.getMany(needed)).map(book=>[book.id,book]));
+        const next=new Map();
+        for(const id of ids){
+          // Never resurrect a missing/deleted key from the old snapshot.
+          const book=fresh.get(id)??(!changed.has(id)?previous.get(id):undefined);
+          if(book?.tracked===true)next.set(id,book);
+        }
+        cache=next;
+        return {...rest,books:[...next.values()]};
+      }catch(error){cache=null;throw error;}
+    });
+    // Serialize reads so a late result cannot replace a newer snapshot.
+    tail=task.catch(()=>{});
+    return task;
+  }
+  return {read,invalidate};
 }
