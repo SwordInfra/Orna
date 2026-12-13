@@ -1,5 +1,11 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "自动缩放": "Automatic zoom",
+  "适应页面": "Fit page",
+  "缩放": "Zoom",
+  "正在加载 PDF…": "Loading PDF…",
+  "正在解析 PDF…": "Preparing PDF…",
+  "正在渲染页面…": "Rendering page…",
   "阅读工具栏": "Reading toolbar",
   "目录": "Contents",
   "页码": "Page number",

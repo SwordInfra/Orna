@@ -1,7 +1,7 @@
-import {getDocument,GlobalWorkerOptions,TextLayer} from '../../vendor/pdf.mjs';
 import {openReaderDocument} from './document.mjs';
+import {readReaderBytes,installReaderLoading} from './loading.mjs';
+import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {installReaderView} from './view.mjs';
-import {readerDocumentTitle} from './model.mjs';
 import {parseDirectReader} from './route.mjs';
 import {cloudReaderPath} from '../core.mjs';
 import {createReaderObservations} from './observations.mjs';
@@ -13,7 +13,7 @@ const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
 const abort=new AbortController();
 let session,view,info,accessId,monitor,recordId,closing=false;
-GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
+const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
 const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId,source:info?.originalUrl,...fields});
 const observations=createReaderObservations({send:async sample=>{
@@ -22,11 +22,12 @@ const observations=createReaderObservations({send:async sample=>{
   return result;
 }});
 function error(message,allowFallback=true){
-  status.hidden=false;status.textContent=message;
+  loading.error(message);
+  status.querySelector('button')?.remove();
   if(allowFallback&&!direct&&info&&api?.abortAndFallbackToNativeHandler){
     const button=document.createElement('button');button.textContent=t('返回原生阅读器');
-    button.onclick=()=>api.abortAndFallbackToNativeHandler().catch(()=>{status.textContent=t('无法回退，请重新打开文档。');});
-    status.append(document.createElement('br'),button);
+    button.onclick=()=>api.abortAndFallbackToNativeHandler().catch(()=>{loading.error(t('无法回退，请重新打开文档。'));});
+    status.append(button);
   }
 }
 function stop(){
@@ -43,6 +44,9 @@ async function checkAccess(){
 try{
   const stored=await chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']);
   setLocale(resolveLanguage(stored[LANGUAGE_KEY],chrome.i18n.getUILanguage()));localizeStatic(document);
+  const palette=normalizePalette(stored.readerPalette);document.documentElement.dataset.palette=palette;
+  for(const [key,color] of Object.entries(READER_PALETTES[palette]))document.documentElement.style.setProperty('--'+key,color);
+  loading.stage('opening');
   if(!direct){
     info=await api.getStreamInfo();
     if(info.embedded)throw Error(t('不支持内嵌 PDF。'));
@@ -73,24 +77,23 @@ try{
   }
   // Never refetch arbitrary MIME sources. The explicit cloud route receives a
   // fresh, scoped R2 URL from the existing authorized PDF service only.
+  loading.stage('download');
   const response=direct?await fetch(record.downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store'}):
     await fetch(info.streamUrl,{signal:abort.signal});
-  if(!response.ok)throw Error(t('无法读取 PDF。'));
-  // Bounded buffer policy until the long-document performance gate is complete.
-  const limit=128*1024*1024;
-  if(Number(response.headers.get('content-length')||0)>limit)throw Error(t('暂不支持超过 128 MiB 的 PDF。'));
-  const reader=response.body.getReader(),chunks=[];let total=0;
-  try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit)throw Error(t('暂不支持超过 128 MiB 的 PDF。'));chunks.push(value);}}
-  finally{await reader.cancel().catch(()=>{});}
-  const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}chunks.length=0;
+  const bytes=await readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
+  loading.stage('parse');
+  abort.signal.throwIfAborted();
+  const {getDocument,GlobalWorkerOptions,TextLayer}=await import('../../vendor/pdf.mjs');
+  GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
   const source=direct?location.href:info.originalUrl;
   session=await openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
+  loading.stage('render');
   if(!record?.ok)record=await command('reader-state').catch(()=>null);
   if(closing)throw Error(t('Orna Reader 已关闭。'));
   recordId=record?.recordId;
   view=installReaderView({pdf:session.pdf,source,title:readerDocumentTitle(direct?record.downloadUrl:source,record?.title),TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
-    savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onError:()=>error(t('此页面暂时无法渲染。'))});
+    savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint:loading.complete,onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
-}catch(e){if(!closing)error(e?.message||t('无法读取 PDF。'));}
+}catch(e){if(!closing){stop();error(t(e?.message||'无法读取 PDF。'));}}
 // Also clean up a load that failed before the account monitor was attached.
 addEventListener('pagehide',()=>{observations.close({flush:true});stop();},{once:true});

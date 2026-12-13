@@ -1,5 +1,11 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "自动缩放": "自動ズーム",
+  "适应页面": "ページに合わせる",
+  "缩放": "ズーム",
+  "正在加载 PDF…": "PDF を読み込んでいます…",
+  "正在解析 PDF…": "PDF を解析しています…",
+  "正在渲染页面…": "ページを表示しています…",
   "阅读工具栏": "読書ツールバー",
   "目录": "目次",
   "页码": "ページ番号",

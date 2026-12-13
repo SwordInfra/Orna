@@ -12,6 +12,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {readerScale,PDF_CSS_SCALE} from '../src/reader/model.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -20,15 +21,20 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader');
+const pdf=fixturePdf('Orna Reader',{outline:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0;
+let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return json({});
-  if(req.url==='/cloud-fixture.pdf'){cloudDownloads++;assert.equal(req.headers.authorization,undefined);res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url==='/cloud-fixture.pdf'){
+    cloudDownloads++;assert.equal(req.headers.authorization,undefined);
+    res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});
+    const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
+    finishCloudDownload=()=>res.end(pdf.subarray(half));return;
+  }
   if(req.url.startsWith('/book.pdf')){res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
@@ -113,13 +119,31 @@ try{
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
-  const before=await geometry();assert.ok(Math.abs(before.width-(before.available-40))<=2,'initial PDF fits available width');
+  const before=await geometry();
+  const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
+  const expected=612*readerScale('auto',612,792,before.available,viewportHeight);
+  assert.ok(Math.abs(before.width-expected)<=2,'initial PDF uses bounded automatic zoom');
+  assert.equal(await read("document.querySelector('#fit').dataset.mode"),'auto');
+  assert.equal(await read("document.querySelector('#zoom-label').textContent"),Math.round(expected/612/PDF_CSS_SCALE*100)+'%');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:300,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='false'"),'toolbar auto hides');
   assert.deepEqual(await geometry(),before,'hiding toolbar must not move the PDF');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:2,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='true'"),'toolbar reveals at top');
   assert.deepEqual(await geometry(),before,'revealing toolbar must not move the PDF');
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-(g.available-40))<=2;},'explicit fit width');
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-612*readerScale('page',612,792,g.available,viewportHeight))<=2;},'explicit fit page');
+  await read("document.querySelector('#fit').click()");
+  await wait(()=>read("document.querySelector('#fit').dataset.mode==='auto' && document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')!==null"),'return to auto zoom');
+  await wait(()=>read("!document.querySelector('#outline-toggle').disabled"),'outline resolved');
+  await read("document.querySelector('#outline-toggle').click()");
+  const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('#outline button')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('#outline button')).lineHeight),nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width})");
+  assert.ok(outline.font>=15&&outline.line>=23&&outline.nested&&outline.width>=260,JSON.stringify(outline));
+  await read("document.querySelector('#outline-toggle').click()");
+  await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
+
   const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
   await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
   await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
@@ -175,8 +199,14 @@ try{
   assert.equal(cloudOpen.ok,true,JSON.stringify(cloudOpen));
   const top=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record=')),'cloud Reader top-level page');
   const cloudRead=await attach(top.targetId);
+  const loading=await wait(async()=>{const state=await cloudRead("({stage:document.querySelector('#status')?.dataset.stage,visible:!document.querySelector('#status')?.hidden,progress:parseInt(document.querySelector('#loading-detail')?.textContent),logo:document.querySelector('#loading-logo')?.complete,animation:getComputedStyle(document.querySelector('#loading-logo')).animationName,painted:!!document.querySelector('.pdf-page[data-painted=true]')})");return state.stage==='download'&&state.logo&&state.progress>0&&state.progress<100&&state;},'real download progress before first page');
+  assert.ok(loading.visible&&!loading.painted);
+  assert.equal(loading.animation,'orna-breathe');
+  assert.equal(loading.progress,Math.floor(100*Math.floor(pdf.length/2)/pdf.length));
+  finishCloudDownload();
   await wait(()=>cloudRead("!!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'cloud PDF rendered');
   assert.equal(await cloudRead('document.title'),cloudName);
+  assert.equal(await cloudRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready'"),true);
   const browserTab=await wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.includes('/src/reader/reader.html?record=')&&t.title==="+JSON.stringify(cloudName)+"))"),'actual browser tab book title');
   assert.ok(!browserTab.url.includes('X-Amz-'));
   assert.equal(cloudDownloads,1);

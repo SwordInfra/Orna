@@ -104,9 +104,7 @@ Cross-device cloud acceptance remains open.
 The toolbar is a purple overlay that hides 1.2 seconds after interaction
 ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
-resize the scroll viewport. The initial zoom fits the available reading width
-with a 40 CSS-pixel total gutter; each page is fitted independently. Manual
-zoom leaves fit mode, the fit control restores it.
+resize the scroll viewport. Initial zoom uses a bounded automatic scale (see the following section).
 
 A MIME handler runs in a browser-managed frame. Its document title does not
 reliably control the outer browser tab (the built-in PDF viewer has a private
@@ -128,3 +126,23 @@ permissions or database migrations are required.
 Browser integration checks inspect the outer tabs API title, fit dimensions,
 overlay stability and tab reuse with a disposable signed-URL transport
 fixture. Production document bytes and credentials are not used.
+
+
+## Reading layout and opening feedback
+
+Automatic zoom uses the PDF.js viewer convention: 96/72 CSS pixels per PDF
+point at 100%, fit available width for portrait pages with a 125% cap, and
+fit both dimensions for landscape. This is an explicit Orna policy, not a
+claim about Edge's proprietary default calculation. One document-wide scale
+preserves relative page sizes. The existing fit control cycles width, page
+and automatic modes; zoom buttons select manual scale. Directory text is
+15px at 1.6 line height. The outline stays collapsible.
+
+Opening, receiving bytes, parsing and painting the first page retain a
+centered breathing Orna logo and short localized status, without a card or
+progress bar. Download percentage is based only on actual bytes and a
+trustworthy content length; unknown size shows received bytes. First paint
+dismisses the loader; individual pending pages use a smaller matching logo.
+Reduced-motion preferences disable the animation. The current buffer cap
+and single-request MIME behavior remain unchanged. Streaming first-page
+render before the entire PDF has arrived is not implemented here.
