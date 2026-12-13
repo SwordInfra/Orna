@@ -410,14 +410,15 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const candidate=trackedReaderBook(await records.identities(),message.source,scope);
       const book=candidate&&await records.get(candidate.id);
       if(!trackedReaderBook(book?[book]:[],message.source,scope))return {tracked:false};
-      if(message.type==='reader-state')return {tracked:true,page:book.progress?.page,title:book.title};
+      if(message.type==='reader-state')return {tracked:true,recordId:book.id,page:book.progress?.page,title:book.title};
+      if(message.recordId!==undefined&&message.recordId!==book.id)return {tracked:false};
       const next=readerProgress(book,message.page,message.operationAt);
       if(next!==book){
         await records.update(next,book);
         invalidateNativeCache();
         cloudLifecycle.mark([book.id]);
       }
-      return {tracked:true};
+      return {tracked:true,recordId:book.id};
     }
     case 'resolve-pdf-reader': {
       const tab=await chrome.tabs.get(message.tabId);

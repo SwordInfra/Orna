@@ -95,6 +95,8 @@ try{
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
+  const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
+  await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
   await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
   const themed=await wait(async()=>{const s=await state();return s.palette==='green'&&s.rendered&&s;},'whole page palette');
   assert.equal(themed.toolbar,initial.toolbar);
@@ -105,6 +107,36 @@ try{
   await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page 3';document.querySelector('#search-panel').requestSubmit()");
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=5"));
+  await wait(()=>savedPage(3),'backward page persisted');
+  // Opening the original URL without a fragment must restore the durable page.
+  const oldTarget=target.targetId;
+  await send('Target.createTarget',{url});
+  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.url.includes(extension.id+'/src/reader/reader.html')),'reopened Orna Reader');
+  const resumed=await attach(restored.targetId);
+  await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
+  // A view bound to a removed record must not write to a newly enrolled
+  // record for the same URL.
+  const remove=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'remove-book',bookId:"+JSON.stringify(enroll.book.id)+"}))");
+  assert.equal(remove.ok,true);
+  const reenroll=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'enroll-link',url:"+JSON.stringify(url)+",title:'Re-enrolled PDF',shelfId:'reading'}))");
+  assert.equal(reenroll.ok,true);
+  assert.notEqual(reenroll.book.id,enroll.book.id);
+  await resumed("document.querySelector('#next').click()");
+  await wait(()=>resumed("document.querySelector('#page-number').value==='4'"),'old view navigates after reenrollment');
+  await sleep(700);
+  assert.equal(await savedPage(4),false,'old view cannot write to the replacement record');
+  // Change account preference using the real settings refresh path. Chrome
+  // ignores saved off while Edge returns to native. Cloud Sync is off throughout.
+  preference=false;
+  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return (await handler())===!edge;},'browser-specific saved off');
+  if(edge){
+    preference=true;
+    await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'Edge re-enabled');
+  }
+  eligible=false;
+  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return !(await handler());},'entitlement loss disables Reader');
+  eligible=true;
+  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'entitlement recovery re-enables Reader');
   // Real credential loss must disable interception and invalidate open Reader.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(async()=>!(await handler()),'logout disables MIME handler');

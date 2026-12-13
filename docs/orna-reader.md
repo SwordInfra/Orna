@@ -70,7 +70,7 @@ through the serialized library controller for already enrolled PDFs only.
 Native samplers are suppressed while the custom Reader is effective, and direct
 page writes mark the native restore baseline pending.
 
-The account preference is managed in Orna Console > Reading (Website #253).
+The account preference is managed in Orna Console > Reader (Website #253).
 Deploy its additive migration before enabling a normal release; no separate
 QA extension, new login or manual test configuration is required.
 
@@ -79,3 +79,21 @@ local fixture account API and verifies initial disabled state, entitlement
 activation, MIME rendering, text, palette, page progress, search and logout.
 This does not substitute for the release gate or prove production entitlement
 and complex-document acceptance.
+
+
+## Progress reliability (#272)
+
+The view distinguishes a newly requested valid page anchor from restoration of
+an already saved page. A newly requested anchor is reported after it renders,
+even if no subsequent turn occurs. Routine restoration does not create a new
+operation. During reading, page observations coalesce within a bounded 180 ms
+window; continuous scrolling cannot defer the write indefinitely. Failed
+messages retry the newest observation at its original operation timestamp,
+up to three retries. A visibility change or pagehide flushes pending work on
+a best-effort basis; abrupt process termination is not a durability guarantee.
+An already bound Reader session includes the record ID with writes, so removal
+and re-enrollment of the same URL cannot redirect its old observations.
+The existing account/operation-time validation and native restore fences still
+apply. Browser tests cover backwards navigation, reopen without a page anchor,
+record replacement, Edge preference changes, entitlement loss and recovery.
+Cross-device cloud acceptance remains open.
