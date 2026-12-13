@@ -22,7 +22,9 @@ try{
   await page.goto('chrome-extension://'+new URL(worker.url()).host+'/index.html');
   const result=await page.evaluate(async()=>{
     const {openLibraryDatabase,createIndexedLibrary}=await import('/src/indexeddb-library.mjs');
-    const {initializeAccountLibraries,openAccountLibrary}=await import('/src/account-library-storage.mjs');
+    const {initializeAccountLibraries,openAccountLibrary,libraryStorageKey}=await import('/src/account-library-storage.mjs');
+    const {migrateAccountLibrary}=await import('/src/indexeddb-migration.mjs');
+    const {identity,bookKey,BOOK_INDEX}=await import('/src/record-store.mjs');
     const {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY}=await import('/src/account-client.mjs');
     await initializeAccountLibraries(chrome.storage.local);
     await chrome.storage.local.set({[ACCOUNT_EPOCH_KEY]:'guest'});
@@ -58,12 +60,39 @@ try{
     const other=await a.query();
     db.close();
     const reopened=await openLibraryDatabase(),again=createIndexedLibrary(reopened,await openAccountLibrary(chrome.storage.local));
-    const restored=await again.get('999');reopened.close();
+    const restored=await again.get('999');
+    // Real chrome.storage.local -> real IndexedDB, with interrupted cleanup
+    // and a subsequent authoritative edit before reopening the database.
+    await chrome.storage.local.set({[ACCOUNT_KEY]:{token:'b'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'B'}},[ACCOUNT_EPOCH_KEY]:'B'});
+    const lease=await openAccountLibrary(chrome.storage.local);
+    const legacy=books.slice(0,700);
+    const scoped=key=>libraryStorageKey(lease.owner,key);
+    await lease.set({[BOOK_INDEX]:legacy.map(identity),...Object.fromEntries(legacy.map(b=>[bookKey(b.id),b])),
+      shelves:[{id:'reading',name:'Reading'}],ornaCloudProgressV1:{pending:{'0':3}}});
+    const raw={
+      getKeys:()=>chrome.storage.local.getKeys(),
+      get:keys=>chrome.storage.local.get(keys),
+      remove:async keys=>{await chrome.storage.local.remove(keys.slice(0,3));throw Error('cleanup interrupted');}
+    };
+    let interrupted=false;
+    try{await migrateAccountLibrary(reopened,raw,lease,{assertExclusive:async()=>{}});}
+    catch(e){interrupted=e.message==='cleanup interrupted';}
+    const b=createIndexedLibrary(reopened,lease);
+    await b.mutate({puts:[{...legacy[0],title:'Updated after cutover'}]});
+    reopened.close();
+    const resumed=await openLibraryDatabase();
+    const migration=await migrateAccountLibrary(resumed,chrome.storage.local,lease,{assertExclusive:async()=>{}});
+    const migrated=createIndexedLibrary(resumed,lease);
+    const remaining=(await chrome.storage.local.getKeys()).filter(key=>key.startsWith(scoped('')));
+    const migratedResult={interrupted,phase:migration.phase,count:(await migrated.query()).total,
+      title:(await migrated.get('0')).title,pending:(await migrated.getMetadata(['ornaCloudProgressV1'])).ornaCloudProgressV1.pending['0'],remaining:remaining.length};
+    resumed.close();
     return {revision:reading.revision,total:reading.total,ids:reading.items.map(b=>b.id),counts:reading.readingCounts,
-      rollback,title,rejected,other:other.total,restored:restored.title};
+      rollback,title,rejected,other:other.total,restored:restored.title,migratedResult};
   });
   assert.deepEqual(result,{revision:11,total:10,ids:['9','8','7','6','5'],
     counts:{all:1000,unread:495,reading:495,finished:10},rollback:true,title:'Record 999',
-    rejected:true,other:1,restored:'Private account A'});
-  console.log('Native IndexedDB transaction, counters, scope and restart checks passed.');
+    rejected:true,other:1,restored:'Private account A',
+    migratedResult:{interrupted:true,phase:'complete',count:700,title:'Updated after cutover',pending:3,remaining:0}});
+  console.log('Native IndexedDB transaction, counters, scope, migration recovery and restart checks passed.');
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}
