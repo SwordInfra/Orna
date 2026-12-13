@@ -76,3 +76,17 @@ test('normal-tab account callback and cancellation wait for schema readiness',as
     assert.equal(reads.length,fail?0:2);
   }
 });
+
+test('committed startup skips all 10000 account-owned record payloads on storage with getKeys',async()=>{
+  const data={[SCHEMA_KEY]:1,[LIBRARY_LAYOUT_KEY]:{version:1,legacyOwner:null}};
+  for(let i=0;i<10000;i++)data[libraryStorageKey(i%2?'account:A':'guest','book:'+i)]={id:String(i),title:'Book '+i};
+  const f=fixture(data);
+  chrome.storage.local.getKeys=async()=>Object.keys(data);
+  try{
+    await import('../src/background.js?scoped-startup-fast-path');
+    assert.equal((await f.send('orna-schema','ready')).ok,true);
+    assert.equal(f.reads.filter(keys=>keys===null).length,0);
+    assert.ok(f.reads.flat().every(key=>!key.startsWith('ornaLibrary:')));
+    assert.equal(Object.keys(data).filter(key=>key.startsWith('ornaLibrary:')).length,10000);
+  }finally{f.restore();}
+});

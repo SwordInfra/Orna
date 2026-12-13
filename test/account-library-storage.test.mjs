@@ -166,3 +166,19 @@ test('incremental reader cannot return cached account records after a scope chan
   f.data[ACCOUNT_KEY]=account('B');f.data[ACCOUNT_EPOCH_KEY]='b';
   await assert.rejects(reader.read([],{full:false}),/scope/i);
 });
+
+test('initialized account layout startup removes leftover root keys without loading any scoped records',async()=>{
+ const data={ [LIBRARY_LAYOUT_KEY]:{version:1,legacyOwner:'quarantine'},bookIndex:[],[bookKey('legacy')]:{id:'legacy'},
+  [libraryStorageKey('account:A',bookKey('secret'))]:{id:'secret',title:'Private'} };
+ const reads=[],removes=[];
+ const raw={
+  getKeys:async()=>Object.keys(data),
+  get:async keys=>{reads.push(keys);return structuredClone(keys===null?data:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]])));},
+  set:async patch=>Object.assign(data,patch),
+  remove:async keys=>{removes.push(keys);for(const key of keys)delete data[key];}
+ };
+ assert.equal((await initializeAccountLibraries(raw)).version,1);
+ assert.deepEqual(reads,[LIBRARY_LAYOUT_KEY]);
+ assert.deepEqual(removes,[[BOOK_INDEX,bookKey('legacy')]]);
+ assert.equal(data[libraryStorageKey('account:A',bookKey('secret'))].title,'Private');
+});
