@@ -1,4 +1,6 @@
 import {scopedReaderAllowed,mimeApi} from './reader/runtime.mjs';
+import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} from './reader/route.mjs';
+import {pageFromAnchor} from './reader/model.mjs';
 import {matchingReaderSource} from './reader/policy.mjs';
 import {readerProgress,trackedReaderBook} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
@@ -44,6 +46,10 @@ const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
 const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress}=services;
+const readerBase=chrome.runtime.getURL('src/reader/reader.html');
+const readerHandoffs=createCloudReaderHandoffs();
+const readerRoute={base:readerBase,accessId:services.lease.accessId};
+const ownReader=raw=>{const route=parseDirectReader(raw,readerBase);return route?.accessId===readerRoute.accessId?route:null;};
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
   return cloudProgress.sync({bookIds,signal});
@@ -340,11 +346,13 @@ ready.then(async () => {
   }
 }).catch(reportError);
 async function updateKnownTab(tab) {
-  const url = tab?.url || tab?.pendingUrl;
-  if (!describeRecordUrl(url)&&!cloudReaderPath(url)) return;
+  const raw = tab?.url || tab?.pendingUrl;
+  const direct=ownReader(raw);
+  if (!direct&&!describeRecordUrl(raw)&&!cloudReaderPath(raw)) return;
   await serialWrite(async () => {
     await ready;
     const { books = [] } = await records.list();
+    const url=direct?books.find(b=>b.id===direct.bookId&&b.tracked)?.url:raw;
     const next = touchTrackedBook(books, url, Date.now());
     if (next !== books) await records.replace(next,{},books);
   });
@@ -403,14 +411,43 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
     case 'reader-state':
     case 'reader-progress': {
       if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not entitled');
-      if(!Number.isInteger(sender?.tab?.id)||!matchingReaderSource(message.source,sender.tab.pendingUrl||sender.tab.url))throw Error('Reader source changed');
+      if(!Number.isInteger(sender?.tab?.id))throw Error('Reader source changed');
       const tab=await chrome.tabs.get(sender.tab.id);
-      if(!matchingReaderSource(message.source,tab.pendingUrl||tab.url))throw Error('Reader source changed');
-      const scope=cloudReaderPath(message.source)?await pdfStorage.sessionScope():null;
-      const candidate=trackedReaderBook(await records.identities(),message.source,scope);
-      const book=candidate&&await records.get(candidate.id);
-      if(!trackedReaderBook(book?[book]:[],message.source,scope))return {tracked:false};
-      if(message.type==='reader-state')return {tracked:true,recordId:book.id,page:book.progress?.page,title:book.title};
+      const direct=ownReader(sender.url);
+      let book;
+      if(direct){
+        // A normal extension tab must match the exact account-bound route.
+        // Resolve a new URL only through the current authorized PDF service.
+        const current=ownReader(tab.pendingUrl||tab.url);
+        if(sender.frameId!==0||current?.bookId!==direct.bookId)throw Error('Reader source changed');
+        book=await records.get(direct.bookId);
+        if(!book?.tracked||recordKind(book)!=='pdf')return {tracked:false};
+        if(message.type==='reader-state'){
+          const state=await pdfStorage.snapshot();
+          const pending=readerHandoffs.take(book.id,readerRoute.accessId);
+          const usePending=pending&&pending.scope===state.scope&&(cloudLocalPdf(book)?state.localEnabled:state.enabled&&state.preference==='cloud');
+          const source=usePending?pending:await pdfStorage.open(book,{signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
+          if(!source||source.scope!==await pdfStorage.sessionScope()||!await scopedReaderAllowed(chrome.storage.local))throw Error('Cloud PDF unavailable');
+          const latest=await chrome.tabs.get(tab.id);
+          if(ownReader(latest.pendingUrl||latest.url)?.bookId!==direct.bookId)throw Error('Reader source changed');
+          await assertActive();
+          return {tracked:true,recordId:book.id,page:book.progress?.page,title:book.title,downloadUrl:source.url};
+        }
+      }else{
+        if(sender.url!==readerBase||!matchingReaderSource(message.source,sender.tab.pendingUrl||sender.tab.url)||!matchingReaderSource(message.source,tab.pendingUrl||tab.url))throw Error('Reader source changed');
+        const scope=cloudReaderPath(message.source)?await pdfStorage.sessionScope():null;
+        const candidate=trackedReaderBook(await records.identities(),message.source,scope);
+        book=candidate&&await records.get(candidate.id);
+        if(!trackedReaderBook(book?[book]:[],message.source,scope))return {tracked:false};
+        if(message.type==='reader-state'&&scope&&cloudReaderPath(message.source)){
+          // Cloud documents are repeatable and can be re-signed; other MIME
+          // streams (including POST and one-shot URLs) must never be replayed.
+          const next=directReaderUrl(readerBase,book.id,readerRoute.accessId,pageFromAnchor(message.source,10000000));
+          await assertActive();await chrome.tabs.update(tab.id,{url:next});
+          return {redirected:true};
+        }
+        if(message.type==='reader-state')return {tracked:true,recordId:book.id,page:book.progress?.page,title:book.title};
+      }
       if(message.recordId!==undefined&&message.recordId!==book.id)return {tracked:false};
       const next=readerProgress(book,message.page,message.operationAt);
       if(next!==book){
@@ -423,6 +460,11 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
     case 'resolve-pdf-reader': {
       const tab=await chrome.tabs.get(message.tabId);
       if(!tab?.active||tab.url!==message.expectedUrl)return {reader:null};
+      const route=ownReader(tab.url);
+      if(route&&await scopedReaderAllowed(chrome.storage.local)){
+        const book=await records.get(route.bookId),latest=await chrome.tabs.get(tab.id);
+        return {reader:book?.tracked&&recordKind(book)==='pdf'&&latest.active&&latest.url===tab.url?{bookId:book.id,scope:await pdfStorage.sessionScope()}:null};
+      }
       const scope=cloudReaderPath(tab.url)?await pdfStorage.sessionScope():null;
       const candidate=matchTrackedPdfTab(await records.identities(),tab,scope);
       const book=candidate&&await records.get(candidate.id);
@@ -448,8 +490,9 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const loginScope=online||existing.cloudReader||nativeCache?.scope?await pdfStorage.sessionScope():null;
       const useCloud=online&&Boolean(loginScope);
       const scopedExisting=existing.cloudReader&&existing.cloudReader.scope!==loginScope?{...existing,cloudReader:undefined}:existing;
-      if(await focusOpenRecord(scopedExisting,chrome,assertActive)){timings.reusedTab=true;return finish();}
-      const native=await directReaderActive()?null:getBrowserAdapter().nativeProgress;
+      const useReader=await directReaderActive();
+      if(await focusOpenRecord(scopedExisting,chrome,assertActive,useReader?readerRoute:undefined)){timings.reusedTab=true;return finish();}
+      const native=useReader?null:getBrowserAdapter().nativeProgress;
       let refreshed={sampled:false};
       let start=performance.now();
       if(recordKind(existing)==='pdf'&&native&&(existing.url||existing.cloudReader?.nativeKey)){
@@ -506,7 +549,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       if(!book?.tracked)throw Error('记录不存在。');
       // Native progress collection may take time; check again before create.
       const scopedBook=book.cloudReader&&book.cloudReader.scope!==await pdfStorage.sessionScope()?{...book,cloudReader:undefined}:book;
-      if(await focusOpenRecord(scopedBook,chrome,assertActive)){timings.reusedTab=true;return finish();}
+      if(await focusOpenRecord(scopedBook,chrome,assertActive,useReader?readerRoute:undefined)){timings.reusedTab=true;return finish();}
       if(cloud&&await pdfStorage.sessionScope()!==loginScope)cloud=null;
       if(!cloud&&!book.url)throw Error('本地源路径和云端 PDF 均不可用。');
       const target=cloud?{...book,url:cloud.url}:book;
@@ -533,7 +576,16 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       // Save the destination alias/guard before opening, so a fast native
       // viewer cannot publish an initialization row under the old identity.
       if(armed!==book)await records.update(armed,book);
-      try{await assertActive();await chrome.tabs.create({url:readingUrl(target)});}
+      try{
+        await assertActive();
+        if(cloud&&useReader&&await directReaderActive()){
+          readerHandoffs.put(book.id,readerRoute.accessId,cloud);
+          await chrome.tabs.create({url:directReaderUrl(readerBase,book.id,readerRoute.accessId)});
+        }else{
+          // Preserve original URL and page-anchor resume for native/MIME navigation.
+          await chrome.tabs.create({url:readingUrl(target)});
+        }
+      }
       catch(error){if(armed!==book)await records.update(book,armed);throw error;}
       return finish();
     }
@@ -687,7 +739,7 @@ async function scheduleLibrarySync(){
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
-  if(['reader-state','reader-progress'].includes(message.type)&&_sender.url!==chrome.runtime.getURL('src/reader/reader.html'))return false;
+  if(['reader-state','reader-progress'].includes(message.type)&&!readerPage(_sender.url,readerBase))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
@@ -745,7 +797,8 @@ async function readingTick() {
     url = tab?.url;
   }
   const { books = [] } = await records.list();
-  url = findTrackedRecord(books, url)?.url ?? null;
+  const direct=ownReader(url);
+  url = (direct?books.find(b=>b.id===direct.bookId&&b.tracked):findTrackedRecord(books, url))?.url ?? null;
 
   const { readingSample } = await chrome.storage.session.get('readingSample');
   await chrome.storage.session.set({ readingSample: { url, time: now } });

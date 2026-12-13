@@ -97,3 +97,34 @@ The existing account/operation-time validation and native restore fences still
 apply. Browser tests cover backwards navigation, reopen without a page anchor,
 record replacement, Edge preference changes, entitlement loss and recovery.
 Cross-device cloud acceptance remains open.
+
+
+## First release feedback
+
+The toolbar is a purple overlay that hides 1.2 seconds after interaction
+ends and appears when the pointer moves into the upper edge. Keyboard focus,
+text input and open search/palette popovers hold it visible. Hiding does not
+resize the scroll viewport. The initial zoom fits the available reading width
+with a 40 CSS-pixel total gutter; each page is fitted independently. Manual
+zoom leaves fit mode, the fit control restores it.
+
+A MIME handler runs in a browser-managed frame. Its document title does not
+reliably control the outer browser tab (the built-in PDF viewer has a private
+title API). For an entitled cloud-backed saved record, open a normal Orna
+Reader extension tab with only the record ID and session fence in its URL.
+The title is the saved record title, with a decoded filename fallback.
+Resolve the actual bytes through the existing authorized PDF storage service.
+A short-lived one-use in-memory handoff reuses freshly signed URLs from
+continue-reading; after worker restart/reload, request a fresh URL. Never
+store signed download URLs in browser history or accept a caller-supplied
+arbitrary URL in this route. Preserve record identity and the original
+progress model; old account sessions cannot reopen or update a record.
+A recognized cloud MIME navigation may transition to that route before
+consuming the stream. Ordinary online/local PDF navigation keeps the MIME
+stream, including single-use URLs and POST, and may retain a browser-generated
+outer tab title. The public MIME API exposes no title setter. No new
+permissions or database migrations are required.
+
+Browser integration checks inspect the outer tabs API title, fit dimensions,
+overlay stability and tab reuse with a disposable signed-URL transport
+fixture. Production document bytes and credentials are not used.

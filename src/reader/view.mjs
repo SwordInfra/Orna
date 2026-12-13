@@ -1,7 +1,8 @@
-import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline} from './model.mjs';
+import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,fitReaderScale} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
+import {installToolbarOverlay} from './toolbar.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onError=()=>{}}){
@@ -9,14 +10,16 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
-  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,fit=false,observeInitial=initial.observe;
+  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,fit=true,fitAvailable=0,observeInitial=initial.observe;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
   let observer,rendering=false,closed=false;
   const failed=new Set();
   const slots=[],active=new Map(),sections=[];
   const palettePanel=el('palette-panel');
+  const toolbar=installToolbarOverlay(document,controller.signal);
   function toggle(id,button,open){
     el(id).hidden=!open;el(button).setAttribute('aria-expanded',String(open));
+    if(id!=='outline'){if(open)toolbar.show();else toolbar.release();}
   }
   function applyPalette(value,store){
     palette=normalizePalette(value);root.dataset.palette=palette;
@@ -31,7 +34,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     palettePanel.append(button);
   }
   applyPalette(palette,false);
-  el('document-title').textContent=title;document.title=title+' · Orna Reader';
+  el('document-title').textContent=title;document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
   el('search-toggle').onclick=()=>{toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',el('search-panel').hidden);if(!el('search-panel').hidden)el('search-input').focus();};
   el('outline-toggle').onclick=()=>{toggle('outline','outline-toggle',el('outline').hidden);if(fit)fitWidth();};
@@ -42,6 +45,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     let selected=null;
     for(const item of sections)if(item.page<=number&&(!selected||item.page>=selected.page))selected=item;
     for(const item of sections)item.button.setAttribute('aria-current',String(item===selected));
+    el('zoom-label').textContent=Math.round((slots[number-1]?scaleFor(slots[number-1]):scale)*100)+'%';
     if(changed&&notify){observeInitial=false;onPage(number);}
   }
   function jump(number){
@@ -73,7 +77,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       const base=page.getViewport({scale:1});slot.width=base.width;slot.height=base.height;
       sizeSlot(slot);
       const colors=READER_PALETTES[palette];
-      const {viewport}=await renderReaderPage(page,state.canvas,{scale,dpr:Math.min(devicePixelRatio||1,2),maxPixels:4000000,signal:state.abort.signal,
+      const {viewport}=await renderReaderPage(page,state.canvas,{scale:scaleFor(slot),dpr:Math.min(devicePixelRatio||1,2),maxPixels:4000000,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
       if(state.abort.signal.aborted||version!==epoch)return;
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
@@ -88,7 +92,8 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!state.done&&active.get(number)===state){discard(number);}
     }
   }
-  function sizeSlot(slot){slot.node.style.width=slot.width*scale+'px';slot.node.style.height=slot.height*scale+'px';}
+  function scaleFor(slot){return fit?fitReaderScale(slot.width,fitAvailable):scale;}
+  function sizeSlot(slot){const factor=scaleFor(slot);slot.node.style.width=slot.width*factor+'px';slot.node.style.height=slot.height*factor+'px';}
   function schedule(){
     if(scheduled||closed)return;scheduled=true;
     requestAnimationFrame(()=>{scheduled=false;void update();});
@@ -106,21 +111,21 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     finally{rendering=false;if(!closed&&slots.length&&[current,current-1,current+1].some(n=>n>=1&&n<=slots.length&&!active.has(n)&&!failed.has(n)))schedule();}
   }
   function invalidate(){
+    const anchor=slots[current-1]?.node;
+    const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.offsetHeight)):0;
     epoch++;failed.clear();for(const n of [...active.keys()])discard(n);
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
-    el('zoom-label').textContent=Math.round(scale*100)+'%';
-    if(slots.length)jump(current);
+    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.offsetHeight;setCurrent(current,false);schedule();}
   }
-  function zoom(value){fit=false;scale=Math.min(3,Math.max(.35,value));invalidate();}
+  function zoom(multiplier){const base=slots[current-1]?scaleFor(slots[current-1]):scale;fit=false;scale=Math.min(8,Math.max(.1,base*multiplier));invalidate();}
   function fitWidth(){
-    fit=true;const slot=slots[current-1];if(!slot)return;
-    const next=Math.min(3,Math.max(.35,(scroller.clientWidth-44)/slot.width));
-    if(Math.abs(next-scale)<.001)return;scale=next;invalidate();
+    const next=scroller.clientWidth;if(fit&&next===fitAvailable)return;
+    fit=true;fitAvailable=next;if(slots.length)invalidate();
   }
   el('previous').onclick=()=>jump(current-1);el('next').onclick=()=>jump(current+1);
   el('page-number').onchange=()=>{jump(Number(el('page-number').value));el('page-number').value=String(current);};
   el('page-number').onkeydown=event=>{if(event.key==='Enter'){el('page-number').blur();}};
-  el('zoom-out').onclick=()=>zoom(scale/1.15);el('zoom-in').onclick=()=>zoom(scale*1.15);el('fit').onclick=fitWidth;
+  el('zoom-out').onclick=()=>zoom(1/1.15);el('zoom-in').onclick=()=>zoom(1.15);el('fit').onclick=fitWidth;
   scroller.addEventListener('scroll',schedule,{passive:true,signal:controller.signal});
   document.addEventListener('keydown',event=>{
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();}
@@ -167,6 +172,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
     if(closed)return;
+    fitAvailable=scroller.clientWidth;
     const fragment=document.createDocumentFragment();
     for(let n=1;n<=pdf.numPages;n++){
       const node=document.createElement('div');node.className='pdf-page';node.dataset.page=String(n);
