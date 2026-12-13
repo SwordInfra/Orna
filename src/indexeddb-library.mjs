@@ -37,7 +37,7 @@ export function openLibraryDatabase({factory=globalThis.indexedDB}={}){
     };
   });
 }
-function transact(db,mode,run){
+async function transact(db,mode,run){
   const tx=db.transaction([RECORDS,STATE,META],mode);
   const committed=new Promise((resolve,reject)=>{
     tx.oncomplete=resolve;
@@ -47,7 +47,10 @@ function transact(db,mode,run){
   // chrome.storage: the transaction may auto-commit.
   const result=Promise.resolve().then(()=>run(tx.objectStore(RECORDS),tx.objectStore(STATE),tx.objectStore(META)));
   result.catch(()=>{try{tx.abort();}catch{}});
-  return Promise.all([result,committed]).then(([value])=>value);
+  const [operation,completion]=await Promise.allSettled([result,committed]);
+  if(operation.status==='rejected')throw operation.reason;
+  if(completion.status==='rejected')throw completion.reason;
+  return operation.value;
 }
 // Domain values are plain structured-cloneable objects and arrays. Treat
 // unknown object types conservatively as changed rather than drop a write.
@@ -179,6 +182,8 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       metaKeys.forEach(validateMetadata);unique(metaKeys);
       return guarded('readwrite',async(records,state,meta)=>{
+        const migration=await request(state.get(stateKey('migration')));
+        if(migration?.phase==='copied')throw Error('Library migration awaiting cutover');
         const revision=await readRevision(state);
         if(expectedRevision!==undefined&&expectedRevision!==revision)throw Error('Library revision changed');
         const ids=[...puts.map(b=>b.id),...deletes];
@@ -244,5 +249,70 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         return {...result,revision,readingCounts,categoryCounts};
       });
     }
+  };
+}
+
+// Internal migration protocol, deliberately not part of the normal writer API.
+// The caller must hold an exclusive legacy-writer barrier across all phases.
+export function createIndexedLibraryMigration(db,lease,{keyRange=globalThis.IDBKeyRange}={}){
+  const owner=lease?.owner;
+  if(typeof owner!=='string'||!owner||typeof lease.assertActive!=='function'||!keyRange)
+    throw Error('Invalid account library lease');
+  const range=prefix=>keyRange.bound(prefix,[...prefix,[]],false,true);
+  const stateKey=key=>[owner,key];
+  const guarded=async(mode,run)=>{
+    await lease.assertActive();
+    const result=await transact(db,mode,run);
+    await lease.assertActive();
+    return result;
+  };
+  const status=state=>request(state.get(stateKey('migration')));
+  return {
+    status:()=>guarded('readonly',(_records,state)=>status(state)),
+    async copy({books,metadata,manifest}){
+      books=structuredClone(books);metadata=structuredClone(metadata);manifest=structuredClone(manifest);
+      books.forEach(validateBook);unique(books.map(b=>b.id));Object.keys(metadata).forEach(validateMetadata);
+      return guarded('readwrite',async(records,state,meta)=>{
+        const previous=await status(state);
+        if(previous)return previous;
+        const [recordCount,stateCount,metadataCount]=await Promise.all([
+          request(records.count(range([owner]))),request(state.count(range([owner]))),request(meta.count(range([owner])))]);
+        if(recordCount||stateCount||metadataCount)throw Error('Nonempty IndexedDB migration destination');
+        const rows=books.map((book,i)=>recordRow(owner,book,i)),counts={};
+        for(const row of rows)adjustCounts(counts,null,row);
+        const metadataRows=Object.entries(metadata).map(([key,value])=>({owner,key,value}));
+        // Enqueue requests together to avoid an IPC round trip per record.
+        const writes=[...rows.map(row=>()=>records.add(row)),
+          ...metadataRows.map(row=>()=>meta.put(row)),
+          ()=>state.add(counts,stateKey('counts')),
+          ()=>state.add(books.length,stateKey('ordinal')),
+          ()=>state.add(1,stateKey('revision'))];
+        await Promise.all(writes.map(write=>Promise.resolve().then(()=>request(write()))));
+        const [stored,storedMetadata,storedCounts]=await Promise.all([
+          request(records.index('membership').getAll(range([owner]))),
+          request(meta.getAll(range([owner]))),request(state.get(stateKey('counts')))]);
+        if(!equal(stored,rows)||!equal(Object.fromEntries(storedMetadata.map(r=>[r.key,r.value])),metadata)||!equal(storedCounts,counts))
+          throw Error('IndexedDB migration copy verification failed');
+        const marker={version:1,phase:'copied',recordCount:books.length,manifest};
+        await request(state.add(marker,stateKey('migration')));
+        return marker;
+      });
+    },
+    commit:()=>guarded('readwrite',async(_records,state)=>{
+      const marker=await status(state);
+      if(marker?.phase!=='copied')throw Error('Invalid migration cutover state');
+      if(await request(state.get(stateKey('revision')))!==1)throw Error('Migration destination changed');
+      const committed={...marker,phase:'committed'};
+      await request(state.put(committed,stateKey('migration')));
+      return committed;
+    }),
+    complete:()=>guarded('readwrite',async(_records,state)=>{
+      const marker=await status(state);
+      if(marker?.phase==='complete')return marker;
+      if(marker?.phase!=='committed')throw Error('Invalid migration cleanup state');
+      const complete={version:1,phase:'complete',recordCount:marker.recordCount};
+      await request(state.put(complete,stateKey('migration')));
+      return complete;
+    })
   };
 }

@@ -52,21 +52,74 @@ concurrent writes, account isolation, restart and injected quota failure
 after a record write. They also verify that a page-progress update does not
 rewrite aggregate counts.
 
+## Stage 2: restart-safe legacy migration
+
+`src/indexeddb-migration.mjs` implements per-owner migration, but is not
+called by the production worker yet. The integration must hold a genuine
+exclusive writer/lifecycle barrier before entering migration and until
+the durable cutover has been observed. A callback assertion is required;
+it does not itself acquire a cross-context lock. The active account lease
+is checked throughout. The old quarantine namespace is intentionally
+left unchanged and never imported into an active account.
+
+| Durable phase | Source of truth | Recovery after interruption |
+| --- | --- | --- |
+| No marker | Legacy scoped storage | Validate and import again |
+| `copied` | Legacy scoped storage (writes quiesced) | Verify unchanged source, commit cutover |
+| `committed` | IndexedDB | Verify and remove only remaining old keys |
+| `complete` | IndexedDB | No further import or cleanup |
+
+The legacy record index, every referenced record, categories and cloud
+synchronization state are validated before import. Null deletion tombstones
+are not imported. One bounded legacy-owner snapshot is imported in a
+single IndexedDB transaction; records, counts, metadata and the copied
+marker commit together after readback verification. The legacy source is
+read again before cutover. A SHA-256 manifest of individual canonical JSON
+values is persisted with the marker, so cleanup can recognize partially
+removed source keys without re-importing old values or trusting a stale
+source. Cleanup removes up to 256 keys per call and is retryable. After
+cleanup the compact complete marker replaces the manifest. Existing
+destination data without a migration marker, malformed source data or
+unexpected source changes fail closed; no automatic conflict resolution
+or deletion is attempted. A failed import transaction leaves the old
+store untouched. Any new authoritative IndexedDB writes after cutover
+survive cleanup retries.
+
+The migration is lazy per active owner; inactive accounts and credentials,
+device preferences and quarantined records are not modified. The old
+store is currently capped by Chrome's storage quota, and the import uses
+a whole-owner snapshot rather than staging unbounded multi-account
+payloads. Very large legacy owners and real browser storage-pressure
+failures still need qualification. Downgrade to pre-cutover extension
+versions after deletion is not a supported fallback.
+
+Verify:
+
+```sh
+node --test test/indexeddb-library.test.mjs test/indexeddb-migration.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+Unit tests inject a transaction failure, stop after copying, interrupt
+cleanup, reopen the database, check duplicate migration and preserve
+newer target edits. They also cover invalid source, changed legacy
+values, empty libraries, metadata, pathless PDFs and account switches.
+The existing real Chromium fixture now exercises a 700-record legacy
+migration, interrupted cleanup and resumption after reopening.
+
 ## Remaining stages
 
-1. Idempotent, restart-safe per-owner import, verification and durable
-   cutover marker; preserve old bytes until verification, then clean up.
-   No steady-state dual writes. Include quarantined data isolation, actual
-   quota errors and fault recovery in migration acceptance.
-2. Integrate scoped library storage and all writers, including cloud
-   catalog/progress/PDF synchronization and Reader. Coordinate transactions,
-   ownership transitions and committed change notifications with durable
-   revisions; no page sees a partial sync commit.
-3. Query-based library and Popup UI with global filtering, exact ordering
+1. Integrate scoped library storage and all writers, including cloud
+   catalog/progress/PDF synchronization and Reader. Establish the actual
+   exclusive legacy-writer barrier, prevent opening legacy handles after
+   cutover, and coordinate ownership transitions and committed change
+   notifications with durable revisions. No page sees a partial sync
+   commit; no steady-state dual writes.
+2. Query-based library and Popup UI with global filtering, exact ordering
    and page-sized materialization. Validate search and deep pages. Re-run
    #245's real browser capacity and performance matrix before production
    activation. Existing microbenchmark results in #244/#246 are not
    end-to-end page readiness or a storage-capacity guarantee.
 
 No manifest version, extension permissions, browser distribution policy,
-or production storage schema has changed in this stage.
+or production storage route has changed in this stage.
