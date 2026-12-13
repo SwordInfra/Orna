@@ -139,9 +139,16 @@ try{
   await wait(()=>read("document.querySelector('#fit').dataset.mode==='auto' && document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')!==null"),'return to auto zoom');
   await wait(()=>read("!document.querySelector('#outline-toggle').disabled"),'outline resolved');
   await read("document.querySelector('#outline-toggle').click()");
-  const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('#outline button')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('#outline button')).lineHeight),nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width})");
-  assert.ok(outline.font>=15&&outline.line>=23&&outline.nested&&outline.width>=260,JSON.stringify(outline));
-  await read("document.querySelector('#outline-toggle').click()");
+  const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('.outline-link')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('.outline-link')).lineHeight),row:document.querySelector('.outline-row').getBoundingClientRect().height,nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width,selected:document.querySelector('.outline-link[aria-current=location]')?.textContent,expanded:document.querySelector('.outline-expand').getAttribute('aria-expanded')})");
+  assert.ok(outline.font===14&&outline.line===20&&outline.row>=32&&outline.nested&&outline.width>=290,JSON.stringify(outline));
+  assert.equal(outline.selected,'Section Seven');assert.equal(outline.expanded,'true');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'false');
+  assert.equal(await read("document.querySelector('#page-number').value"),'7','collapse must not navigate');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'true');
+  await read("document.querySelector('#outline-close').click()");
+  assert.equal(await read("document.querySelector('#outline').hidden"),true);
   await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
 
   const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");

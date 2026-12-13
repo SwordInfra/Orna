@@ -1,5 +1,8 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "展开章节": "セクションを展開",
+  "折叠章节": "セクションを折りたたむ",
+  "关闭目录": "目次を閉じる",
   "自动缩放": "自動ズーム",
   "适应页面": "ページに合わせる",
   "缩放": "ズーム",

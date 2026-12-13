@@ -25,7 +25,10 @@
   <button id="palette-toggle" title="阅读配色" aria-label="阅读配色" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.2-3.6 1.3 1.3 0 0 1 .8-2.4H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9Z"/><path d="M7 11h.01M10 7h.01M15 7h.01M18 11h.01" stroke-width="2.5"/></svg></button>
 </header>
 <main id="workspace" aria-busy="true">
-  <aside id="outline" aria-label="文档目录" hidden><h2>目录</h2><ul id="outline-items"></ul></aside>
+  <aside id="outline" aria-label="文档目录" hidden>
+    <div class="outline-header"><h2>目录</h2><button id="outline-close" type="button" title="关闭目录" aria-label="关闭目录"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <nav class="outline-scroll" aria-label="文档目录"><ul id="outline-items"></ul></nav>
+  </aside>
   <div id="scroller" tabindex="0" aria-label="PDF 阅读区域"><div id="pages"></div></div>
   <div id="palette-panel" aria-label="阅读配色" hidden></div>
   <form id="search-panel" role="search" hidden><input id="search-input" aria-label="搜索文档" placeholder="搜索文档"><span id="search-count" aria-live="polite"></span><button id="search-prev" type="button" aria-label="上一处">‹</button><button id="search-next" type="submit" aria-label="下一处">›</button></form>

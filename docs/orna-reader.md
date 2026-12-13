@@ -135,8 +135,15 @@ point at 100%, fit available width for portrait pages with a 125% cap, and
 fit both dimensions for landscape. This is an explicit Orna policy, not a
 claim about Edge's proprietary default calculation. One document-wide scale
 preserves relative page sizes. The existing fit control cycles width, page
-and automatic modes; zoom buttons select manual scale. Directory text is
-15px at 1.6 line height. The outline stays collapsible.
+and automatic modes; zoom buttons select manual scale. The outline stays collapsible and uses an Edge-inspired tree layout: 14px text,
+20px line height, minimum 32px row height and 16px indentation per level.
+Long chapter titles wrap. Separate disclosure controls expand/collapse
+branches without navigation; the current chapter gets a full-row highlight
+and brand-colored leading marker. Its ancestors open on chapter changes, not
+on every scroll event. A close control and independently scrolling 300px
+sidebar follow the reading palette. Typography is an Orna design choice
+inspired by the Microsoft Learn PDF reader illustration, not a measured
+copy of the current proprietary Edge CSS.
 
 Opening, receiving bytes, parsing and painting the first page retain a
 centered breathing Orna logo and short localized status, without a card or

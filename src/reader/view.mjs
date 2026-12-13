@@ -3,6 +3,7 @@ import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
+import {createReaderOutline} from './outline.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{}}){
@@ -14,7 +15,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
   let observer,rendering=false,closed=false;
   const failed=new Set();
-  const slots=[],active=new Map(),sections=[];
+  const slots=[],active=new Map();let outlineTree;
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
   function toggle(id,button,open){
@@ -37,14 +38,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('document-title').textContent=title;document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
   el('search-toggle').onclick=()=>{toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',el('search-panel').hidden);if(!el('search-panel').hidden)el('search-input').focus();};
-  el('outline-toggle').onclick=()=>{toggle('outline','outline-toggle',el('outline').hidden);if(mode!=='manual')fitViewport();};
+  function setOutline(open){toggle('outline','outline-toggle',open);if(mode!=='manual')fitViewport();}
+  el('outline-toggle').onclick=()=>setOutline(el('outline').hidden);
+  el('outline-close').onclick=()=>{setOutline(false);el('outline-toggle').focus();};
   function setCurrent(number,notify=true){
     const changed=current!==number;current=number;
     if(document.activeElement!==el('page-number'))el('page-number').value=String(number);
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
-    let selected=null;
-    for(const item of sections)if(item.page<=number&&(!selected||item.page>=selected.page))selected=item;
-    for(const item of sections)item.button.setAttribute('aria-current',String(item===selected));
+    outlineTree?.select(number);
     el('zoom-label').textContent=Math.round(scale/PDF_CSS_SCALE*100)+'%';
     if(changed&&notify){observeInitial=false;onPage(number);}
   }
@@ -182,15 +183,6 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     else void search(value);
   };
   el('search-prev').onclick=()=>showMatch(-1);
-  function addOutline(items,parent){
-    for(const item of items){
-      const li=document.createElement('li'),heading=document.createElement(item.page?'button':'span');
-      heading.textContent=item.title;li.append(heading);parent.append(li);
-      if(item.page){heading.onclick=()=>jump(item.page);sections.push({page:item.page,button:heading});}
-      else heading.className='heading';
-      if(item.children.length){const children=document.createElement('ul');li.append(children);addOutline(item.children,children);}
-    }
-  }
   const ready=(async()=>{
     if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
@@ -206,7 +198,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     setCurrent(current,false);jump(current);
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);
     schedule();
-    void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){addOutline(outline,el('outline-items'));el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
+    void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
   return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

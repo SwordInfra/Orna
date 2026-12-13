@@ -1,5 +1,8 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "展开章节": "Expand section",
+  "折叠章节": "Collapse section",
+  "关闭目录": "Close contents",
   "自动缩放": "Automatic zoom",
   "适应页面": "Fit page",
   "缩放": "Zoom",

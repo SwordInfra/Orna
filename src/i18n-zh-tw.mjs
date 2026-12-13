@@ -1,5 +1,8 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "展开章节": "展開章節",
+  "折叠章节": "摺疊章節",
+  "关闭目录": "關閉目錄",
   "自动缩放": "自動縮放",
   "适应页面": "適應頁面",
   "缩放": "縮放",
