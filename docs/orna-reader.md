@@ -20,19 +20,19 @@ This is developer documentation, not a claim that Reader or Chrome is available 
 
 ## Core boundary (#270)
 
-The initial modules are deliberately not wired to an extension page or MIME
-registration. They do not fetch arbitrary URLs, access accounts, create records,
-persist progress or change the native viewer. The future authorized source
-adapter supplies PDF bytes; the document session owns the PDF.js loading task
+The shared reader core does not fetch arbitrary caller-provided URLs. The
+actual extension MIME entry consumes only the browser-provided stream after
+checking the existing account settings. The authorized source adapter supplies
+PDF bytes; the document session owns the PDF.js loading task
 and closes it on cancellation, load failure or caller teardown. Password
 challenges are delegated to the caller; the core never stores a password.
 Use only packaged resources, no remote code or PDF action execution.
 
 The page renderer limits individual canvas pixels, supports cancellation, and
 returns the logical viewport independently from the raster resolution.
-It currently renders original document colors. Applying the four palette
-tokens to the entire workspace and applying non-destructive page color
-treatment while preserving images is a subsequent view/appearance task.
+The four palette tokens apply to the whole workspace, including the outline,
+while the toolbar remains brand purple. PDF.js pageColors provides the page
+color treatment; complex image fidelity still requires acceptance.
 An individual canvas cap is not a document-wide memory guarantee: the view
 must virtualize pages, cancel stale work and release offscreen allocations.
 
@@ -42,9 +42,9 @@ palette tokens are shared by the future page, surrounding workspace and outline.
 Page progress must be emitted only from an authorized session for a tracked
 record, through the existing progress service (#272).
 
-Remaining work: actual reader view, selectable text and search, authorized
-source/MIME routing, tab identity, account lifecycle and settings, progress,
-palette fidelity, complex/password PDF and memory acceptance, and distribution.
+Remaining acceptance: full account lifecycle, cross-device and cloud progress,
+source/tab identity edge cases, palette fidelity, complex/password PDF and
+memory acceptance, minimum browser versions and distribution.
 The observed Edge fallback refetch requires special care for POST and single-use
 sources. Real branded browsers and platform distribution still gate release.
 
@@ -55,3 +55,27 @@ sources. Real branded browsers and platform distribution still gate release.
   unpacked test extension and packaged synthetic PDF). This tests real document
   loading, page-7 render, text, viewport and cleanup, not MIME handling or account
   authorization. The existing `npm run test:browser` includes it.
+
+## Integrated Reader activation
+
+The normal Orna manifest declares the MIME handler disabled. The background
+reconciles the account-scoped settings snapshot (including the authoritative
+Reader entitlement expiry and saved preference), not the Console browser.
+Missing or expired policy disables it; the initial offline bound is one hour
+and never extends past the server entitlement expiry. Edge follows the saved
+preference; eligible Chrome activates regardless of that preference. Opening
+a Reader page revalidates access before consuming the MIME stream. Existing
+account and record storage remain unchanged; direct observations are routed
+through the serialized library controller for already enrolled PDFs only.
+Native samplers are suppressed while the custom Reader is effective, and direct
+page writes mark the native restore baseline pending.
+
+The account preference is managed in Orna Console > Reading (Website #253).
+Deploy its additive migration before enabling a normal release; no separate
+QA extension, new login or manual test configuration is required.
+
+The real-browser integration workflow builds the actual Orna payload with a
+local fixture account API and verifies initial disabled state, entitlement
+activation, MIME rendering, text, palette, page progress, search and logout.
+This does not substitute for the release gate or prove production entitlement
+and complex-document acceptance.

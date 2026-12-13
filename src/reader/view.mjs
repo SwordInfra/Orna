@@ -1,12 +1,13 @@
 import {READER_PALETTES,normalizePalette,pageFromAnchor,visiblePage,resolveOutline} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
+import {t} from '../i18n.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',savePalette=()=>{},onPage=()=>{},onError=()=>{}}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onError=()=>{}}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
-  let palette=normalizePalette(initialPalette),scale=1,current=pageFromAnchor(source,pdf.numPages)??1,fit=false;
+  let palette=normalizePalette(initialPalette),scale=1,current=pageFromAnchor(source,pdf.numPages)??(Number.isInteger(initialPage)&&initialPage>=1&&initialPage<=pdf.numPages?initialPage:1),fit=false;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
   let observer,rendering=false,closed=false;
   const failed=new Set();
@@ -24,7 +25,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   for(const [key,colors] of Object.entries(READER_PALETTES)){
     const button=document.createElement('button'),swatch=document.createElement('span');
     button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;
-    button.append(swatch,labels[key]);button.onclick=()=>{applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+    button.append(swatch,t(labels[key]));button.onclick=()=>{applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
     palettePanel.append(button);
   }
   applyPalette(palette,false);
@@ -160,7 +161,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }
   }
   const ready=(async()=>{
-    if(pdf.numPages>20000)throw Error('测试版暂不支持超过 20,000 页的 PDF');
+    if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
     if(closed)return;
     const fragment=document.createDocumentFragment();
