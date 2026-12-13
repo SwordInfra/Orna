@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Authorize clearing only recognised synthetic data in the dedicated acceptance account
+        description: Authorize clearing recognised synthetic fixtures (false runs read-only preflight)
         type: boolean
         default: false
         required: true
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   clear:
-    if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main' && inputs.confirm == true
+    if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main'
     environment: orna-production-acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 10

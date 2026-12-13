@@ -4,7 +4,16 @@ import {validateExport} from './production-cloud-export.mjs';
 
 const origin='https://swordlab.dev';
 const clearPath='/api/products/orna/data/v1/clear';
-const inventoryError=()=>Error('Unrecognised or incomplete synthetic fixture inventory; refusing to clear');
+class SafeFailure extends Error{
+ constructor(reason,message='Synthetic fixture inventory check failed',status){super(message);this.reason=reason;this.status=status;}
+}
+const inventoryError=reason=>new SafeFailure(reason);
+const stages=new Set(['configuration','browser_launch','login','identity','active_devices','initial_status','entitlements','page_open','metadata_download','fixture_inventory','inventory_recheck','clear_confirmation','clear_completion','empty_export','account_preserved','settings_off']);
+const reasons=new Set(['invalid_configuration','http_error','identity_not_verified','active_devices','invalid_inventory','clear_in_progress','pending_uploads','catalog_count_mismatch','progress_count_mismatch','empty_catalog','unrecognised_record','unmatched_progress','inventory_changed','clear_not_complete','unexpected_error']);
+export function clearFailureEvidence(error,stage,forwarded){
+ const reason=error instanceof SafeFailure&&reasons.has(error.reason)?error.reason:'unexpected_error';
+ return {stage:stages.has(stage)?stage:'configuration',reason,...(reason==='http_error'&&Number.isInteger(error.status)&&error.status>=400&&error.status<=599?{status:error.status}:{}),clearRequestForwarded:forwarded===true};
+}
 const pdfTitles=new Set(['Orna acceptance fixture','Orna acceptance PDF','Orna acceptance renamed PDF','Online upgrade PDF']);
 const localTitles=new Set(['Orna acceptance local PDF','Orna acceptance renamed local PDF','Local upgrade PDF','Scoped local PDF']);
 const fixtureUrl=/^https:\/\/mozilla\.github\.io\/pdf\.js\/web\/compressed\.tracemonkey-pldi-09\.pdf\?orna-ci=\d+-\d+(?:-[AB])?$/;
@@ -28,25 +37,30 @@ function validStatus(s){
  return !!s&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads'].every(k=>counter(s.remaining?.[k]));
 }
 export function assertDisposableLibrary(data,status){
- const counts=validateExport(data);
- if(!validStatus(status)||status.clearing||status.remaining.uploads!==0||
-  status.remaining.catalog!==data.catalog.length||status.remaining.progress!==data.progress.length||
-  counts.records<1||!data.catalog.every(row=>knownFixture(row.payload)))throw inventoryError();
+ let counts;
+ try{counts=validateExport(data);}catch{throw inventoryError('invalid_inventory');}
+ if(!validStatus(status))throw inventoryError('invalid_inventory');
+ if(status.clearing)throw inventoryError('clear_in_progress');
+ if(status.remaining.uploads!==0)throw inventoryError('pending_uploads');
+ if(status.remaining.catalog!==data.catalog.length)throw inventoryError('catalog_count_mismatch');
+ if(status.remaining.progress!==data.progress.length)throw inventoryError('progress_count_mismatch');
+ if(counts.records<1)throw inventoryError('empty_catalog');
+ if(!data.catalog.every(row=>knownFixture(row.payload)))throw inventoryError('unrecognised_record');
  const keys=new Set(data.catalog.map(row=>row.progress_key).filter(Boolean));
- if(data.progress.some(row=>!keys.has(row.key)))throw inventoryError();
+ if(data.progress.some(row=>!keys.has(row.key)))throw inventoryError('unmatched_progress');
  return counts;
 }
 export function assertUnchangedStatus(before,after){
  if(!validStatus(before)||!validStatus(after)||before.reset_version!==after.reset_version||
   before.settings_updated_at!==after.settings_updated_at||before.clearing!==after.clearing||
-  ['catalog','progress','uploads'].some(k=>before.remaining[k]!==after.remaining[k]))throw Error('Fixture inventory changed; refusing to clear');
+  ['catalog','progress','uploads'].some(k=>before.remaining[k]!==after.remaining[k]))throw new SafeFailure('inventory_changed','Fixture inventory changed; refusing to clear');
 }
 export function assertClearedStatus(before,after){
  if(!validStatus(before)||!validStatus(after)||after.clearing||after.reset_version!==before.reset_version+1||
-  after.settings_updated_at===null||['catalog','progress','uploads'].some(k=>after.remaining[k]!==0))throw Error('Cloud clear did not complete');
+  after.settings_updated_at===null||['catalog','progress','uploads'].some(k=>after.remaining[k]!==0))throw new SafeFailure('clear_not_complete','Cloud clear did not complete');
 }
 async function json(response,label){
- if(!response.ok())throw Error(label+' returned HTTP '+response.status());
+ if(!response.ok())throw new SafeFailure('http_error',label+' returned HTTP '+response.status(),response.status());
  return response.json();
 }
 async function downloadMetadata(page,password){
@@ -61,12 +75,12 @@ async function downloadMetadata(page,password){
  }finally{await download.delete();}
 }
 
-export async function verifyProductionClear({email,password,approved}){
- if(!approved||!email||!password)throw Error('Dedicated synthetic account and explicit clear approval required');
- const {chromium}=await import('playwright');
- const browser=await chromium.launch({headless:true});
- let context;
+export async function verifyProductionClear({email,password,approved,launch=async()=>{const {chromium}=await import('playwright');return chromium.launch({headless:true});},readMetadata=downloadMetadata,onEvidence=()=>{}}){
+ let stage='configuration',browser,context,allowedStart=false;
+ const step=name=>{stage=name;onEvidence({stage:name,clearRequestForwarded:allowedStart});};
  try{
+  if(typeof approved!=='boolean'||!email||!password)throw new SafeFailure('invalid_configuration');
+  step('browser_launch');browser=await launch();
   context=await browser.newContext({locale:'en-US',acceptDownloads:true});
   const headers={Origin:origin};
   const get=async(path,label)=>json(await context.request.get(origin+path,{timeout:15000,maxRedirects:0}),label);
@@ -76,22 +90,27 @@ export async function verifyProductionClear({email,password,approved}){
   const settings=()=>get('/api/products/orna/settings','Settings');
   const noDevices=async()=>{
    const devices=await get('/api/products/orna/devices','Devices');
-   if(devices.online!==0||!Array.isArray(devices.devices)||devices.devices.length!==0)throw Error('Acceptance account has active devices; refusing to clear');
+   if(devices.online!==0||!Array.isArray(devices.devices)||devices.devices.length!==0)throw new SafeFailure('active_devices');
   };
+  step('login');
   await json(await context.request.post(origin+'/api/auth/sign-in/email',{headers,data:{email,password},maxRedirects:0,timeout:30000}),'Login');
-  const owner=(await session())?.user;
-  if(!owner?.id||!owner.emailVerified||owner.email?.toLowerCase()!==email.toLowerCase())throw Error('Dedicated acceptance identity not verified');
-  await noDevices();
-  const before=await status(),initialBilling=await billing();
-  const page=await context.newPage();
+  step('identity');const owner=(await session())?.user;
+  if(!owner?.id||!owner.emailVerified||owner.email?.toLowerCase()!==email.toLowerCase())throw new SafeFailure('identity_not_verified');
+  step('active_devices');await noDevices();
+  step('initial_status');const before=await status();
+  step('entitlements');const initialBilling=await billing();
+  step('page_open');const page=await context.newPage();
+  if(!approved)await page.route(origin+clearPath+'**',route=>route.request().method()==='GET'?route.continue():route.abort());
   await page.goto(origin+'/console/orna/data/',{waitUntil:'domcontentloaded',timeout:30000});
   await page.locator('#clear-card').waitFor({state:'visible'});
-  const counts=assertDisposableLibrary(await downloadMetadata(page,password),before);
-  await noDevices();assertUnchangedStatus(before,await status());
+  step('metadata_download');const metadata=await readMetadata(page,password);
+  step('fixture_inventory');const counts=assertDisposableLibrary(metadata,before);
+  step('inventory_recheck');await noDevices();assertUnchangedStatus(before,await status());
+  if(!approved)return {preflight:true,inventory:counts,clearRequestForwarded:false};
+  step('clear_confirmation');
 
   // The start request must still match the inspected snapshot. Never issue
   // an authorised clear for a different operation/settings version.
-  let allowedStart=false;
   await page.route(origin+clearPath,async route=>{
    if(route.request().method()==='GET')return route.continue();
    const input=route.request().postDataJSON();
@@ -107,24 +126,28 @@ export async function verifyProductionClear({email,password,approved}){
   await page.locator('#clear-password').fill(password);
   await page.locator('#clear-submit').click();
   await page.locator('#clear-message[data-tone="success"]').waitFor({state:'visible',timeout:120000});
+  step('clear_completion');
   if(!allowedStart)throw Error('Clear start was not observed');
   assertClearedStatus(before,await status());
-  const after=validateExport(await downloadMetadata(page,password));
+  step('empty_export');const after=validateExport(await readMetadata(page,password));
   if(after.records||after.categories||after.progress)throw Error('Metadata still exists after clear');
-  const current=(await session())?.user,finalBilling=await billing();
+  step('account_preserved');const current=(await session())?.user,finalBilling=await billing();
   if(current?.id!==owner.id||!current.emailVerified||finalBilling.effective_plan!==initialBilling.effective_plan||
    JSON.stringify(finalBilling.subscription)!==JSON.stringify(initialBilling.subscription))throw Error('Account or subscription changed during clear');
-  if((await settings()).sync_mode!=='off')throw Error('Cloud Sync was not turned off');
+  step('settings_off');if((await settings()).sync_mode!=='off')throw Error('Cloud Sync was not turned off');
   return {cleared:counts,remaining:after,cloudSync:'off',accountPreserved:true,subscriptionPreserved:true};
+ }catch(error){
+  onEvidence(clearFailureEvidence(error,stage,allowedStart));
+  throw error;
  }finally{
   if(context){await context.request.post(origin+'/api/auth/sign-out',{headers:{Origin:origin},data:{},timeout:15000}).catch(()=>{});await context.close();}
-  await browser.close();
+  if(browser)await browser.close();
  }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
-  const result=await verifyProductionClear({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,approved:clearApproval(process.env.ORNA_CLEAR_APPROVED)});
-  console.log('PASS: production synthetic cloud clear',JSON.stringify(result));
+  const result=await verifyProductionClear({email:process.env.ORNA_TEST_EMAIL,password:process.env.ORNA_TEST_PASSWORD,approved:clearApproval(process.env.ORNA_CLEAR_APPROVED),onEvidence:e=>console.log('EVIDENCE:',JSON.stringify(e))});
+  console.log(result.preflight?'PASS: non-destructive synthetic cloud clear preflight':'PASS: production synthetic cloud clear',JSON.stringify(result));
  }catch(error){
   // Do not echo request bodies, account identifiers, fixture content or
   // Playwright error messages (which may contain secrets).

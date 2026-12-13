@@ -117,6 +117,13 @@ Console password-confirmed clearing operation. Use reviewed main only:
 gh workflow run production-cloud-clear.yml --ref main -f confirm=true
 ```
 
+For diagnosis, dispatch the same workflow with `confirm=false`. It checks
+identity, active devices, status and metadata inventory, then stops before
+any clear request. Fixed stage/reason codes and HTTP status (when available)
+identify failures without logging record content or credentials. Evidence
+reports whether a clear start request was forwarded; forwarding alone is
+not proof of deletion.
+
 The explicit confirmation authorizes deletion **only** of recognised CI
 fixtures in the dedicated acceptance account. The protected environment and
 shared concurrency group are the same as for production export. No PR jobs

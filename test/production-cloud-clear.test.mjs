@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {assertDisposableLibrary,assertUnchangedStatus,assertClearedStatus,clearApproval} from './production-cloud-clear.mjs';
+import {assertDisposableLibrary,assertUnchangedStatus,assertClearedStatus,clearApproval,verifyProductionClear,clearFailureEvidence} from './production-cloud-clear.mjs';
 
 const fixture={
  format:'orna-cloud-metadata',schema_version:1,exported_at:'2026-12-13T00:00:00Z',
@@ -56,9 +56,56 @@ test('production clear is main-only manual dispatch with explicit destructive ac
  assert.doesNotMatch(workflow,/^\s+(?:pull_request|push|schedule):/m);
  assert.match(workflow,/github\.ref == 'refs\/heads\/main'/);
  assert.match(workflow,/github\.repository == 'SwordInfra\/Orna'/);
- assert.match(workflow,/inputs\.confirm == true/);
+ assert.match(workflow,/ORNA_CLEAR_APPROVED: \$\{\{ inputs\.confirm \}\}/);
+ assert.match(workflow,/default: false/);
  assert.match(workflow,/environment: orna-production-acceptance/);
  assert.match(workflow,/group: orna-production-acceptance/);
  assert.doesNotMatch(workflow,/upload-artifact/);
  assert.equal(clearApproval('true'),true);assert.equal(clearApproval('false'),false);assert.equal(clearApproval(undefined),false);
+});
+
+
+test('failure evidence contains only fixed diagnostic codes and request-forwarding state',()=>{
+ const secret='private-record-title-and-password';
+ const x=structuredClone(fixture);x.catalog[0].payload.title=secret;
+ let failure;
+ try{assertDisposableLibrary(x,status);}catch(e){failure=e;}
+ const evidence=clearFailureEvidence(failure,'fixture_inventory',false);
+ assert.deepEqual(evidence,{stage:'fixture_inventory',reason:'unrecognised_record',clearRequestForwarded:false});
+ assert.doesNotMatch(JSON.stringify(evidence),/private-record|password/);
+ assert.deepEqual(clearFailureEvidence(Error(secret),'metadata_download',true),{stage:'metadata_download',reason:'unexpected_error',clearRequestForwarded:true});
+ for(const [patch,reason] of [[{clearing:true},'clear_in_progress'],[{remaining:{catalog:3,progress:1,uploads:0}},'catalog_count_mismatch'],[{remaining:{catalog:2,progress:1,uploads:1}},'pending_uploads']]){
+  assert.throws(()=>assertDisposableLibrary(fixture,{...status,...patch}),error=>clearFailureEvidence(error,'fixture_inventory',false).reason===reason);
+ }
+});
+
+test('non-destructive preflight verifies inventory but never authorizes the clear UI or POST',async()=>{
+ const calls=[],cookieUser={id:'fixture-account',email:'fixture@example.test',emailVerified:true};
+ const response=data=>({ok:()=>true,status:()=>200,json:async()=>data});
+ const context={
+  request:{
+   get:async(url)=>{
+    calls.push('GET '+new URL(url).pathname);
+    if(url.endsWith('/get-session'))return response({user:cookieUser});
+    if(url.endsWith('/devices'))return response({online:0,devices:[]});
+    if(url.endsWith('/clear'))return response(status);
+    if(url.endsWith('/entitlements'))return response({effective_plan:'pro',subscription:null});
+    assert.fail('Unexpected GET');
+   },
+   post:async(url)=>{calls.push('POST '+new URL(url).pathname);assert.match(url,/sign-(?:in\/email|out)$/);return response({});}
+  },
+  newPage:async()=>({
+   route:async(pattern,handler)=>{
+    // Even a spurious clear request before preflight completion is blocked.
+    await handler({request:()=>({url:()=> 'https://swordlab.dev/api/products/orna/data/v1/clear',method:()=> 'POST'}),abort:async()=>calls.push('blocked'),continue:async()=>assert.fail('Unexpected clear allowed')});
+   },
+   goto:async()=>{},
+   locator:selector=>({waitFor:async()=>{},click:async()=>assert.fail('Preflight must not open the clear action: '+selector)})
+  }),
+  close:async()=>{}
+ };
+ const result=await verifyProductionClear({email:cookieUser.email,password:'fixture-password',approved:false,launch:async()=>({newContext:async()=>context,close:async()=>{}}),readMetadata:async()=>fixture});
+ assert.deepEqual(result,{preflight:true,inventory:{records:1,categories:1,progress:1},clearRequestForwarded:false});
+ assert.ok(calls.includes('blocked'));
+ assert.equal(calls.filter(c=>c.startsWith('POST ')).length,2);
 });
