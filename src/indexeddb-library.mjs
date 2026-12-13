@@ -3,6 +3,7 @@
 import {recordSource} from './core.mjs';
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
+import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
 
 const DATABASE='orna-library',VERSION=1;
 const RECORDS='records',STATE='state',META='metadata';
@@ -172,12 +173,30 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       keys.forEach(validateMetadata);
       return guarded('readonly',async(_records,_state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>request(meta.get([owner,key]))))).filter(Boolean).map(r=>[r.key,r.value])));
     },
-    async mutate({puts=[],deletes=[],metadata={},removeMetadata=[],expectedRevision}={}){
+    // One revision-consistent read for the storage-compatible facade.
+    async readKeys(keys){
+      const ids=keys.filter(key=>key.startsWith(BOOK_PREFIX)).map(key=>key.slice(BOOK_PREFIX.length));
+      ids.forEach(validateId);
+      const names=keys.filter(key=>key!==BOOK_INDEX&&!key.startsWith(BOOK_PREFIX));
+      names.forEach(validateMetadata);
+      return guarded('readonly',async(records,state,meta)=>{
+        const [revision,books,values,indexRows]=await Promise.all([
+          readRevision(state),Promise.all(ids.map(id=>request(records.get([owner,id])))),
+          Promise.all(names.map(key=>request(meta.get([owner,key])))),
+          keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null]);
+        const data=Object.fromEntries([...books.filter(Boolean).map(r=>[BOOK_PREFIX+r.id,r.book]),
+          ...values.filter(Boolean).map(r=>[r.key,r.value])]);
+        if(indexRows)data[BOOK_INDEX]=indexRows.map(r=>identity(r.book));
+        return {revision,data};
+      });
+    },
+    async mutate({puts=[],deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds}={}){
       // Snapshot caller data before the first await, including validation of
       // structured-cloneability. No transaction can observe later mutation.
       puts=structuredClone(puts);metadata=structuredClone(metadata);
       deletes=[...deletes];removeMetadata=[...removeMetadata];
       puts.forEach(validateBook);deletes.forEach(validateId);
+      if(orderIds!==undefined){orderIds=[...orderIds];orderIds.forEach(validateId);unique(orderIds);}
       unique([...puts.map(b=>b.id),...deletes]);
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       metaKeys.forEach(validateMetadata);unique(metaKeys);
@@ -211,6 +230,18 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
           if(!old)continue;
           await adjust(old,null);
           await request(records.delete([owner,deletes[i]]));changed=true;
+        }
+        if(orderIds!==undefined){
+          const rows=await request(records.index('membership').getAll(range([owner])));
+          const byId=new Map(rows.map(row=>[row.id,row]));
+          if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
+          if(rows.some((row,i)=>row.id!==orderIds[i])){
+            for(let i=0;i<orderIds.length;i++){
+              const row=byId.get(orderIds[i]);
+              if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
+            }
+            ordinal=orderIds.length;ordinalChanged=true;changed=true;
+          }
         }
         for(const key of metaKeys){
           const old=await request(meta.get([owner,key]));

@@ -4,22 +4,26 @@ import {chromium} from 'playwright';
 import {mkdtemp,writeFile,cp,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {generateKeyPairSync,createHash} from 'node:crypto';
 
 const root=await mkdtemp(join(tmpdir(),'orna-indexeddb-core-'));
 const extension=join(root,'extension');
 let context;
 try{
   await cp('src',join(extension,'src'),{recursive:true});
-  await writeFile(join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'Orna indexed storage fixture',version:'1.0.0',permissions:['storage'],background:{service_worker:'worker.js'}}));
-  await writeFile(join(extension,'worker.js'),'chrome.runtime.onInstalled.addListener(()=>{});');
+  // This is a disposable fixture public key, not the product signing key.
+  // No worker startup event is needed to discover the fixture extension ID.
+  const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const der=publicKey.export({type:'spki',format:'der'});
+  const id=createHash('sha256').update(der).digest('hex').slice(0,32).replace(/[0-9a-f]/g,d=>String.fromCharCode(97+parseInt(d,16)));
+  await writeFile(join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'Orna indexed storage fixture',version:'1.0.0',permissions:['storage'],key:der.toString('base64')}));
   await writeFile(join(extension,'index.html'),'<!doctype html><title>Indexed library fixture</title>');
   context=await chromium.launchPersistentContext(join(root,'profile'),{channel:'chromium',headless:true,
     ...(process.env.WEBLIBRARY_CHROME?{executablePath:process.env.WEBLIBRARY_CHROME}:{}),
     args:['--no-sandbox','--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server'],
     ignoreDefaultArgs:['--disable-extensions']});
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
   const page=await context.newPage();
-  await page.goto('chrome-extension://'+new URL(worker.url()).host+'/index.html');
+  await page.goto('chrome-extension://'+id+'/index.html');
   const result=await page.evaluate(async()=>{
     const {openLibraryDatabase,createIndexedLibrary}=await import('/src/indexeddb-library.mjs');
     const {initializeAccountLibraries,openAccountLibrary,libraryStorageKey}=await import('/src/account-library-storage.mjs');
@@ -94,5 +98,57 @@ try{
     counts:{all:1000,unread:495,reading:495,finished:10},rollback:true,title:'Record 999',
     rejected:true,other:1,restored:'Private account A',
     migratedResult:{interrupted:true,phase:'complete',count:700,title:'Updated after cutover',pending:3,remaining:0}});
-  console.log('Native IndexedDB transaction, counters, scope, migration recovery and restart checks passed.');
+  // Independent extension documents, independent IDB connections, one
+  // native Web Locks namespace. A queued write must route after cutover.
+  const second=await context.newPage();
+  await second.goto(page.url());
+  await page.evaluate(async()=>{
+    const {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY}=await import('/src/account-client.mjs');
+    const {openLibraryDatabase}=await import('/src/indexeddb-library.mjs');
+    const {openRoutedAccountLibrary}=await import('/src/indexeddb-routing.mjs');
+    const {createRecordStore,bookKey}=await import('/src/record-store.mjs');
+    await chrome.storage.local.set({[ACCOUNT_KEY]:{token:'c'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'C'}},[ACCOUNT_EPOCH_KEY]:'C'});
+    let release,entered;
+    const gate=new Promise(resolve=>release=resolve),started=new Promise(resolve=>entered=resolve);
+    let blocked=false;
+    const raw={get:keys=>chrome.storage.local.get(keys),getKeys:()=>chrome.storage.local.getKeys(),
+      remove:keys=>chrome.storage.local.remove(keys),
+      set:async patch=>{if(blocked){entered();await gate;}await chrome.storage.local.set(patch);}};
+    const db=await openLibraryDatabase(),lease=await openRoutedAccountLibrary(raw,{db});
+    const book={id:'shared',tracked:true,url:'https://example.invalid/shared.pdf',title:'Original'};
+    const store=createRecordStore(lease);
+    await store.replace([book]);blocked=true;
+    const pending=lease.set({[bookKey(book.id)]:{...book,title:'In-flight legacy write'}});
+    globalThis.routingFixture={db,lease,book,bookKey,release,pending};
+    await started;
+  });
+  await second.evaluate(async()=>{
+    const {openLibraryDatabase}=await import('/src/indexeddb-library.mjs');
+    const {openRoutedAccountLibrary}=await import('/src/indexeddb-routing.mjs');
+    const db=await openLibraryDatabase(),lease=await openRoutedAccountLibrary(chrome.storage.local,{db});
+    globalThis.routingMigration={db,lease,pending:lease.migrate()};
+  });
+  await second.waitForFunction(async()=>{
+    const {pending}=await navigator.locks.query();
+    return pending.some(lock=>lock.name==='orna-library-storage:account%3AC'&&lock.mode==='exclusive');
+  });
+  await page.evaluate(()=>{
+    const f=globalThis.routingFixture;
+    f.after=f.lease.set({[f.bookKey(f.book.id)]:{...f.book,title:'Queued after cutover'}});
+    f.release();
+  });
+  const migration=await second.evaluate(async()=>await globalThis.routingMigration.pending);
+  assert.equal(migration.phase,'complete');
+  const routed=await page.evaluate(async()=>{
+    const f=globalThis.routingFixture;
+    await Promise.all([f.pending,f.after]);
+    const key=f.bookKey(f.book.id),data=await f.lease.get(key);
+    const remaining=(await chrome.storage.local.getKeys()).filter(key=>key.startsWith('ornaLibrary:account%3AC:'));
+    f.db.close();
+    return {title:data[key].title,remaining:remaining.length};
+  });
+  assert.deepEqual(routed,{title:'Queued after cutover',remaining:0});
+  await second.evaluate(()=>globalThis.routingMigration.db.close());
+  await second.close();
+  console.log('Native IndexedDB transaction, counters, scope, migration recovery, restart and cross-page routing checks passed.');
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}
