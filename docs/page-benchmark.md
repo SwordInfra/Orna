@@ -28,3 +28,15 @@ JSON includes raw samples, record storage bytes, P50/P95/max (nearest rank), fai
 On 2026-12-13 preliminary real-browser tests of main f267fce (1.0.90) found My Records P50 526/481/1698ms at 0/100/1000 records, and three 5000-record timeouts at 5000ms. Popup P50 468/298/409/500ms at 0/100/1000/5000 respectively. See #241 for sample-count caveats. These measurements predate the repeatable harness and are not calibrated reference budgets.
 
 Run the matrix on a quiet runner (30+ successful samples per primary condition) and retain reports. Extend with signed-in Free/Plus/Pro and isolated cloud-delay fixtures, true service-worker cold activation, toolbar Popup, trial onboarding, search/paging/resume/single-record update, storage read/write and IPC counters, cover/cache scenarios, peak memory and branded Edge/Chrome. Keep #245 open until these acceptance criteria are complete. Coordinate capacity with #244, incremental loading with #246 and timing/call-count regression gates with #254. Reader-specific benchmarks remain #273. No production behavior changes or version bump.
+
+## Incremental library refresh (#246)
+
+The page-local snapshot is scoped to the active account lease. Every refresh reads the authoritative identity index and metadata; storage events invalidate changed record IDs, not the entire collection. A rename/progress update from another page reads that record only, while cover/PDF-status-only events read no book payloads. Explicit command refreshes and initial navigation still perform a full read. Reads serialize and account changes discard the page.
+
+Deterministic regression: `node --test test/record-store.test.mjs test/account-library-storage.test.mjs`.
+
+| Records | Full list book payloads | Single-record event book payloads | Metadata-only event book payloads |
+| ---: | ---: | ---: | ---: |
+| 10000 | 10000 | 1 | 0 |
+
+The 10k test verifies record count, ordering and fresh title. These are logical payload reads, not end-to-end latency or physical Chrome I/O. Initial opening still reads tracked records; compact search/pagination indexes, event coalescing, explicit command refresh cost and calibrated browser timings remain follow-up work for #246/#244/#245. No persisted schema change.

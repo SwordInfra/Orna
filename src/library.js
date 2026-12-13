@@ -1,6 +1,6 @@
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
-import {createRecordStore,recordChanges} from './record-store.mjs';
+import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -35,11 +35,10 @@ import {
 } from './covers.mjs';
 
 const $ = selector => document.querySelector(selector);
-const pageLibrary=await createPageLibrary();
+const [pageLibrary,theme,language]=await Promise.all([createPageLibrary(),initTheme(),initLocale()]);
 const libraryApi=pageLibrary.api;
+const librarySnapshot=createLibrarySnapshotReader(createRecordStore(libraryApi.storage.local));
 const retryScopedPdfStorage=id=>retryPdfStorage(id,libraryApi);
-const theme = await initTheme();
-const language = await initLocale();
 installAccountEntry();
 const addToast = createToast(document);
 const shownQuotaWarnings=new Set();
@@ -151,18 +150,18 @@ const categoryManager = createCategoryManager(document,{
   onDelete:async shelfId=>{ await command('delete-category',{shelfId}); await load(); }
 });
 
-async function load() {
+async function load(full=true) {
   const version=++loadVersion;
-  const [data,pdfStatuses] = await Promise.all([createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses','ornaCloudProgressV1']),readPdfStorageStatuses(libraryApi)]);
+  const [data,pdfStatuses] = await Promise.all([librarySnapshot.read(['shelves','coverStatuses','ornaCloudProgressV1'],{full}),readPdfStorageStatuses(libraryApi)]);
   await pageLibrary.assertActive();
   if(version!==loadVersion) return;
   const nextRecords=(data.books||[]).filter(book=>book.tracked===true);
   const nextCategories=data.shelves?.length?data.shelves:[{id:'reading',name:'未分类'}];
   const nextCovers=data.coverStatuses||{},nextPdf=pdfStatuses||{};
   const previousPdf=state.pdfStorageStatuses;
-  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
   const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
-  const iconsOnly=loaded&&same(state.records,nextRecords)&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&state.cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
+  const iconsOnly=loaded&&state.records.length===nextRecords.length&&state.records.every((book,i)=>same(book,nextRecords[i]))&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&state.cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
   if(iconsOnly){
     state.pdfStorageStatuses=nextPdf;
     updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryScopedPdfStorage);
@@ -469,7 +468,9 @@ function renderCover(book, target) {
   }).catch(() => fallback());
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
+  if(area!=='local')return;
+  librarySnapshot.invalidate(changes);
+  if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);
 });
 load().catch(console.error);
 
