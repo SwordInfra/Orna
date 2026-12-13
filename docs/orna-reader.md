@@ -7,13 +7,13 @@ This is developer documentation, not a claim that Reader or Chrome is available 
 
 - [#268](https://github.com/SwordInfra/Orna/issues/268): real Edge and Chrome 158 each
   passed 18 disposable feasibility cases ([CI](https://github.com/SwordInfra/Orna/actions/runs/49088087838)).
-  Use one shared MIME Handler + packaged PDF.js route, initialized disabled.
+  The MIME feasibility result is historical. The owner subsequently chose explicit record navigation rather than global interception.
 - [#269](https://github.com/SwordInfra/Orna/issues/269): approved minimalist UI.
   The purple toolbar remains fixed; the entire workspace, including outline,
   follows the selected reading palette. Retain continuous reading, page jump,
   zoom/fit-width, collapsible hierarchical outline, search/select/copy and
   accurate progress. No print, download, thumbnails or duplicate library UI.
-- Chrome Plus/Pro (qualifying trial/grant included) always uses Reader.
+- Chrome Plus/Pro (qualifying trial/grant included) always uses Reader when opening from Orna.
   Edge Plus/Pro follows the account preference, set in Console regardless of
   the Console browser. Edge Free keeps its native viewer; Chrome Free has no
   Orna access. Activation is part of #271 and release acceptance, not this core.
@@ -21,8 +21,8 @@ This is developer documentation, not a claim that Reader or Chrome is available 
 ## Core boundary (#270)
 
 The shared reader core does not fetch arbitrary caller-provided URLs. The
-actual extension MIME entry consumes only the browser-provided stream after
-checking the existing account settings. The authorized source adapter supplies
+actual extension entry resolves only an authorized, account-bound saved record
+after checking the existing account settings. The authorized source adapter supplies
 PDF bytes; the document session owns the PDF.js loading task
 and closes it on cancellation, load failure or caller teardown. Password
 challenges are delegated to the caller; the core never stores a password.
@@ -45,8 +45,7 @@ record, through the existing progress service (#272).
 Remaining acceptance: full account lifecycle, cross-device and cloud progress,
 source/tab identity edge cases, palette fidelity, complex/password PDF and
 memory acceptance, minimum browser versions and distribution.
-The observed Edge fallback refetch requires special care for POST and single-use
-sources. Real branded browsers and platform distribution still gate release.
+POST and single-use sources cannot generally be replayed by an independent reader. Real branded browsers and platform distribution still gate release.
 
 ## Validation
 
@@ -58,28 +57,35 @@ sources. Real branded browsers and platform distribution still gate release.
 
 ## Integrated Reader activation
 
-The normal Orna manifest declares the MIME handler disabled. The background
-reconciles the account-scoped settings snapshot (including the authoritative
-Reader entitlement expiry and saved preference), not the Console browser.
-Missing or expired policy disables it; the initial offline bound is one hour
-and never extends past the server entitlement expiry. Edge follows the saved
-preference; eligible Chrome activates regardless of that preference. Opening
-a Reader page revalidates access before consuming the MIME stream. Existing
-account and record storage remain unchanged; direct observations are routed
-through the serialized library controller for already enrolled PDFs only.
-Native samplers are suppressed while the custom Reader is effective, and direct
-page writes mark the native restore baseline pending.
+The manifest no longer declares a MIME handler. Ordinary PDF browsing stays
+native in both browsers, even for already enrolled URLs. Reader access still
+uses authoritative entitlement expiry and the existing one-hour offline bound.
+Edge follows the saved preference; eligible Chrome ignores the Edge preference.
+The same account-bound top-level Reader route serves authorized local, online
+and cloud PDFs. Clicking Continue reading uses only matching Reader tabs in
+Reader mode; native PDF tab reuse is limited to Edge with Reader disabled.
+Webpage tab reuse is unchanged. Explicit enrollment of the current PDF
+switches the same tab if the Reader is eligible, preserving a valid URL page
+anchor; adding another URL does not open it. The current native page cannot be
+inferred from a Chrome native viewer without an explicit anchor.
 
-The account preference is managed in Orna Console > Reader (Website #253).
-Deploy its additive migration before enabling a normal release; no separate
-QA extension, new login or manual test configuration is required.
+The Reader resolves source bytes from the stored record, never from URL
+parameters supplied by a caller. Existing website grants and file access
+remain required; users can grant the particular site from the Reader if it
+is missing. Signed cloud URLs are resolved from the authenticated storage
+service, not persisted in the Reader URL. Online requests include ordinary
+site credentials where the browser permits them, while local/cloud requests
+omit credentials; redirects are rejected rather than following a potentially
+untrusted destination. Authenticated POST, expiring/single-use links, custom
+request headers and some cookie configurations may be non-replayable; the
+error UI offers an explicit, revalidated native fallback. Enrollment is
+preserved on open failure. Edge native collection remains available alongside
+the custom Reader; old native rows must not overwrite custom observations.
 
-The real-browser integration workflow builds the actual Orna payload with a
-local fixture account API and verifies initial disabled state, entitlement
-activation, MIME rendering, text, palette, page progress, search and logout.
-This does not substitute for the release gate or prove production entitlement
-and complex-document acceptance.
-
+The real browser integration checks ordinary native navigation, same-tab
+enrollment, durable resume, title, cloud fetch, preference-driven reuse,
+entitlement and logout. Public Chrome distribution remains a separate task.
+No database migration or new broad host permissions are introduced.
 
 ## Progress reliability (#272)
 
@@ -104,27 +110,36 @@ Cross-device cloud acceptance remains open.
 The toolbar is a purple overlay that hides 1.2 seconds after interaction
 ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
-resize the scroll viewport. The initial zoom fits the available reading width
-with a 40 CSS-pixel total gutter; each page is fitted independently. Manual
-zoom leaves fit mode, the fit control restores it.
+resize the scroll viewport. Initial zoom uses a bounded automatic scale (see the following section).
 
-A MIME handler runs in a browser-managed frame. Its document title does not
-reliably control the outer browser tab (the built-in PDF viewer has a private
-title API). For an entitled cloud-backed saved record, open a normal Orna
-Reader extension tab with only the record ID and session fence in its URL.
-The title is the saved record title, with a decoded filename fallback.
-Resolve the actual bytes through the existing authorized PDF storage service.
+The independent extension tab uses the saved record title, with a decoded
+filename fallback. Its address contains only the record ID and session fence.
 A short-lived one-use in-memory handoff reuses freshly signed URLs from
-continue-reading; after worker restart/reload, request a fresh URL. Never
-store signed download URLs in browser history or accept a caller-supplied
-arbitrary URL in this route. Preserve record identity and the original
-progress model; old account sessions cannot reopen or update a record.
-A recognized cloud MIME navigation may transition to that route before
-consuming the stream. Ordinary online/local PDF navigation keeps the MIME
-stream, including single-use URLs and POST, and may retain a browser-generated
-outer tab title. The public MIME API exposes no title setter. No new
-permissions or database migrations are required.
+continue-reading; after worker restart/reload, request a fresh URL.
+The signed URL is never persisted in the custom Reader address.
 
-Browser integration checks inspect the outer tabs API title, fit dimensions,
-overlay stability and tab reuse with a disposable signed-URL transport
-fixture. Production document bytes and credentials are not used.
+## Reading layout and opening feedback
+
+Automatic zoom uses the PDF.js viewer convention: 96/72 CSS pixels per PDF
+point at 100%, fit available width for portrait pages with a 125% cap, and
+fit both dimensions for landscape. This is an explicit Orna policy, not a
+claim about Edge's proprietary default calculation. One document-wide scale
+preserves relative page sizes. The existing fit control cycles width, page
+and automatic modes; zoom buttons select manual scale. The outline stays collapsible and uses an Edge-inspired tree layout: 14px text,
+20px line height, minimum 32px row height and 16px indentation per level.
+Long chapter titles wrap. Separate disclosure controls expand/collapse
+branches without navigation; the current chapter gets a full-row highlight
+and brand-colored leading marker. Its ancestors open on chapter changes, not
+on every scroll event. A close control and independently scrolling 300px
+sidebar follow the reading palette. Typography is an Orna design choice
+inspired by the Microsoft Learn PDF reader illustration, not a measured
+copy of the current proprietary Edge CSS.
+
+Opening, receiving bytes, parsing and painting the first page retain a
+centered breathing Orna logo and short localized status, without a card or
+progress bar. Download percentage is based only on actual bytes and a
+trustworthy content length; unknown size shows received bytes. First paint
+dismisses the loader; individual pending pages use a smaller matching logo.
+Reduced-motion preferences disable the animation. The current buffer cap
+and bounded download behavior remain unchanged. Streaming first-page
+render before the entire PDF has arrived is not implemented here.

@@ -1,20 +1,21 @@
-import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,fitReaderScale} from './model.mjs';
+import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
+import {createReaderOutline} from './outline.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onError=()=>{}}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{}}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
-  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,fit=true,fitAvailable=0,observeInitial=initial.observe;
+  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
   let observer,rendering=false,closed=false;
   const failed=new Set();
-  const slots=[],active=new Map(),sections=[];
+  const slots=[],active=new Map();let outlineTree;
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
   function toggle(id,button,open){
@@ -37,15 +38,15 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('document-title').textContent=title;document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
   el('search-toggle').onclick=()=>{toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',el('search-panel').hidden);if(!el('search-panel').hidden)el('search-input').focus();};
-  el('outline-toggle').onclick=()=>{toggle('outline','outline-toggle',el('outline').hidden);if(fit)fitWidth();};
+  function setOutline(open){toggle('outline','outline-toggle',open);if(mode!=='manual')fitViewport();}
+  el('outline-toggle').onclick=()=>setOutline(el('outline').hidden);
+  el('outline-close').onclick=()=>{setOutline(false);el('outline-toggle').focus();};
   function setCurrent(number,notify=true){
     const changed=current!==number;current=number;
     if(document.activeElement!==el('page-number'))el('page-number').value=String(number);
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
-    let selected=null;
-    for(const item of sections)if(item.page<=number&&(!selected||item.page>=selected.page))selected=item;
-    for(const item of sections)item.button.setAttribute('aria-current',String(item===selected));
-    el('zoom-label').textContent=Math.round((slots[number-1]?scaleFor(slots[number-1]):scale)*100)+'%';
+    outlineTree?.select(number);
+    el('zoom-label').textContent=Math.round(scale/PDF_CSS_SCALE*100)+'%';
     if(changed&&notify){observeInitial=false;onPage(number);}
   }
   function jump(number){
@@ -56,7 +57,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function discard(number){
     const state=active.get(number);if(!state)return;
     state.abort.abort();state.layer?.cancel();state.canvas.width=0;state.canvas.height=0;
-    state.canvas.remove();state.text.remove();active.delete(number);delete slots[number-1].node.dataset.rendered;
+    state.canvas.remove();state.text.remove();active.delete(number);delete slots[number-1].node.dataset.rendered;delete slots[number-1].node.dataset.pending;delete slots[number-1].node.dataset.painted;
     // Pending renders are cancelled; never call cleanup while a render owns the page.
     if(state.done)state.page?.cleanup();
   }
@@ -70,16 +71,22 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(closed||version!==epoch||active.has(number)||failed.has(number))return;
     const slot=slots[number-1],state={abort:new AbortController(),canvas:document.createElement('canvas'),text:document.createElement('div')};
     state.text.className='textLayer';
-    active.set(number,state);slot.node.append(state.canvas,state.text);
+    active.set(number,state);slot.node.dataset.pending='true';slot.node.append(state.canvas,state.text);
     try{
       const page=state.page=await pdf.getPage(number);
       if(state.abort.signal.aborted)return;
-      const base=page.getViewport({scale:1});slot.width=base.width;slot.height=base.height;
-      sizeSlot(slot);
+      const base=page.getViewport({scale:1});
+      const beforeHeight=slot.node.offsetHeight;
+      slot.width=base.width;slot.height=base.height;sizeSlot(slot);
+      // Pages above the current reading position can acquire their real
+      // dimensions lazily. Keep the active page at its existing offset.
+      if(number<current)scroller.scrollTop+=slot.node.offsetHeight-beforeHeight;
       const colors=READER_PALETTES[palette];
-      const {viewport}=await renderReaderPage(page,state.canvas,{scale:scaleFor(slot),dpr:Math.min(devicePixelRatio||1,2),maxPixels:4000000,signal:state.abort.signal,
+      const {viewport}=await renderReaderPage(page,state.canvas,{scale,dpr:Math.min(devicePixelRatio||1,2),maxPixels:4000000,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
       if(state.abort.signal.aborted||version!==epoch)return;
+      slot.node.dataset.painted='true';delete slot.node.dataset.pending;
+      if(!painted&&number===current){painted=true;onFirstPaint();}
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
       const layer=state.layer=new TextLayer({textContentSource:page.streamTextContent(),container:state.text,viewport});
       await layer.render();state.done=true;markText();
@@ -92,8 +99,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!state.done&&active.get(number)===state){discard(number);}
     }
   }
-  function scaleFor(slot){return fit?fitReaderScale(slot.width,fitAvailable):scale;}
-  function sizeSlot(slot){const factor=scaleFor(slot);slot.node.style.width=slot.width*factor+'px';slot.node.style.height=slot.height*factor+'px';}
+  function sizeSlot(slot){slot.node.style.width=slot.width*scale+'px';slot.node.style.height=slot.height*scale+'px';}
   function schedule(){
     if(scheduled||closed)return;scheduled=true;
     requestAnimationFrame(()=>{scheduled=false;void update();});
@@ -104,6 +110,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const rects=slots.map((s,i)=>({page:i+1,top:s.node.getBoundingClientRect().top,bottom:s.node.getBoundingClientRect().bottom}));
     const number=visiblePage(rects,bounds.top,bounds.bottom);
     if(number)setCurrent(number);
+    if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
     const wanted=new Set([current,current-1,current+1,current-2,current+2].filter(n=>n>=1&&n<=slots.length));
     for(const n of [...active.keys()])if(!wanted.has(n))discard(n);
     if(rendering)return;rendering=true;const version=epoch;
@@ -117,15 +124,32 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
     if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.offsetHeight;setCurrent(current,false);schedule();}
   }
-  function zoom(multiplier){const base=slots[current-1]?scaleFor(slots[current-1]):scale;fit=false;scale=Math.min(8,Math.max(.1,base*multiplier));invalidate();}
-  function fitWidth(){
-    const next=scroller.clientWidth;if(fit&&next===fitAvailable)return;
-    fit=true;fitAvailable=next;if(slots.length)invalidate();
+  const modeLabels={auto:'自动缩放',width:'适应宽度',page:'适应页面',manual:'缩放'};
+  function updateMode(){
+    const next=mode==='width'?'page':mode==='page'?'auto':'width';
+    el('fit').dataset.mode=mode;
+    el('fit').title=t(modeLabels[next]);el('fit').setAttribute('aria-label',t(modeLabels[next]));
+    el('zoom-label').title=t(modeLabels[mode]);
+  }
+  function zoom(multiplier){mode='manual';scale=Math.min(8,Math.max(.1,scale*multiplier));updateMode();invalidate();}
+  function fitViewport(force=false){
+    if(!reference)return;
+    const width=scroller.clientWidth,height=scroller.clientHeight;
+    if(!force&&width===availableWidth&&height===availableHeight)return;
+    availableWidth=width;availableHeight=height;
+    const next=readerScale(mode,reference.width,reference.height,width,height);
+    if(Math.abs(next-scale)<.0001)return;
+    scale=next;if(slots.length)invalidate();
+  }
+  function changeFit(){
+    mode=mode==='width'?'page':mode==='page'?'auto':'width';
+    const slot=slots[current-1];if(slot)reference={width:slot.width,height:slot.height};
+    updateMode();fitViewport(true);
   }
   el('previous').onclick=()=>jump(current-1);el('next').onclick=()=>jump(current+1);
   el('page-number').onchange=()=>{jump(Number(el('page-number').value));el('page-number').value=String(current);};
   el('page-number').onkeydown=event=>{if(event.key==='Enter'){el('page-number').blur();}};
-  el('zoom-out').onclick=()=>zoom(1/1.15);el('zoom-in').onclick=()=>zoom(1.15);el('fit').onclick=fitWidth;
+  el('zoom-out').onclick=()=>zoom(1/1.15);el('zoom-in').onclick=()=>zoom(1.15);el('fit').onclick=changeFit;
   scroller.addEventListener('scroll',schedule,{passive:true,signal:controller.signal});
   document.addEventListener('keydown',event=>{
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();}
@@ -159,20 +183,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     else void search(value);
   };
   el('search-prev').onclick=()=>showMatch(-1);
-  function addOutline(items,parent){
-    for(const item of items){
-      const li=document.createElement('li'),heading=document.createElement(item.page?'button':'span');
-      heading.textContent=item.title;li.append(heading);parent.append(li);
-      if(item.page){heading.onclick=()=>jump(item.page);sections.push({page:item.page,button:heading});}
-      else heading.className='heading';
-      if(item.children.length){const children=document.createElement('ul');li.append(children);addOutline(item.children,children);}
-    }
-  }
   const ready=(async()=>{
     if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
     if(closed)return;
-    fitAvailable=scroller.clientWidth;
+    reference={width:base.width,height:base.height};fitViewport(true);updateMode();
     const fragment=document.createDocumentFragment();
     for(let n=1;n<=pdf.numPages;n++){
       const node=document.createElement('div');node.className='pdf-page';node.dataset.page=String(n);
@@ -180,11 +195,10 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;
-    el('status').hidden=true;setCurrent(current,false);jump(current);
-    observer=new ResizeObserver(()=>{if(fit)fitWidth();else schedule();});observer.observe(scroller);
-    try{const outline=await resolveOutline(pdf);if(!closed&&outline.length){addOutline(outline,el('outline-items'));el('outline-toggle').disabled=false;setCurrent(current,false);}}
-    catch{/* A malformed outline must not block document reading. */}
+    setCurrent(current,false);jump(current);
+    observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);
     schedule();
+    void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
   return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }
