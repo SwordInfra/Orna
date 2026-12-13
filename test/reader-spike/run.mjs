@@ -32,7 +32,7 @@ const server=createServer((req,res)=>{
 });
 let proc,send;
 function launch(){
-  const p=spawn(executable,['--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check',
+  const p=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check',
     '--disable-background-networking','--remote-debugging-pipe','--enable-unsafe-extension-debugging',
     '--user-data-dir='+join(root,'profile'),'--window-size=1280,900','about:blank'],
     {stdio:['ignore','ignore','pipe','pipe','pipe']});
@@ -53,7 +53,7 @@ function launch(){
   p.on('error',fail);p.on('exit',()=>fail(Error('Browser exited: '+stderr)));
   p.stdio[3].on('error',fail);
   return (method,params={},sessionId)=>new Promise((resolve,reject)=>{
-    const n=++id,timer=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method));},15000);
+    const n=++id,timer=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method+'; stderr: '+stderr));},method==='Browser.getVersion'?60000:20000);
     pending.set(n,{resolve,reject,timer});
     p.stdio[3].write(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})})+'\0');
   });

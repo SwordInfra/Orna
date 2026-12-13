@@ -17,8 +17,9 @@ try {
     const response = await fetch(source);
     if (!response.ok) throw Error('HTTP '+response.status);
     const data = await response.arrayBuffer();
+    const byteLength = data.byteLength;
     if (fail && info) {
-      await record({ state: 'fallback', originalUrl: info.originalUrl, bytes: data.byteLength });
+      await record({ state: 'fallback', originalUrl: info.originalUrl, bytes: byteLength });
       await api.abortAndFallbackToNativeHandler();
     } else {
       const task = pdfjs.getDocument({ data, isEvalSupported: false,
@@ -35,14 +36,14 @@ try {
       await page.render({ canvas, viewport }).promise;
       const text = (await page.getTextContent()).items.map(x => x.str).join(' ');
       await record({ state: 'rendered', originalUrl, embedded: info?.embedded ?? false,
-        page: pageNumber, total: doc.numPages, text, bytes: data.byteLength,
+        page: pageNumber, total: doc.numPages, text, bytes: byteLength,
         firstPageMs: Math.round(performance.now()-started) });
       // A second render demonstrates direct progress without native internals.
       const next = await doc.getPage(pageNumber === 1 ? 2 : 1);
       const before = performance.now();
       await next.render({ canvas, viewport: next.getViewport({scale:1}) }).promise;
       await record({ state: 'advanced', originalUrl, page: next.pageNumber,
-        initialPage: pageNumber, total: doc.numPages, text, bytes: data.byteLength,
+        initialPage: pageNumber, total: doc.numPages, text, bytes: byteLength,
         firstPageMs: Math.round(before-started), nextPageMs: Math.round(performance.now()-before) });
       await task.destroy();
     }
