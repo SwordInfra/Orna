@@ -62,3 +62,22 @@ test('production clear is main-only manual dispatch with explicit destructive ac
  assert.doesNotMatch(workflow,/upload-artifact/);
  assert.equal(clearApproval('true'),true);assert.equal(clearApproval('false'),false);assert.equal(clearApproval(undefined),false);
 });
+
+test('accepts only the two verified historical CI progress identities for the signed-in owner',async()=>{
+ const {createHash}=await import('node:crypto');
+ const owner='disposable-fixture-owner';
+ const key=(id,run)=>createHash('sha256').update(JSON.stringify(['orna-progress-v1',id,'https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run])).digest('base64url');
+ const data=structuredClone(fixture);
+ for(const run of ['47053567144-1','46799839769-1'])data.progress.push({...fixture.progress[0],key:key(owner,run)});
+ const before={...status,remaining:{...status.remaining,progress:3}};
+ assert.deepEqual(assertDisposableLibrary(data,before,owner),{records:1,categories:1,progress:3});
+ assert.throws(()=>assertDisposableLibrary(data,before),/inventory|fixture/i);
+ assert.throws(()=>assertDisposableLibrary(data,before,'different-owner'),/inventory|fixture/i);
+ for(const run of ['47053567144-2','46799839769-2','99999999999-1']){
+  const copy=structuredClone(data);copy.progress[1].key=key(owner,run);
+  assert.throws(()=>assertDisposableLibrary(copy,before,owner),/inventory|fixture/i);
+ }
+ const copy=structuredClone(data);copy.catalog[0].payload.title='Private document';
+ assert.throws(()=>assertDisposableLibrary(copy,before,owner),/inventory|fixture/i);
+ assert.throws(()=>assertDisposableLibrary(data,{...before,remaining:{...before.remaining,uploads:1}},owner),/inventory|fixture/i);
+});
