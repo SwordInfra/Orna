@@ -100,6 +100,8 @@ All records are user-selected. In Off mode metadata stays in `chrome.storage.loc
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
+See [page performance benchmarks](docs/page-benchmark.md).
+
 ## Development
 
 Node.js 22+:
