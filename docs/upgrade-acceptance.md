@@ -66,8 +66,8 @@ explicitly configure their own test-only ID.
 
 The same protected environment and existing `ORNA_TEST_EMAIL` /
 `ORNA_TEST_PASSWORD` secrets are used for all scenarios. Cloud-to-Off requires
-the API's explicit disable confirmation and deletes the dedicated test account's
-cloud data. Never use a real user's account. If already Off with the correct
+the API's explicit disable confirmation and preserves existing cloud data.
+Never use a real user's account. If already Off with the correct
 policy, verify without writing; if Off has stale preferences, normalize through
 a Cloud-to-Off transition before either browser starts.
 
@@ -105,3 +105,38 @@ screenshots are uploaded. This does not replace the isolated backend tests
 for concurrent mutation, retained Free data and cross-account isolation.
 Confirm this acceptance before releasing the removal of local backup/import
 (Orna #263).
+
+
+## Production synthetic cloud clear
+
+After Website #201 is deployed and migration 0042 is verified, the
+**Production synthetic cloud clear** workflow can exercise the actual
+Console password-confirmed clearing operation. Use reviewed main only:
+
+```sh
+gh workflow run production-cloud-clear.yml --ref main -f confirm=true
+```
+
+The explicit confirmation authorizes deletion **only** of recognised CI
+fixtures in the dedicated acceptance account. The protected environment and
+shared concurrency group are the same as for production export. No PR jobs
+receive credentials. Before issuing a clear request, the workflow verifies
+the signed-in email, zero active extension sessions, no pending clear or
+upload, and a nonempty metadata export containing exclusively known
+test fixture titles and source URL namespaces. Every exported progress
+row must correspond to a known fixture. The export and status counts must
+match exactly, including no hidden tombstones, and the observed reset and
+settings versions must remain unchanged. Any unrecognised record or
+inventory mismatch stops the run without authorizing a clear. Do not
+weaken these checks to clear real data. If the inventory is empty, first
+populate it through an existing production synthetic sync scenario.
+
+The workflow then uses Chromium to confirm the password in the actual
+Console and verifies success, zero remaining catalog/progress/uploads,
+a second real metadata download with no rows, unchanged account and
+subscription, and Cloud Sync Off. No record content, credentials or
+screenshots are uploaded or logged. This is logical clearing acceptance;
+physical R2 reclamation and interruption/retry are covered by the
+Website isolated integration tests. The workflow leaves Cloud Sync Off;
+the existing scenario coordinator can re-enable ordinary synchronization
+on a later run. No new runtime code, schema or extension release is needed.

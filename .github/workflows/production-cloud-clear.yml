@@ -1,0 +1,36 @@
+name: Production synthetic cloud clear
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Authorize clearing only recognised synthetic data in the dedicated acceptance account
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: orna-production-acceptance
+  cancel-in-progress: false
+jobs:
+  clear:
+    if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main' && inputs.confirm == true
+    environment: orna-production-acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Verify and clear synthetic acceptance data through the production Console
+        env:
+          ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
+          ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+          ORNA_CLEAR_APPROVED: ${{ inputs.confirm }}
+        run: node test/production-cloud-clear.mjs
