@@ -578,12 +578,13 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       if(armed!==book)await records.update(armed,book);
       try{
         await assertActive();
-        let url=readingUrl(target);
         if(cloud&&useReader&&await directReaderActive()){
           readerHandoffs.put(book.id,readerRoute.accessId,cloud);
-          url=directReaderUrl(readerBase,book.id,readerRoute.accessId);
+          await chrome.tabs.create({url:directReaderUrl(readerBase,book.id,readerRoute.accessId)});
+        }else{
+          // Preserve original URL and page-anchor resume for native/MIME navigation.
+          await chrome.tabs.create({url:readingUrl(target)});
         }
-        await chrome.tabs.create({url});
       }
       catch(error){if(armed!==book)await records.update(book,armed);throw error;}
       return finish();
