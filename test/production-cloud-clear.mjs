@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {validateExport} from './production-cloud-export.mjs';
@@ -27,12 +28,21 @@ function knownFixture(p){
 function validStatus(s){
  return !!s&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads'].every(k=>counter(s.remaining?.[k]));
 }
-export function assertDisposableLibrary(data,status){
+// These exact historical production CI runs were independently matched to
+// retained progress hashes during a read-only audit on 2026-12-13.
+const historicalProgressRuns=['47053567144-1','46799839769-1'];
+export function assertDisposableLibrary(data,status,ownerId){
  const counts=validateExport(data);
  if(!validStatus(status)||status.clearing||status.remaining.uploads!==0||
   status.remaining.catalog!==data.catalog.length||status.remaining.progress!==data.progress.length||
   counts.records<1||!data.catalog.every(row=>knownFixture(row.payload)))throw inventoryError();
  const keys=new Set(data.catalog.map(row=>row.progress_key).filter(Boolean));
+ if(typeof ownerId==='string'&&ownerId.length>0){
+  for(const run of historicalProgressRuns){
+   const url='https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf?orna-ci='+run;
+   keys.add(createHash('sha256').update(JSON.stringify(['orna-progress-v1',ownerId,url])).digest('base64url'));
+  }
+ }
  if(data.progress.some(row=>!keys.has(row.key)))throw inventoryError();
  return counts;
 }
@@ -86,7 +96,7 @@ export async function verifyProductionClear({email,password,approved}){
   const page=await context.newPage();
   await page.goto(origin+'/console/orna/data/',{waitUntil:'domcontentloaded',timeout:30000});
   await page.locator('#clear-card').waitFor({state:'visible'});
-  const counts=assertDisposableLibrary(await downloadMetadata(page,password),before);
+  const counts=assertDisposableLibrary(await downloadMetadata(page,password),before,owner.id);
   await noDevices();assertUnchangedStatus(before,await status());
 
   // The start request must still match the inspected snapshot. Never issue

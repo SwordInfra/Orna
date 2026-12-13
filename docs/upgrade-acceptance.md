@@ -124,7 +124,11 @@ receive credentials. Before issuing a clear request, the workflow verifies
 the signed-in email, zero active extension sessions, no pending clear or
 upload, and a nonempty metadata export containing exclusively known
 test fixture titles and source URL namespaces. Every exported progress
-row must correspond to a known fixture. The export and status counts must
+row must correspond to a known fixture, or to one of the two independently
+verified historical progress-only CI runs (47053567144 and 46799839769,
+attempt 1). Their keys are recomputed for the authenticated account using
+the exact CI source URLs; arbitrary orphan progress is still rejected.
+The export and status counts must
 match exactly, including no hidden tombstones, and the observed reset and
 settings versions must remain unchanged. Any unrecognised record or
 inventory mismatch stops the run without authorizing a clear. Do not
