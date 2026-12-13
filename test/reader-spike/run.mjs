@@ -212,7 +212,11 @@ try{
     try{
       await wait(async()=>{const files=await readdir(downloads);return files.includes('book.pdf')&&(await stat(join(downloads,'book.pdf'))).size===bytes.length;},'attachment saved');
       assert.equal(await get(),null);pass('attachment downloads without MIME interception');
-    }finally{await close(download);}
+    }finally{
+      // Attachment navigation may close its new tab automatically.
+      const targets=(await send('Target.getTargets',{filter:[{}]})).targetInfos;
+      if(targets.some(t=>t.targetId===download.targetId))await close(download).catch(error=>{if(!/No target with given id found/i.test(error.message))throw error;});
+    }
     const suffixless=await run('suffixless PDF',origin+'/suffixless');
     assert.equal(suffixless.originalUrl,origin+'/suffixless');
     await run('local PDF without explicit file access',pathToFileURL(file).href);
