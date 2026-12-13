@@ -10,6 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {readerScale,PDF_CSS_SCALE} from '../src/reader/model.mjs';
@@ -195,10 +196,7 @@ try{
   await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'entitlement recovery re-enables Reader');
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
-  await send('Target.closeTarget',{targetId:oldTarget}).catch(()=>{});
-  await send('Target.closeTarget',{targetId:restored.targetId}).catch(()=>{});
-  // Close the outer PDF tabs too; Target.closeTarget on an OOPIF may fail.
-  await ctl("chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>t.url?.startsWith("+JSON.stringify(url)+")).map(t=>chrome.tabs.remove(t.id))))");
+  assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
   cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
