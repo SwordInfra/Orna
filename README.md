@@ -113,7 +113,7 @@ npx playwright install --with-deps --no-shell chromium
 npm run test:browser
 ```
 
-See [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md). GUI verification in real Edge/Chrome is still necessary before publishing.
+See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and [page performance benchmarks](docs/page-benchmark.md). GUI verification in real Edge/Chrome is still necessary before publishing.
 
 ### Language
 
