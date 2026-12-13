@@ -5,16 +5,27 @@ import {browserKind} from '../browser/identity.mjs';
 import {readerEnabled} from './policy.mjs';
 import {parseDirectReader} from './route.mjs';
 
-export async function scopedReaderAllowed(storage,kind=browserKind()){
-  const {[ACCOUNT_KEY]:value,[CLOUD_KEY]:cfg}=await storage.get([ACCOUNT_KEY,CLOUD_KEY]);
+const validCredential=value=>{
   const c=cloudCredential(value);
-  return Boolean(c?.user?.id&&!c.activationRequired&&!c.onlineLeaseBlocked&&cfg?.userId===c.user.id&&
-    cfg.settingsScope===await credentialScope(c)&&readerEnabled(cfg.readerPolicy,kind));
+  return c?.user?.id&&!c.activationRequired&&!c.onlineLeaseBlocked?c:null;
+};
+export async function scopedReaderAllowed(storage,kind=browserKind()){
+  const c=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+  if(!c)return false; // guest/native opening must never load cloud settings
+  const scope=await credentialScope(c);
+  const {[CLOUD_KEY]:cfg}=await storage.get(CLOUD_KEY);
+  const current=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+  return Boolean(current?.user.id===c.user.id&&scope===await credentialScope(current)&&
+    cfg?.userId===c.user.id&&cfg.settingsScope===scope&&readerEnabled(cfg.readerPolicy,kind));
 }
 export async function readerAccess(browser,kind=browserKind()){
   const raw=browser.storage.local;
   const lease=await openAccountLibrary(raw);
-  const storage={async get(keys){const scoped=await lease.get(CLOUD_KEY);const account=await raw.get(ACCOUNT_KEY);await lease.assertActive();return {...scoped,...account};}};
+  const storage={async get(key){
+    await lease.assertActive();
+    const value=key===ACCOUNT_KEY?await raw.get(key):await lease.get(key);
+    await lease.assertActive();return value;
+  }};
   if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
   await lease.assertActive();
   return {allowed:true,accessId:lease.accessId};
