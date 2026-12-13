@@ -154,3 +154,15 @@ test('interrupted legacy cleanup does not duplicate data or re-import an old roo
   assert.equal(f.data[bookKey(secret.id)],undefined);
   assert.deepEqual((await createRecordStore(await openAccountLibrary(f.raw)).list()).books,[]);
 });
+
+test('incremental reader cannot return cached account records after a scope change',async()=>{
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const f=fixture();await initializeAccountLibraries(f.raw);
+  f.data[ACCOUNT_KEY]=account('A');f.data[ACCOUNT_EPOCH_KEY]='a';
+  const store=createRecordStore(await openAccountLibrary(f.raw));
+  await store.replace([book('secret','A secret')]);
+  const reader=createLibrarySnapshotReader(store);
+  assert.equal((await reader.read()).books[0].title,'A secret');
+  f.data[ACCOUNT_KEY]=account('B');f.data[ACCOUNT_EPOCH_KEY]='b';
+  await assert.rejects(reader.read([],{full:false}),/scope/i);
+});
