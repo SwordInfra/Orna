@@ -1,5 +1,6 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "允许访问 PDF": "允許存取 PDF",
   "展开章节": "展開章節",
   "折叠章节": "摺疊章節",
   "关闭目录": "關閉目錄",

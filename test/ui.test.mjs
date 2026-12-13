@@ -125,7 +125,7 @@ test('Settings has no manual backup entrypoints and retains native PDF resume', 
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/library-controller.mjs','utf8');
   assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
-  assert.match(background,/if\(cloud&&useReader&&await directReaderActive\(\)\)\{[\s\S]*?chrome\.tabs\.create\(\{url:directReaderUrl\(readerBase,book\.id,readerRoute\.accessId\)\}\);\s*\}else\{[\s\S]*?chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
+  assert.match(background,/if\(useReader&&await directReaderActive\(\)\)\{[\s\S]*?chrome\.tabs\.create\(\{url:directReaderUrl\(readerBase,book\.id,readerRoute\.accessId\)\}\);\s*\}else\{[\s\S]*?chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });

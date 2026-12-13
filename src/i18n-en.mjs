@@ -1,5 +1,6 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "允许访问 PDF": "Allow PDF access",
   "展开章节": "Expand section",
   "折叠章节": "Collapse section",
   "关闭目录": "Close contents",

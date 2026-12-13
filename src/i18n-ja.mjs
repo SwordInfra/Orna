@@ -1,5 +1,6 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "允许访问 PDF": "PDF へのアクセスを許可",
   "展开章节": "セクションを展開",
   "折叠章节": "セクションを折りたたむ",
   "关闭目录": "目次を閉じる",

@@ -1,5 +1,6 @@
 // Polished display copy; canonical message keys remain stable.
 export const ZH_CN = Object.freeze({
+  "允许访问 PDF": "允许访问 PDF",
   "展开章节": "展开章节",
   "折叠章节": "折叠章节",
   "关闭目录": "关闭目录",
