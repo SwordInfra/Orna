@@ -110,7 +110,7 @@ Cross-device cloud acceptance remains open.
 The toolbar is a purple overlay that hides 1.2 seconds after interaction
 ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
-resize the scroll viewport. Initial zoom uses a bounded automatic scale (see the following section).
+resize the scroll viewport. Initial zoom fits the portrait reading width (see the following section).
 
 The independent extension tab uses the saved record title, with a decoded
 filename fallback. Its address contains only the record ID and session fence.
@@ -121,7 +121,7 @@ The signed URL is never persisted in the custom Reader address.
 ## Reading layout and opening feedback
 
 Automatic zoom uses the PDF.js viewer convention: 96/72 CSS pixels per PDF
-point at 100%, fit available width for portrait pages with a 125% cap, and
+point at 100%, fit available width for portrait pages without a 125% cap, and
 fit both dimensions for landscape. This is an explicit Orna policy, not a
 claim about Edge's proprietary default calculation. One document-wide scale
 preserves relative page sizes. The existing fit control cycles width, page
@@ -143,3 +143,24 @@ dismisses the loader; individual pending pages use a smaller matching logo.
 Reduced-motion preferences disable the animation. The current buffer cap
 and bounded download behavior remain unchanged. Streaming first-page
 render before the entire PDF has arrived is not implemented here.
+
+
+## Native-scale and high-DPI acceptance
+
+Portrait automatic mode uses the full available reading width (40 CSS pixel
+total horizontal gutter), not a fixed nominal 125% zoom. Landscape automatic
+mode fits both dimensions. The renderer uses the actual device pixel ratio,
+including fractional values above 2. Repaint on resolution changes while
+preserving the reading position. Three active canvases (current and adjacent
+pages), each capped at 16 million pixels, limit live canvas backing allocations
+to 48 million pixels (~183 MiB RGBA). This does not bound decoded image/font
+caches or other browser overhead. Very large pages/high zoom may still reach
+the raster budget; tiled rendering is not implemented here.
+
+The real Edge integration measures a known vector marker in the same PDF,
+first in a fresh native tab and then in the custom Reader, at the same physical
+viewport. It logs the measured ratio and rejects a substantially smaller
+Orna initial view. This is not a claim of bit-identical rendering or universal
+Edge zoom parity across platforms, user preferences and document layouts.
+Both branded browser tests verify an actual 2.5x DPR canvas, its backing
+dimensions, page retention and returning to the original display density.

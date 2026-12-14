@@ -40,3 +40,18 @@ test('outline resolves named and explicit destinations, keeps hierarchy and igno
     {title:'Unresolved',page:null,children:[{title:'Child',page:4,children:[]}]}
   ]);
 });
+
+test('high-DPI reading retains physical pixel resolution within the page allocation budget',async()=>{
+  const {readerRasterOptions,READER_MAX_CANVAS_PIXELS,READER_MAX_ACTIVE_PAGES}=await import('../src/reader/model.mjs');
+  const page={getViewport:({scale})=>({width:612*scale,height:792*scale,scale})};
+  const scale=1100/612;
+  const raster=readerRasterOptions(2.5);
+  const result=boundedViewport(page,scale,raster.dpr,raster.maxPixels);
+  assert.equal(result.outputScale,2.5);
+  assert.equal(result.pixelWidth,2750);
+  assert.ok(result.pixelHeight>=3558);
+  assert.ok(READER_MAX_CANVAS_PIXELS*READER_MAX_ACTIVE_PAGES<=48000000);
+  const large=boundedViewport(page,8,3,raster.maxPixels);
+  assert.ok(large.pixelWidth*large.pixelHeight<=READER_MAX_CANVAS_PIXELS);
+  assert.equal(readerRasterOptions(0).dpr,1);
+});
