@@ -298,7 +298,7 @@ export function installSettings(doc = document, language, send = message => chro
       // Remove the previous credential's mode and timestamps immediately.
       ++requestId;busy=false;snapshotPending=false;resetCloudView();
       void refreshCloudMode();
-    }else if(changes[CLOUD_STATUS_KEY])void refreshCloudMode('snapshot');
+    }else if(changes.libraryReset||changes[CLOUD_STATUS_KEY])void refreshCloudMode('snapshot');
   });
   dialog.addEventListener('close',()=>{++requestId;busy=false;snapshotPending=false;resetCloudView();});
   return dialog;

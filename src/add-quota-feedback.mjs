@@ -31,7 +31,7 @@ export function createAddQuotaFeedback(api,{onChange=()=>{},isActive=()=>true}={
   }catch{/* account changed or transient storage read; never guess quota */}
  }
  api.storage.onChanged.addListener((changes,area)=>{
-  if(area==='local'&&(changes[LIBRARY_KEY]||changes[PDF_STORAGE_KEY]||changes[BOOK_INDEX]))void refresh();
+  if(area==='local'&&(changes.libraryReset||changes[LIBRARY_KEY]||changes[PDF_STORAGE_KEY]||changes[BOOK_INDEX]))void refresh();
  });
  return {track(id,since=Date.now()){clear();current={id,since};void refresh();},clear,refresh};
 }

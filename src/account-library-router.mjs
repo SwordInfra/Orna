@@ -3,7 +3,7 @@
 // register a second set of browser listeners after login.
 import {createScopedLibraryController} from './library-controller.mjs';
 const namespaces=new Set(['weblibrary','orna-cloud','orna-pdf-storage','orna-cover-progress','orna-cover-access']);
-export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPromise,fetcher=fetch,cache}={}){
+export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPromise,fetcher=fetch,cache,openLibrary}={}){
   let active=null,opening=null,closed=false;
   const registered=[];
   function listen(event,fn){
@@ -22,7 +22,7 @@ export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPro
       opening=(async()=>{
         const handlers=new Map();
         const register=(event,fn)=>{if(event)handlers.set(event,[...(handlers.get(event)||[]),fn]);};
-        const controller=await createScopedLibraryController(browser,accountClient,{schemaReadyPromise,fetcher,cache,register});
+        const controller=await createScopedLibraryController(browser,accountClient,{schemaReadyPromise,fetcher,cache,register,openLibrary});
         try{await controller.ready;await controller.assertActive();if(closed)throw Error('Library router closed');}
         catch(error){controller.dispose();throw error;}
         return active={controller,handlers};

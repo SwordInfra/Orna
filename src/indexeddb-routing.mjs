@@ -2,6 +2,7 @@
 // caller must route every legacy reader/writer through this facade before
 // invoking migrate(); notifications and lifecycle wiring are separate.
 import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.mjs';
+import {withAccountEpochLock} from './account-epoch-lock.mjs';
 import {createIndexedLibrary,createIndexedLibraryMigration} from './indexeddb-library.mjs';
 import {migrateAccountLibrary} from './indexeddb-migration.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
@@ -58,22 +59,31 @@ async function applyPatch(library,patch,removed=[]){
       throw Error('Library membership/identity mismatch');
     orderIds=index.map(item=>item.id);
   }
-  return library.mutate({puts,deletes,metadata,removeMetadata,expectedRevision:revision,orderIds});
+  const result=await library.mutate({puts,deletes,metadata,removeMetadata,expectedRevision:revision,orderIds});
+  const changes={};
+  if(result.changed)for(const key of keys){
+    const oldValue=data[key],newValue=removed.includes(key)||recordKey(key)&&patch[key]===null?undefined:patch[key];
+    if(!same(oldValue,newValue))changes[key]={
+      ...(oldValue!==undefined?{oldValue}:{}),...(newValue!==undefined?{newValue}:{})
+    };
+  }
+  return {...result,changes};
 }
 
-export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigator?.locks,keyRange=globalThis.IDBKeyRange}={}){
+export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigator?.locks,keyRange=globalThis.IDBKeyRange,onCommitted=()=>{}}={}){
   if(!db||typeof locks?.request!=='function')throw Error('Exclusive library lock unavailable');
   const lease=await openAccountLibrary(raw);
   const library=createIndexedLibrary(db,lease,{keyRange});
   const migration=createIndexedLibraryMigration(db,lease,{keyRange});
   const name='orna-library-storage:'+encodeURIComponent(lease.owner);
-  const locked=(mode,run)=>locks.request(name,{mode},async lock=>{
+  const locked=(mode,run)=>withAccountEpochLock(locks,'shared',()=>locks.request(name,{mode},async lock=>{
     if(!lock||lock.name!==name||lock.mode!==mode)throw Error('Library lock not held');
     await lease.assertActive();
     const result=await run(lock);
     await lease.assertActive();
     return result;
-  });
+  }));
+  const notify=value=>{try{onCommitted(value);}catch{ /* A committed write cannot be rolled back by notification failure. */ }};
   const route=async()=>{
     const marker=await migration.status();
     if(!marker)return 'legacy';
@@ -85,6 +95,13 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
   };
   return {
     owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,
+    revision(){
+      return locked('shared',async()=>{
+        const marker=await migration.status();
+        if(marker&&marker.version!==1)throw Error('Unsupported library migration marker');
+        return marker?.phase==='committed'||marker?.phase==='complete'?library.revision():null;
+      });
+    },
     get(keys){
       const list=keysFor(keys);
       return locked('shared',async()=>await route()==='legacy'?lease.get(list):(await library.readKeys(list)).data);
@@ -94,24 +111,37 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       keysFor(Object.keys(values));
       return locked('exclusive',async()=>{
         if(await route()==='legacy')return lease.set(values);
-        await applyPatch(library,values);
+        const result=await applyPatch(library,values);
+        if(result.changed)notify({revision:result.revision,changes:result.changes});
       });
     },
     remove(keys){
       const list=keysFor(keys);
       return locked('exclusive',async()=>{
         if(await route()==='legacy')return lease.remove(list);
-        await applyPatch(library,{},list);
+        const result=await applyPatch(library,{},list);
+        if(result.changed)notify({revision:result.revision,changes:result.changes});
       });
     },
     migrate(){
       return locked('exclusive',async lock=>{
         let held=true;
+        const before=await migration.status();
         try{
           return await migrateAccountLibrary(db,raw,lease,{keyRange,assertExclusive:async()=>{
             if(!held||lock.mode!=='exclusive')throw Error('Exclusive library lock not held');
           }});
-        }finally{held=false;}
+        }finally{
+          held=false;
+          // Cleanup may fail after the durable cutover. Notify even then.
+          if(before?.phase!=='committed'&&before?.phase!=='complete'){
+            try{
+              const after=await migration.status();
+              if(after?.phase==='committed'||after?.phase==='complete')
+                notify({revision:await library.revision(),changes:{libraryReset:true}});
+            }catch{}
+          }
+        }
       });
     }
   };

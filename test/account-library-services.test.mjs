@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient} from '../src/account-client.mjs';
-import {initializeAccountLibraries,libraryStorageKey} from '../src/account-library-storage.mjs';
+import {initializeAccountLibraries,openAccountLibrary,libraryStorageKey} from '../src/account-library-storage.mjs';
 import {createAccountLibraryServices} from '../src/account-library-services.mjs';
 import {CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {LIBRARY_KEY} from '../src/cloud-library.mjs';
@@ -24,7 +24,7 @@ function fixture(){
   let network=async(url,opts)=>{calls.push([url,opts.headers?.Authorization]);if(url.endsWith('/settings'))return Response.json({user_id:opts.headers.Authorization.endsWith('a'.repeat(43))?'A':'B',sync_mode:'off',updated_at:1});throw Error('unexpected request '+url);};
   const fetcher=(...args)=>network(...args);
   const client=createAccountClient(browser,fetcher);
-  const open=()=>createAccountLibraryServices(browser,client,{fetcher,cache});
+  const open=()=>createAccountLibraryServices(browser,client,{fetcher,cache,openLibrary:openAccountLibrary});
   return {raw,data,login,browser,client,open,covers,calls,network:fn=>network=fn};
 }
 const book=(title)=>({id:'same',title,url:'https://example.test/same.pdf',kind:'pdf',type:'online',tracked:true,shelfId:'reading',progress:{page:5,updatedAt:1}});

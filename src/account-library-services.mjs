@@ -2,7 +2,8 @@
 // epoch. No asynchronous operation may follow the active account into a
 // different namespace, even when the same record ID exists in both.
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
-import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.mjs';
+import {isLibraryStorageKey} from './account-library-storage.mjs';
+import {openApplicationLibrary} from './application-library.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudProgress} from './cloud-progress.mjs';
@@ -21,9 +22,9 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cache};
 }
 
-export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,...options}={}){
+export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,openLibrary=openApplicationLibrary,...options}={}){
   const raw=browser.storage.local;
-  const lease=await openAccountLibrary(raw);
+  const lease=await openLibrary(raw);
   const controller=new AbortController();
   const reason=()=>new DOMException('Account library scope changed','AbortError');
   function invalidate(){controller.abort(reason());}
@@ -38,6 +39,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   browser.storage.onChanged?.addListener(onChanged);
   const dispose=()=>{
     invalidate();
+    lease.dispose?.();
     browser.storage.onChanged?.removeListener?.(onChanged);
   };
   const assertActive=async()=>{
