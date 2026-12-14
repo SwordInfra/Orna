@@ -107,19 +107,61 @@ values, empty libraries, metadata, pathless PDFs and account switches.
 The existing real Chromium fixture now exercises a 700-record legacy
 migration, interrupted cleanup and resumption after reopening.
 
+## Stage 3: cross-context storage routing
+
+`src/indexeddb-routing.mjs` implements the account-bound storage facade
+with existing `get/set/remove` semantics. It is ready for consumer wiring;
+the production controller and pages have not yet switched to this facade.
+All library clients must use it before any actual cutover is permitted.
+
+- Each owner has one Web Locks name. Reads take a shared lock, mutations
+  and migration take an exclusive lock. Each operation rechecks the
+  durable migration phase while holding the lock and checks the captured
+  account lease before and after use. Lock unavailability fails closed;
+  no in-memory lock or unsafe migration fallback.
+- With no marker, the legacy scoped storage remains authoritative.
+  A copied marker blocks regular operations pending recovery. A committed
+  or complete marker routes to IndexedDB even if cleanup fails. Existing
+  routed handles do not retain a stale backend decision.
+- A single revision-consistent snapshot reads requested keys. A patch
+  combines book changes, membership/order and library metadata in one
+  transaction, including cloud progress/catalog journal changes. Missing
+  membership, unindexed records and mismatched identities are rejected.
+  `bookIndex` is synthesized from authoritative rows, never persisted as
+  a second copy. Membership reordering retains the old list semantics.
+  Physical tombstone cleanup becomes a no-op after deletion in IndexedDB.
+- Locking covers each storage call, not arbitrary domain read/modify/write
+  sequences. Retain the worker mutation queue and coordinate account
+  lifecycle transitions with it. The compatibility read of bookIndex
+  materializes owner rows; this is not yet the optimized first-page query
+  path. Post-commit notifications, lifecycle wiring and version rollout
+  remain required before enabling migration in production.
+
+Verification:
+
+```sh
+node --test test/indexeddb-routing.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+Tests cover record-store operations, exact membership ordering, direct
+cloud-progress patches, cleanup failure and recovery, stale leases and
+queued writes. The native Chromium regression uses two independent
+extension documents and database connections and proves a migration
+cannot overtake a held legacy write and a queued write reaches IndexedDB
+after cutover.
+
 ## Remaining stages
 
-1. Integrate scoped library storage and all writers, including cloud
-   catalog/progress/PDF synchronization and Reader. Establish the actual
-   exclusive legacy-writer barrier, prevent opening legacy handles after
-   cutover, and coordinate ownership transitions and committed change
-   notifications with durable revisions. No page sees a partial sync
-   commit; no steady-state dual writes.
-2. Query-based library and Popup UI with global filtering, exact ordering
-   and page-sized materialization. Validate search and deep pages. Re-run
-   #245's real browser capacity and performance matrix before production
-   activation. Existing microbenchmark results in #244/#246 are not
-   end-to-end page readiness or a storage-capacity guarantee.
+1. Wire the facade into every account-scoped consumer (worker, pages,
+   Reader policy, test fixtures), provide scoped committed invalidation
+   and revision recovery, and coordinate writer lifecycle with account
+   transitions. Prove no legacy handles bypass the lock before enabling
+   migration. Preserve existing sync and cover behavior.
+2. Integrate query-based library and Popup UI with global filtering,
+   exact ordering and page-sized materialization. Validate search and
+   deep pages. Run #245's real browser capacity and performance matrix
+   before production activation.
 
-No manifest version, extension permissions, browser distribution policy,
-or production storage route has changed in this stage.
+No manifest version, extension permissions or production storage route
+has changed in this stage.
