@@ -26,11 +26,11 @@ test('toolbar hides after inactivity, reveals near the top, stays while interact
   assert.deepEqual(changes,[true,false,true,false,true]);
 });
 
-test('automatic zoom uses natural CSS size with a modest cap, fits narrow and landscape pages, and keeps explicit width/page modes',()=>{
-  assert.equal(readerScale('auto',612,792,1600,900),(96/72)*1.25);
+test('automatic portrait zoom uses available width without the previous 125% cap; landscape fits the page',()=>{
+  assert.equal(readerScale('auto',612,792,1600,900),1560/612);
   assert.equal(readerScale('auto',612,792,390,800),350/612);
-  assert.equal(readerScale('auto',792,612,1600,900),Math.min(1560/792,856/612,(96/72)*1.25));
+  assert.equal(readerScale('auto',792,612,1600,900),Math.min(1560/792,856/612));
   assert.equal(readerScale('width',612,792,1600,900),1560/612);
   assert.equal(readerScale('page',612,792,1600,900),856/792);
-  assert.equal(readerScale('auto',300,500,1600,900),(96/72)*1.25);
+  assert.equal(readerScale('auto',300,500,1600,900),1560/300);
 });

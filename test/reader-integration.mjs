@@ -22,7 +22,7 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader',{outline:true});
+const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
 let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
@@ -68,7 +68,7 @@ try{
   await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>fixtureFetch(url==='+JSON.stringify(signedUrl)+'?'+JSON.stringify(origin+'/cloud-fixture.pdf')+':url,options);\n'+originalEntry);
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-  manifest.host_permissions.push('http://127.0.0.1/*');
+  manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
   await writeFile(manifestPath,JSON.stringify(manifest));
   proc=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+join(root,'profile'),'--window-size=1280,900','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
@@ -118,6 +118,35 @@ try{
   await send('Target.createTarget',{url:url+'#page=7'});
   const originalTab=await nativeTab(url+'#page=7');
   assert.equal((await readerTabs()).length,0,'ordinary PDF must stay native even when entitled');
+  // Measure the same 400-point vector marker in the actual native Edge PDF
+  // compositor and the explicit Orna page. No private zoom DOM dependency.
+  async function captureMarker(tab){
+    return wait(async()=>{
+      await sleep(550); // respect captureVisibleTab's two-per-second limit
+      const measured=await ctl(`(async()=>{
+        const tab=await chrome.tabs.get(${tab.id});if(!tab.active)return null;
+        const png=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
+        const image=await createImageBitmap(await (await fetch(png)).blob());
+        try{
+          const canvas=new OffscreenCanvas(image.width,image.height);
+          const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0);
+          const {data}=ctx.getImageData(0,0,image.width,image.height);
+          let longest=0,rows=0;
+          for(let y=0;y<image.height;y++){
+            let run=0,row=0;
+            for(let x=0;x<image.width;x++){
+              const k=(y*image.width+x)*4;
+              if(data[k]>225&&data[k+1]<40&&data[k+2]>225){run++;row=Math.max(row,run);}else run=0;
+            }
+            if(row>30){longest=Math.max(longest,row);rows++;}
+          }
+          return rows>=4?{markerPixels:longest,viewportPixels:image.width}:null;
+        }finally{image.close();}
+      })()`);
+      return measured;
+    },'visible vector marker');
+  }
+  const nativeGeometry=edge?await captureMarker(originalTab):null;
   const enroll=await action('enroll-current',{tabId:originalTab.id,expectedUrl:url,shelfId:'reading'});
   assert.equal(enroll.ok,true,JSON.stringify(enroll));assert.equal(enroll.readerOpened,true);
   await wait(()=>ctl("chrome.tabs.get("+originalTab.id+").then(t=>t.url?.includes('/src/reader/reader.html?record='))"),'same-tab enrollment switch');
@@ -127,6 +156,31 @@ try{
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
+  if(edge){
+    const custom=await captureMarker(originalTab);
+    const ratio=custom.markerPixels/nativeGeometry.markerPixels;
+    console.log('EDGE PDF VISUAL PARITY',JSON.stringify({native:nativeGeometry,orna:custom,scaleRatio:ratio}));
+    assert.equal(custom.viewportPixels,nativeGeometry.viewportPixels,'same physical browser viewport');
+    // A fresh native viewer must not be substantially larger than our initial
+    // view. Log actual ratio as evidence rather than assume Edge internals.
+    assert.ok(ratio>=0.95,'Orna text and page geometry must not be smaller than fresh native Edge by >5%');
+  }
+  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
+  // measure the backing store, not a model-only approximation.
+  const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+  const raster=()=>read(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');return c?{width:c.width,height:c.height,cssWidth:parseFloat(c.style.width),cssHeight:parseFloat(c.style.height),dpr:devicePixelRatio,page:document.querySelector('#page-number').value}:null;})()`);
+  try{
+    await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:2.5,mobile:false},dpiSession);
+    const hi=await wait(async()=>{const r=await raster();return r?.dpr===2.5&&Math.abs(r.width-r.cssWidth*2.5)<=1.1&&Math.abs(r.height-r.cssHeight*2.5)<=1.1&&r;},'2.5x DPR actual backing pixels');
+    assert.equal(hi.page,'7');assert.ok(hi.width*hi.height<=16000000);
+    console.log('READER HI-DPI',JSON.stringify(hi));
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<=1.1&&r.page==='7';},'restore real screen density and page');
+  }finally{
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
+    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
+  }
+
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
   const before=await geometry();
   const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
@@ -171,7 +225,7 @@ try{
   await wait(()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page===8))"),'tracked v2 progress');
   await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page 3';document.querySelector('#search-panel').requestSubmit()");
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
-  assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=5"));
+  assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
   await wait(()=>savedPage(3),'backward page persisted');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;

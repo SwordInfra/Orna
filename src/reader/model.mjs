@@ -80,10 +80,9 @@ export function readerDocumentTitle(source,recordTitle){
   }catch{return 'PDF';}
 }
 
-// 1 PDF point = 96/72 CSS pixels at nominal 100%. Automatic reading
-// avoids filling an ultrawide viewport with a narrow portrait book.
-// Landscape pages are fitted within both dimensions; explicit fit modes
-// remain available independently of the default.
+// 1 PDF point = 96/72 CSS pixels at nominal 100%. Portrait automatic
+// mode uses the available reading width; landscape fits both dimensions.
+// Explicit width/page modes remain available independently.
 export const PDF_CSS_SCALE=96/72;
 export const READER_PAGE_VERTICAL_GUTTER=44;
 export function readerScale(mode,width,height,availableWidth,availableHeight){
@@ -92,5 +91,14 @@ export function readerScale(mode,width,height,availableWidth,availableHeight){
     Math.max(.1,(availableHeight-READER_PAGE_VERTICAL_GUTTER)/height):fitWidth;
   if(mode==='width')return fitWidth;
   if(mode==='page')return Math.min(fitWidth,fitHeight);
-  return Math.min(fitWidth,PDF_CSS_SCALE*1.25,width>height?fitHeight:Infinity);
+  return width>height?Math.min(fitWidth,fitHeight):fitWidth;
+}
+
+// Render at physical screen density rather than capping Retina at 2x.
+// Keep at most three page canvases; worst-case live backing pixels 48M
+// (about 183 MiB RGBA, excluding PDF.js caches and browser overhead).
+export const READER_MAX_CANVAS_PIXELS=16000000;
+export const READER_MAX_ACTIVE_PAGES=3;
+export function readerRasterOptions(dpr){
+  return {dpr:Number.isFinite(dpr)&&dpr>0?dpr:1,maxPixels:READER_MAX_CANVAS_PIXELS};
 }
