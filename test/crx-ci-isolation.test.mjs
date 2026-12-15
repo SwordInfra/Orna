@@ -17,7 +17,9 @@ test('native CRX acceptance runs for scoped PR changes, manual dispatch or relea
  assert.match(workflow,/run\.mjs/);
 });
 test('Linux PR validation retains all CRX harness tests and does not require production services',()=>{
- assert.match(validate,/runs-on: ubuntu-latest/);
+ assert.match(validate,/runs-on: ubuntu-24\.04/);
+ assert.match(validate,/npx playwright install --with-deps --no-shell chromium/);
+ assert.match(validate,/npm run test:browser/);
  assert.match(validate,/python3 test\/crx-acceptance\/prepare_test\.py/);
  assert.match(validate,/node --test test\/crx-acceptance\/\*\.test\.mjs/);
  assert.doesNotMatch(validate,/macos-15|r2-fixture\.mjs stage/);
