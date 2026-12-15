@@ -1,4 +1,4 @@
-import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE} from './model.mjs';
+import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
@@ -13,7 +13,8 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
-  let observer,rendering=false,closed=false;
+  let observer,resolutionQuery,rendering=false,closed=false;
+  let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
   const slots=[],active=new Map();let outlineTree;
   const palettePanel=el('palette-panel');
@@ -82,7 +83,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       // dimensions lazily. Keep the active page at its existing offset.
       if(number<current)scroller.scrollTop+=slot.node.offsetHeight-beforeHeight;
       const colors=READER_PALETTES[palette];
-      const {viewport}=await renderReaderPage(page,state.canvas,{scale,dpr:Math.min(devicePixelRatio||1,2),maxPixels:4000000,signal:state.abort.signal,
+      const {viewport}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
       if(state.abort.signal.aborted||version!==epoch)return;
       slot.node.dataset.painted='true';delete slot.node.dataset.pending;
@@ -111,10 +112,10 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const number=visiblePage(rects,bounds.top,bounds.bottom);
     if(number)setCurrent(number);
     if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
-    const wanted=new Set([current,current-1,current+1,current-2,current+2].filter(n=>n>=1&&n<=slots.length));
+    const wanted=new Set([current,current-1,current+1].filter(n=>n>=1&&n<=slots.length).slice(0,READER_MAX_ACTIVE_PAGES));
     for(const n of [...active.keys()])if(!wanted.has(n))discard(n);
     if(rendering)return;rendering=true;const version=epoch;
-    try{for(const n of wanted){if(version!==epoch||closed||Math.abs(n-current)>2)break;await render(n,version);}}
+    try{for(const n of wanted){if(version!==epoch||closed||Math.abs(n-current)>1)break;await render(n,version);}}
     finally{rendering=false;if(!closed&&slots.length&&[current,current-1,current+1].some(n=>n>=1&&n<=slots.length&&!active.has(n)&&!failed.has(n)))schedule();}
   }
   function invalidate(){
@@ -140,6 +141,19 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const next=readerScale(mode,reference.width,reference.height,width,height);
     if(Math.abs(next-scale)<.0001)return;
     scale=next;if(slots.length)invalidate();
+  }
+  // Repaint when a window moves between displays or browser zoom changes
+  // even if its CSS dimensions remain the same.
+  function watchResolution(){
+    resolutionQuery?.removeEventListener('change',resolutionChanged);
+    resolutionQuery=globalThis.matchMedia('(resolution: '+raster.dpr+'dppx)');
+    resolutionQuery.addEventListener('change',resolutionChanged,{once:true});
+  }
+  function resolutionChanged(){
+    if(closed)return;
+    const next=readerRasterOptions(globalThis.devicePixelRatio);
+    if(next.dpr!==raster.dpr){raster=next;invalidate();}
+    watchResolution();
   }
   function changeFit(){
     mode=mode==='width'?'page':mode==='page'?'auto':'width';
@@ -196,9 +210,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;
     setCurrent(current,false);jump(current);
-    observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);
+    observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);watchResolution();
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
-  return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();resolutionQuery?.removeEventListener('change',resolutionChanged);for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }
