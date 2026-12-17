@@ -14,6 +14,7 @@ import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {readerScale,PDF_CSS_SCALE,READER_PALETTES} from '../src/reader/model.mjs';
+import {smallTextCrop,captureSmallTextSource,measureSmallText} from './reader-raster-evidence.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -66,6 +67,16 @@ try{
   const readerEntry=join(payload,'src/reader/entry.mjs');
   const originalEntry=await readFile(readerEntry,'utf8');
   await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>fixtureFetch(url==='+JSON.stringify(signedUrl)+'?'+JSON.stringify(origin+'/cloud-fixture.pdf')+':url,options);\n'+originalEntry);
+  // Observe the actual unmodified getImageData strips in the disposable
+  // payload, before the production mapper writes them back. Independent
+  // PDF.js/canvas renders can differ (e.g. browser font rasterization), even
+  // at identical geometry. The same-raster check is strictly pixel-exact.
+  const colorModule=join(payload,'src/reader/colors.mjs');
+  const colorSource=await readFile(colorModule,'utf8');
+  const colorHook='mapReaderPixels(image.data,tables);';
+  assert.equal(colorSource.split(colorHook).length,2,'unique recoloring hook');
+  await writeFile(colorModule,smallTextCrop.toString()+'\n'+captureSmallTextSource.toString()+'\n'+colorSource.replace(colorHook,
+    "if(canvas.closest('[data-page=\"7\"]')){captureSmallTextSource(globalThis.__smallTextSources??=new WeakMap(),canvas,image,y);}"+colorHook));
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
@@ -196,8 +207,7 @@ try{
     const result=await dpiRead(`(async()=>{
       const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
       const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
-      const x=Math.round(c.width*75/612),y=Math.round(c.height*192/792);
-      const w=Math.round(c.width*400/612),h=Math.round(c.height*60/792);
+      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
       const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
       if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
       const imageSize={width:image.width,height:image.height};
@@ -205,32 +215,24 @@ try{
       ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
       const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
       const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
-      // Compare in normalized original-color space, including inverse polarity
-      // in night mode. Keep the original raster as a reference for each DPR.
-      if(palette==='original')globalThis.__smallTextReference={w,h,data:expected.slice()};
+      // Use the exact source pixels that this canvas's color mapping read.
+      // For original mode no mapping occurs; the unmodified canvas is source.
+      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
+      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
+      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
+      // Independently check total glyph coverage against white mode to detect
+      // gross rendering regressions without requiring two separately rendered
+      // browser canvases to be bit-identical (hinting/backend may differ).
+      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
       const reference=globalThis.__smallTextReference;
-      if(reference.w!==w||reference.h!==h)throw Error('Theme changed PDF geometry');
-      let count=0,diff=0,dark=0,composedDark=0,maxColorError=0,coverageError=0;
-      for(let i=0;i<expected.length;i+=4){
-        let a=0,e=0,ref=0;
-        for(let channel=0;channel<3;channel++){
-          const k=i+channel,span=bg[channel]-fg[channel];
-          a+=(actual[k]-fg[channel])*255/span/3;
-          e+=(expected[k]-fg[channel])*255/span/3;
-          ref+=reference.data[k]/3;
-          const mapped=Math.round(fg[channel]+span*reference.data[k]/255);
-          maxColorError=Math.max(maxColorError,Math.abs(expected[k]-mapped));
-        }
-        if(a<240||e<240){count++;diff+=Math.abs(a-e);}
-        coverageError=Math.max(coverageError,Math.abs(ref-e));
-        if(e<128)dark++;
-        if(a<128)composedDark++;
-      }
-      return {imageSize,sx,sy,w,h,count,dark,composedDark,maxColorError,coverageError,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
+      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
+      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
+        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
     })()`);
     console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
     assert.ok(result.dark>100,'fixture contains visible small text');
     assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
+    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
     assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
   }
   try{

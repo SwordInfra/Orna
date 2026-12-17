@@ -199,6 +199,10 @@ strips for cancellation and responsiveness; the existing canvas pixel budget
 still applies. A partially recolored page is not presented.
 
 The branded browser screenshot acceptance checks 8/10pt text in all four
-palettes at 1.25x and 2.5x DPR. It verifies that the themed canvas agrees
-with the original reference raster after normalization by the actual paper
-and ink colors, and that screenshot composition retains that coverage.
+palettes at 1.25x and 2.5x DPR. The disposable fixture captures the exact
+pre-map crop from the already-read color mapping strips and compares it
+with the finished canvas (at most one quantization step). It separately
+checks total glyph coverage against the white mode and verifies screenshot
+composition against the current canvas. Independent PDF render passes can
+produce slightly different glyph pixels even at identical dimensions, so
+they are not treated as bit-identical source rasters.
