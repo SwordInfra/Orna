@@ -30,3 +30,25 @@ test('strict coverage evidence compares the same raster; rejects color or compos
   assert.ok(measureSmallText(shifted,shifted,source,fg,bg).maxColorError>1);
   assert.ok(measureSmallText(shifted,themed,source,fg,bg).meanDifference>0);
 });
+
+test('instrumentation works on the same minified module shipped in the real payload',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const {transform}=await import('esbuild');
+  const {instrumentReaderColors}=await import('./reader-raster-evidence.mjs');
+  const source=await readFile(new URL('../src/reader/colors.mjs',import.meta.url),'utf8');
+  const compile=async code=>(await transform(code,{loader:'js',minify:true,format:'esm',target:'chrome120',legalComments:'inline',sourcemap:false})).code;
+  const built=await compile(source);
+  const code=await instrumentReaderColors(source,built,compile);
+  const module=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const canvas={width:612,height:792,closest:()=>true,getContext:()=>({
+    getImageData(x,y,w,h){return {height:h,data:new Uint8ClampedArray(w*h*4).fill(128)};},
+    putImageData(){}
+  })};
+  try{
+    await module.applyReaderPageColors(canvas,{background:'#e5efdf',foreground:'#19281b'},{yieldControl:async()=>{}});
+    const capture=globalThis.__smallTextSources.get(canvas);
+    assert.equal(capture.rows,smallTextCrop(canvas).h);
+    assert.ok(capture.data.every(v=>v===128));
+    await assert.rejects(instrumentReaderColors(source,built+'different',compile),/payload/);
+  }finally{delete globalThis.__smallTextSources;}
+});

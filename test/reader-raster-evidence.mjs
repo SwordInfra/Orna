@@ -43,3 +43,13 @@ export function measureSmallText(actual,expected,source,fg,bg){
   return {count,dark,composedDark,maxColorError,coverageError,inkCoverage,
     meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
 }
+
+// Verify against the actual minified payload before instrumenting the
+// corresponding source and compiling it with the same build options.
+export async function instrumentReaderColors(source,built,compile){
+  if(await compile(source)!==built)throw Error('Reader color module does not match the built payload');
+  const hook='mapReaderPixels(image.data,tables);';
+  if(source.split(hook).length!==2)throw Error('Expected a unique recoloring hook');
+  return compile(smallTextCrop.toString()+'\n'+captureSmallTextSource.toString()+'\n'+source.replace(hook,
+    "if(canvas.closest('[data-page=\\\"7\\\"]')){captureSmallTextSource(globalThis.__smallTextSources??=new WeakMap(),canvas,image,y);}"+hook));
+}

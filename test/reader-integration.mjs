@@ -9,12 +9,13 @@ import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {transform} from 'esbuild';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {readerScale,PDF_CSS_SCALE,READER_PALETTES} from '../src/reader/model.mjs';
-import {smallTextCrop,captureSmallTextSource,measureSmallText} from './reader-raster-evidence.mjs';
+import {smallTextCrop,instrumentReaderColors,measureSmallText} from './reader-raster-evidence.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -72,11 +73,9 @@ try{
   // PDF.js/canvas renders can differ (e.g. browser font rasterization), even
   // at identical geometry. The same-raster check is strictly pixel-exact.
   const colorModule=join(payload,'src/reader/colors.mjs');
-  const colorSource=await readFile(colorModule,'utf8');
-  const colorHook='mapReaderPixels(image.data,tables);';
-  assert.equal(colorSource.split(colorHook).length,2,'unique recoloring hook');
-  await writeFile(colorModule,smallTextCrop.toString()+'\n'+captureSmallTextSource.toString()+'\n'+colorSource.replace(colorHook,
-    "if(canvas.closest('[data-page=\"7\"]')){captureSmallTextSource(globalThis.__smallTextSources??=new WeakMap(),canvas,image,y);}"+colorHook));
+  const colorSource=await readFile(new URL('../src/reader/colors.mjs',import.meta.url),'utf8');
+  const compile=async code=>(await transform(code,{loader:'js',minify:true,format:'esm',target:'chrome120',legalComments:'inline',sourcemap:false})).code;
+  await writeFile(colorModule,await instrumentReaderColors(colorSource,await readFile(colorModule,'utf8'),compile));
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
