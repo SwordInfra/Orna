@@ -17,14 +17,25 @@ export function pageFromAnchor(source,total){
   }catch{return null;}
 }
 
-// Match CSS layout and bitmap dimensions to the same physical pixel grid.
-// Keep the PDF viewport itself unrounded: document coordinates remain exact.
+// Align both CSS and physical pixel grids for common fractional display
+// ratios. Chromium can snap fractional CSS geometry again during painting;
+// e.g. at 1.25x, a multiple of 4 CSS pixels is exactly 5 physical pixels.
+// Bound the CSS rounding to a few pixels, falling back to the physical grid
+// for unusual ratios rather than rounding an entire page by a large amount.
+export function readerPixelGrid(dpr=1){
+  for(let denominator=1;denominator<=8;denominator++){
+    if(Math.abs(dpr*denominator-Math.round(dpr*denominator))<1e-6)return denominator;
+  }
+  return 1/dpr;
+}
 export function readerPageGeometry(width,height,dpr=1){
-  const snap=value=>Math.max(1,Math.round(value*dpr))/dpr;
+  const grid=readerPixelGrid(dpr);
+  const snap=value=>Math.max(1,Math.round(value/grid))*grid;
   return {width:snap(width),height:snap(height)};
 }
 export function readerPixelOffset(origin,dpr){
-  return Math.round(origin*dpr)/dpr-origin;
+  const grid=readerPixelGrid(dpr);
+  return Math.round(origin/grid)*grid-origin;
 }
 export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   if(!Number.isFinite(scale)||scale<=0||!Number.isFinite(dpr)||dpr<=0||

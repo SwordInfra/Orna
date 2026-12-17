@@ -170,7 +170,8 @@ dimensions, page retention and returning to the original display density.
 ### Small-font clarity
 
 The backing canvas dimensions, CSS page dimensions and physical page origin
-are aligned to the same device-pixel grid. PDF coordinates stay unrounded;
+are aligned to both CSS and physical pixel grids for common fractional
+display ratios (e.g. four CSS pixels at 1.25x). PDF coordinates stay unrounded;
 the text-selection layer shares the canvas geometry. This eliminates the
 avoidable fractional bitmap resize that can soften small glyphs even when
 the canvas has enough backing pixels. Restricted large canvases may still

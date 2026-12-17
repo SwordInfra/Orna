@@ -175,7 +175,7 @@ try{
         [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
     },dpr+'x DPR canvas and physical pixel origin');
     assert.ok(hi.width*hi.height<=16000000);
-    assert.ok(hi.cssWidth<=935.5,'automatic width retains reading margins');
+    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
     await read("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
     const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
     // Compare the composed screenshot with the actual raster over 8/10pt
@@ -187,6 +187,7 @@ try{
       const w=Math.round(c.width*400/612),h=Math.round(c.height*60/792);
       const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
       if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
+      const imageSize={width:image.width,height:image.height};
       const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
       ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
       const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
@@ -197,7 +198,7 @@ try{
         if(e<128)dark++;
         if(a<128)composedDark++;
       }
-      return {count,dark,composedDark,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
+      return {imageSize,sx,sy,w,h,count,dark,composedDark,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
     })()`);
     console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,...hi,...result}));
     assert.ok(result.dark>100,'fixture contains visible small text');

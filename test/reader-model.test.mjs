@@ -49,7 +49,7 @@ test('high-DPI reading retains physical pixel resolution within the page allocat
   const result=boundedViewport(page,scale,raster.dpr,raster.maxPixels);
   assert.equal(result.outputScale,2.5);
   assert.equal(result.pixelWidth,2750);
-  assert.ok(result.pixelHeight>=3558);
+  assert.ok(Math.abs(result.pixelHeight-(792*scale*2.5))<=2.5);
   assert.ok(READER_MAX_CANVAS_PIXELS*READER_MAX_ACTIVE_PAGES<=48000000);
   const large=boundedViewport(page,8,3,raster.maxPixels);
   assert.ok(large.pixelWidth*large.pixelHeight<=READER_MAX_CANVAS_PIXELS);
@@ -57,7 +57,7 @@ test('high-DPI reading retains physical pixel resolution within the page allocat
 });
 
 test('fractional display dimensions snap to physical pixels without a second bitmap resize',async()=>{
- const {readerPageGeometry,readerPixelOffset}=await import('../src/reader/model.mjs');
+ const {readerPageGeometry,readerPixelOffset,readerPixelGrid}=await import('../src/reader/model.mjs');
  const page={getViewport:({scale})=>({width:595*scale,height:842*scale,scale})};
  for(const dpr of [1,1.25,1.5,2,2.5,3]){
   const scale=1.371;
@@ -66,7 +66,7 @@ test('fractional display dimensions snap to physical pixels without a second bit
   assert.equal(r.cssWidth,css.width);assert.equal(r.cssHeight,css.height);
   assert.ok(Math.abs(r.pixelWidth-css.width*dpr)<1e-8);
   assert.ok(Math.abs(r.pixelHeight-css.height*dpr)<1e-8);
-  assert.ok(Math.abs(css.width-r.viewport.width)<=.5/dpr+1e-8);
+  assert.ok(Math.abs(css.width-r.viewport.width)<=readerPixelGrid(dpr)/2+1e-8);
   for(const origin of [35.25,100.5,-7.37,0]){
    const aligned=(origin+readerPixelOffset(origin,dpr))*dpr;
    assert.ok(Math.abs(aligned-Math.round(aligned))<1e-8);
@@ -75,4 +75,19 @@ test('fractional display dimensions snap to physical pixels without a second bit
  const capped=boundedViewport(page,8,3,4000000);
  assert.ok(capped.pixelWidth*capped.pixelHeight<=4000000);
  assert.equal(capped.cssWidth,readerPageGeometry(595*8,842*8,3).width);
+});
+
+test('common fractional DPRs align both CSS and physical pixel grids',async()=>{
+ const {readerPageGeometry,readerPixelOffset}=await import('../src/reader/model.mjs');
+ for(const [dpr,grid] of [[1,1],[1.25,4],[1.5,2],[2,1],[2.5,2],[3,1]]){
+  const size=readerPageGeometry(922.25,1193.61,dpr);
+  for(const value of [size.width,size.height]){
+   assert.equal(Math.abs(value%grid),0);
+   assert.ok(Math.abs(value*dpr-Math.round(value*dpr))<1e-8);
+  }
+  for(const origin of [81.59375,-.796875,100.5]){
+   const value=origin+readerPixelOffset(origin,dpr);
+   assert.equal(Math.abs(value%grid),0);
+  }
+ }
 });

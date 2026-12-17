@@ -78,10 +78,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(state.abort.signal.aborted)return;
       const base=page.getViewport({scale:1});
       const beforeHeight=slot.node.offsetHeight;
-      slot.width=base.width;slot.height=base.height;sizeSlot(slot);alignSlot(slot);
+      slot.width=base.width;slot.height=base.height;sizeSlot(slot);
       // Pages above the current reading position can acquire their real
       // dimensions lazily. Keep the active page at its existing offset.
       if(number<current)scroller.scrollTop+=slot.node.offsetHeight-beforeHeight;
+      alignSlot(slot);
       const colors=READER_PALETTES[palette];
       const {viewport,cssWidth,cssHeight}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
