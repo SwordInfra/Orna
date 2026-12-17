@@ -1,10 +1,11 @@
-export function fixturePdf(label="Orna test",{outline=false,visualMarker=false}={}){
+export function fixturePdf(label="Orna test",{outline=false,visualMarker=false,smallText=false}={}){
   if(!/^[A-Za-z0-9 -]+$/.test(label))throw Error('Invalid fixture label');
   const objects=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],kids=[];
+  if(smallText)objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>');
   for(let n=1;n<=12;n++){
     const page=objects.length+1;kids.push(page+' 0 R');
-    const stream='BT /F1 28 Tf 80 700 Td ('+label+' page '+n+') Tj ET'+(visualMarker?'\nq 1 0 1 rg 80 620 400 16 re f Q':'');
-    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(page+1)+' 0 R >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream');
+    const stream='BT /F1 28 Tf 80 700 Td ('+label+' page '+n+') Tj ET'+(visualMarker?'\nq 1 0 1 rg 80 620 400 16 re f Q':'')+(smallText?'\nBT /F2 8 Tf 80 585 Td (Small serif text: the quick brown fox jumps over the lazy dog. 0123456789) Tj 0 -12 Td (Fine details, subscripts, footnotes, and reference numbers.) Tj /F2 10 Tf 0 -14 Td (Normal reading size should preserve crisp text.) Tj ET':'');
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R '+(smallText?'/F2 4 0 R ':'')+'>> >> /Contents '+(page+1)+' 0 R >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream');
   }
   objects[1]='<< /Type /Pages /Count 12 /Kids ['+kids.join(' ')+'] >>';
   if(outline){

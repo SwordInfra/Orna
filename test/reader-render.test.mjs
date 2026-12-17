@@ -34,3 +34,12 @@ test('passes selected colors to PDF.js without altering the document model',asyn
   await renderReaderPage(f.page,f.canvas,{pageColors});
   assert.deepEqual(f.renderOptions.pageColors,pageColors);
 });
+
+test('canvas uses matching physical backing and CSS geometry at nonintegral zoom',async()=>{
+ const f=fixture(),scale=1.337,dpr=1.25;
+ const r=await renderReaderPage(f.page,f.canvas,{scale,dpr});
+ assert.ok(Math.abs(parseFloat(f.canvas.style.width)*dpr-f.canvas.width)<1e-8);
+ assert.ok(Math.abs(parseFloat(f.canvas.style.height)*dpr-f.canvas.height)<1e-8);
+ assert.equal(f.renderOptions.transform[0],r.pixelWidth/r.viewport.width);
+ assert.equal(f.renderOptions.transform[3],r.pixelHeight/r.viewport.height);
+});

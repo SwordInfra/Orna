@@ -1,4 +1,4 @@
-import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES} from './model.mjs';
+import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
@@ -78,17 +78,19 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(state.abort.signal.aborted)return;
       const base=page.getViewport({scale:1});
       const beforeHeight=slot.node.offsetHeight;
-      slot.width=base.width;slot.height=base.height;sizeSlot(slot);
+      slot.width=base.width;slot.height=base.height;sizeSlot(slot);alignSlot(slot);
       // Pages above the current reading position can acquire their real
       // dimensions lazily. Keep the active page at its existing offset.
       if(number<current)scroller.scrollTop+=slot.node.offsetHeight-beforeHeight;
       const colors=READER_PALETTES[palette];
-      const {viewport}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
+      const {viewport,cssWidth,cssHeight}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
       if(state.abort.signal.aborted||version!==epoch)return;
       slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){painted=true;onFirstPaint();}
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
+      // Selection/search overlay follows the identical rounded canvas mapping.
+      state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+')';
       const layer=state.layer=new TextLayer({textContentSource:page.streamTextContent(),container:state.text,viewport});
       await layer.render();state.done=true;markText();
       if(state.abort.signal.aborted)return;
@@ -100,7 +102,22 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!state.done&&active.get(number)===state){discard(number);}
     }
   }
-  function sizeSlot(slot){slot.node.style.width=slot.width*scale+'px';slot.node.style.height=slot.height*scale+'px';}
+  function sizeSlot(slot){
+    const size=readerPageGeometry(slot.width*scale,slot.height*scale,raster.dpr);
+    slot.node.style.width=size.width+'px';slot.node.style.height=size.height+'px';
+    slot.node.style.left='';slot.node.style.top='';
+  }
+  function alignSlot(slot){
+    // Centered flex items and scroll offsets can land on fractional device
+    // pixels even when their dimensions are integral. Offset only the page,
+    // not the surrounding flow or the user's scroll position.
+    const node=slot.node,rect=node.getBoundingClientRect();
+    for(const [axis,origin] of [['left',rect.left],['top',rect.top]]){
+      const correction=readerPixelOffset(origin,raster.dpr);
+      // Browser layout has subpixel quantization; don't chase tiny residuals.
+      if(Math.abs(correction)>1/32)node.style[axis]=((parseFloat(node.style[axis])||0)+correction)+'px';
+    }
+  }
   function schedule(){
     if(scheduled||closed)return;scheduled=true;
     requestAnimationFrame(()=>{scheduled=false;void update();});
@@ -114,6 +131,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
     const wanted=new Set([current,current-1,current+1].filter(n=>n>=1&&n<=slots.length).slice(0,READER_MAX_ACTIVE_PAGES));
     for(const n of [...active.keys()])if(!wanted.has(n))discard(n);
+    for(const n of wanted)alignSlot(slots[n-1]);
     if(rendering)return;rendering=true;const version=epoch;
     try{for(const n of wanted){if(version!==epoch||closed||Math.abs(n-current)>1)break;await render(n,version);}}
     finally{rendering=false;if(!closed&&slots.length&&[current,current-1,current+1].some(n=>n>=1&&n<=slots.length&&!active.has(n)&&!failed.has(n)))schedule();}
@@ -139,7 +157,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!force&&width===availableWidth&&height===availableHeight)return;
     availableWidth=width;availableHeight=height;
     const next=readerScale(mode,reference.width,reference.height,width,height);
-    if(Math.abs(next-scale)<.0001)return;
+    if(Math.abs(next-scale)<.0001){schedule();return;}
     scale=next;if(slots.length)invalidate();
   }
   // Repaint when a window moves between displays or browser zoom changes

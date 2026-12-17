@@ -7,8 +7,8 @@ export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,sign
   const size=boundedViewport(page,scale,dpr,maxPixels);
   const {viewport,pixelWidth,pixelHeight}=size;
   canvas.width=pixelWidth;canvas.height=pixelHeight;
-  canvas.style.width=viewport.width+'px';
-  canvas.style.height=viewport.height+'px';
+  canvas.style.width=size.cssWidth+'px';
+  canvas.style.height=size.cssHeight+'px';
   let task;
   const abort=()=>task?.cancel();
   try{

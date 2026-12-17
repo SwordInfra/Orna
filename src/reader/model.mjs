@@ -17,6 +17,15 @@ export function pageFromAnchor(source,total){
   }catch{return null;}
 }
 
+// Match CSS layout and bitmap dimensions to the same physical pixel grid.
+// Keep the PDF viewport itself unrounded: document coordinates remain exact.
+export function readerPageGeometry(width,height,dpr=1){
+  const snap=value=>Math.max(1,Math.round(value*dpr))/dpr;
+  return {width:snap(width),height:snap(height)};
+}
+export function readerPixelOffset(origin,dpr){
+  return Math.round(origin*dpr)/dpr-origin;
+}
 export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   if(!Number.isFinite(scale)||scale<=0||!Number.isFinite(dpr)||dpr<=0||
     !Number.isSafeInteger(maxPixels)||maxPixels<1)throw Error('Invalid render scale or budget');
@@ -24,10 +33,13 @@ export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   const {width,height}=viewport;
   if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)
     throw Error('Invalid PDF page dimensions');
+  const css=readerPageGeometry(width,height,dpr);
+  const physicalWidth=Math.round(css.width*dpr),physicalHeight=Math.round(css.height*dpr);
   const outputScale=Math.min(dpr,Math.sqrt(maxPixels/width/height),maxPixels/width,maxPixels/height);
-  const pixelWidth=Math.max(1,Math.floor(width*outputScale));
-  const pixelHeight=Math.max(1,Math.min(Math.floor(height*outputScale),Math.floor(maxPixels/pixelWidth)));
-  return {viewport,outputScale,pixelWidth,pixelHeight};
+  const unrestricted=physicalWidth*physicalHeight<=maxPixels;
+  const pixelWidth=unrestricted?physicalWidth:Math.max(1,Math.floor(width*outputScale));
+  const pixelHeight=unrestricted?physicalHeight:Math.max(1,Math.min(Math.floor(height*outputScale),Math.floor(maxPixels/pixelWidth)));
+  return {viewport,outputScale:unrestricted?dpr:outputScale,pixelWidth,pixelHeight,cssWidth:css.width,cssHeight:css.height};
 }
 
 export function visiblePage(rects,top,bottom){
@@ -80,9 +92,9 @@ export function readerDocumentTitle(source,recordTitle){
   }catch{return 'PDF';}
 }
 
-// 1 PDF point = 96/72 CSS pixels at nominal 100%. Portrait automatic
-// mode uses the available reading width; landscape fits both dimensions.
-// Explicit width/page modes remain available independently.
+// 1 PDF point = 96/72 CSS pixels at nominal 100%. Automatic reading
+// preserves margins when possible and caps enlargement relative to paper
+// size. Explicit fit width/page remain available independently.
 export const PDF_CSS_SCALE=96/72;
 export const READER_PAGE_VERTICAL_GUTTER=44;
 export function readerScale(mode,width,height,availableWidth,availableHeight){
@@ -91,7 +103,10 @@ export function readerScale(mode,width,height,availableWidth,availableHeight){
     Math.max(.1,(availableHeight-READER_PAGE_VERTICAL_GUTTER)/height):fitWidth;
   if(mode==='width')return fitWidth;
   if(mode==='page')return Math.min(fitWidth,fitHeight);
-  return width>height?Math.min(fitWidth,fitHeight):fitWidth;
+  const natural=PDF_CSS_SCALE;
+  const limit=natural*1.5;
+  const comfortableWidth=Number.isFinite(width)&&width>0&&Number.isFinite(availableWidth)&&availableWidth>0?Math.max(natural,availableWidth*.85/width):fitWidth;
+  return width>height?Math.min(fitWidth,fitHeight,limit):Math.min(fitWidth,comfortableWidth,limit);
 }
 
 // Render at physical screen density rather than capping Retina at 2x.

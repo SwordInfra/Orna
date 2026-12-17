@@ -110,7 +110,7 @@ Cross-device cloud acceptance remains open.
 The toolbar is a purple overlay that hides 1.2 seconds after interaction
 ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
-resize the scroll viewport. Initial zoom fits the portrait reading width (see the following section).
+resize the scroll viewport. Initial zoom uses a comfortable automatic reading width (see below).
 
 The independent extension tab uses the saved record title, with a decoded
 filename fallback. Its address contains only the record ID and session fence.
@@ -120,9 +120,10 @@ The signed URL is never persisted in the custom Reader address.
 
 ## Reading layout and opening feedback
 
-Automatic zoom uses the PDF.js viewer convention: 96/72 CSS pixels per PDF
-point at 100%, fit available width for portrait pages without a 125% cap, and
-fit both dimensions for landscape. This is an explicit Orna policy, not a
+Automatic zoom uses 96/72 CSS pixels per PDF point at 100%, a comfortable
+portrait reading width (aim for 85% of the viewport, retain natural size when
+it fits, and cap at 150% nominal zoom) and fit both dimensions for landscape.
+Narrow viewports still fit the page width. This is an explicit Orna policy, not a
 claim about Edge's proprietary default calculation. One document-wide scale
 preserves relative page sizes. The existing fit control cycles width, page
 and automatic modes; zoom buttons select manual scale. The outline stays collapsible and uses an Edge-inspired tree layout: 14px text,
@@ -147,9 +148,10 @@ render before the entire PDF has arrived is not implemented here.
 
 ## Native-scale and high-DPI acceptance
 
-Portrait automatic mode uses the full available reading width (40 CSS pixel
-total horizontal gutter), not a fixed nominal 125% zoom. Landscape automatic
-mode fits both dimensions. The renderer uses the actual device pixel ratio,
+Portrait automatic mode retains reading margins on roomy screens and limits
+zoom relative to the document size. Explicit fit-width still uses the full
+available width (40 CSS pixel total horizontal gutter). Landscape automatic
+mode fits both dimensions and applies the nominal maximum. The renderer uses the actual device pixel ratio,
 including fractional values above 2. Repaint on resolution changes while
 preserving the reading position. Three active canvases (current and adjacent
 pages), each capped at 16 million pixels, limit live canvas backing allocations
@@ -159,8 +161,22 @@ the raster budget; tiled rendering is not implemented here.
 
 The real Edge integration measures a known vector marker in the same PDF,
 first in a fresh native tab and then in the custom Reader, at the same physical
-viewport. It logs the measured ratio and rejects a substantially smaller
-Orna initial view. This is not a claim of bit-identical rendering or universal
+viewport. It logs the measured initial ratio and verifies that explicit full-width
+mode is not substantially smaller than the fresh native view. This is not a claim of bit-identical rendering or universal
 Edge zoom parity across platforms, user preferences and document layouts.
 Both branded browser tests verify an actual 2.5x DPR canvas, its backing
 dimensions, page retention and returning to the original display density.
+
+### Small-font clarity
+
+The backing canvas dimensions, CSS page dimensions and physical page origin
+are aligned to the same device-pixel grid. PDF coordinates stay unrounded;
+the text-selection layer shares the canvas geometry. This eliminates the
+avoidable fractional bitmap resize that can soften small glyphs even when
+the canvas has enough backing pixels. Restricted large canvases may still
+be scaled. The real-browser fixture contains 8pt and 10pt serif text and
+compares a visible composed screenshot crop against the corresponding canvas
+pixels at 1.25x and 2.5x device density in automatic mode. This checks the
+compositor rather than inferring font clarity from canvas allocation alone;
+it does not establish identical native Edge font hinting or guarantee
+improvement for low-resolution scanned PDFs.

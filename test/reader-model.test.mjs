@@ -55,3 +55,24 @@ test('high-DPI reading retains physical pixel resolution within the page allocat
   assert.ok(large.pixelWidth*large.pixelHeight<=READER_MAX_CANVAS_PIXELS);
   assert.equal(readerRasterOptions(0).dpr,1);
 });
+
+test('fractional display dimensions snap to physical pixels without a second bitmap resize',async()=>{
+ const {readerPageGeometry,readerPixelOffset}=await import('../src/reader/model.mjs');
+ const page={getViewport:({scale})=>({width:595*scale,height:842*scale,scale})};
+ for(const dpr of [1,1.25,1.5,2,2.5,3]){
+  const scale=1.371;
+  const r=boundedViewport(page,scale,dpr);
+  const css=readerPageGeometry(r.viewport.width,r.viewport.height,dpr);
+  assert.equal(r.cssWidth,css.width);assert.equal(r.cssHeight,css.height);
+  assert.ok(Math.abs(r.pixelWidth-css.width*dpr)<1e-8);
+  assert.ok(Math.abs(r.pixelHeight-css.height*dpr)<1e-8);
+  assert.ok(Math.abs(css.width-r.viewport.width)<=.5/dpr+1e-8);
+  for(const origin of [35.25,100.5,-7.37,0]){
+   const aligned=(origin+readerPixelOffset(origin,dpr))*dpr;
+   assert.ok(Math.abs(aligned-Math.round(aligned))<1e-8);
+  }
+ }
+ const capped=boundedViewport(page,8,3,4000000);
+ assert.ok(capped.pixelWidth*capped.pixelHeight<=4000000);
+ assert.equal(capped.cssWidth,readerPageGeometry(595*8,842*8,3).width);
+});

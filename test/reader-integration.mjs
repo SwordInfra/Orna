@@ -22,7 +22,7 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true});
+const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
 let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
@@ -161,21 +161,53 @@ try{
     const ratio=custom.markerPixels/nativeGeometry.markerPixels;
     console.log('EDGE PDF VISUAL PARITY',JSON.stringify({native:nativeGeometry,orna:custom,scaleRatio:ratio}));
     assert.equal(custom.viewportPixels,nativeGeometry.viewportPixels,'same physical browser viewport');
-    // A fresh native viewer must not be substantially larger than our initial
-    // view. Log actual ratio as evidence rather than assume Edge internals.
-    assert.ok(ratio>=0.95,'Orna text and page geometry must not be smaller than fresh native Edge by >5%');
+    // Automatic mode now deliberately leaves reading margins. Compare the
+    // explicit width mode to native below, rather than force a large default.
   }
   // Real rendering at fractional high-DPI. Use a stable CSS viewport and
   // measure the backing store, not a model-only approximation.
   const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  const raster=()=>read(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');return c?{width:c.width,height:c.height,cssWidth:parseFloat(c.style.width),cssHeight:parseFloat(c.style.height),dpr:devicePixelRatio,page:document.querySelector('#page-number').value}:null;})()`);
+  const raster=()=>read(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');if(!c)return null;const r=c.getBoundingClientRect();return {width:c.width,height:c.height,cssWidth:r.width,cssHeight:r.height,left:r.left,top:r.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth};})()`);
+  async function verifySmallText(dpr){
+    await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+    const hi=await wait(async()=>{
+      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&
+        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
+    },dpr+'x DPR canvas and physical pixel origin');
+    assert.ok(hi.width*hi.height<=16000000);
+    assert.ok(hi.cssWidth<=935.5,'automatic width retains reading margins');
+    await read("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
+    // Compare the composed screenshot with the actual raster over 8/10pt
+    // text. A backing-store-only check cannot detect a second CSS resample.
+    const result=await read(`(async()=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
+      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
+      const x=Math.round(c.width*75/612),y=Math.round(c.height*192/792);
+      const w=Math.round(c.width*400/612),h=Math.round(c.height*60/792);
+      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
+      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
+      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
+      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
+      let count=0,diff=0,dark=0,composedDark=0;
+      for(let i=0;i<expected.length;i+=4){
+        const a=(actual[i]+actual[i+1]+actual[i+2])/3,e=(expected[i]+expected[i+1]+expected[i+2])/3;
+        if(a<240||e<240){count++;diff+=Math.abs(a-e);}
+        if(e<128)dark++;
+        if(a<128)composedDark++;
+      }
+      return {count,dark,composedDark,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
+    })()`);
+    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,...hi,...result}));
+    assert.ok(result.dark>100,'fixture contains visible small text');
+    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
+  }
   try{
-    await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:2.5,mobile:false},dpiSession);
-    const hi=await wait(async()=>{const r=await raster();return r?.dpr===2.5&&Math.abs(r.width-r.cssWidth*2.5)<=1.1&&Math.abs(r.height-r.cssHeight*2.5)<=1.1&&r;},'2.5x DPR actual backing pixels');
-    assert.equal(hi.page,'7');assert.ok(hi.width*hi.height<=16000000);
-    console.log('READER HI-DPI',JSON.stringify(hi));
+    await verifySmallText(1.25);
+    await verifySmallText(2.5);
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
-    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<=1.1&&r.page==='7';},'restore real screen density and page');
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page');
   }finally{
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
     await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
@@ -196,6 +228,13 @@ try{
   assert.deepEqual(await geometry(),before,'revealing toolbar must not move the PDF');
   await read("document.querySelector('#fit').click()");
   await wait(async()=>{const g=await geometry();return Math.abs(g.width-(g.available-40))<=2;},'explicit fit width');
+  if(edge){
+    await wait(()=>read("!!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'explicit width rendered');
+    const full=await captureMarker(originalTab);
+    assert.ok(full.markerPixels/nativeGeometry.markerPixels>=.95,'explicit full-width mode must not be substantially smaller than fresh native Edge');
+    console.log('EDGE EXPLICIT WIDTH',JSON.stringify({native:nativeGeometry,orna:full}));
+  }
+
   await read("document.querySelector('#fit').click()");
   await wait(async()=>{const g=await geometry();return Math.abs(g.width-612*readerScale('page',612,792,g.available,viewportHeight))<=2;},'explicit fit page');
   await read("document.querySelector('#fit').click()");
