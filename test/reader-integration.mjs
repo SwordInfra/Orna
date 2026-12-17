@@ -167,20 +167,26 @@ try{
   // Real rendering at fractional high-DPI. Use a stable CSS viewport and
   // measure the backing store, not a model-only approximation.
   const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  const raster=()=>read(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');if(!c)return null;const r=c.getBoundingClientRect();return {width:c.width,height:c.height,cssWidth:r.width,cssHeight:r.height,left:r.left,top:r.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth};})()`);
+  const dpiRead=async expression=>{
+    const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},dpiSession);
+    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
   async function verifySmallText(dpr){
     await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
     const hi=await wait(async()=>{
       const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&
         [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
-    },dpr+'x DPR canvas and physical pixel origin');
+    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    console.log('READER DPR READY',JSON.stringify(hi));
     assert.ok(hi.width*hi.height<=16000000);
     assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
-    await read("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
     const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
     // Compare the composed screenshot with the actual raster over 8/10pt
     // text. A backing-store-only check cannot detect a second CSS resample.
-    const result=await read(`(async()=>{
+    const result=await dpiRead(`(async()=>{
       const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
       const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
       const x=Math.round(c.width*75/612),y=Math.round(c.height*192/792);
@@ -208,7 +214,7 @@ try{
     await verifySmallText(1.25);
     await verifySmallText(2.5);
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
-    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page');
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
   }finally{
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
     await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});

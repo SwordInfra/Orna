@@ -153,7 +153,8 @@ zoom relative to the document size. Explicit fit-width still uses the full
 available width (40 CSS pixel total horizontal gutter). Landscape automatic
 mode fits both dimensions and applies the nominal maximum. The renderer uses the actual device pixel ratio,
 including fractional values above 2. Repaint on resolution changes while
-preserving the reading position. Three active canvases (current and adjacent
+preserving the reading position. A media-query listener and lightweight
+250ms DPR check handle density changes even when CSS viewport size is unchanged. Three active canvases (current and adjacent
 pages), each capped at 16 million pixels, limit live canvas backing allocations
 to 48 million pixels (~183 MiB RGBA). This does not bound decoded image/font
 caches or other browser overhead. Very large pages/high zoom may still reach
