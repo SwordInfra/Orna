@@ -27,3 +27,15 @@ test('direct page observations use portable v2 and fence old native samples',()=
   assert.equal(next.nativeProgressRestore,'pending');
   assert.equal(next.nativeProgressSample,undefined);
 });
+
+
+test('a fresh observation on the same saved page advances operation time, but retries and stale observations do not',()=>{
+  const book={id:'a',tracked:true,kind:'pdf',progress:{version:2,page:7,updatedAt:now,operationAt:now}};
+  const next=readerProgress(book,7,now+1,now+100);
+  assert.equal(next.progress.page,7);
+  assert.equal(next.progress.operationAt,now+1);
+  assert.equal(next.progress.updatedAt,now+1);
+  assert.equal(readerProgress(next,7,now+1,now+100),next);
+  assert.equal(readerProgress(next,6,now+1,now+100),next);
+  assert.equal(readerProgress(next,6,now,now+100),next);
+});

@@ -104,6 +104,19 @@ apply. Browser tests cover backwards navigation, reopen without a page anchor,
 record replacement, Edge preference changes, entitlement loss and recovery.
 Cross-device cloud acceptance remains open.
 
+### Cross-device operation timestamps
+
+A later direct Reader observation at the same saved page is still a reading
+operation (for example, a quick turn away and back within the coalescing window).
+Persist the newer operation timestamp even when the page number is unchanged;
+identical timestamp retries and older observations remain no-ops. Restoring
+a saved page does not report a new observation. This preserves the existing
+cloud operation-time conflict rule for online and consented local PDF records.
+Two-device storage/CAS tests exercise delayed offline writes, backwards reading,
+same-page observations, local PDF identity across different paths, and disabled
+Cloud Sync. These are deterministic domain tests, not physical-device or live
+production acceptance.
+
 
 ## First release feedback
 
