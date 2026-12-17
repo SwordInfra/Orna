@@ -1,10 +1,10 @@
 // The view owns presentation only. Neither source access nor account state is
 // inferred from document contents or from the browser used to visit Console.
 export const READER_PALETTES=Object.freeze({
-  original:Object.freeze({workspace:'#eae9ed',paper:'#ffffff',ink:'#33343a',line:'#d4d2da',selection:'#dcd9e4'}),
-  warm:Object.freeze({workspace:'#e5dcc8',paper:'#f5eedc',ink:'#514535',line:'#cfc2a8',selection:'#d8cbb0'}),
-  green:Object.freeze({workspace:'#d4e2cc',paper:'#e5efdf',ink:'#354936',line:'#bdcdb5',selection:'#c4d8bc'}),
-  night:Object.freeze({workspace:'#1e2024',paper:'#2b2e33',ink:'#d8dbe0',line:'#43474d',selection:'#41464e'})
+  original:Object.freeze({workspace:'#eae9ed',paper:'#ffffff',pageInk:'#000000',ink:'#33343a',line:'#d4d2da',selection:'#dcd9e4'}),
+  warm:Object.freeze({workspace:'#e5dcc8',paper:'#f5eedc',pageInk:'#221d14',ink:'#514535',line:'#cfc2a8',selection:'#d8cbb0'}),
+  green:Object.freeze({workspace:'#d4e2cc',paper:'#e5efdf',pageInk:'#19281b',ink:'#354936',line:'#bdcdb5',selection:'#c4d8bc'}),
+  night:Object.freeze({workspace:'#1e2024',paper:'#2b2e33',pageInk:'#f1f2f4',ink:'#d8dbe0',line:'#43474d',selection:'#41464e'})
 });
 export const normalizePalette=value=>Object.hasOwn(READER_PALETTES,value)?value:'original';
 

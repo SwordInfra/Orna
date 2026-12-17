@@ -13,7 +13,7 @@ import {fixturePdf} from './native-pdf-fixture.mjs';
 import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
-import {readerScale,PDF_CSS_SCALE} from '../src/reader/model.mjs';
+import {readerScale,PDF_CSS_SCALE,READER_PALETTES} from '../src/reader/model.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -172,11 +172,18 @@ try{
     if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
     return r.result.value;
   };
-  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
-  async function verifySmallText(dpr){
-    await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
+  async function verifySmallText(dpr,palette='original'){
+    if(palette==='original'){
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+    }else{
+      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
+    }
+    const colors=READER_PALETTES[palette];
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
     const hi=await wait(async()=>{
-      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&
+      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
         [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
     },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
     console.log('READER DPR READY',JSON.stringify(hi));
@@ -197,22 +204,42 @@ try{
       const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
       ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
       const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
-      let count=0,diff=0,dark=0,composedDark=0;
+      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
+      // Compare in normalized original-color space, including inverse polarity
+      // in night mode. Keep the original raster as a reference for each DPR.
+      if(palette==='original')globalThis.__smallTextReference={w,h,data:expected.slice()};
+      const reference=globalThis.__smallTextReference;
+      if(reference.w!==w||reference.h!==h)throw Error('Theme changed PDF geometry');
+      let count=0,diff=0,dark=0,composedDark=0,maxColorError=0,coverageError=0;
       for(let i=0;i<expected.length;i+=4){
-        const a=(actual[i]+actual[i+1]+actual[i+2])/3,e=(expected[i]+expected[i+1]+expected[i+2])/3;
+        let a=0,e=0,ref=0;
+        for(let channel=0;channel<3;channel++){
+          const k=i+channel,span=bg[channel]-fg[channel];
+          a+=(actual[k]-fg[channel])*255/span/3;
+          e+=(expected[k]-fg[channel])*255/span/3;
+          ref+=reference.data[k]/3;
+          const mapped=Math.round(fg[channel]+span*reference.data[k]/255);
+          maxColorError=Math.max(maxColorError,Math.abs(expected[k]-mapped));
+        }
         if(a<240||e<240){count++;diff+=Math.abs(a-e);}
+        coverageError=Math.max(coverageError,Math.abs(ref-e));
         if(e<128)dark++;
         if(a<128)composedDark++;
       }
-      return {imageSize,sx,sy,w,h,count,dark,composedDark,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
+      return {imageSize,sx,sy,w,h,count,dark,composedDark,maxColorError,coverageError,meanDifference:diff/Math.max(1,count),darkRatio:composedDark/Math.max(1,dark)};
     })()`);
-    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,...hi,...result}));
+    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
     assert.ok(result.dark>100,'fixture contains visible small text');
+    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
     assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
   }
   try{
-    await verifySmallText(1.25);
-    await verifySmallText(2.5);
+    for(const dpr of [1.25,2.5]){
+      await verifySmallText(dpr);
+      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
+      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
+      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
+    }
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
     await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
   }finally{

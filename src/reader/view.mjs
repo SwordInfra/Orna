@@ -73,7 +73,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(closed||version!==epoch||active.has(number)||failed.has(number))return;
     const slot=slots[number-1],state={abort:new AbortController(),canvas:document.createElement('canvas'),text:document.createElement('div')};
     state.text.className='textLayer';
-    active.set(number,state);slot.node.dataset.pending='true';slot.node.append(state.canvas,state.text);
+    active.set(number,state);slot.node.dataset.pending='true';state.canvas.style.visibility='hidden';slot.node.append(state.canvas,state.text);
     try{
       const page=state.page=await pdf.getPage(number);
       if(state.abort.signal.aborted)return;
@@ -86,9 +86,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       alignSlot(slot);
       const colors=READER_PALETTES[palette];
       const {viewport,cssWidth,cssHeight}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
-        pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.ink}});
+        pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
-      slot.node.dataset.painted='true';delete slot.node.dataset.pending;
+      state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){painted=true;onFirstPaint();}
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
       // Selection/search overlay follows the identical rounded canvas mapping.

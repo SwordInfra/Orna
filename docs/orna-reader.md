@@ -182,3 +182,23 @@ pixels at 1.25x and 2.5x device density in automatic mode. This checks the
 compositor rather than inferring font clarity from canvas allocation alone;
 it does not establish identical native Edge font hinting or guarantee
 improvement for low-resolution scanned PDFs.
+
+### Theme clarity
+
+The original, warm, green and night modes all rasterize through PDF.js with
+the original document colors, without its accessibility HCM pageColors
+filter (which applies a luminance conversion and redraws the canvas).
+Non-original modes then map each RGB component directly between the chosen
+paper and page-ink endpoints using 256-entry lookup tables. This preserves
+neutral anti-aliasing coverage, avoids spatial resampling and maintains
+stronger text contrast with independent page-ink colors; UI/outline colors
+remain unchanged. Light themes tint source colors; night reverses component
+polarity, including pictures, rather than preserving original image colors.
+Original mode is unchanged. Mapping uses bounded strips and yields between
+strips for cancellation and responsiveness; the existing canvas pixel budget
+still applies. A partially recolored page is not presented.
+
+The branded browser screenshot acceptance checks 8/10pt text in all four
+palettes at 1.25x and 2.5x DPR. It verifies that the themed canvas agrees
+with the original reference raster after normalization by the actual paper
+and ink colors, and that screenshot composition retains that coverage.
