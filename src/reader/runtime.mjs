@@ -1,5 +1,5 @@
 import {ACCOUNT_KEY,cloudCredential,credentialScope} from '../account-client.mjs';
-import {openAccountLibrary} from '../account-library-storage.mjs';
+import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
 import {browserKind} from '../browser/identity.mjs';
 import {readerEnabled} from './policy.mjs';
@@ -18,17 +18,20 @@ export async function scopedReaderAllowed(storage,kind=browserKind()){
   return Boolean(current?.user.id===c.user.id&&scope===await credentialScope(current)&&
     cfg?.userId===c.user.id&&cfg.settingsScope===scope&&readerEnabled(cfg.readerPolicy,kind));
 }
-export async function readerAccess(browser,kind=browserKind()){
+export async function readerAccess(browser,kind=browserKind(),{openLibrary=openApplicationLibrary}={}){
   const raw=browser.storage.local;
-  const lease=await openAccountLibrary(raw);
+  if(!validCredential((await raw.get(ACCOUNT_KEY))[ACCOUNT_KEY]))return {allowed:false};
+  const lease=await openLibrary(raw);
   const storage={async get(key){
     await lease.assertActive();
     const value=key===ACCOUNT_KEY?await raw.get(key):await lease.get(key);
     await lease.assertActive();return value;
   }};
-  if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
-  await lease.assertActive();
-  return {allowed:true,accessId:lease.accessId};
+  try{
+    if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
+    await lease.assertActive();
+    return {allowed:true,accessId:lease.accessId};
+  }finally{lease.dispose?.();}
 }
 export function installReaderRuntime(browser,ready){
   const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser)).catch(()=>({allowed:false}));

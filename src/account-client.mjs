@@ -1,3 +1,4 @@
+import {withAccountEpochLock} from './account-epoch-lock.mjs';
 // Only the background worker owns credentials. Reading records never enter this module.
 export const ACCOUNT_KEY='swordlabAccountCredential';
 // Changes only on actual sign-in, sign-out or confirmed revocation, never
@@ -68,8 +69,18 @@ function isAuthorizationPage(value,auth){
     return page.origin===expected.origin&&page.pathname===expected.pathname&&page.search===expected.search&&!page.username&&!page.password;
   }catch{return false;}
 }
-export function createAccountClient(browser,fetcher=fetch){
-  const storage=browser.storage.local;
+export function createAccountClient(browser,fetcher=fetch,{locks=globalThis.navigator?.locks}={}){
+  const raw=browser.storage.local;
+  // A credential transition must wait for an in-flight scoped operation.
+  // Unit tests of the legacy client may omit locks; the routed library
+  // itself requires Web Locks and cannot open without them.
+  const credentialKeys=keys=>keys.includes(ACCOUNT_KEY)||keys.includes(ACCOUNT_EPOCH_KEY);
+  const write=(keys,run)=>locks&&credentialKeys(keys)?withAccountEpochLock(locks,'exclusive',run):run();
+  const storage={
+    get:keys=>raw.get(keys),
+    set:patch=>write(Object.keys(patch),()=>raw.set(patch)),
+    remove:keys=>write(Array.isArray(keys)?keys:[keys],()=>raw.remove(keys))
+  };
   const session=browser.storage.session;
   let pending=null, storageQueue=Promise.resolve(), renewing=null, revoking=null,heartbeating=null;
   const completing=new Set();

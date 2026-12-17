@@ -469,6 +469,7 @@ function renderCover(book, target) {
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
+  if(changes.libraryReset){load(true).catch(console.error);return;}
   librarySnapshot.invalidate(changes);
   if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);
 });

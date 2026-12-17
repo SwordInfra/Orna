@@ -110,9 +110,8 @@ migration, interrupted cleanup and resumption after reopening.
 ## Stage 3: cross-context storage routing
 
 `src/indexeddb-routing.mjs` implements the account-bound storage facade
-with existing `get/set/remove` semantics. It is ready for consumer wiring;
-the production controller and pages have not yet switched to this facade.
-All library clients must use it before any actual cutover is permitted.
+with existing `get/set/remove` semantics. The production application now
+uses the facade (see stage 4); the automatic migration is not yet enabled.
 
 - Each owner has one Web Locks name. Reads take a shared lock, mutations
   and migration take an exclusive lock. Each operation rechecks the
@@ -134,8 +133,8 @@ All library clients must use it before any actual cutover is permitted.
   sequences. Retain the worker mutation queue and coordinate account
   lifecycle transitions with it. The compatibility read of bookIndex
   materializes owner rows; this is not yet the optimized first-page query
-  path. Post-commit notifications, lifecycle wiring and version rollout
-  remain required before enabling migration in production.
+  path. The application integration below supplies notifications and the
+  account-epoch barrier.
 
 Verification:
 
@@ -151,17 +150,60 @@ extension documents and database connections and proves a migration
 cannot overtake a held legacy write and a queued write reaches IndexedDB
 after cutover.
 
+## Stage 4: application integration and committed notifications
+
+The worker's account services, cloud sync, reading-library pages, Popup,
+and Reader use `openApplicationLibrary`. No production consumer opens
+the raw legacy handle directly. The legacy storage remains authoritative
+for owners without a migration marker; automatic migration is not invoked
+by this stage. For a committed owner, all application reads and writes
+route to IndexedDB.
+
+- The account-epoch Web Lock is acquired in shared mode before each owner
+  lock. Credential writes acquire it exclusively, so sign-in/out and
+  credential changes cannot overlap an in-flight library operation.
+  Network requests are never made while holding these locks.
+- After a successful IndexedDB transaction, a scoped BroadcastChannel
+  publishes revision and changed keys with old/new values. Same-context
+  listeners receive the committed event directly. No additional durable
+  event log or duplicate copy of records is created.
+- A missed or out-of-order revision causes full invalidation. Focus and
+  visibility changes reconcile the durable revision for pages, and the
+  existing reading alarm does so for the worker. Legacy changes continue
+  to use storage.onChanged. Reader revalidates policy after subscribing,
+  on policy changes and on focus, with the existing periodic check.
+- Account epoch changes invalidate old leases and remove private views.
+  A failed transaction or an unchanged patch emits no commit event.
+- The compatibility facade is intentionally not the final query path:
+  reads of bookIndex still materialize the full owner index, and changed
+  values can be large for bulk commits. This stage does not establish an
+  end-to-end performance gain.
+
+Verification:
+
+```sh
+node --test test/indexeddb-library-events.test.mjs test/account-library-controller.test.mjs test/schema-startup.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+The native two-page fixture explicitly migrates a synthetic account and
+checks the real service and page adapters, committed record/metadata
+notifications, Reader policy changes and logout invalidation. Unit tests
+also exercise dropped notifications, revision gaps, failed writes, no-ops
+and credential transitions waiting for an in-flight write.
+
 ## Remaining stages
 
-1. Wire the facade into every account-scoped consumer (worker, pages,
-   Reader policy, test fixtures), provide scoped committed invalidation
-   and revision recovery, and coordinate writer lifecycle with account
-   transitions. Prove no legacy handles bypass the lock before enabling
-   migration. Preserve existing sync and cover behavior.
+1. Enable automatic per-owner migration at the worker's account-library
+   initialization boundary. Update actual browser/upgrade fixtures to
+   use the routed data store, prove recovery after interrupted cutover
+   and qualify the release on real Chrome and Edge. Existing legacy
+   fixture access must not bypass the lock once migration is enabled.
 2. Integrate query-based library and Popup UI with global filtering,
    exact ordering and page-sized materialization. Validate search and
    deep pages. Run #245's real browser capacity and performance matrix
-   before production activation.
+   before production release.
 
-No manifest version, extension permissions or production storage route
-has changed in this stage.
+No manifest version or extension permissions have changed. This stage
+wires the production storage facade but does not automatically migrate
+existing user libraries or publish a new version.

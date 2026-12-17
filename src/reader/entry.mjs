@@ -6,12 +6,13 @@ import {parseDirectReader} from './route.mjs';
 import {readerFetchOptions} from './source.mjs';
 import {createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
+import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
 import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
 const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
 const abort=new AbortController();
-let session,view,record,accessId,monitor,recordId,closing=false;
+let session,view,record,accessId,monitor,recordId,libraryLease,closing=false;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
 const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId,...fields});
@@ -49,7 +50,7 @@ function error(message,allowFallback=true){
 }
 function stop(){
   if(closing)return;closing=true;
-  clearInterval(monitor);observations.close();view?.close();abort.abort();
+  clearInterval(monitor);libraryLease?.dispose();observations.close();view?.close();abort.abort();
   void session?.close().catch(()=>{});
 }
 async function checkAccess(){
@@ -67,9 +68,18 @@ try{
   const grant=await authorize();
   if(!grant?.allowed)throw Error(t('Orna Reader 已关闭。'));
   accessId=grant.accessId;
+  libraryLease=await openApplicationLibrary(chrome.storage.local);
+  if(libraryLease.accessId!==accessId)throw Error(t('Orna Reader 已关闭。'));
+  libraryLease.onChanged.addListener(changes=>{
+    if(changes.libraryReset||changes[CLOUD_KEY])void checkAccess();
+  });
+  // Revalidate after subscribing to avoid a missed change during startup.
+  await checkAccess();
+  if(closing)throw Error(t('Orna Reader 已关闭。'));
   const onStorage=(changes,area)=>{if(area==='local'&&Object.keys(changes).some(key=>key===ACCOUNT_KEY||key===ACCOUNT_EPOCH_KEY||key.endsWith(':'+CLOUD_KEY)))void checkAccess();};
   chrome.storage.onChanged.addListener(onStorage);
   monitor=setInterval(()=>{void checkAccess();},30000);
+  addEventListener('focus',()=>{void checkAccess();},{signal:abort.signal});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')observations.flush();},{signal:abort.signal});
   addEventListener('pagehide',()=>{chrome.storage.onChanged.removeListener(onStorage);observations.close({flush:true});stop();},{once:true});
   record=await command('reader-state');

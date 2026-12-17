@@ -44,7 +44,7 @@ export function installLibraryConsent(doc=document,api=chrome){
   api.storage.onChanged.addListener((changes,area)=>{
     if(area!=='local')return;
     if(changes[ACCOUNT_KEY]){++generation;panel.hidden=true;}
-    if(changes[ACCOUNT_KEY]||changes[CLOUD_STATUS_KEY])void update();
+    if(changes.libraryReset||changes[ACCOUNT_KEY]||changes[CLOUD_STATUS_KEY])void update();
   });
   void update();
   return panel;

@@ -238,10 +238,9 @@ function scheduleCover(book, { force = false } = {}) {
 }
 
 // Cloud-restored records need locally generated covers, just like enrollments.
-listen(chrome.storage.onChanged,(changes,area)=>{
-  if(area!=='local'||!schemaReady)return;
-  const prefix=libraryStorageKey(services.lease.owner,'');
-  changes=Object.fromEntries(Object.entries(changes).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value]));
+function libraryChanged(changes,area){
+  if(area!=='local'||!schemaReady||services.signal.aborted)return;
+  if(changes.libraryReset){void recoverCovers().catch(reportError);return;}
   if(changes[PDF_STORAGE_KEY]){
     const {oldValue,newValue}=changes[PDF_STORAGE_KEY];
     for(const [id,entry] of Object.entries(newValue?.records||{})){
@@ -262,7 +261,15 @@ listen(chrome.storage.onChanged,(changes,area)=>{
       }else if(book.url&&oldValue?.url!==book.url)scheduleCover(book).catch(reportError);
     }
   }
+}
+listen(chrome.storage.onChanged,(changes,area)=>{
+  const prefix=libraryStorageKey(services.lease.owner,'');
+  libraryChanged(Object.fromEntries(Object.entries(changes).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value])),area);
 });
+// The router dispatches native events; committed IDB events are already
+// scoped to this controller and must be subscribed directly.
+services.lease.onChanged?.addListener(libraryChanged);
+removers.push(()=>services.lease.onChanged?.removeListener(libraryChanged));
 listen(chrome.permissions.onRemoved,()=>visualProgress?.invalidate());
 listen(chrome.permissions.onAdded,() => {
   // When the user explicitly enables optional website access, retry
@@ -335,7 +342,8 @@ const ready = init().catch(error => {
 });
 
 // Reconcile old renderer failures and jobs interrupted by an extension reload.
-ready.then(async () => {
+async function recoverCovers() {
+  await ready;await assertActive();
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
@@ -344,7 +352,8 @@ ready.then(async () => {
       scheduleCover(book).catch(reportError);
     }
   }
-}).catch(reportError);
+}
+ready.then(recoverCovers).catch(reportError);
 async function updateKnownTab(tab) {
   const raw = tab?.url || tab?.pendingUrl;
   const direct=ownReader(raw);
@@ -840,6 +849,7 @@ listen(chrome.alarms.onAlarm,alarm => {
   if(alarm.name===SETTINGS_ALARM)ready.then(()=>scheduleSettingsRefresh()).catch(()=>{});
 
   if (alarm.name === ALARM_NAME) {
+    void services.lease.reconcile?.().catch(reportError);
     readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);if(!await directReaderActive())await visualProgress?.sample(signal);},{background:true})).catch(reportError);
   }
 });
@@ -857,10 +867,10 @@ const dispose=()=>{
 return {ready,onLogin,online,dispose,assertActive,accessId:services.lease.accessId,scheduleSettingsRefresh,scheduleLibrarySync,scheduleCover};
 }
 
-export async function createScopedLibraryController(browser,accountClient,{schemaReadyPromise=Promise.resolve(1),register,fetcher=fetch,cache}={}){
+export async function createScopedLibraryController(browser,accountClient,{schemaReadyPromise=Promise.resolve(1),register,fetcher=fetch,cache,openLibrary}={}){
   let controller;
   const services=await createAccountLibraryServices(browser,accountClient,{
-    fetcher,cache,
+    fetcher,cache,openLibrary,
     onSettingsInvalidated:()=>controller?.scheduleSettingsRefresh(),
     onLocalEnabled:()=>controller?.scheduleLibrarySync().catch(()=>{}),
     onMissingCount:book=>controller?.scheduleCover(book,{force:true}).catch(()=>{})

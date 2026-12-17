@@ -1,7 +1,7 @@
 // Real extension APIs; only the SwordLab website and token server are mocked.
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,copyFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,cp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -9,8 +9,9 @@ const root=await mkdtemp(join(tmpdir(),'orna-account-tab-'));
 const extension=join(root,'extension'),src=join(extension,'src');
 let context;
 try{
- await mkdir(src,{recursive:true});
- for(const name of ['account-client.mjs','account-background.mjs'])await copyFile(new URL('../src/'+name,import.meta.url),join(src,name));
+ // Copy the production module tree, not a hand-maintained import allowlist.
+ // The isolated worker below mocks only the account server.
+ await cp(new URL('../src/',import.meta.url),src,{recursive:true});
  await writeFile(join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'Orna account tab fixture',version:'1.0.0',permissions:['tabs','storage','identity'],background:{service_worker:'src/background.js',type:'module'}}));
  await writeFile(join(src,'background.js'),`import {installAccountBackground} from './account-background.mjs';
  installAccountBackground(chrome,()=>{},async (url,options)=>{
@@ -49,9 +50,9 @@ try{
  const account=await context.newPage();await account.goto(accountUrl);
  const source=await account.evaluate(()=>chrome.tabs.getCurrent());
  const login=()=>account.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'login'}));
- const opened=context.waitForEvent('page');
- assert.deepEqual(await login(),{ok:true,state:'authorizing'});
- const hosted=await opened;await hosted.waitForURL('https://swordlab.dev/account/**');
+ const [hosted]=await Promise.all([context.waitForEvent('page'),login().then(result=>{
+  assert.deepEqual(result,{ok:true,state:'authorizing'});return result;
+ })]);await hosted.waitForURL('https://swordlab.dev/account/**');
  assert.equal(new URL(hosted.url()).searchParams.get('transport'),'tab');
  const windows=await account.evaluate(()=>chrome.windows.getAll({populate:true}));
  const hostTab=windows.flatMap(w=>w.tabs).find(t=>t.url?.startsWith('https://swordlab.dev/account/'));
@@ -68,9 +69,7 @@ try{
  const logout=await library.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
  assert.equal(logout.state,'signed-out');
  const trial=await context.newPage();await trial.goto(accountUrl+'#trial');
- const trialOpened=context.waitForEvent('page');
- assert.equal((await trial.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'login'}))).state,'authorizing');
- const trialHosted=await trialOpened;await trialHosted.waitForURL('https://swordlab.dev/account/**');
+ const [trialHosted]=await Promise.all([context.waitForEvent('page'),trial.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'login'})).then(result=>assert.equal(result.state,'authorizing'))]);await trialHosted.waitForURL('https://swordlab.dev/account/**');
  const trialClosed=trial.waitForEvent('close');
  await trialHosted.locator('#authorize').click();
  await trialHosted.waitForURL(accountUrl+'#trial',{timeout:15000});await trialClosed;

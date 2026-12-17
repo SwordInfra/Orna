@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
 import {SCHEMA_KEY} from '../src/data-schema.mjs';
 import {LIBRARY_LAYOUT_KEY,openAccountLibrary,libraryStorageKey} from '../src/account-library-storage.mjs';
 import {requestSchemaReady} from '../src/schema-page.mjs';
@@ -15,9 +16,21 @@ function fixture(data,hold=false){
   },onChanged:event()},permissions:{onAdded:event(),onRemoved:event(),contains:async()=>false},
   extension:{isAllowedFileSchemeAccess:async()=>false},alarms:{create:async n=>alarms.push(n),onAlarm:event()},
   tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async()=>{}}};
+  const descriptors=new Map(['indexedDB','IDBKeyRange','BroadcastChannel'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
+  const locksDescriptor=Object.getOwnPropertyDescriptor(navigator,'locks');
+  // A fresh database is not necessary between these startup cases: the
+  // unsupported-schema case must never reach the library.
+  globalThis.indexedDB=new IDBFactory();globalThis.IDBKeyRange=IDBKeyRange;
+  globalThis.BroadcastChannel=class{postMessage(){}close(){}};
+  const tails=new Map();
+  Object.defineProperty(navigator,'locks',{configurable:true,value:{request(name,options,fn){
+    const work=(tails.get(name)||Promise.resolve()).then(()=>fn({name,mode:options.mode}));tails.set(name,work.catch(()=>{}));return work;
+  }}});
   const original=globalThis.fetch;globalThis.fetch=async u=>{network.push(u);throw Error('unexpected network');};
   const send=(namespace,type,extra={})=>new Promise(resolve=>runtime.onMessage.emit({namespace,type,...extra},sender,resolve));
-  return {send,unblock,reads,writes,network,alarms,restore:()=>{globalThis.fetch=original;delete globalThis.chrome;}};
+  return {send,unblock,reads,writes,network,alarms,restore:()=>{globalThis.fetch=original;delete globalThis.chrome;
+    for(const [key,descriptor] of descriptors)if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];
+    if(locksDescriptor)Object.defineProperty(navigator,'locks',locksDescriptor);else delete navigator.locks;}};
 }
 test('worker gates concurrent page, record, account and cloud requests until schema is ready',async()=>{
   const data={},f=fixture(data,true);

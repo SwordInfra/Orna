@@ -149,6 +149,54 @@ try{
   });
   assert.deepEqual(routed,{title:'Queued after cutover',remaining:0});
   await second.evaluate(()=>globalThis.routingMigration.db.close());
+
+  // Exercise the actual application-facing service and page adapters,
+  // including Reader policy and committed change delivery, not only the core.
+  await page.evaluate(async()=>{
+    const {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient}=await import('/src/account-client.mjs');
+    const {createAccountLibraryServices}=await import('/src/account-library-services.mjs');
+    await chrome.storage.local.set({[ACCOUNT_KEY]:{token:'d'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'D'},scope:'device:D'},[ACCOUNT_EPOCH_KEY]:'D'});
+    const offline=async()=>{throw Error('offline');};
+    const client=createAccountClient(chrome,offline);
+    const services=await createAccountLibraryServices(chrome,client,{fetcher:offline});
+    const book={id:'app',tracked:true,url:'https://example.invalid/app.pdf',title:'Legacy app',kind:'pdf',shelfId:'reading'};
+    await services.records.replace([book],{shelves:[{id:'reading',name:'Reading'}]});
+    globalThis.appFixture={services,client,book};
+  });
+  await second.evaluate(async()=>{
+    const {createPageLibrary}=await import('/src/page-library.mjs');
+    const events=[];
+    const pageLibrary=await createPageLibrary(chrome,{invalidate:()=>events.push({discarded:true})});
+    pageLibrary.api.storage.onChanged.addListener(changes=>events.push(changes));
+    globalThis.appPage={pageLibrary,events};
+  });
+  await page.evaluate(async()=>{
+    const {services,book}=globalThis.appFixture;
+    await services.lease.migrate();
+    await services.records.update({...book,title:'Committed app'},book,{
+      ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',readerPolicy:{enabled:true,validUntil:Date.now()+600000}}
+    });
+  });
+  await second.waitForFunction(()=>globalThis.appPage.events.some(e=>e['book:app']?.newValue?.title==='Committed app'));
+  const application=await second.evaluate(async()=>{
+    const {pageLibrary,events}=globalThis.appPage;
+    const {createRecordStore}=await import('/src/record-store.mjs');
+    const {readerAccess}=await import('/src/reader/runtime.mjs');
+    const book=await createRecordStore(pageLibrary.api.storage.local).get('app');
+    const grant=await readerAccess(chrome,'edge');
+    return {title:book.title,reader:grant.allowed,
+      reset:events.some(e=>e.libraryReset===true),
+      metadata:events.some(e=>e.ornaCloudProgressV1?.newValue?.userId==='D')};
+  });
+  assert.deepEqual(application,{title:'Committed app',reader:true,reset:true,metadata:true});
+  await page.evaluate(async()=>{
+    const {services,client}=globalThis.appFixture;
+    await services.storage.set({ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',readerPolicy:{enabled:false,validUntil:Date.now()+600000}}});
+    const {readerAccess}=await import('/src/reader/runtime.mjs');
+    if((await readerAccess(chrome,'edge')).allowed)throw Error('Reader policy update not visible');
+    await client.signOut();services.dispose();
+  });
+  await second.waitForFunction(()=>globalThis.appPage.events.some(e=>e.discarded));
   await second.close();
-  console.log('Native IndexedDB transaction, counters, scope, migration recovery, restart and cross-page routing checks passed.');
+  console.log('Native IndexedDB transaction, counters, scope, migration recovery, restart, cross-page routing and application notifications checks passed.');
 }finally{await context?.close();await rm(root,{recursive:true,force:true});}

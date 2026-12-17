@@ -28,7 +28,7 @@ function fixture(){
   const cache={getCoverBlob:async k=>covers.get(k),putCover:async(k,v)=>covers.set(k,v),removeCover:async k=>covers.delete(k)};
   const fetcher=async()=>{throw Error('offline');};
   const client=createAccountClient(browser,fetcher);
-  const open=async()=>{const controller=await createScopedLibraryController(browser,client,{fetcher,cache});await controller.ready;return controller;};
+  const open=async()=>{const controller=await createScopedLibraryController(browser,client,{fetcher,cache,openLibrary:openAccountLibrary});await controller.ready;return controller;};
   const send=(controller,type,fields={},sender={id:'test',url:'chrome-extension://test/src/library.html'})=>new Promise(resolve=>browser.runtime.onMessage.emit({namespace:'weblibrary',accessId:controller.accessId,type,...fields},sender,resolve));
   return {data,raw,browser,login,client,open,send,opened,cache};
 }
@@ -93,10 +93,10 @@ test('offscreen jobs require the original session access ID and existing record,
 
 test('worker event router replaces the entire controller; open pages invalidate before old messages can be reused',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
-  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache});
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:openAccountLibrary});
   f.browser.runtime.sendMessage=message=>new Promise(resolve=>f.browser.runtime.onMessage.emit(message,{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
   let cleared=0;
-  const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,cache:f.cache});
+  const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,cache:f.cache,openLibrary:openAccountLibrary});
   const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:'https://example.test/a',title:'A secret'});
   assert.equal(created.ok,true);
   const id=created.book.id;
@@ -110,13 +110,13 @@ test('worker event router replaces the entire controller; open pages invalidate 
   assert.equal(cleared,1,'remove old views synchronously on account transition event');
   await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'}),/scope/i);
   assert.equal((await f.browser.runtime.sendMessage(old)).ok,false);
-  const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
+  const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
   assert.equal((await createRecordStore(guest.api.storage.local).list()).books.length,0);
   await f.login('B','b1');
-  const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
+  const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
   assert.equal((await b.send({namespace:'weblibrary',type:'open-record',bookId:id})).ok,false);
   await f.login('A','a2');
-  const again=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache});
+  const again=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
   assert.equal((await createRecordStore(again.api.storage.local).get(id)).title,'A secret');
   const access=await f.browser.runtime.sendMessage({...old,namespace:'orna-cover-access',type:'check'});
   assert.equal(access.ok,false);
@@ -128,7 +128,7 @@ test('page discards an in-flight response when logout occurs after dispatch',asy
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
   let release,entered;const gate=new Promise(r=>release=r),started=new Promise(r=>entered=r);
   f.browser.runtime.sendMessage=async()=>{entered();await gate;return {ok:true,book:{title:'Secret'}};};
-  let cleared=0;const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++});
+  let cleared=0;const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,openLibrary:openAccountLibrary});
   const result=page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'});
   const rejected=assert.rejects(result,/scope/i);
   await started;await f.client.signOut();release();await rejected;
@@ -137,7 +137,7 @@ test('page discards an in-flight response when logout occurs after dispatch',asy
 
 test('page access fails closed before account layout initialization',async()=>{
   const f=fixture();
-  await assert.rejects(createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache}),/layout not initialized/i);
+  await assert.rejects(createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary}),/layout not initialized/i);
 });
 
 test('the new baseline never replays cached legacy cloud rows, even for the same account',async()=>{
@@ -149,7 +149,7 @@ test('the new baseline never replays cached legacy cloud rows, even for the same
   const catalog={userId:'A',mode:'orna_cloud',cursor:1,known:{[key]:{key,payload,revision:1,sequence:1,mutation_id:'11111111-1111-4111-8111-111111111111',updated_at:1}},pending:{},deletes:{}};
   await f.raw.set({[LIBRARY_KEY]:catalog});
   await initializeAccountLibraries(f.raw);
-  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache});
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:openAccountLibrary});
   try{
     const lease=await openAccountLibrary(f.raw);
     assert.deepEqual((await createRecordStore(lease).list()).books,[]);
@@ -187,4 +187,41 @@ test('cloud covers download independently, retry without reading the original PD
     assert.deepEqual(calls.sort(),['first','first','second']);
     assert.equal(originalReads,0);
   }finally{release();c.dispose();}
+});
+
+test('actual worker router and page adapters keep one authoritative library after cutover',async()=>{
+  const {IDBFactory,IDBKeyRange}=await import('fake-indexeddb');
+  const {openLibraryDatabase}=await import('../src/indexeddb-library.mjs');
+  const {openApplicationLibrary}=await import('../src/application-library.mjs');
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const db=await openLibraryDatabase({factory:new IDBFactory()});
+  const tails=new Map(),locks={request(name,options,fn){
+    const work=(tails.get(name)||Promise.resolve()).then(()=>fn({name,mode:options.mode}));
+    tails.set(name,work.catch(()=>{}));return work;
+  }};
+  const channels=new Map();
+  function channelFactory(name){
+    const peers=channels.get(name)||new Set();channels.set(name,peers);
+    const channel={postMessage(value){for(const peer of peers)if(peer!==channel)queueMicrotask(()=>peer.onmessage?.({data:structuredClone(value)}));},close(){peers.delete(channel);}};
+    peers.add(channel);return channel;
+  }
+  const openLibrary=raw=>openApplicationLibrary(raw,{db,locks,keyRange:IDBKeyRange,channelFactory});
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary});
+  f.browser.runtime.sendMessage=message=>new Promise(resolve=>f.browser.runtime.onMessage.emit(message,{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
+  const page=await createPageLibrary(f.browser,{cache:f.cache,openLibrary,invalidate:()=>{}});
+  try{
+    const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:'https://example.test/cutover',title:'Before'});
+    assert.equal(created.ok,true);
+    const lease=page.api.storage.local,id=created.book.id,events=[];
+    page.api.storage.onChanged.addListener(changes=>events.push(changes));
+    await lease.migrate();
+    const renamed=await page.send({namespace:'weblibrary',type:'rename-record',bookId:id,title:'After'});
+    assert.equal(renamed.ok,true);
+    await lease.reconcile();
+    assert.equal((await createRecordStore(lease).get(id)).title,'After');
+    assert.equal(Object.keys(f.data).some(key=>key.startsWith('ornaLibrary:account%3AA:')),false);
+    assert.ok(events.some(changes=>changes.libraryReset||changes['book:'+id]));
+    await f.client.signOut();
+    await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:id}),/scope/i);
+  }finally{page.dispose();router.dispose();db.close();}
 });
