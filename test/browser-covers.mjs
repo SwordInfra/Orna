@@ -207,7 +207,8 @@ try {
   await localePage.locator('#ui-language [data-option-id="zh-CN"]').click();
   await localePage.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   await sibling.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
-  assert.equal(await sibling.locator('[data-view="add"]').count(),0);
+  assert.equal(await sibling.locator('[data-view="add"]').textContent(),'添加记录');
+  assert.equal(await localePage.locator('[data-view="add"]').count(),0);
   assert.equal(await localePage.locator('#settings-backup').count(),0);
   assert.equal(await sibling.locator('.settings-backup-link').count(),0);
   await sibling.close();
