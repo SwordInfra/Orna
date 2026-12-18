@@ -37,7 +37,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     palettePanel.append(button);
   }
   applyPalette(palette,false);
-  el('document-title').textContent=title;document.title=title;
+  document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
   el('search-toggle').onclick=()=>{toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',el('search-panel').hidden);if(!el('search-panel').hidden)el('search-input').focus();};
   function setOutline(open){toggle('outline','outline-toggle',open);if(mode!=='manual')fitViewport();}
