@@ -1,11 +1,10 @@
-name: Windows local PDF browse
+name: Windows local PDF enrollment
 on:
   pull_request:
     paths:
-      - 'src/local-pdf-browser.mjs'
-      - 'src/library.js'
+      - 'src/popup.js'
+      - 'src/popup.html'
       - 'test/windows-local-pdf.mjs'
-      - 'test/local-pdf-browser.test.mjs'
       - '.github/workflows/windows-local-pdf.yml'
   workflow_dispatch:
 permissions:

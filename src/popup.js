@@ -232,7 +232,7 @@ function renderRecords() {
   if (!books.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('还没有记录。在「添加记录」中收藏网页或 PDF。');
+    empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('打开网页或 PDF，然后点击浏览器工具栏中的 Orna 图标添加记录。');
     list.append(empty);
     return;
   }

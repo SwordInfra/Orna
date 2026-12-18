@@ -26,7 +26,7 @@ test('record view keeps sidebar navigation and all filters outside the scrolling
   assert.equal(doc.querySelector('#view-add .page-intro'),null);
   for(const selector of ['#records','#pagination','#records-status']) assert.ok(scroll.querySelector(selector),selector);
   assert.equal(scroll.getAttribute('tabindex'),'0');
-  assert.equal(doc.querySelector('#view-add').contains(scroll),false);
+  assert.equal(doc.querySelector('#view-add'),null);
   const css=await readFile('src/styles.css','utf8');
   assert.match(css,/\.library-tabs\s*\{[^}]*flex-direction:\s*column/);
   assert.match(css,/\.records-scroll\s*\{[^}]*overflow-y:\s*auto/);
@@ -42,20 +42,16 @@ test('all full-library views share the original centered maximum width',async()=
   assert.match(css,/\.library-main\s*\{[^}]*max-width:\s*1180px/);
   assert.match(css,/\.library-main\s*\{[^}]*margin:\s*0 auto/);
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
-  for(const selector of ['.library-tabs','#view-records','#view-add','#view-settings']) {
+  for(const selector of ['.library-tabs','#view-records','#view-settings']) {
     assert.equal(doc.querySelector(selector).parentElement,doc.querySelector('.library-main'));
   }
 });
 
 
-test('add and records cards share one outer inset, with desktop navigation aligned to the card top',async()=>{
+test('records card retains the desktop inset',async()=>{
   const css=await readFile('src/styles.css','utf8');
-  assert.match(css,/\.library #view-records:not\(\[hidden\]\),\s*\.library #view-add:not\(\[hidden\]\)\s*\{[^}]*margin:\s*16px 0 16px 8px/);
-  assert.match(css,/\.library #view-add:not\(\[hidden\]\)\s*\{[^}]*padding:\s*0/);
-  assert.doesNotMatch(css,/\.library-add-panel\s*\{[^}]*max-width:\s*660px/);
-  assert.match(css,/\.library-tabs\s*\{[^}]*padding:\s*16px 14px/);
+  assert.match(css,/\.library #view-records:not\(\[hidden\]\)\s*\{[^}]*margin:\s*16px 0 16px 8px/);
 });
-
 test('library startup does not expose the internal legacy quarantine notice',async()=>{
   const js=await readFile('src/library.js','utf8');
   assert.doesNotMatch(js,/legacy-recovery-ui|installLegacyRecoveryNotice/);
