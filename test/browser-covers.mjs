@@ -789,6 +789,7 @@ try {
   await browsePage.bringToFront();
   await localPopup.reload();
   await localPopup.locator('#current-title').filter({hasText:/Browse selected PDF/i}).waitFor();
+  await localPopup.bringToFront();
   await localPopup.locator('#add-category-picker .category-trigger').click();
   await localPopup.locator('#add-category-picker [data-option-id="reading"]').click();
   await localPopup.locator('#add-current').click();

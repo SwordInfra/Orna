@@ -86,6 +86,7 @@ try{
  await browse.bringToFront();
  await popup.reload();
  await popup.locator('#current-title').filter({hasText:/Orna 本地 PDF/}).waitFor();
+  await popup.bringToFront();
  assert.equal(await popup.locator('#file-hint').isVisible(),false);
  await popup.locator('#add-category-picker .category-trigger').click();
  await popup.locator('#add-category-picker [data-option-id="reading"]').click();
