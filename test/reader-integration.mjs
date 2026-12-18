@@ -168,6 +168,9 @@ try{
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
   const toolbarLayout=await read(`(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width};};return {bar:rect('toolbar'),left:rect('toolbar-left'),center:rect('toolbar-center'),right:rect('toolbar-right'),duplicate:!!document.getElementById('document-title')};})()`);
   assert.equal(toolbarLayout.duplicate,false);
+  const readingFocus=await read("(()=>{const s=document.getElementById('scroller');s.focus({preventScroll:true});const result={focused:document.activeElement===s,outline:getComputedStyle(s).outlineStyle};s.blur();return result;})()");
+  assert.deepEqual(readingFocus,{focused:true,outline:'none'},'reading viewport must not draw a focus border');
+
   assert.ok(Math.abs((toolbarLayout.center.left+toolbarLayout.center.right-toolbarLayout.bar.left-toolbarLayout.bar.right)/2)<=1,'primary controls centered on whole viewport');
   assert.ok(toolbarLayout.left.right<=toolbarLayout.center.left&&toolbarLayout.center.right<=toolbarLayout.right.left,'toolbar groups do not overlap');
 

@@ -11,3 +11,12 @@ test('reader toolbar has three independent groups and no duplicate document titl
  assert.deepEqual(ids('toolbar-right'),['search-toggle','palette-toggle']);
  for(const file of ['entry.mjs','view.mjs'])assert.doesNotMatch(readFileSync(new URL('../src/reader/'+file,import.meta.url),'utf8'),/document-title/);
 });
+
+test('scrollable reading surface suppresses its viewport focus outline without removing control focus',()=>{
+ const css=readFileSync(new URL('../src/reader/view.css',import.meta.url),'utf8');
+ const doc=new JSDOM('<style>'+css+'</style><div id="scroller" tabindex="0"></div><button>Next</button>').window.document;
+ const surface=doc.getElementById('scroller');
+ surface.focus();
+ assert.equal(doc.defaultView.getComputedStyle(surface).outlineStyle,'none');
+ assert.match(css,/button:focus-visible,input:focus-visible\s*\{\s*outline:2px solid/);
+});
