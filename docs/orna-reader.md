@@ -206,3 +206,5 @@ checks total glyph coverage against the white mode and verifies screenshot
 composition against the current canvas. Independent PDF render passes can
 produce slightly different glyph pixels even at identical dimensions, so
 they are not treated as bit-identical source rasters.
+
+The toolbar uses three independent groups: brand and outline at left, page navigation and zoom centered on the entire window, search and palette at right. The PDF title appears only in the browser tab. Narrow windows use compact controls and a second row when needed.

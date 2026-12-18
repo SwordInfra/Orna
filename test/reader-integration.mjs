@@ -166,6 +166,11 @@ try{
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
+  const toolbarLayout=await read(`(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width};};return {bar:rect('toolbar'),left:rect('toolbar-left'),center:rect('toolbar-center'),right:rect('toolbar-right'),duplicate:!!document.getElementById('document-title')};})()`);
+  assert.equal(toolbarLayout.duplicate,false);
+  assert.ok(Math.abs((toolbarLayout.center.left+toolbarLayout.center.right-toolbarLayout.bar.left-toolbarLayout.bar.right)/2)<=1,'primary controls centered on whole viewport');
+  assert.ok(toolbarLayout.left.right<=toolbarLayout.center.left&&toolbarLayout.center.right<=toolbarLayout.right.left,'toolbar groups do not overlap');
+
   if(edge){
     const custom=await captureMarker(originalTab);
     const ratio=custom.markerPixels/nativeGeometry.markerPixels;

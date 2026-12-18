@@ -56,7 +56,7 @@ function stop(){
 async function checkAccess(){
   const grant=await authorize().catch(()=>null);
   if(grant?.allowed&&grant.accessId===accessId)return;
-  stop();document.title='Orna Reader';document.getElementById('document-title').textContent='Orna Reader';record=null;error(t('Orna Reader 已关闭。'),false);
+  stop();document.title='Orna Reader';record=null;error(t('Orna Reader 已关闭。'),false);
 }
 try{
   const stored=await chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']);
@@ -85,7 +85,7 @@ try{
   record=await command('reader-state');
   if(!record?.ok||!record.tracked)throw Error(t('无法读取 PDF。'));
   const title=readerDocumentTitle(record.downloadUrl??record.nativeUrl,record.title);
-  document.title=title;document.getElementById('document-title').textContent=title;
+  document.title=title;
   if(!record.downloadUrl)throw Error(t('无法读取 PDF。'));
   loading.stage('download');
   const response=await fetch(record.downloadUrl,readerFetchOptions(record.sourceKind,abort.signal));
