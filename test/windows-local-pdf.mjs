@@ -73,37 +73,29 @@ try{
  await library.waitForSelector('#category-filter .category-trigger');
  assert.equal(await library.evaluate(async()=> (await chrome.runtime.getPlatformInfo()).os),'win');
  assert.deepEqual(await library.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books),[]);
- await library.locator('[data-view="add"]').click();
- await library.locator('[data-add-method="local"]').click();
- console.log('Stage: first local browse on fresh Windows library');
- await library.locator('#browse-local-pdf').click();
- const browse=await waitForContextPage(context,'file:///C:/',{timeout:15000});
-
- await browse.waitForFunction(()=>location.href==='file:///C:/'&&!!document.querySelector('table')&&!!document.querySelector('a[href]'));
+ assert.equal(await library.locator('#view-add').count(),0);
+ const browse=await context.newPage();
+ await browse.goto('file:///C:/');
+ await browse.waitForFunction(()=>!!document.querySelector('table')&&!!document.querySelector('a[href]'));
  await browse.screenshot({path:join(evidence,'drive-root.png')});
- // Navigation here represents the user's directory choice. The actual PDF
- // link is selected from Edge's native directory listing.
- console.log('Stage: Windows drive root displayed');
  await browse.goto(dirUrl);
  await browse.getByRole('link',{name:fileName,exact:true}).click({noWaitAfter:true});
- await library.locator('#local-pdf-selection').waitFor({state:'visible'});
- await library.bringToFront();
- console.log('Stage: native listing selected PDF');
- assert.equal(await library.locator('#local-pdf-name').textContent(),fileName);
- await library.locator('#link-add-menu .category-trigger').click();
- await library.locator('#link-add-menu [data-option-id="reading"]').click();
- await library.locator('#link-submit').click();
+ await browse.waitForURL(fileUrl);
+ const popup=await context.newPage();
+ await popup.goto('chrome-extension://'+id+'/src/popup.html');
+ await browse.bringToFront();
+ await popup.reload();
+ await popup.locator('#current-title').filter({hasText:/Orna 本地 PDF/}).waitFor();
+ assert.equal(await popup.locator('#file-hint').isVisible(),false);
+ await popup.locator('#add-category-picker .category-trigger').click();
+ await popup.locator('#add-category-picker [data-option-id="reading"]').click();
+ await popup.locator('#add-current').click();
  const record=await waitForAsync(library,async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),fileUrl);
  assert.equal(record.kind,'pdf');
  assert.equal(record.type,'local');
  assert.equal(record.url,fileUrl);
- await library.locator('#local-pdf-empty').waitFor({state:'visible'});
- console.log('Stage: persisted local PDF source path');
- await library.locator('#browse-local-pdf').click();
- const recent=await waitForContextPage(context,dirUrl,{timeout:15000});
- await recent.getByRole('link',{name:fileName,exact:true}).waitFor();
- await writeFile(join(evidence,'result.json'),JSON.stringify({edgeVersion:browser.version(),firstDirectory:'file:///C:/',recordUrl:record.url,recentDirectory:recent.url()},null,2));
- console.log('PASS real Windows Edge: first drive root, Unicode PDF selection, persisted source URL, recent folder');
+ await writeFile(join(evidence,'result.json'),JSON.stringify({edgeVersion:browser.version(),recordUrl:record.url},null,2));
+ console.log('PASS real Windows Edge: native Unicode PDF selection and popup enrollment');
 }catch(error){
  console.error('Windows local PDF acceptance failed:',error.message);
  if(context)await writeFile(join(evidence,'failure-pages.json'),JSON.stringify(context.pages().map(p=>({url:p.url(),closed:p.isClosed()})),null,2));

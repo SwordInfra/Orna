@@ -70,21 +70,19 @@ test('local PDF keeps its source type and local path independently of cloud stor
 });
 
 
-test('fresh library has a localized actionable empty state; filtered results never show the add action',()=>{
-  const d=doc();let adds=0;
-  for(const [locale,title,action] of [['zh-CN','暂无阅读记录','添加记录'],['en','No reading records yet','Add record'],['zh-TW','暫無閱讀記錄','新增記錄'],['ja','読書記録はまだありません','記録を追加']]){
+test('fresh library guides enrollment through the popup in every locale',()=>{
+  const d=doc();
+  for(const [locale,title] of [['zh-CN','暂无阅读记录'],['en','No reading records yet'],['zh-TW','暫無閱讀記錄'],['ja','読書記録はまだありません']]){
     setLocale(locale);
     try{
-      const empty=createRecordEmptyState(d,{hasRecords:false,onAdd:()=>adds++});
+      const empty=createRecordEmptyState(d,{hasRecords:false});
       assert.equal(empty.querySelector('.empty-state-title').textContent,title);
-      assert.equal(empty.querySelector('button').getAttribute('aria-label'),action);
+      assert.equal(empty.querySelector('button'),null);
+      assert.match(empty.querySelector('.empty-state-description').textContent,/Orna/);
       assert.equal(empty.querySelector('svg').getAttribute('aria-hidden'),'true');
-      assert.ok(empty.querySelector('.empty-state-legacy').textContent);
-      empty.querySelector('button').click();
-      const filtered=createRecordEmptyState(d,{hasRecords:true,onAdd:()=>adds++});
-      assert.equal(filtered.querySelector('button'),null);
+      const filtered=createRecordEmptyState(d,{hasRecords:true});
+      assert.equal(filtered.querySelector('.empty-state-description'),null);
       assert.ok(filtered.textContent);
     }finally{setLocale('zh-CN');}
   }
-  assert.equal(adds,4);
 });

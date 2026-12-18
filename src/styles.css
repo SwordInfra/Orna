@@ -327,41 +327,7 @@ html:has(> body.popup .about-dialog[open]) { height: 580px; }
 .add-mode-toggle:hover { color:var(--accent-dark); }
 
 /* Full-page add: independent source modes, compact shared category form. */
-.library-add-panel { padding:24px; }
-.add-page-title { font-size:21px; margin:0 0 4px; letter-spacing:-.3px; }
-.add-page-description { font-size:12px; color:var(--muted); margin:0 0 20px; }
-.add-methods { display:flex; gap:4px; padding:4px; background:var(--hover-surface); border:1px solid var(--line); border-radius:10px; margin-bottom:18px; }
-.add-method { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:7px; padding:9px 4px; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--muted); font-size:13px; font-weight:550; }
-.add-method.active { color:var(--accent-dark); background:var(--card); border-color:var(--line); box-shadow:var(--shadow); font-weight:650; }
-.add-method svg, #browse-local-pdf svg, #remove-local-pdf svg { width:16px; height:16px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
-.library-add-panel .source-icon { overflow:hidden; border-radius:5px; }
-#add-link-fields { padding:0 0 2px; }
-#link-url-field, #link-category-field { min-width:0; }
 #online-url { min-width:0; width:100%; height:42px; margin:0; }
-.add-field-hint { font-size:12px; color:var(--muted); margin:8px 0 0; }
-.local-pdf-empty { display:flex; flex-direction:column; align-items:center; text-align:center; padding:23px 12px; border:1.5px dashed var(--accent-border); border-radius:10px; background:var(--hover-surface); gap:8px; }
-.local-pdf-icon { display:flex; flex-direction:column; justify-content:center; align-items:center; flex-shrink:0; width:46px; height:46px; color:var(--accent-dark); background:var(--accent-pale); border-radius:11px; font-size:9px; font-weight:700; }
-.local-pdf-icon svg { width:25px; height:25px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
-.local-pdf-empty strong { font-size:14px; }
-.local-pdf-empty p { margin:0; color:var(--muted); font-size:12px; }
-#browse-local-pdf { display:flex; align-items:center; gap:7px; margin-top:5px; font-size:12px; border-color:var(--accent-border); }
-.local-pdf-selection { display:flex; gap:12px; align-items:center; padding:15px 12px; border:1px solid var(--accent-border); background:var(--hover-surface); border-radius:9px; }
-.local-pdf-info { flex:1; min-width:0; display:grid; gap:4px; }
-.local-pdf-info strong,.local-pdf-info small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.local-pdf-info small { color:var(--muted); font-size:11px; }
-#replace-local-pdf { padding:7px 10px; font-size:12px; }
-#remove-local-pdf { width:32px; height:32px; flex-shrink:0; }
-.link-add-actions { display:grid; gap:16px; margin-top:20px; }
-#link-add-menu .category-trigger { height:42px; }
-#link-add-menu .category-trigger > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#link-submit { justify-self:end; min-width:108px; height:42px; font-size:13px; }
-#link-new-category { margin-top:10px; max-width:300px; }
-@media(max-width:480px) {
-  .library-add-panel { padding:16px; }
-  .add-method { font-size:12px; gap:4px; }
-  .add-method svg { width:14px; height:14px; }
-  .local-pdf-selection { gap:7px; }
-}
 /* Keep the pencil adjacent to the text; editing occupies the same line. */
 .inline-title-editor { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; height:23px; }
 .record-description .inline-title-editor { margin-bottom:4px; }
@@ -813,9 +779,7 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--record-control); color:var(--accent-dark); }
 .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after { display:none; }
 /* Keep the visible cards on the same grid edges when switching views. */
-.library #view-records:not([hidden]),
-.library #view-add:not([hidden]) { margin:16px 0 16px 8px; }
-.library #view-add:not([hidden]) { padding:0; align-self:start; }
+.library #view-records:not([hidden]) { margin:16px 0 16px 8px; }
 .library #view-records:not([hidden]) {
   background:var(--record-panel); border:1px solid var(--line); border-radius:12px;
   padding:12px 20px 0;
@@ -852,13 +816,10 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
   .library #view-records:not([hidden]) { padding-inline:14px; }
 }
 @media(max-width:650px) {
-  .library #view-records:not([hidden]),
-  .library #view-add:not([hidden]) { margin:8px 12px 12px; }
-  .library:has(#view-add:not([hidden])) .library-main { grid-template-rows:auto 1fr; }
+  .library #view-records:not([hidden]) { margin:8px 12px 12px; }
 }
 @media(max-width:480px) {
-  .library #view-records:not([hidden]),
-  .library #view-add:not([hidden]) { margin-inline:8px; }
+  .library #view-records:not([hidden]) { margin-inline:8px; }
   .library #view-records:not([hidden]) { padding-inline:10px; }
   .library #view-records .record-row { min-height:0; padding:12px 0; }
 }
@@ -930,7 +891,8 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 
 /* Light mode: distinct canvas and content surfaces, with stronger brand
    emphasis. Dark mode and flat record rows retain their existing treatment. */
-.records-page-title, .empty-state-content { display:none; }
+.records-page-title { display:none; }
+.empty-state-content { display:flex; flex-direction:column; align-items:center; gap:10px; }
 :root:not([data-theme="dark"]) .library > .site-header,
 :root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) > .site-header { background:var(--card); }
 :root:not([data-theme="dark"]) .library :is(.library-tabs,.settings-nav) { background:var(--bg); border-right:0; }
@@ -956,13 +918,11 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 :root:not([data-theme="dark"]) :is(.library,.popup) [data-account-entry]:not([data-account-state="signed-in"]):hover { background:var(--primary-hover); border-color:var(--primary-hover); }
 :root:not([data-theme="dark"]) .library #view-records .empty-state { background:var(--popup-bg); border-color:var(--accent-border); border-style:solid; }
 :root:not([data-theme="dark"]) .library #view-records .empty-state:has(.empty-state-content) { padding:29px 16px 31px; }
-:root:not([data-theme="dark"]) .library .empty-state:has(.empty-state-content) .empty-state-legacy { display:none; }
 :root:not([data-theme="dark"]) .library .empty-state-content { display:flex; flex-direction:column; align-items:center; gap:10px; }
 .empty-state-icon { display:grid; place-items:center; width:54px; height:54px; border-radius:15px; background:var(--accent-soft); color:var(--accent); margin-bottom:4px; }
 .empty-state-icon svg { width:29px; height:29px; }
 .empty-state-title { font-size:16px; font-weight:650; color:var(--ink); }
 .empty-state-description { font-size:13px; margin:0 0 8px; color:var(--muted); }
-.empty-state-content .primary { padding:9px 20px; }
 :root:not([data-theme="dark"]) .library .settings-card { box-shadow:var(--shadow); }
 
 /* Card view: same library surface, controls and brand palette as the list. */

@@ -6,7 +6,7 @@
 - **Native PDF reader**: never inject into or replace Edge/Chrome's PDF reader. Resuming opens the original URL/path; Edge itself restores the position if its setting is enabled.
 - **PDF privacy**: only user-enrolled PDFs are eligible for thumbnail generation. No document bytes are stored or uploaded; page 1 renders into a local-only JPEG thumbnail.
 - **Unified terminology**: the UI calls these organizational units **类别** (categories); older `shelves`/`shelfId` storage fields remain for backwards compatibility.
-- **Two sections**: `添加记录` and `我的记录`. Recently Browsed is deliberately out of scope.
+- **Popup enrollment and library management**: add records in the toolbar popup; the full library opens `我的记录`. Recently Browsed is deliberately out of scope.
 
 ## Shared browser architecture
 

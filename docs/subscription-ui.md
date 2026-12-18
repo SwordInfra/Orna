@@ -23,8 +23,7 @@ The anonymous billing discovery endpoint still gates the offer independently
 of checkout.
 
 Version 1.0.84 reports capacity issues only as feedback for the latest local
-add operation in the currently open add page or popup. A full-page warning
-Toast lasts six seconds and links to the real subscription Console. Popup
+add operation in the currently open popup. Popup
 shows a yellow Added locally button and a dismissible inline warning. True
 local enrollment failures remain red and retryable. Normal local adds remain
 unchanged. There is no quota banner in My Records or persistent warning on

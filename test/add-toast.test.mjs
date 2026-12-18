@@ -16,8 +16,7 @@ test('addition toast is one non-modal accessible floating message; latest wins a
   const toast=createToast(doc,{timer});
   const root=doc.querySelector('#add-toast');
   const message=root.querySelector('[data-toast-message]');
-  const input=doc.querySelector('#online-url');
-  doc.querySelector('#view-add').hidden=false;doc.querySelector('#add-link-fields').hidden=false;
+  const input=doc.querySelector('#search');
   input.focus();
   assert.equal(root.hidden,true);
   assert.equal(doc.querySelector('#add-status'),null);

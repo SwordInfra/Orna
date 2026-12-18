@@ -7,12 +7,9 @@ import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
 
 import {installSettingsNavigation,openSettingsRoute} from './settings-navigation.mjs';
 import {initTheme} from './theme.mjs';
-import {createAddQuotaFeedback,quotaMessage} from './add-quota-feedback.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
 import { createToast } from './toast.mjs';
-import { createLinkAddForm } from './link-add-form.mjs';
-import { createLocalPdfBrowser } from './local-pdf-browser.mjs';
 import { initLocale, t, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { createCategoryManager } from './category-manager-ui.mjs';
@@ -41,12 +38,6 @@ const librarySnapshot=createLibrarySnapshotReader(createRecordStore(libraryApi.s
 const retryScopedPdfStorage=id=>retryPdfStorage(id,libraryApi);
 installAccountEntry();
 const addToast = createToast(document);
-const shownQuotaWarnings=new Set();
-const addQuota=createAddQuotaFeedback(libraryApi,{
-  isActive:()=>!$('#view-add').hidden,
-  onChange:(_id,reason)=>{if(reason){if(!shownQuotaWarnings.has(reason)){shownQuotaWarnings.add(reason);addToast.warning(t('已添加到本地'),quotaMessage(reason));}}else addToast.clearWarning();}
-});
-function clearAddFeedback(){addQuota.clear();shownQuotaWarnings.clear();addToast.clearError();addToast.clearWarning();}
 $('#open-settings').addEventListener('click', () => show('settings'));
 const settingsPage = installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.storage.onChanged,inline:true,theme});
 const settingsNavigation = installSettingsNavigation(document);
@@ -103,7 +94,6 @@ function show(view) {
     button.classList.toggle('active', active);
     button.setAttribute('aria-selected', String(active));
   });
-  $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
@@ -116,8 +106,6 @@ function show(view) {
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
   if (view === 'settings') window.history.replaceState(null,'',window.location.pathname+window.location.search+'#settings');
   else if (window.location.hash === '#settings') window.history.replaceState(null,'',window.location.pathname+window.location.search);
-  if (view !== 'add') {linkForm.close();addQuota.clear();addToast.dismiss();}
-  if (view === 'add') linkForm.refresh(state.categories);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
 const categoryFilter = createOptionPicker($('#category-filter'), {
@@ -173,52 +161,8 @@ async function load(full=true) {
   state.coverStatuses = data.coverStatuses || {};
   state.cloudMode=data.ornaCloudProgressV1?.mode;
   state.pdfStorageStatuses=pdfStatuses||{};
-  linkForm.refresh(state.categories);
   categoryManager.refresh();
   render();
-}
-function addError(error) { addToast.error(translateError(error) || String(error)); }
-function setAddMethod(method) {
-  if(!linkForm.setMode(method)) return;
-  for(const button of document.querySelectorAll('[data-add-method]')) {
-    const active=button.dataset.addMethod===method;
-    button.classList.toggle('active',active);
-    button.setAttribute('aria-pressed',String(active));
-  }
-  clearAddFeedback();
-  if(method==='link') $('#online-url').focus();
-}
-document.querySelectorAll('[data-add-method]').forEach(button=>button.addEventListener('click',()=>setAddMethod(button.dataset.addMethod)));
-const linkForm=createLinkAddForm(document,{
-  getRecords:()=>state.records,
-  onAdd:(url,choice)=>enroll({url},choice),
-  onError:addError,
-  onClear:clearAddFeedback
-});
-const localBrowser=createLocalPdfBrowser({
-  onSelect(url) {
-    show('add');
-    if(linkForm.setLocalUrl(url)) setAddMethod('local');
-  },
-  onError:addError
-});
-for(const selector of ['#browse-local-pdf','#replace-local-pdf']) $(selector).addEventListener('click',()=>{
-  linkForm.close();
-  clearAddFeedback();
-  localBrowser.open(state.records).catch(addError);
-});
-
-async function enroll(details,choice) {
-  clearAddFeedback();
-  const startedAt=Date.now();
-  // Enrollment never requests website access. Cover generation is background-only.
-  const enrollment=choice.name!==undefined
-    ? command('create-category-and-enroll',{...details,name:choice.name})
-    : command('enroll-link',{...details,shelfId:choice.shelfId});
-  const result=await enrollment;
-  await load();
-  if(result.added&&!$('#view-add').hidden){addToast.success(t('添加成功'));addQuota.track(result.book.id,startedAt);}
-  return result;
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
 
@@ -271,9 +215,7 @@ function renderRecords() {
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
-    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0,onAdd:()=>{
-      show('add');$('#view-add .add-method.active')?.focus();
-    }}));
+    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0}));
     return;
   }
   // Both layouts share the same globally ordered collection.
