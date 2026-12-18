@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'manifest.json'
       - 'test/reader-integration.mjs'
+      - 'test/reader-raster-evidence.mjs'
       - '.github/workflows/reader-integration.yml'
   workflow_dispatch:
 permissions:

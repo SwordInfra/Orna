@@ -1,10 +1,10 @@
 // The view owns presentation only. Neither source access nor account state is
 // inferred from document contents or from the browser used to visit Console.
 export const READER_PALETTES=Object.freeze({
-  original:Object.freeze({workspace:'#eae9ed',paper:'#ffffff',ink:'#33343a',line:'#d4d2da',selection:'#dcd9e4'}),
-  warm:Object.freeze({workspace:'#e5dcc8',paper:'#f5eedc',ink:'#514535',line:'#cfc2a8',selection:'#d8cbb0'}),
-  green:Object.freeze({workspace:'#d4e2cc',paper:'#e5efdf',ink:'#354936',line:'#bdcdb5',selection:'#c4d8bc'}),
-  night:Object.freeze({workspace:'#1e2024',paper:'#2b2e33',ink:'#d8dbe0',line:'#43474d',selection:'#41464e'})
+  original:Object.freeze({workspace:'#eae9ed',paper:'#ffffff',pageInk:'#000000',ink:'#33343a',line:'#d4d2da',selection:'#dcd9e4'}),
+  warm:Object.freeze({workspace:'#e5dcc8',paper:'#f5eedc',pageInk:'#221d14',ink:'#514535',line:'#cfc2a8',selection:'#d8cbb0'}),
+  green:Object.freeze({workspace:'#d4e2cc',paper:'#e5efdf',pageInk:'#19281b',ink:'#354936',line:'#bdcdb5',selection:'#c4d8bc'}),
+  night:Object.freeze({workspace:'#1e2024',paper:'#2b2e33',pageInk:'#f1f2f4',ink:'#d8dbe0',line:'#43474d',selection:'#41464e'})
 });
 export const normalizePalette=value=>Object.hasOwn(READER_PALETTES,value)?value:'original';
 
@@ -17,6 +17,26 @@ export function pageFromAnchor(source,total){
   }catch{return null;}
 }
 
+// Align both CSS and physical pixel grids for common fractional display
+// ratios. Chromium can snap fractional CSS geometry again during painting;
+// e.g. at 1.25x, a multiple of 4 CSS pixels is exactly 5 physical pixels.
+// Bound the CSS rounding to a few pixels, falling back to the physical grid
+// for unusual ratios rather than rounding an entire page by a large amount.
+export function readerPixelGrid(dpr=1){
+  for(let denominator=1;denominator<=8;denominator++){
+    if(Math.abs(dpr*denominator-Math.round(dpr*denominator))<1e-6)return denominator;
+  }
+  return 1/dpr;
+}
+export function readerPageGeometry(width,height,dpr=1){
+  const grid=readerPixelGrid(dpr);
+  const snap=value=>Math.max(1,Math.round(value/grid))*grid;
+  return {width:snap(width),height:snap(height)};
+}
+export function readerPixelOffset(origin,dpr){
+  const grid=readerPixelGrid(dpr);
+  return Math.round(origin/grid)*grid-origin;
+}
 export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   if(!Number.isFinite(scale)||scale<=0||!Number.isFinite(dpr)||dpr<=0||
     !Number.isSafeInteger(maxPixels)||maxPixels<1)throw Error('Invalid render scale or budget');
@@ -24,10 +44,13 @@ export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   const {width,height}=viewport;
   if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)
     throw Error('Invalid PDF page dimensions');
+  const css=readerPageGeometry(width,height,dpr);
+  const physicalWidth=Math.round(css.width*dpr),physicalHeight=Math.round(css.height*dpr);
   const outputScale=Math.min(dpr,Math.sqrt(maxPixels/width/height),maxPixels/width,maxPixels/height);
-  const pixelWidth=Math.max(1,Math.floor(width*outputScale));
-  const pixelHeight=Math.max(1,Math.min(Math.floor(height*outputScale),Math.floor(maxPixels/pixelWidth)));
-  return {viewport,outputScale,pixelWidth,pixelHeight};
+  const unrestricted=physicalWidth*physicalHeight<=maxPixels;
+  const pixelWidth=unrestricted?physicalWidth:Math.max(1,Math.floor(width*outputScale));
+  const pixelHeight=unrestricted?physicalHeight:Math.max(1,Math.min(Math.floor(height*outputScale),Math.floor(maxPixels/pixelWidth)));
+  return {viewport,outputScale:unrestricted?dpr:outputScale,pixelWidth,pixelHeight,cssWidth:css.width,cssHeight:css.height};
 }
 
 export function visiblePage(rects,top,bottom){
@@ -80,9 +103,9 @@ export function readerDocumentTitle(source,recordTitle){
   }catch{return 'PDF';}
 }
 
-// 1 PDF point = 96/72 CSS pixels at nominal 100%. Portrait automatic
-// mode uses the available reading width; landscape fits both dimensions.
-// Explicit width/page modes remain available independently.
+// 1 PDF point = 96/72 CSS pixels at nominal 100%. Automatic reading
+// preserves margins when possible and caps enlargement relative to paper
+// size. Explicit fit width/page remain available independently.
 export const PDF_CSS_SCALE=96/72;
 export const READER_PAGE_VERTICAL_GUTTER=44;
 export function readerScale(mode,width,height,availableWidth,availableHeight){
@@ -91,7 +114,10 @@ export function readerScale(mode,width,height,availableWidth,availableHeight){
     Math.max(.1,(availableHeight-READER_PAGE_VERTICAL_GUTTER)/height):fitWidth;
   if(mode==='width')return fitWidth;
   if(mode==='page')return Math.min(fitWidth,fitHeight);
-  return width>height?Math.min(fitWidth,fitHeight):fitWidth;
+  const natural=PDF_CSS_SCALE;
+  const limit=natural*1.5;
+  const comfortableWidth=Number.isFinite(width)&&width>0&&Number.isFinite(availableWidth)&&availableWidth>0?Math.max(natural,availableWidth*.85/width):fitWidth;
+  return width>height?Math.min(fitWidth,fitHeight,limit):Math.min(fitWidth,comfortableWidth,limit);
 }
 
 // Render at physical screen density rather than capping Retina at 2x.

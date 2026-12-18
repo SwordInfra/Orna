@@ -29,8 +29,25 @@ test('aborting a pending render cancels PDF.js and releases the canvas',async()=
   assert.equal(f.canvas.width,0);
   assert.equal(f.canvas.height,0);
 });
-test('passes selected colors to PDF.js without altering the document model',async()=>{
-  const f=fixture(),pageColors={background:'#e5efdf',foreground:'#354936'};
-  await renderReaderPage(f.page,f.canvas,{pageColors});
-  assert.deepEqual(f.renderOptions.pageColors,pageColors);
+test('themed rendering keeps native rasterization and changes only pixel values',async()=>{
+ const f=fixture(),pageColors={background:'#e5efdf',foreground:'#19281b'};
+ const data=new Uint8ClampedArray([0,0,0,255,64,64,64,255,128,128,128,255,255,255,255,255,255,0,0,255]);
+ let writes=0;
+ f.canvas.getContext=()=>({getImageData:()=>({data}),putImageData:()=>{writes++;}});
+ await renderReaderPage(f.page,f.canvas,{scale:.01,pageColors});
+ assert.equal(f.renderOptions.pageColors,undefined,'never use PDF.js HCM filter');
+ assert.ok(writes>0);
+ assert.deepEqual([...data.slice(0,4)],[25,40,27,255]);
+ assert.deepEqual([...data.slice(12,16)],[229,239,223,255]);
+ assert.deepEqual([...data.slice(8,12)],[127,140,125,255]);
+ assert.deepEqual([...data.slice(16,20)],[229,40,27,255]);
+});
+
+test('canvas uses matching physical backing and CSS geometry at nonintegral zoom',async()=>{
+ const f=fixture(),scale=1.337,dpr=1.25;
+ const r=await renderReaderPage(f.page,f.canvas,{scale,dpr});
+ assert.ok(Math.abs(parseFloat(f.canvas.style.width)*dpr-f.canvas.width)<1e-8);
+ assert.ok(Math.abs(parseFloat(f.canvas.style.height)*dpr-f.canvas.height)<1e-8);
+ assert.equal(f.renderOptions.transform[0],r.pixelWidth/r.viewport.width);
+ assert.equal(f.renderOptions.transform[3],r.pixelHeight/r.viewport.height);
 });
