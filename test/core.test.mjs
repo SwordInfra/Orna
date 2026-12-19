@@ -86,3 +86,11 @@ test('web bookmarks preserve query and fragment, title and kind; track only exac
     assert.equal(describeRecordUrl(bad), null);
   }
 });
+
+test('reading time tracks an explicitly opened pathless cloud PDF by record ID',()=>{
+  const books=[{id:'a',tracked:true,url:'',readSeconds:0},{id:'b',tracked:true,url:'',readSeconds:0}];
+  const next=addReadingSeconds(books,null,30,{bookId:'b'});
+  assert.equal(next[0],books[0]);
+  assert.equal(next[1].readSeconds,30);
+  assert.equal(addReadingSeconds(books,null,30,{bookId:'missing'}),books);
+});

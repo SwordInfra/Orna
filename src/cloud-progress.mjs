@@ -1,3 +1,4 @@
+import {promoteReadingStatus} from './reading-status.mjs';
 import {readerPolicyFromSettings} from './reader/policy.mjs';
 import {entitlementLimits} from './cloud-entitlements.mjs';
 import {createRecordStore,bookKey} from './record-store.mjs';
@@ -277,7 +278,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       if(differentPage||differentTime||guard){
         const next={...book,progress,...(guard?{nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}:{})};
         if(differentPage)delete next.nativeProgressSample;
-        replacements.set(book.id,next);
+        replacements.set(book.id,promoteReadingStatus(next,book));
       }
       acknowledge(entry,r);
     };

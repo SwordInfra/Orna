@@ -189,6 +189,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(local.books.length, 1, 'reopening removed PDF must not re-add it');
 
   // The background timer must ignore unregistered PDFs, too.
+  local.books=local.books.map(book=>({...book,readingStatus:'unread'})); // Simulate catalog hydration.
   const oldTime = Date.now;
   let clock = 90000;
   Date.now = () => clock;
@@ -200,6 +201,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
     await pause();
     assert.equal(local.books[0].readSeconds, 30, 'only explicitly enrolled PDF accrues time');
+    assert.equal(local.books[0].readingStatus,'reading','a synced unread record automatically transitions after thirty seconds');
     currentTab.url = 'https://host.test/untracked.pdf';
     clock += 30000;
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });

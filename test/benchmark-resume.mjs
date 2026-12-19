@@ -23,8 +23,8 @@ const report={version:manifest.version,scope:'Node unit harness; structuredClone
 const originalDebug=console.debug;
 console.debug=()=>{};
 async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,cold=false,signMiss=false,edge=false}){
- const books=Array.from({length:count},(_,i)=>({id:'b'+i,title:'PDF '+i,tracked:true,kind:'pdf',type:'online',url:'https://example.test/'+i+'.pdf',progress:{version:2,page:8,updatedAt:1},shelfId:'reading'}));
- if(local)Object.assign(books[0],{type:'local',url:localUrl});
+ const books=Array.from({length:count},(_,i)=>({id:'b'+i,title:'PDF '+i,tracked:true,kind:'pdf',type:'online',url:'https://example.test/'+i+'.pdf',progress:{version:2,page:8,updatedAt:1},pdfMetadata:{url:'https://example.test/'+i+'.pdf',pageCount:12},readingStatus:'reading',shelfId:'reading'}));
+ if(local)Object.assign(books[0],{type:'local',url:localUrl,pdfMetadata:{url:localUrl,pageCount:12}});
  const target=books[0],lk=await libraryKey(user,{kind:'record',source:'online_pdf',url:target.url});
  const signDate=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
  const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user+'/'+lk+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+signDate+'&X-Amz-Expires=7200';

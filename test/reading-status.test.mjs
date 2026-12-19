@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { getReadingStatus, updateReadingStatus, filterReadingRecords, readingStatusCounts } from '../src/reading-status.mjs';
+import { promoteReadingStatus, getReadingStatus, updateReadingStatus, filterReadingRecords, readingStatusCounts } from '../src/reading-status.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from '../src/reading-status-ui.mjs';
 import { addReadingSeconds, touchTrackedBook } from '../src/core.mjs';
 
 const record = (fields = {}) => ({id:'one',kind:'web',type:'online',url:'https://example.org/article',title:'RDMA article',tracked:true,shelfId:'notes',readSeconds:0,openCount:1,firstOpenedAt:1,lastOpenedAt:1,...fields});
-test('legacy records derive status from five minutes, never auto-finish', () => {
+test('legacy records derive status from thirty seconds, never auto-finish', () => {
   assert.equal(getReadingStatus(record()), 'unread');
-  assert.equal(getReadingStatus(record({readSeconds:299})), 'unread');
-  assert.equal(getReadingStatus(record({readSeconds:300})), 'reading');
+  assert.equal(getReadingStatus(record({readSeconds:29})), 'unread');
+  assert.equal(getReadingStatus(record({readSeconds:30})), 'reading');
   assert.equal(getReadingStatus(record({readSeconds:99999})), 'reading');
+  assert.equal(getReadingStatus(record({readingStatus:'unread',readSeconds:30})), 'reading');
+  assert.equal(getReadingStatus(record({kind:'pdf',readingStatus:'unread',progress:{page:2}})), 'reading');
+  assert.equal(getReadingStatus(record({kind:'pdf',progress:{page:1},pdfMetadata:{pageCount:300}})), 'unread');
+  assert.equal(getReadingStatus(record({kind:'web',progress:{page:2}})), 'unread');
 });
 test('manual status wins over reading time and reopening; timestamps and history survive', () => {
   let books = [record({readSeconds:500}), record({id:'other'})];
@@ -85,4 +89,18 @@ test('local PDF stays in the local filter regardless of cloud storage state or d
       assert.deepEqual(filterReadingRecords([book],{source:'online',pdfStorageStatuses}),[]);
     }
   }
+});
+
+test('automatic reading is sticky and manual unread starts a fresh evidence window',()=>{
+  const initial=record({kind:'pdf',readingStatus:'unread',progress:{page:2,operationAt:100}});
+  const promoted=promoteReadingStatus(initial);
+  assert.equal(promoted.readingStatus,'reading');
+  assert.equal(promoteReadingStatus({...promoted,progress:{page:1}}).readingStatus,'reading');
+  const reset=updateReadingStatus([promoted],'one','unread',200)[0];
+  assert.equal(getReadingStatus(reset),'unread');
+  assert.equal(getReadingStatus({...reset,readSeconds:29}),'unread');
+  assert.equal(getReadingStatus({...reset,readSeconds:30}),'reading');
+  assert.equal(getReadingStatus({...reset,progress:{page:3,operationAt:201}}),'reading');
+  assert.equal(getReadingStatus({...reset,progress:{page:3,operationAt:199}}),'unread');
+  assert.equal(getReadingStatus({...reset,readingStatus:'finished',readSeconds:60}),'finished');
 });

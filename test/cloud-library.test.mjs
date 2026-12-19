@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudLibrary,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {getReadingStatus,promoteReadingStatus,updateReadingStatus} from '../src/reading-status.mjs';
 const clone=structuredClone;
 const category={id:crypto.randomUUID(),name:'Books'};
 const book=(url,extra={})=>({id:crypto.randomUUID(),tracked:true,kind:'pdf',type:'online',url,title:'Book',shelfId:category.id,firstOpenedAt:1,lastOpenedAt:1,openCount:1,readSeconds:0,...extra});
@@ -456,4 +457,21 @@ test('pause and resume preserve catalog identity and local records',async()=>{
   await a.sync();
   assert.deepEqual(a.data.books.map(b=>b.url),[local.url]);
   assert.equal(a.data[LIBRARY_KEY].cursor,before.cursor);
+});
+
+test('automatic reading syncs and a later manual unread reset survives old PDF progress on another device',async()=>{
+  const f=fixture(),pdf=book('https://example.test/status.pdf',{libraryFieldTimes:{reading_status:1}});
+  const a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  assert.equal(getReadingStatus(b.data.books[0]),'unread');
+  b.data.books[0]=promoteReadingStatus({...b.data.books[0],progress:{page:2,operationAt:100}},b.data.books[0],100);
+  await b.sync();await a.sync();
+  assert.equal(getReadingStatus(a.data.books[0]),'reading');
+  a.data.books=updateReadingStatus(a.data.books,a.data.books[0].id,'unread',200);
+  await a.sync();await b.sync();
+  assert.equal(getReadingStatus(b.data.books[0]),'unread');
+  assert.equal(b.data.books[0].progress.page,2);
+  assert.equal(getReadingStatus({...b.data.books[0],progress:{page:3,operationAt:201}}),'reading');
+  const fresh=f.device();await fresh.sync();
+  assert.equal(getReadingStatus({...fresh.data.books[0],progress:{page:2,operationAt:100}}),'unread');
 });
