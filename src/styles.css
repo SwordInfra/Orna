@@ -521,14 +521,15 @@ html[lang="en"] .popup .reading-view { font-size:10px; padding-inline:3px; }
 html[lang="en"] .popup .reading-views { gap:4px; }
 html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px; }
 
-/* Keep the record header and filters stationary while the list scrolls. */
+/* Keep the shared library shell stationary while the active content scrolls. */
 @media (min-height:500px) {
-  html:has(> body.library #view-records:not([hidden])) { overflow:hidden; }
-  .library:has(#view-records:not([hidden])) { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
-  .library:has(#view-records:not([hidden])) > .site-header { flex-shrink:0; }
-  .library:has(#view-records:not([hidden])) .library-main { width:100%; flex:1 1 auto; min-height:0; grid-template-rows:minmax(0,1fr); }
-  .library:has(#view-records:not([hidden])) .library-tabs { flex-shrink:0; }
+  html:has(> body.library :is(#view-records,#view-activity):not([hidden])) { overflow:hidden; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) > .site-header { flex-shrink:0; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) .library-main { width:100%; flex:1 1 auto; min-height:0; grid-template-rows:minmax(0,1fr); }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs { flex-shrink:0; }
   .library #view-records:not([hidden]) { min-height:0; display:flex; flex-direction:column; padding-bottom:0; }
+  .library #view-activity:not([hidden]) { min-height:0; overflow-y:auto; overscroll-behavior-y:contain; }
   .records-header { position:relative; z-index:70; flex-shrink:0; background:var(--bg); }
   .records-scroll { flex:1 1 auto; min-height:0; overflow-y:auto; scrollbar-width:none; overscroll-behavior-y:contain; padding:2px 0 24px; }
   .records-scroll::-webkit-scrollbar { display:none; }
@@ -536,22 +537,23 @@ html[lang="en"] .category-context #source-filter { width:140px; flex-basis:140px
 }
 @media (min-height:500px) and (max-height:800px) {
   .library > .site-header, .account-page > .site-header { padding-block:14px; }
-  .library:has(#view-records:not([hidden])) .library-tabs .top-tab { padding-block:12px; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs .top-tab { padding-block:12px; }
   .library .records-header .reading-views + .toolbar { margin:12px 0 12px; }
 }
 @media (max-width:650px) {
   .library-main { grid-template-columns:minmax(0,1fr); }
   .library-main > .tab-view { grid-column:1; }
   .library-tabs { flex-direction:row; padding:8px 17px; border-right:0; border-bottom:1px solid var(--line); }
-  .library:has(#view-records:not([hidden])) .library-main { grid-template-rows:auto minmax(0,1fr); }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) .library-main { grid-template-rows:auto minmax(0,1fr); }
 }
 /* Very small windows retain ordinary scrolling so the controls cannot
    consume the entire viewport. */
 @media (max-width:610px) and (max-height:700px) {
-  html:has(> body.library #view-records:not([hidden])) { overflow:auto; }
-  .library:has(#view-records:not([hidden])) { height:auto; display:block; overflow:visible; }
-  .library:has(#view-records:not([hidden])) .library-main { grid-template-rows:auto; padding-bottom:24px; }
+  html:has(> body.library :is(#view-records,#view-activity):not([hidden])) { overflow:auto; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) { height:auto; display:block; overflow:visible; }
+  .library:has(:is(#view-records,#view-activity):not([hidden])) .library-main { grid-template-rows:auto; padding-bottom:24px; }
   .library #view-records:not([hidden]) { display:block; }
+  .library #view-activity:not([hidden]) { overflow:visible; }
   .records-scroll { overflow:visible; }
 }
 .library .category-popover { position:fixed; z-index:90; min-width:0; overflow-y:auto; }
@@ -772,12 +774,12 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
   --record-panel:var(--card);
   --record-control:var(--accent-pale);
 }
-.library:has(#view-records:not([hidden])),
-.library:has(#view-records:not([hidden])) > .site-header,
-.library:has(#view-records:not([hidden])) .library-tabs { background:var(--record-canvas); }
-.library:has(#view-records:not([hidden])) .library-tabs { border-right:0; }
-.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--record-control); color:var(--accent-dark); }
-.library:has(#view-records:not([hidden])) .library-tabs .top-tab.active::after { display:none; }
+.library:has(:is(#view-records,#view-activity):not([hidden])),
+.library:has(:is(#view-records,#view-activity):not([hidden])) > .site-header,
+.library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs { background:var(--record-canvas); }
+.library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs { border-right:0; }
+.library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs .top-tab.active { background:var(--record-control); color:var(--accent-dark); }
+.library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs .top-tab.active::after { display:none; }
 /* Keep the visible cards on the same grid edges when switching views. */
 .library #view-records:not([hidden]) { margin:16px 0 16px 8px; }
 .library #view-records:not([hidden]) {
@@ -800,11 +802,11 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .library .library-about-entry { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; }
 .library .library-about-entry > .outline { min-width:0; height:32px; padding:6px 10px; font-size:12px; white-space:nowrap; }
 .library #view-records :is(.record-read,.reading-status-menu summary,.category-trigger),
-.library:where(:has(#view-records:not([hidden]))) .library-about-entry > .outline {
+.library:where(:has(:is(#view-records,#view-activity):not([hidden]))) .library-about-entry > .outline {
   background:var(--record-control); color:var(--accent-dark); border-color:var(--accent-border); border-radius:7px;
 }
 .library #view-records :is(.record-read:hover,.reading-status-menu summary:hover,.reading-status-menu[open] summary,.category-trigger:hover,.category-trigger[aria-expanded=true]),
-.library:where(:has(#view-records:not([hidden]))) .library-about-entry > .outline:hover {
+.library:where(:has(:is(#view-records,#view-activity):not([hidden]))) .library-about-entry > .outline:hover {
   background:var(--accent-soft); color:var(--accent-dark); border-color:var(--accent);
 }
 .library #view-records .record-status-menu summary :is(.reading-state,.status-chevron),
@@ -894,10 +896,10 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .records-page-title { display:none; }
 .empty-state-content { display:flex; flex-direction:column; align-items:center; gap:10px; }
 :root:not([data-theme="dark"]) .library > .site-header,
-:root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) > .site-header { background:var(--card); }
+:root:not([data-theme="dark"]) .library:has(:is(#view-records,#view-activity):not([hidden])) > .site-header { background:var(--card); }
 :root:not([data-theme="dark"]) .library :is(.library-tabs,.settings-nav) { background:var(--bg); border-right:0; }
 :root:not([data-theme="dark"]) .library .library-tabs .top-tab.active,
-:root:not([data-theme="dark"]) .library:has(#view-records:not([hidden])) .library-tabs .top-tab.active { background:var(--accent-soft); color:var(--accent-dark); box-shadow:inset 3px 0 var(--accent); }
+:root:not([data-theme="dark"]) .library:has(:is(#view-records,#view-activity):not([hidden])) .library-tabs .top-tab.active { background:var(--accent-soft); color:var(--accent-dark); box-shadow:inset 3px 0 var(--accent); }
 /* Paint the viewport itself, including the space below a short empty panel. */
 :root:not([data-theme="dark"]):has(> body.library),
 :root:not([data-theme="dark"]):has(> body.account-page) { background:var(--bg); }
