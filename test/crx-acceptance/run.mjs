@@ -224,7 +224,7 @@ try{
     return rows;
    },
    apply:async()=>{await windows.applyPolicy(meta,evidence);result.windowsPolicyConfigured=true;},
-   refresh:async()=>{result.silentRefresh=await windows.refreshPolicy(evidence,executable,profileDir);},
+   refresh:async()=>{result.silentRefresh=await windows.refreshPolicy(evidence,executable,profileDir,kind);},
    assertQuiet:()=>{
     assert.equal(newPages.length,0,'silent authorization opened a new page');
     assert.equal(newTargets.length,0,'silent authorization opened a transient page target');
