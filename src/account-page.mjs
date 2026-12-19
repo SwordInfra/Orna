@@ -34,12 +34,7 @@ async function returnToRecords(){
   const destination=url+'#records';
   const current=await chrome.tabs.getCurrent();
   if(!current?.id){window.location.replace(destination);return;}
-  const existing=(await chrome.tabs.query({})).find(tab=>tab.url?.split('#')[0]===url&&tab.id!==current.id);
-  if(existing){
-    await chrome.tabs.update(existing.id,{active:true,url:destination});
-    await chrome.windows.update(existing.windowId,{focused:true});
-    await chrome.tabs.remove(current.id);
-  }else await chrome.tabs.update(current.id,{url:destination});
+  await chrome.tabs.update(current.id,{url:destination});
 }
 $('account-back').addEventListener('click',event=>{
   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;

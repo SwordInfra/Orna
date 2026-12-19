@@ -220,6 +220,9 @@ Require `ready:true`, `channel:'crx'`, the expected ID, browser, and version.
 Do not mark installation successful from a mere completed download.
 After verification, the explicit Get started action sends
 `{type:'orna-crx-open-library'}` to the same pinned extension ID.
-The extension validates the official sender and opens its own options/library page;
-older versions without this action require opening Orna from the toolbar.
+The extension validates the official top-level sender and navigates that same
+installation tab to its own library page. The Software Update action similarly
+uses the originating install tab; neither action creates another tab or redirects
+a tab that has already navigated elsewhere.
+Older versions without this action require opening Orna from the toolbar.
 The official Install page supports Edge and Chrome on macOS and Windows, for all activated accounts, including Free. The browser manages subsequent signed updates.
