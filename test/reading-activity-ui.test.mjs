@@ -31,3 +31,14 @@ test('activity dashboard uses the bounded summary loader, supports period switch
   }finally{dom.window.close();setLocale('zh-CN');}
 });
 
+
+test('Reading Activity is initially hidden and access depends only on signed-in identity',async()=>{
+ const dom=new JSDOM(await readFile(new URL('../src/library.html',import.meta.url),'utf8'));
+ try{
+  const tab=dom.window.document.querySelector('[data-view="activity"]');
+  assert.equal(tab.hidden,true,'guest must never see an activity tab before account initialization');
+  const {configureReadingActivityTab}=await import('../src/reading-activity-ui.mjs');
+  assert.equal(configureReadingActivityTab(tab,false),false);assert.equal(tab.hidden,true);
+  assert.equal(configureReadingActivityTab(tab,true),true);assert.equal(tab.hidden,false);
+ }finally{dom.window.close();}
+});

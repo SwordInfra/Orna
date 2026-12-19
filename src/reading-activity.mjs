@@ -84,13 +84,12 @@ export async function readReadingActivity(storage,period,now=Date.now()){
   const monthly=Array.from({length:today.getMonth()+1},(_,i)=>today.getFullYear()+'-'+pad(i+1));
   const selectedPeriod=periodsForDay(readingDate(today))[{week:1,month:2,year:3}[period]];
   const trendPeriods=period==='year'?monthly:selectedDays;
-  const meta=await storage.get([READING_SYNC_KEY,'ornaCloudProgressV1']);
-  const enabled=meta.ornaCloudProgressV1?.mode==='orna_cloud';
-  const synced=enabled&&meta[READING_SYNC_KEY]?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
+  const meta=await storage.get(READING_SYNC_KEY);
+  const synced=meta[READING_SYNC_KEY]?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
   const keyFor=synced?cloudActivityKey:activityKey;
   const keys=[...new Set([...annualDays,...trendPeriods,selectedPeriod,'ALL'])].map(keyFor);
   const values=await storage.get(keys),summary=values[keyFor(selectedPeriod)]??empty();
   const project=date=>({date,seconds:values[keyFor(date)]?.seconds||0});
   return {...summary,first:readingDate(first),last:readingDate(today),days:annualDays.map(project),
-    trend:trendPeriods.map(project),totalSeconds:values[keyFor('ALL')]?.seconds||0,cloud:synced?'synced':enabled?'pending':'local'};
+    trend:trendPeriods.map(project),totalSeconds:values[keyFor('ALL')]?.seconds||0,cloud:synced?'synced':'pending'};
 }

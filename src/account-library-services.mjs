@@ -7,7 +7,7 @@ import {openApplicationLibrary} from './application-library.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudReadingActivity} from './cloud-reading-activity.mjs';
-import {createCloudProgress,CLOUD_KEY} from './cloud-progress.mjs';
+import {createCloudProgress} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {createPdfStorage} from './cloud-pdf-storage.mjs';
 import {createCloudPdfMetadata} from './cloud-pdf-metadata.mjs';
@@ -21,8 +21,8 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   const pdfMetadata=createCloudPdfMetadata(browser,fetcher,{authorizedFetch,cache,getScope:()=>pdfStorage.sessionScope(),onMissingCount});
   const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
   const activityCredential=async()=>{
-    const values=await storage.get([ACCOUNT_KEY,CLOUD_KEY]),c=cloudCredential(values[ACCOUNT_KEY]),cfg=values[CLOUD_KEY];
-    return c?.user?.id&&cfg?.userId===c.user.id&&cfg.mode==='orna_cloud'?c:null;
+    const c=cloudCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+    return c?.user?.id?c:null;
   };
   const cloudReadingActivity=createCloudReadingActivity(storage,{enabled:activityCredential,request:async(body,signal)=>{
     const c=await activityCredential();

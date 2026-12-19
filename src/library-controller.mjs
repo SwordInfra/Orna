@@ -66,10 +66,9 @@ function scheduleActivitySync({force=false}={}){
 }
 async function syncCloudFallback(){
   await ready;
+  void scheduleActivitySync();
   await cloudLifecycle.flush();
-  let result;
-  try{result=await serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});}
-  finally{void scheduleActivitySync();}
+  const result=await serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
   // A restored record can arrive before settings/identity are ready. Retry
   // failed thumbnail downloads after a successful catalog synchronization.
   if(result?.mode==='orna_cloud'){
@@ -324,7 +323,6 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
         before.mode!=='orna_cloud'||limitsExpanded(before.entitlementLimits,after.entitlementLimits)||
         after.localEnabled&&!before.localEnabled||after.onlineArchiveEnabled&&!before.onlineArchiveEnabled))
       void scheduleLibrarySync().catch(()=>{});
-    if(after?.mode==='orna_cloud'&&before?.mode!=='orna_cloud')void scheduleActivitySync({force:true});
     return result;
   },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
   return settingsRefresh;
@@ -840,8 +838,7 @@ async function readingTick() {
     if(!current?.tracked)return;
     const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
-    const patch=await prepareReadingIncrement(services.storage,now,elapsed);
-    if(services.lease.owner!=='guest')Object.assign(patch,await prepareReadingSyncIncrement(services.storage,now,elapsed));
+    const patch=services.lease.owner==='guest'?{}:{...await prepareReadingIncrement(services.storage,now,elapsed),...await prepareReadingSyncIncrement(services.storage,now,elapsed)};
     const book=activeElapsed>=2?{...current,readSeconds:(current.readSeconds||0)+Math.round(activeElapsed)}:current;
     const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
     await records.update(next,current,patch);

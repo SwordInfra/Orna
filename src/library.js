@@ -1,5 +1,5 @@
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
-import {installReadingActivity} from './reading-activity-ui.mjs';
+import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
@@ -60,10 +60,11 @@ const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
   categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
-const activityView=installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
+const activityAvailable=configureReadingActivityTab($('[data-view=activity]'),pageLibrary.signedIn);
+const activityView=activityAvailable?installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
   const value=await readReadingActivity(libraryApi.storage.local,period,now);
   await pageLibrary.assertActive();return value;
-}});
+}}):null;
 const recordView=installRecordView($('#record-view-switch'),window.localStorage,()=>{
   state.page=1;
   resetRecordScroll();
@@ -91,6 +92,7 @@ async function command(type, params = {}) {
 }
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
+  if(view==='activity'&&!activityAvailable)return;
   const enteringSettings=view==='settings'&&state.view!=='settings';
   const previousView=state.view;
   if (previousView==='records'&&view!=='records') recordsScrollTop=$('#records-scroll').scrollTop;
@@ -419,7 +421,7 @@ function renderCover(book, target) {
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
-  if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)||changes.ornaCloudProgressV1?.oldValue?.mode!==changes.ornaCloudProgressV1?.newValue?.mode))void activityView.refresh();
+  if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)))void activityView.refresh();
   if(changes.libraryReset){load(true).catch(console.error);return;}
   librarySnapshot.invalidate(changes);
   if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);

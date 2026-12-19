@@ -36,7 +36,7 @@ test('test fixture has pinned ID, only runtime files and no source maps', async 
     execFileSync(process.execPath,['--input-type=module','--check'],{input:built});
     const fixtureOrigin='http://127.0.0.1:54321';
     await configureCloudFixtureOrigin(output,fixtureOrigin);
-    for(const [name,suffix] of [['cloud-progress.mjs','/api/orna/v1/'],['account-client.mjs','']]){
+    for(const [name,suffix] of [['cloud-progress.mjs','/api/orna/v1/'],['account-client.mjs',''],['account-library-services.mjs','/api/orna/v1/reading-activity/sync']]){
       const client=await readFile(join(output,'src',name),'utf8');
       assert.ok(client.includes(JSON.stringify(fixtureOrigin+suffix)));
       assert.ok(!client.includes(JSON.stringify('https://swordlab.dev'+suffix)));

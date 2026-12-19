@@ -4,7 +4,7 @@ import {activityKey,periodsForDay,prepareReadingIncrement,readReadingActivity} f
 import {createCloudReadingActivity,prepareReadingSyncIncrement,READING_SYNC_KEY} from '../src/cloud-reading-activity.mjs';
 const now=new Date(2026,11,19,12).getTime(),date='2026-12-19';
 function fixture(){
- const data={ornaCloudProgressV1:{mode:'orna_cloud'}},calls=[],seen=new Set(),remote={};
+ const data={ornaCloudProgressV1:{mode:'off'}},calls=[],seen=new Set(),remote={};
  let enabled=true,reset=0,fail=false;
  const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch)),
   activityDays:async()=>Object.fromEntries(Object.entries(data).filter(([k])=>/^readingSummary:\d{4}-\d\d-\d\d$/.test(k)).map(([k,v])=>[k.slice(15),v.seconds]))};
@@ -51,21 +51,21 @@ test('one durable daily outbox, historical bootstrap, optimistic local view, los
  assert.deepEqual(f.data[READING_SYNC_KEY].pending,{});
  assert.equal(f.data[READING_SYNC_KEY].flight,null);
 });
-test('disabled is local-only, late upgrade uploads unsent activity and clear never replays uncertain old batch',async()=>{
+test('offline retry uploads unsent activity and clear never replays uncertain old batch',async()=>{
  const f=fixture();f.disable();
  await f.tick(30);await f.client().sync({force:true});assert.equal(f.calls.length,0);
  f.enable();await f.client().sync({force:true});assert.equal(f.remote.ALL.read_seconds,30);
  await f.tick(25);f.lose();await assert.rejects(f.client().sync({force:true}),/response lost/);
  f.clear();await f.tick(20);await f.client().sync({force:true});
  assert.equal(f.remote.ALL.read_seconds,20);assert.equal((await readReadingActivity(f.storage,'year',now)).totalSeconds,20);
- f.disable();assert.equal((await readReadingActivity(f.storage,'year',now)).totalSeconds,75);
+ f.data.ornaCloudProgressV1.mode='off';assert.equal((await readReadingActivity(f.storage,'year',now)).totalSeconds,20);
  f.enable();await f.client().sync({force:true});assert.equal(f.remote.ALL.read_seconds,20);
 });
 
 test('two independent local libraries converge without uploading another device’s totals',async()=>{
  const a=fixture();
  await a.tick(30);await a.client().sync({force:true});
- const data={ornaCloudProgressV1:{mode:'orna_cloud'}};
+ const data={ornaCloudProgressV1:{mode:'off'}};
  const storage={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,structuredClone(data[k])])),set:async patch=>Object.assign(data,structuredClone(patch)),activityDays:async()=>({})};
  const b=createCloudReadingActivity(storage,{request:a.request,enabled:async()=>true,clock:()=>now});
  await b.sync({force:true});

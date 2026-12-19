@@ -637,40 +637,11 @@ try {
   assert.equal(layout.vertical,true);
   assert.ok(layout.titleHeight>0 && layout.topGap>=0 && layout.topGap<32,JSON.stringify(layout));
   assert.ok(layout.filterGap>=0 && layout.filterGap<=16,JSON.stringify(layout));
-  // Activity is a peer library page: the navigation remains on the left,
-  // the dashboard alone scrolls, and My Records retains its existing layout.
-  assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
-  await page.locator('[data-view="activity"]').click();
-  await page.locator('#activity-metrics .activity-metric').nth(3).waitFor();
-  assert.equal(await page.locator('#view-records').isVisible(),false);
-  assert.equal(await page.locator('[data-view="activity"]').getAttribute('aria-selected'),'true');
-  assert.equal(await page.locator('[data-view="records"]').getAttribute('aria-selected'),'false');
-  await page.setViewportSize({width:1280,height:540});
-  const activityBounds=()=>page.evaluate(()=>{
-    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
-    const view=document.querySelector('#view-activity'),rect=view.getBoundingClientRect();
-    return {sidebar:nav.right<=rect.left,navTop:nav.top,navBottom:nav.bottom,scrollable:view.scrollHeight>view.clientHeight};
-  });
-  const activityBefore=await activityBounds();
-  assert.equal(activityBefore.sidebar,true);
-  assert.equal(activityBefore.scrollable,true);
-  const activityPane=await page.locator('#view-activity').boundingBox();
-  await page.mouse.move(activityPane.x+activityPane.width/2,activityPane.y+activityPane.height/2);
-  await page.mouse.wheel(0,10000);
-  await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
-  assert.deepEqual(await activityBounds(),activityBefore);
-  assert.equal(await page.evaluate(()=>window.scrollY),0);
-  await page.setViewportSize({width:600,height:680});
-  assert.ok(await page.evaluate(()=>{
-    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
-    const view=document.querySelector('#view-activity').getBoundingClientRect();
-    return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth;
-  }));
-  await page.setViewportSize({width:1280,height:720});
-  await page.locator('[data-view="records"]').click();
+  // Guest has no Reading Activity entry; layout and record scrolling remain usable.
+  assert.equal(await page.locator('[data-view="activity"]').isVisible(),false);
   assert.equal(await page.locator('#view-activity').isVisible(),false);
+  assert.deepEqual(await page.locator('.library-tabs .top-tab:visible').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records']);
   assert.deepEqual(await headerRects(),headerBefore);
-  console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
   const scrollBounds=await scroller.boundingBox();
   assert.ok(scrollBounds.height>180);
   await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);

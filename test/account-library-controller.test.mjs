@@ -98,6 +98,7 @@ test('worker event router replaces the entire controller; open pages invalidate 
   f.browser.runtime.sendMessage=message=>new Promise(resolve=>f.browser.runtime.onMessage.emit(message,{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
   let cleared=0;
   const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,cache:f.cache,openLibrary:openAccountLibrary});
+  assert.equal(page.signedIn,true);
   const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:'https://example.test/a',title:'A secret'});
   assert.equal(created.ok,true);
   const id=created.book.id;
@@ -112,6 +113,7 @@ test('worker event router replaces the entire controller; open pages invalidate 
   await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'}),/scope/i);
   assert.equal((await f.browser.runtime.sendMessage(old)).ok,false);
   const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
+  assert.equal(guest.signedIn,false);
   assert.equal((await createRecordStore(guest.api.storage.local).list()).books.length,0);
   await f.login('B','b1');
   const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});

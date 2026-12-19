@@ -124,13 +124,14 @@ test('reading activity requests use the active account credential and cannot fol
   });
   await a.storage.set({...await prepareReadingIncrement(a.storage,now,30),...await prepareReadingSyncIncrement(a.storage,now,30)});
   await a.storage.set({[CLOUD_KEY]:{userId:'A',mode:'off'}});
-  await a.cloudReadingActivity.sync({force:true});assert.equal(calls,0);
-  await a.storage.set({[CLOUD_KEY]:{userId:'A',mode:'orna_cloud'}});
   await a.cloudReadingActivity.sync({force:true});assert.equal(calls,2);
   assert.equal((await readReadingActivity(a.storage,'year',now)).totalSeconds,30);
   await f.login('B','b1');
   await assert.rejects(a.cloudReadingActivity.sync({force:true}),/scope/i);
   const b=await f.open();assert.equal((await readReadingActivity(b.storage,'year',now)).totalSeconds,0);
-  await b.cloudReadingActivity.sync({force:true});assert.equal(calls,2);
-  a.dispose();b.dispose();
+  f.network(async(url,opts)=>{assert.equal(opts.headers.Authorization,'Bearer '+'b'.repeat(43));calls++;return Response.json({reset_version:0,summaries:[]});});
+  await b.cloudReadingActivity.sync({force:true});assert.equal(calls,3);
+  await f.raw.remove(ACCOUNT_KEY);await f.raw.set({[ACCOUNT_EPOCH_KEY]:'guest'});
+  const guest=await f.open();await guest.cloudReadingActivity.sync({force:true});assert.equal(calls,3);
+  a.dispose();b.dispose();guest.dispose();
 });
