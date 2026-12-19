@@ -91,7 +91,7 @@ See [Windows native acceptance](../test/crx-windows/README.md).
 For each new publishable manifest version on main, Extension release invokes
 the independent Windows and macOS acceptance workflows via `workflow_call`.
 Both use the exact release commit, disposable signing identities, real branded
-Edge and isolated HTTPS/R2 fixture paths. On-demand updates (five consecutive
+Edge and Chrome, and isolated HTTPS/R2 fixture paths. On-demand updates (five consecutive
 activations), restart, reading-record/progress/cover retention and cleanup must
 succeed. The final native gate rejects failed, skipped, cancelled or incomplete
 prerequisites, even if the called workflow itself would otherwise be green.
@@ -101,8 +101,7 @@ advance update.xml. No production signing key is passed to either acceptance
 workflow. No new version means no release-triggered native runs.
 
 Standalone scoped PR and manual workflows retain their existing coverage,
-including macOS Chrome for engineering regression; Chrome is not a public
-release requirement. Native platform runners are necessary for actual policy,
+including both browsers. Chrome is now a public release requirement. Native platform runners are necessary for actual policy,
 consent, installation and activation behavior. Routine PRs still use Linux
 unless their changes require native verification.
 
@@ -126,17 +125,21 @@ installation wizard.
   version and immutable CRX URL, no-store.
 - `https://assets.swordlab.dev/orna/crx/releases/<sha256>/Orna-<version>.crx`:
   shared, signed, content-addressed artifact.
-- `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig`: deterministic, user-removable macOS
+- `https://assets.swordlab.dev/orna/crx/profiles/Orna-edge.mobileconfig` and
+  `https://assets.swordlab.dev/orna/crx/profiles/Orna-chrome.mobileconfig`: deterministic, user-removable macOS
   configuration profiles. They authorize the official install page and
   stable CRX artifact path, exact account-scoped R2 CRX object prefix, and specify the Orna ID. No force-install, MDM enrollment,
   broad wildcard domain or global blocklist. Profiles do not disable other
   existing browser policies. They are not Apple-signed profiles; the user
   explicitly reviews and approves them in System Settings.
 
-The release script publishes and fetches back the immutable CRX and the Edge
-profile before advancing the update XML. Chrome remains supported by the shared
-runtime and independent acceptance harness, but its profile is not part of the
-current public Edge-only release. Enable its public route and publication together. It refuses version regression,
+The release script publishes and fetches back the immutable CRX and both browser
+profiles before advancing the update XML. The Chrome profile is issued only by
+the authenticated website installation endpoint; native update transport stays shared.
+Chrome native qualification passed on [macOS](https://github.com/SwordInfra/Orna/actions/runs/50433073795),
+[Windows Server 2025](https://github.com/SwordInfra/Orna/actions/runs/50433073736),
+and [Windows 11 ARM64](https://github.com/SwordInfra/Orna/actions/runs/50433429537).
+Windows 11 x64 consumer desktop remains separately unverified. It refuses version regression,
 identity changes, conflicting same-version bytes, and a pointer changed during
 staging. All main release jobs are serialized by the existing workflow group.
 
@@ -210,4 +213,4 @@ After verification, the explicit Get started action sends
 `{type:'orna-crx-open-library'}` to the same pinned extension ID.
 The extension validates the official sender and opens its own options/library page;
 older versions without this action require opening Orna from the toolbar.
-The official Install page supports Edge on macOS and Windows. The browser manages subsequent signed updates.
+The official Install page supports Edge and Chrome on macOS and Windows, with Chrome restricted to eligible Plus/Pro accounts including qualifying trials or grants. The browser manages subsequent signed updates.

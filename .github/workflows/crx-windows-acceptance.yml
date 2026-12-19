@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: ${{ fromJSON(inputs.release_gate && '["edge"]' || '["edge","chrome"]') }}
+        browser: [edge, chrome]
     if: needs.scope.outputs.windows == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: ${{ fromJSON(inputs.release_gate && '["edge"]' || '["edge","chrome"]') }}
+        browser: [edge, chrome]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_gate && inputs.windows11 && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 25
     steps:
@@ -161,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: ${{ fromJSON(inputs.release_gate && '["edge"]' || '["edge","chrome"]') }}
+        browser: [edge, chrome]
     if: always() && needs.fixture.result != 'skipped' && needs.fixture.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:

@@ -92,7 +92,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        browser: ${{ fromJSON(inputs.release_gate && '["edge"]' || '["edge","chrome"]') }}
+        browser: [edge, chrome]
     steps:
       - uses: actions/checkout@v4
         with:

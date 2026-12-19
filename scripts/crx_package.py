@@ -23,7 +23,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAX_BYTES=64*1024*1024
 MAX_FILES=2000
 DOMAINS={'edge':'com.microsoft.Edge','chrome':'com.google.Chrome'}
-PRODUCTION_BROWSERS = ('edge',) # Public website currently offers Edge only.
+PRODUCTION_BROWSERS = ('edge','chrome')
 
 def openssl(*args,data=None):
     result=subprocess.run(['openssl',*args],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
