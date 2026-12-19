@@ -1,0 +1,41 @@
+{
+  "version": "1.0.98",
+  "locales": {
+    "en": {
+      "features": [
+        "Reading Activity: view your reading time, active days, daily average, and annual activity calendar.",
+        "Reading Activity automatically syncs across devices for every signed-in account, including Free, independently of Cloud Sync.",
+        "View release notes before deciding whether to update Orna."
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [
+        "阅读足迹：查看阅读时长、活跃天数、日均阅读时长及年度阅读热力图。",
+        "所有已登录账号（包括 Free）均可自动跨设备同步阅读足迹，不受 Cloud Sync 设置影响。",
+        "更新 Orna 前可先查看版本更新说明，再决定是否升级。"
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [
+        "閱讀足跡：查看閱讀時長、活躍天數、日均閱讀時長及年度閱讀熱力圖。",
+        "所有已登入帳號（包括 Free）均可自動跨裝置同步閱讀足跡，不受 Cloud Sync 設定影響。",
+        "更新 Orna 前可先查看版本更新說明，再決定是否升級。"
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "ja": {
+      "features": [
+        "読書アクティビティ：読書時間、読書日数、1 日あたりの平均読書時間、年間の読書カレンダーを確認できます。",
+        "Free を含むすべてのログイン済みアカウントで、Cloud Sync の設定にかかわらず読書アクティビティがデバイス間で自動同期されます。",
+        "Orna のアップデート前にリリースノートを確認し、更新するかどうかを選択できます。"
+      ],
+      "improvements": [],
+      "fixes": []
+    }
+  }
+}
