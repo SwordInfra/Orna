@@ -5,6 +5,7 @@ import {createRecordStore} from '../record-store.mjs';
 import {DIGITS} from './chrome-digit-templates.mjs';
 import {matchTrackedPdfTab,cloudReaderPath} from '../core.mjs';
 import {pageProgress,validPage} from '../pdf-progress.mjs';
+import {promoteReadingStatus} from '../reading-status.mjs';
 
 function runs(start,end,predicate){
   const result=[];let left=-1;
@@ -134,8 +135,9 @@ export function createChromeVisualProgress(api,{getScope=async()=>null,capture=c
     signal?.throwIfAborted();
     if(!await hasVisualPermission(api)||generation!==epoch)return {sampled:false};
     if(applied.book!==latest){
-      const next=books.map(b=>b.id===latest.id?applied.book:b);
-      await records.update(applied.book,latest);
+      const promoted=promoteReadingStatus(applied.book,latest);
+      const next=books.map(b=>b.id===latest.id?promoted:b);
+      await records.update(promoted,latest);
       onChanged(books,next);
     }
     await save({...entries,[tab.id]:{...entry,observation:applied.observation}});

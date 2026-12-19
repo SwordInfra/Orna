@@ -41,7 +41,7 @@ export function stampRecordFields(next,previous,now=Date.now()){
   const times={...next.libraryFieldTimes};
   let changed=false;
   for(const key of Object.keys(after))if(!before||before[key]!==after[key]){
-    times[key]=now;changed=true;
+    times[key]=!previous&&key==='reading_status'&&validTime(next.firstOpenedAt)?next.firstOpenedAt:now;changed=true;
   }
   return changed?withTimes(next,times):next;
 }
@@ -217,6 +217,14 @@ export function createCloudLibrary(storage){
           url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
         if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.url)next.cloudSourceUrl=p.url;else delete next.cloudSourceUrl;if(p.content_hash)next.contentHash=p.content_hash;}
         if(p.reading_status!=='finished')delete next.finishedAt;
+        if(p.reading_status!=='unread')delete next.readingStatusReset;
+        else if(validTime(times.reading_status)&&times.reading_status!==old?.libraryFieldTimes?.reading_status&&
+          (previous?.payload?.reading_status&&previous.payload.reading_status!=='unread'||
+            validTime(previous?.field_times?.reading_status)&&times.reading_status>previous.field_times.reading_status||
+            !old&&times.reading_status>p.created_at)){
+          // A later remote reset must not immediately reactivate from older local history.
+          next.readingStatusReset={at:times.reading_status,seconds:old?.readSeconds||0};
+        }
         const stamped=withTimes(next,times);
         books=old?books.map(b=>b.id===id?stamped:b):[...books,stamped];
         local.set(row.key,{id,payload:p,times});

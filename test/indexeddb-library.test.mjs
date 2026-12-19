@@ -145,11 +145,14 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
       }
       return tx;
     };
-    await library.mutate({puts:[{...a,progress:{page:5}}]});
+    await library.mutate({puts:[{...a,progress:{page:1}}]});
     assert.deepEqual(writes,[['records',undefined],['state',['guest','revision']]]);
     writes.length=0;
-    await library.mutate({puts:[{...a,progress:{page:5},readSeconds:300}]});
+    await library.mutate({puts:[{...a,progress:{page:2}}]});
     assert.deepEqual(writes,[['records',undefined],['state',['guest','counts']],['state',['guest','revision']]]);
+    writes.length=0;
+    await library.mutate({puts:[{...a,progress:{page:5},readSeconds:30}]});
+    assert.deepEqual(writes,[['records',undefined],['state',['guest','revision']]]);
     assert.deepEqual((await library.query()).readingCounts,{all:1,unread:0,reading:1,finished:0});
   }finally{db.close();}
 });

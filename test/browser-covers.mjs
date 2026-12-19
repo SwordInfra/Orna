@@ -361,14 +361,17 @@ try {
     const book=books.find(b=>b.title==='Text PDF');
     await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.replace(books.map(b=>b.id===book.id?{...b,progress:{version:2,page:1,updatedAt:Date.now()}}:b)));
   });
-  await pdfRow.locator('.record-progress-track').waitFor();
-  const recordGeometry=await pdfRow.evaluate(row=>{
+  // An unread PDF now already has a progress track at zero. Wait for the
+  // actual persisted reading observation and a visible, settled row.
+  const recordGeometry=await (await page.waitForFunction(()=>{
+    const row=[...document.querySelectorAll('.record-row')].find(el=>el.textContent.includes('Text PDF'));
+    if(row?.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')!=='100'||!row.getBoundingClientRect().height)return false;
     const box=selector=>row.querySelector(selector).getBoundingClientRect();
     const title=box('.record-title'),progress=box('.record-progress-line'),bar=box('.record-progress-track'),url=box('.source-meta'),stats=box('.record-meta');
     const buttons=[...row.querySelectorAll('.row-actions > *')].map(n=>n.getBoundingClientRect());
     return {ordered:title.bottom<=progress.top&&progress.bottom<=bar.top&&bar.bottom<=url.top&&url.bottom<=stats.top,
       coverHeight:box('.record-cover').height,aligned:buttons.every(b=>Math.abs(b.top-buttons[0].top)<2),widths:buttons.map(b=>b.width)};
-  });
+  })).jsonValue();
   assert.ok(recordGeometry.ordered,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.coverHeight>=76,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.aligned,JSON.stringify(recordGeometry));

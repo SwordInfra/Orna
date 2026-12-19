@@ -128,8 +128,8 @@ export function touchTrackedBook(books, raw, now) {
   return books.map((b, index) => index === i ? next : b);
 }
 
-export function addReadingSeconds(books, raw, seconds) {
-  const match = findTrackedRecord(books, raw);
+export function addReadingSeconds(books, raw, seconds, {bookId}={}) {
+  const match = bookId?books.find(b=>b.id===bookId&&b.tracked):findTrackedRecord(books, raw);
   const i = books.indexOf(match);
   if (i < 0 || !Number.isFinite(seconds) || seconds <= 0) return books;
   return books.map((book, index) => index === i

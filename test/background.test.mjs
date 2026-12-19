@@ -25,6 +25,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let onlinePermission = false;
   let coverFailure = null;
   let coverPageCount;
+  let pendingCover;
   let initialOffscreenListenerMiss = true;
   const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
@@ -54,6 +55,12 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
             throw new Error('Could not establish connection. Receiving end does not exist.');
           }
           renderedCovers.push(message.book);
+          if(pendingCover){
+            chrome.runtime.onMessage.emit({namespace:'orna-cover-progress',jobId:message.jobId,pageCount:213},
+              {id:chrome.runtime.id,url:chrome.runtime.getURL('src/offscreen.html')});
+            await pendingCover;
+            return {ok:true,pageCount:213};
+          }
           return coverFailure ? { ok: false, error: coverFailure, pageCount:coverPageCount } : { ok: true, pageCount:coverPageCount, rich: message.book.kind === 'web' };
         }
         throw new Error('Unexpected extension runtime message');
@@ -76,7 +83,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     idle: { queryState: async () => 'active' }
   };
 
-  startDomainController();
+  const controller=startDomainController();
   const pause = () => new Promise(resolve => setTimeout(resolve, 15));
   const waitForCoverState = async (id, state) => {
     for (let i = 0; i < 40; i++) {
@@ -182,6 +189,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(local.books.length, 1, 'reopening removed PDF must not re-add it');
 
   // The background timer must ignore unregistered PDFs, too.
+  local.books=local.books.map(book=>({...book,readingStatus:'unread'})); // Simulate catalog hydration.
   const oldTime = Date.now;
   let clock = 90000;
   Date.now = () => clock;
@@ -193,6 +201,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
     await pause();
     assert.equal(local.books[0].readSeconds, 30, 'only explicitly enrolled PDF accrues time');
+    assert.equal(local.books[0].readingStatus,'reading','a synced unread record automatically transitions after thirty seconds');
     currentTab.url = 'https://host.test/untracked.pdf';
     clock += 30000;
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
@@ -247,6 +256,20 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal(response.ok, false);
   assert.equal(local.shelves.length, preErrorCategories);
 
+  // Page metadata is available while the thumbnail is still rendering.
+  for(const book of local.books)await waitForCover(book.id);
+  let finishCover;
+  pendingCover=new Promise(resolve=>{finishCover=resolve;});
+  currentTab.url='file:///Users/test/metadata-first.pdf';
+  const early=(await action('enroll-current',{tabId:101})).book;
+  try {
+    for(let i=0;i<40&&!local.books.find(b=>b.id===early.id)?.pdfMetadata;i++)await pause();
+    assert.equal(local.books.find(b=>b.id===early.id)?.pdfMetadata?.pageCount,213);
+    assert.equal(local.coverStatuses[early.id].state,'rendering');
+    assert.equal(local.books.find(b=>b.id===early.id).progress,undefined);
+  } finally {finishCover();pendingCover=null;}
+  await waitForCover(early.id);
+
   // A failed background render is reported and can be explicitly retried.
   coverFailure = '测试：PDF 下载被拒绝';
   coverPageCount=1000;
@@ -285,7 +308,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.ok(legacyBook);
   local.coverStatuses[legacyBook.id]={state:'ready',rendererVersion:2};
   coverPageCount=123;
-  assert.equal((await action('recover-cover',{bookId:legacyBook.id,missing:false})).queued,true);
+  await controller.scheduleCover(legacyBook); // Same non-forced path used by startup recovery.
   for(let i=0;i<40&&renderedCovers.length===beforeMetadata;i++)await pause();
   await waitForCover(legacyBook.id);
   assert.equal(local.books.find(b=>b.id===legacyBook.id).pdfMetadata.pageCount,123);

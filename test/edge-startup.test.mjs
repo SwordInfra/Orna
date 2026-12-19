@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 
 test('startup waits for a valid port and a reachable browser endpoint',async()=>{
@@ -31,4 +32,23 @@ test('repeated startup failure is not accepted and failed cleanup prevents retry
  launches=0;
  await assert.rejects(startEdgeWithRetry(async()=>{launches++;return {ready:async()=>{throw Error('no CDP')},stop:async()=>{throw Error('cannot stop')}}},{pause:async()=>{}}),/cannot stop/);
  assert.equal(launches,1);
+});
+
+test('upgrade and independent Edge acceptance share the bounded CDP startup retry',async()=>{
+  const source=await readFile(new URL('./production-cross-runner.mjs',import.meta.url),'utf8');
+  // Only CDP startup is inside the retry callback; connecting to the browser
+  // and exercising the historic profile/extension must happen afterwards.
+  assert.match(source,/await startEdgeWithRetry\(async\(\)=>\{/);
+  const launch=source.slice(source.indexOf('async function launch('),source.indexOf('async function setAcceptanceCredential'));
+  assert.ok(launch.indexOf('ready:()=>waitEdgeCDP(')>launch.indexOf('startEdgeWithRetry('));
+  assert.ok(launch.indexOf('d.browser=await chromium.connectOverCDP')>launch.indexOf('onFailure:'));
+});
+test('a slow but healthy Edge startup can become ready after the old thirty second deadline',async()=>{
+  let elapsed=0;
+  const result=await waitEdgeCDP({
+    readPort:async()=>{if(elapsed<35000)throw Error('ENOENT');return '12345\n/devtools/browser/a';},
+    fetchVersion:async()=>({webSocketDebuggerUrl:'ws://127.0.0.1:12345/devtools/browser/a'}),
+    processState:()=>null,now:()=>elapsed,pause:async ms=>{elapsed+=ms;}
+  });
+  assert.equal(elapsed,35000);assert.equal(result.port,12345);
 });
