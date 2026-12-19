@@ -15,7 +15,7 @@ import {getBrowserAdapter} from './browser/index.mjs';
 import {armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
-import { updateReadingStatus } from './reading-status.mjs';
+import { updateReadingStatus, promoteReadingStatus } from './reading-status.mjs';
 import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-library.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Reader is used only for explicitly opened enrolled PDF records. */
@@ -186,7 +186,8 @@ function scheduleCover(book, { force = false } = {}) {
     const current=await records.get(book.id);
     if(!current?.tracked||current.url!==book.url)return;
     if(await cloudAvailable(current)){restoreAfter=current;return;}
-    if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)) return;
+    if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)
+        && !shouldRecoverCover(coverStatuses[book.id],{missingPageCount:missingCoverPageCount(current,coverStatuses[book.id])})) return;
     const previous=coverStatuses[book.id];
     let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
     const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
@@ -203,7 +204,15 @@ function scheduleCover(book, { force = false } = {}) {
       try {
         const timeout=new Promise((_,reject)=>{
           watchdog=createCoverWatchdog(()=>reject(new Error('封面生成超时')));
-          coverWatchdogs.set(jobId,watchdog);
+          coverWatchdogs.set(jobId,{report(progress){
+            const previousCount=watchdog.pageCount;
+            watchdog.report(progress);
+            if(!web&&previousCount===undefined&&watchdog.pageCount!==undefined){
+              pageCount=watchdog.pageCount;
+              // Publish document metadata before costly thumbnail rendering completes.
+              void setCoverStatus(book.id,{state:'rendering',...metadata()},book.url).catch(reportError);
+            }
+          }});
         });
         const render=renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url);
         result=await Promise.race([render,timeout]);
@@ -345,9 +354,18 @@ const ready = init().catch(error => {
 async function recoverCovers() {
   await ready;await assertActive();
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
+  // Backfill old inferred/synced unread records and refresh persisted status
+  // indexes. Keep this off the foreground open-record path.
+  if(books.some(book=>promoteReadingStatus(book)!==book)){
+    await serialWrite(async()=>{
+      const {books:latest=[]}=await records.list();
+      const next=latest.map(book=>promoteReadingStatus(book));
+      if(next.some((book,i)=>book!==latest[i]))await records.replace(next,{},latest);
+    },{background:true});
+  }
   for (const book of books) {
     const status=coverStatuses[book.id];
-    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status);
+    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)});
     if (book.tracked && recover) {
       scheduleCover(book).catch(reportError);
     }
@@ -393,7 +411,8 @@ async function refreshNativeProgress(includeSamples=false,signal) {
       if(book.nativeProgressRestore!=='armed')return book;
       const next={...book};delete next.nativeProgressSample;return next;
     }):activeBooks;
-    const next=native.apply(baseline,samples,undefined,keys);
+    const applied=native.apply(baseline,samples,undefined,keys);
+    const next=applied===books?books:applied.map((book,i)=>book===books[i]?book:promoteReadingStatus(book,books[i]));
     if(next!==books){
       await records.replace(next,{},books);
       cloudLifecycle.mark(changedOnlineIds(books,next));
@@ -439,7 +458,8 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           nativeUrl:readingUrl({...book,url:source?.url??normalizePdfUrl(book.url,{allowSuffixlessOnline:true})})};
       }
       if(message.recordId!==undefined&&message.recordId!==book.id)return {tracked:false};
-      const next=readerProgress(book,message.page,message.operationAt);
+      const observed=readerProgress(book,message.page,message.operationAt);
+      const next=observed===book?book:promoteReadingStatus(observed,book);
       if(next!==book){
         await records.update(next,book);
         invalidateNativeCache();
@@ -794,17 +814,23 @@ async function readingTick() {
   }
   const { books = [] } = await records.list();
   const direct=ownReader(url);
-  url = (direct?books.find(b=>b.id===direct.bookId&&b.tracked):findTrackedRecord(books, url))?.url ?? null;
+  const bookId=(direct?books.find(b=>b.id===direct.bookId&&b.tracked):findTrackedRecord(books,url))?.id??null;
 
   const { readingSample } = await chrome.storage.session.get('readingSample');
-  await chrome.storage.session.set({ readingSample: { url, time: now } });
-  if (!url || !readingSample || readingSample.url !== url) return;
+  await chrome.storage.session.set({ readingSample: { bookId, time: now } });
+  if (!bookId || !readingSample || readingSample.bookId !== bookId) return;
   const elapsed = Math.min(35, Math.max(0, (now - readingSample.time) / 1000));
   if (elapsed < 2) return;
   await serialWrite(async () => {
     const { books: latest = [] } = await records.list();
-    const next = addReadingSeconds(latest, url, elapsed);
-    if (next !== latest) await records.replace(stampRecordChanges(next,latest),{},latest);
+    const current=latest.find(book=>book.id===bookId);
+    const sinceReset=current?.readingStatusReset?.at;
+    const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
+    const updated=activeElapsed>=2?addReadingSeconds(latest,url,activeElapsed,{bookId}):latest;
+    if(updated!==latest){
+      const next=updated.map((book,i)=>book===latest[i]?book:promoteReadingStatus(book,latest[i],now));
+      await records.replace(stampRecordChanges(next,latest),{},latest);
+    }
   });
 }
 

@@ -1,5 +1,5 @@
 // Increment when an old rendering failure warrants one automatic retry.
-export const COVER_RENDERER_VERSION = 4;
+export const COVER_RENDERER_VERSION = 5;
 
 export function shouldRecoverCover(status, { missing = false, missingPageCount = false } = {}) {
   if (!status || ['rendering','downloading'].includes(status.state)) return true;
