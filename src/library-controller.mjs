@@ -433,7 +433,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
   switch (message.type) {
     case 'reader-state':
     case 'reader-progress': {
-      if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not entitled');
+      if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not enabled for this account');
       if(!Number.isInteger(sender?.tab?.id))throw Error('Reader source changed');
       const tab=await chrome.tabs.get(sender.tab.id);
       const direct=ownReader(sender.url);

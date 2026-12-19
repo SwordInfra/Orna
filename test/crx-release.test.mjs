@@ -51,14 +51,18 @@ test('public CRX verification follows exactly one account-bound presigned R2 red
  assert.equal(await (await requestPublic('orna/crx/update.xml',{account,fetcher:async()=>new Response('xml')})).text(),'xml');
 });
 
-test('Edge-only public release does not require an unavailable Chrome profile',async()=>{
+test('production release publishes and verifies both browser profiles before the update pointer',async()=>{
  const trace=[];
- assert.deepEqual(PROFILE_NAMES.map(p=>p.browser),['edge']);
- await publishCRX({release:meta(),archive:'package',profiles:{edge:'edge-profile'},feed:'feed',current:async()=>null,
-  put:async x=>{assert.ok(x.file);trace.push(x.key);},
-  verifyPublic:async x=>{assert.ok(!x.key.includes('chrome.mobileconfig'));}});
- assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/update.xml']);
+ assert.deepEqual(PROFILE_NAMES.map(p=>p.browser),['edge','chrome']);
+ const fixture={release:meta(),archive:'package',profiles:{edge:'edge-profile',chrome:'chrome-profile'},feed:'feed',current:async()=>null,
+  put:async x=>{assert.ok(x.file);trace.push(x.key);},verifyPublic:async()=>{}};
+ await publishCRX(fixture);
+ assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/profiles/Orna-chrome.mobileconfig','orna/crx/update.xml']);
+ trace.length=0;
+ await assert.rejects(publishCRX({...fixture,profiles:{edge:'edge-profile'}}),/profile/i);
+ assert.deepEqual(trace,[]);
 });
+
 
 test('private installation profile verification uses only the authenticated R2 endpoint',async()=>{
  const {requestReleaseObject}=await import('../scripts/crx-release.mjs');

@@ -27,7 +27,7 @@ const payload=join(root,'extension');
 const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
+let preference=edge,eligible=false,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
@@ -124,7 +124,7 @@ try{
   assert.equal(await allowed(),false,'guest not entitled');
   await ctl("chrome.storage.local.set({swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
   await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
-  assert.ok(settingsRequests>0,'must obtain authoritative settings through the normal route');
+  if(edge)assert.ok(settingsRequests>0,'Edge must obtain its preference through the normal route');
   await send('Target.createTarget',{url:url+'#page=7'});
   const originalTab=await nativeTab(url+'#page=7');
   assert.equal((await readerTabs()).length,0,'ordinary PDF must stay native even when entitled');
@@ -347,16 +347,17 @@ try{
     assert.notEqual(nativeOrReader.timings?.reusedTab,true,'Chrome never reuses native PDF');
     await wait(async()=>(await readerTabs()).some(t=>t.url.includes('record='+reenroll.book.id)),'Chrome ignores saved off');
   }
-  eligible=false;
-  await wait(async()=>{await refresh();return !(await allowed());},'entitlement loss disables Reader');
+  // Reader stays enabled through upgrade and downgrade, even with sync off.
   eligible=true;
-  await wait(async()=>{await refresh();return await allowed();},'entitlement recovery re-enables Reader');
+  await refresh();assert.equal(await allowed(),true,'paid account keeps Reader');
+  eligible=false;
+  await refresh();assert.equal(await allowed(),true,'Free account keeps Reader');
   // Close all fixture record views so the cloud case must open a fresh tab.
   await ctl("chrome.tabs.query({}).then(ts=>Promise.all(ts.filter(t=>t.url?.includes('/src/reader/reader.html?record=')).map(t=>chrome.tabs.remove(t.id))))");
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
   assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
-  cloudEnabled=true;
+  eligible=true;cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
   const cloudOpen=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");

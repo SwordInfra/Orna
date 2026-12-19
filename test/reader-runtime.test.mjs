@@ -26,7 +26,16 @@ test('eligible Reader requires the current account and credential scope, includi
  }};
  assert.equal(await scopedReaderAllowed(storage,'edge'),true);
  config={...policy,settingsScope:'device:other'};
- assert.equal(await scopedReaderAllowed(storage,'chrome'),false);
+ assert.equal(await scopedReaderAllowed(storage,'edge'),false);
  config=policy;rotate=true;
- assert.equal(await scopedReaderAllowed(storage,'chrome'),false);
+ assert.equal(await scopedReaderAllowed(storage,'edge'),false);
+});
+
+test('Chrome uses Reader for a valid account without fetching plan or preference, even offline',async()=>{
+ const c={token:'a'.repeat(43),expiresAt:Date.now()+60000,user:{id:'free'},scope:'device:free'};
+ const reads=[],storage={get:async key=>{
+  reads.push(key);assert.equal(key,ACCOUNT_KEY);return {[ACCOUNT_KEY]:c};
+ }};
+ assert.equal(await scopedReaderAllowed(storage,'chrome'),true);
+ assert.deepEqual(reads,[ACCOUNT_KEY]);
 });

@@ -13,16 +13,16 @@ This is developer documentation, not a claim that Reader or Chrome is available 
   follows the selected reading palette. Retain continuous reading, page jump,
   zoom/fit-width, collapsible hierarchical outline, search/select/copy and
   accurate progress. No print, download, thumbnails or duplicate library UI.
-- Chrome Plus/Pro (qualifying trial/grant included) always uses Reader when opening from Orna.
-  Edge Plus/Pro follows the account preference, set in Console regardless of
-  the Console browser. Edge Free keeps its native viewer; Chrome Free has no
-  Orna access. Activation is part of #271 and release acceptance, not this core.
+- Chrome always uses Reader when opening from Orna, regardless of plan.
+  Edge follows the account preference (off by default), set in Console regardless of
+  the Console browser. Free, Plus and Pro all have access. Activation and account
+  isolation remain unchanged; Cloud Sync and PDF storage retain separate entitlements.
 
 ## Core boundary (#270)
 
 The shared reader core does not fetch arbitrary caller-provided URLs. The
 actual extension entry resolves only an authorized, account-bound saved record
-after checking the existing account settings. The authorized source adapter supplies
+after checking the account scope (and the Edge preference when applicable). The authorized source adapter supplies
 PDF bytes; the document session owns the PDF.js loading task
 and closes it on cancellation, load failure or caller teardown. Password
 challenges are delegated to the caller; the core never stores a password.

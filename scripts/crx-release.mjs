@@ -12,7 +12,7 @@ const downloadCache='no-store';
 const validVersion=v=>typeof v==='string'&&/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
 const validID=id=>typeof id==='string'&&/^[a-p]{32}$/.test(id);
 const validHash=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
-export const PROFILE_NAMES=['edge'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
+export const PROFILE_NAMES=['edge','chrome'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
 export function releaseMetadata({id,version,sha256,size}){
  if(!validID(id)||!validVersion(version)||!validHash(sha256)||!Number.isSafeInteger(size)||size<=0||size>MAX)throw Error('Invalid CRX release metadata');
  const key='orna/crx/releases/'+sha256+'/Orna-'+version+'.crx';
@@ -41,6 +41,7 @@ export async function publishCRX({release,archive,profiles,feed,current,put,veri
  const r=releaseMetadata(release),previous=await current();
  const decision=checkCurrent(r,previous);
  if(decision==='skip')return decision;
+ if(PROFILE_NAMES.some(p=>!profiles?.[p.browser]))throw Error('Missing production browser profile');
  const artifact={key:r.key,file:archive,contentType:'application/x-chrome-extension',cacheControl:downloadCache,contentDisposition:'attachment; filename=Orna-'+r.version+'.crx'};
  await put(artifact);await verifyPublic(artifact);
  for(const p of PROFILE_NAMES){

@@ -12,7 +12,7 @@ test('native CRX acceptance runs for scoped PR changes, manual dispatch or relea
  assert.match(workflow,/needs\.scope\.outputs\.macos == 'true'/);
  assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
  assert.match(workflow,/runs-on: macos-15/);
- assert.match(workflow,/browser: .*fromJSON\(inputs\.release_gate/);
+ assert.match(workflow,/browser: \[edge, chrome\]/);
  assert.doesNotMatch(workflow,/continue-on-error:\s*true/);
  assert.match(workflow,/run\.mjs/);
 });

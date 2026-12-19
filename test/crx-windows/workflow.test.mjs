@@ -47,9 +47,9 @@ test('Windows 11 ARM64 acceptance is an explicit manual option without weakening
  assert.doesNotMatch(call,/windows11:/);
 });
 
-test('Windows Chrome qualification has an isolated fixture, native runner and cleanup without changing the current Edge release gate',()=>{
+test('Windows Chrome qualification has an isolated fixture, native runner and cleanup including production releases',()=>{
  const y=readFileSync('.github/workflows/crx-windows-acceptance.yml','utf8');
- const matrix = /browser: \$\{\{ fromJSON\(inputs\.release_gate && '\["edge"\]' \|\| '\["edge","chrome"\]'\) \}\}/;
+ const matrix = /browser: \[edge, chrome\]/;
  for(const name of ['fixture','native','cleanup']){
   const job=y.split('\n  '+name+':\n')[1]?.split(/\n  [\w-]+:\n/)[0];
   assert.match(job??'',matrix,name+' must run the same browser matrix');

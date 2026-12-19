@@ -12,6 +12,7 @@ const validCredential=value=>{
 export async function scopedReaderAllowed(storage,kind=browserKind()){
   const c=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
   if(!c)return false; // guest/native opening must never load cloud settings
+  if(kind==='chrome')return true; // independent of billing, preference and settings availability
   const scope=await credentialScope(c);
   const {[CLOUD_KEY]:cfg}=await storage.get(CLOUD_KEY);
   const current=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
