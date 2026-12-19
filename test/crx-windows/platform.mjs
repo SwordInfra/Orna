@@ -9,6 +9,7 @@ const ps=(file,args)=>{
  return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('test/crx-windows',file),...args],{encoding:'utf8',timeout:policyCommandTimeout(file,args),env}).trim();
 };
 export function executable(kind){
+ if(!['edge','chrome'].includes(kind))throw Error('Unsupported browser: '+kind);
  const relative=kind==='edge'?'Microsoft/Edge/Application/msedge.exe':'Google/Chrome/Application/chrome.exe';
  const paths=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean).map(p=>join(p,relative));
  const path=paths.find(existsSync);
@@ -28,9 +29,9 @@ export function consent(pid,title,evidence){return ps('consent.ps1',[String(pid)
 
 // Signal the existing isolated browser process, using the same native
 // command as the official website authorization. No gpupdate, UI click or restart.
-export async function refreshPolicy(evidence,browserExecutable,profileDir){
+export async function refreshPolicy(evidence,browserExecutable,profileDir,kind){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Windows')throw Error('Disposable Windows CI runner only');
- if(browserExecutable!==executable('edge'))throw Error('Expected branded Edge executable');
+ if(browserExecutable!==executable(kind))throw Error('Expected branded browser executable: '+kind);
  const args=silentRefreshArgs(profileDir);
  const {ORNA_CRX_CI_R2_WRITE_TOKEN,...browserEnv}=process.env;
  const started=Date.now();
