@@ -631,12 +631,46 @@ try {
     const title=document.querySelector('.records-page-title').getBoundingClientRect();
     const filter=document.querySelector('#reading-views').getBoundingClientRect();
     const tabs=[...document.querySelectorAll('.library-tabs .top-tab')].map(el=>el.getBoundingClientRect());
-    return {sidebar:nav.right<=content.left, vertical:tabs.length===1, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
+    return {sidebar:nav.right<=content.left, vertical:tabs.length===2&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
   });
   assert.equal(layout.sidebar,true);
   assert.equal(layout.vertical,true);
   assert.ok(layout.titleHeight>0 && layout.topGap>=0 && layout.topGap<32,JSON.stringify(layout));
   assert.ok(layout.filterGap>=0 && layout.filterGap<=16,JSON.stringify(layout));
+  // Activity is a peer library page: the navigation remains on the left,
+  // the dashboard alone scrolls, and My Records retains its existing layout.
+  assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
+  await page.locator('[data-view="activity"]').click();
+  await page.locator('#activity-metrics .activity-metric').nth(3).waitFor();
+  assert.equal(await page.locator('#view-records').isVisible(),false);
+  assert.equal(await page.locator('[data-view="activity"]').getAttribute('aria-selected'),'true');
+  assert.equal(await page.locator('[data-view="records"]').getAttribute('aria-selected'),'false');
+  await page.setViewportSize({width:1280,height:540});
+  const activityBounds=()=>page.evaluate(()=>{
+    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+    const view=document.querySelector('#view-activity'),rect=view.getBoundingClientRect();
+    return {sidebar:nav.right<=rect.left,navTop:nav.top,navBottom:nav.bottom,scrollable:view.scrollHeight>view.clientHeight};
+  });
+  const activityBefore=await activityBounds();
+  assert.equal(activityBefore.sidebar,true);
+  assert.equal(activityBefore.scrollable,true);
+  const activityPane=await page.locator('#view-activity').boundingBox();
+  await page.mouse.move(activityPane.x+activityPane.width/2,activityPane.y+activityPane.height/2);
+  await page.mouse.wheel(0,10000);
+  await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
+  assert.deepEqual(await activityBounds(),activityBefore);
+  assert.equal(await page.evaluate(()=>window.scrollY),0);
+  await page.setViewportSize({width:600,height:680});
+  assert.ok(await page.evaluate(()=>{
+    const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+    const view=document.querySelector('#view-activity').getBoundingClientRect();
+    return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth;
+  }));
+  await page.setViewportSize({width:1280,height:720});
+  await page.locator('[data-view="records"]').click();
+  assert.equal(await page.locator('#view-activity').isVisible(),false);
+  assert.deepEqual(await headerRects(),headerBefore);
+  console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
   const scrollBounds=await scroller.boundingBox();
   assert.ok(scrollBounds.height>180);
   await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);

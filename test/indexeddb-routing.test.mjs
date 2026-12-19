@@ -89,3 +89,25 @@ test('committed cleanup failure routes to IndexedDB and stale account lease cann
     assert.deepEqual((await createRecordStore(other).list()).books,[]);
   }finally{f.db.close();}
 });
+
+test('reading activity persists across IndexedDB cutover and stays account-isolated',async()=>{
+  const {prepareReadingIncrement,readReadingActivity}=await import('../src/reading-activity.mjs');
+  const f=await fixture();try{
+    const lease=await f.open(),store=createRecordStore(lease),a=book('a');
+    await store.replace([a]);
+    const now=new Date(2026,11,19,12).getTime();
+    let patch=await prepareReadingIncrement(lease,now,30);
+    await store.update({...a,readSeconds:30},a,patch);
+    await lease.migrate();
+    assert.equal((await readReadingActivity(lease,'year',now)).seconds,30);
+    const previous=await store.get('a');
+    patch=await prepareReadingIncrement(lease,now+30000,30);
+    await store.update({...previous,readSeconds:60},previous,patch);
+    assert.equal((await readReadingActivity(lease,'year',now+30000)).seconds,60);
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'A'}};
+    f.data[ACCOUNT_EPOCH_KEY]='A';
+    await assert.rejects(readReadingActivity(lease,'year',now),/scope/i);
+    const other=await f.open();await other.migrate();
+    assert.equal((await readReadingActivity(other,'year',now)).seconds,0);
+  }finally{f.db.close();}
+});

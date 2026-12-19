@@ -212,7 +212,7 @@ export function createCloudLibrary(storage){
       }else{
         const old=existing&&books.find(b=>b.id===existing.id);
         const id=old?.id||crypto.randomUUID();
-        const next={...(old||{id,tracked:true,firstOpenedAt:p.created_at,lastOpenedAt:p.created_at,readSeconds:0,openCount:0}),
+        const next={...(old||{id,tracked:true,firstOpenedAt:p.created_at,lastOpenedAt:p.created_at,readSeconds:0}),
           title:p.title,kind:p.source==='web'?'web':'pdf',type:p.source==='local_pdf'?'local':'online',
           url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
         if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.url)next.cloudSourceUrl=p.url;else delete next.cloudSourceUrl;if(p.content_hash)next.contentHash=p.content_hash;}

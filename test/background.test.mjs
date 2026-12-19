@@ -27,7 +27,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let coverPageCount;
   let pendingCover;
   let initialOffscreenListenerMiss = true;
-  const currentTab = { id: 101, title: 'Example Book', url: 'file:///Users/test/book.pdf' };
+  const currentTab = { id: 101, status:'complete', title: 'Example Book', url: 'file:///Users/test/book.pdf' };
   const get = data => async keys => {
     const names = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || {});
     return Object.fromEntries(names.filter(k => k in data).map(k => [k, data[k]]));
@@ -202,6 +202,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     await pause();
     assert.equal(local.books[0].readSeconds, 30, 'only explicitly enrolled PDF accrues time');
     assert.equal(local.books[0].readingStatus,'reading','a synced unread record automatically transitions after thirty seconds');
+    assert.equal(local['readingSummary:ALL'].seconds,30);
+    assert.deepEqual(local['readingSummary:ALL'],{seconds:30,activeDays:1});
+    assert.equal(local.books[0].readingPeriods,undefined);
     currentTab.url = 'https://host.test/untracked.pdf';
     clock += 30000;
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
@@ -210,6 +213,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
     await pause();
     assert.equal(local.books[0].readSeconds, 30, 'untracked PDF must not accrue time');
+    assert.equal(local['readingSummary:ALL'].seconds,30);
   } finally {
     Date.now = oldTime;
   }

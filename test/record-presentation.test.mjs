@@ -8,13 +8,15 @@ import {setLocale} from '../src/i18n.mjs';
 const doc=()=>new JSDOM('').window.document;
 const now=new Date(2026,11,1,10,32).getTime();
 const book={title:'Designing Data-Intensive Applications',kind:'pdf',type:'online',url:'https://example.org/book.pdf',progress:{version:2,page:128},openCount:12,lastOpenedAt:now,readSeconds:600};
-test('approved metadata order and real page percentage; retain category, duration and time',()=>{
+test('approved metadata order and real page percentage; retain category and last-read time, not per-record activity statistics',()=>{
   const d=doc();
   const meta=createRecordMetadata(d,book,{pageCount:616},{category:'技术',now});
   assert.deepEqual([...meta.children].map(n=>n.className),['record-progress-line','record-progress-track','source-meta','record-meta']);
   assert.match(meta.querySelector('.record-progress-line').textContent,/第 128 \/ 616 页.*21%/);
   assert.equal(meta.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'21');
-  assert.match(meta.querySelector('.record-meta').textContent,/打开 12 次.*上次打开：今天 10:32.*阅读约 10 分钟.*技术/);
+  assert.match(meta.querySelector('.record-meta').textContent,/上次打开：今天 10:32.*技术/);
+  assert.equal(meta.querySelector('.record-open-count'),null);
+  assert.equal(meta.querySelector('.record-duration'),null);
   assert.equal(meta.querySelector('.record-meta svg').getAttribute('aria-hidden'),'true');
   assert.ok(meta.querySelector('.source-url-group .file-origin'));
 });
