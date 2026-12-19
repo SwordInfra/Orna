@@ -109,7 +109,6 @@ export function enrollBook(books, input, now, shelfId) {
     shelfId,
     firstOpenedAt: now,
     lastOpenedAt: now,
-    openCount: 1,
     readSeconds: 0
   };
   return { books: [...tracked, book], book, added: true };
@@ -122,8 +121,7 @@ export function touchTrackedBook(books, raw, now) {
   const old = books[i];
   const next = {
     ...old,
-    lastOpenedAt: now,
-    openCount: (old.openCount || 0) + (now - old.lastOpenedAt > 30000 ? 1 : 0)
+    lastOpenedAt: now
   };
   return books.map((b, index) => index === i ? next : b);
 }

@@ -1,3 +1,5 @@
+import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
+import {installReadingActivity} from './reading-activity-ui.mjs';
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
@@ -58,6 +60,10 @@ const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
   categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
+const activityView=installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
+  const value=await readReadingActivity(libraryApi.storage.local,period,now);
+  await pageLibrary.assertActive();return value;
+}});
 const recordView=installRecordView($('#record-view-switch'),window.localStorage,()=>{
   state.page=1;
   resetRecordScroll();
@@ -95,6 +101,8 @@ function show(view) {
     button.setAttribute('aria-selected', String(active));
   });
   $('#view-records').hidden = view !== 'records';
+  $('#view-activity').hidden = view !== 'activity';
+  if(view==='activity')void activityView.refresh();
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
   $('#settings-nav').hidden = view !== 'settings';
@@ -411,6 +419,7 @@ function renderCover(book, target) {
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
+  if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)))void activityView.refresh();
   if(changes.libraryReset){load(true).catch(console.error);return;}
   librarySnapshot.invalidate(changes);
   if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);
@@ -418,7 +427,7 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
 load().catch(console.error);
 
 command('refresh-native-progress').catch(()=>{});
-window.addEventListener('focus',()=>command('refresh-native-progress').catch(()=>{}));
+window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity')void activityView.refresh();});
 
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){

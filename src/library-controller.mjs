@@ -2,6 +2,7 @@ import {scopedReaderAllowed} from './reader/runtime.mjs';
 import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} from './reader/route.mjs';
 import {pageFromAnchor} from './reader/model.mjs';
 import {readerSource,readerPermissionOrigin,switchEnrolledPdf} from './reader/source.mjs';
+import {prepareReadingIncrement,readingSampleInterval} from './reading-activity.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess,browserKind} from './browser/identity.mjs';
@@ -20,7 +21,7 @@ import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-li
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Reader is used only for explicitly opened enrolled PDF records. */
 import {
-  normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, addReadingSeconds, renameRecord
+  normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, renameRecord
 } from './core.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
@@ -802,35 +803,31 @@ listen(chrome.runtime.onStartup,()=>{scheduleSettingsRefresh({onlyMissing:true})
 
 
 async function readingTick() {
-  // Do not invent foreground reading time when the browser lacks idle detection.
+  // A bounded foreground estimate; discard suspended, switched and idle intervals.
   if (!chrome.idle?.queryState || !chrome.storage.session) return;
   await ready;
-  const now = Date.now();
-  const focusedWindow = await chrome.windows.getLastFocused();
-  let url = null;
-  if (focusedWindow?.focused && await chrome.idle.queryState(60) === 'active') {
-    const [tab] = await chrome.tabs.query({ active: true, windowId: focusedWindow.id });
-    url = tab?.url;
+  const now=Date.now(),focusedWindow=await chrome.windows.getLastFocused();
+  let url=null,tabId=null;
+  if(focusedWindow?.focused&&await chrome.idle.queryState(60)==='active'){
+    const [tab]=await chrome.tabs.query({active:true,windowId:focusedWindow.id});
+    if(tab?.status==='complete'&&!tab.pendingUrl){url=tab.url;tabId=tab.id;}
   }
-  const { books = [] } = await records.list();
-  const direct=ownReader(url);
+  const books=await records.identities(),direct=ownReader(url);
   const bookId=(direct?books.find(b=>b.id===direct.bookId&&b.tracked):findTrackedRecord(books,url))?.id??null;
-
-  const { readingSample } = await chrome.storage.session.get('readingSample');
-  await chrome.storage.session.set({ readingSample: { bookId, time: now } });
-  if (!bookId || !readingSample || readingSample.bookId !== bookId) return;
-  const elapsed = Math.min(35, Math.max(0, (now - readingSample.time) / 1000));
-  if (elapsed < 2) return;
-  await serialWrite(async () => {
-    const { books: latest = [] } = await records.list();
-    const current=latest.find(book=>book.id===bookId);
-    const sinceReset=current?.readingStatusReset?.at;
+  const {readingSample}=await chrome.storage.session.get('readingSample');
+  const sample={bookId,tabId,time:now,accessId:services.lease.accessId};
+  await chrome.storage.session.set({readingSample:sample});
+  const elapsed=readingSampleInterval(readingSample,sample);
+  if(elapsed<2)return;
+  await serialWrite(async()=>{
+    const current=await records.get(bookId);
+    if(!current?.tracked)return;
+    const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
-    const updated=activeElapsed>=2?addReadingSeconds(latest,url,activeElapsed,{bookId}):latest;
-    if(updated!==latest){
-      const next=updated.map((book,i)=>book===latest[i]?book:promoteReadingStatus(book,latest[i],now));
-      await records.replace(stampRecordChanges(next,latest),{},latest);
-    }
+    const patch=await prepareReadingIncrement(services.storage,now,elapsed);
+    const book=activeElapsed>=2?{...current,readSeconds:(current.readSeconds||0)+Math.round(activeElapsed)}:current;
+    const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
+    await records.update(next,current,patch);
   });
 }
 
