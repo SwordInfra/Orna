@@ -15,6 +15,7 @@ import {recordKey} from '../src/cloud-progress.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
+import {createReadingActivityFixture} from './reading-activity-http-fixture.mjs';
 
 const executable=process.env.ORNA_EDGE_EXECUTABLE||'/usr/bin/microsoft-edge-stable';
 const homes=[process.env.ORNA_EDGE_HOME_A,process.env.ORNA_EDGE_HOME_B];
@@ -44,6 +45,7 @@ function pdf(){
   return Buffer.from(content);
 }
 const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set(), apiRequests=[];
+const activity=createReadingActivityFixture(),activityRequests=[];
 const tokens=new Map([['a'.repeat(43),'A'],['b'.repeat(43),'B']]);
 const refreshTokens=new Map([['r'.repeat(43),'A'],['s'.repeat(43),'B']]);
 const blocked=device=>offline.has((device==='A'?'a':'b').repeat(43));
@@ -80,6 +82,15 @@ const server=createServer(async(req,res)=>{
       return json({enabled:true});
     }
     if(req.url==='/api/orna/v1/settings')return json({user_id:'u',sync_mode:mode,updated_at:modeRevision,sync_local_pdfs:localEnabled,store_online_pdfs:false});
+    // Reading Activity has its own account-level contract: authenticate and
+    // enforce offline behavior above, but never gate it on PDF/catalog mode.
+    if(req.url==='/api/orna/v1/reading-activity/sync'){
+      assert.equal(req.method,'POST');
+      let raw='';for await(const chunk of req){raw+=chunk;assert.ok(raw.length<=8192,'bounded activity request');}
+      const result=activity.sync(JSON.parse(raw));
+      activityRequests.push({device,mode});
+      return json(result);
+    }
     if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
     // PDF bytes/cover storage is outside this local contract fixture.
     if(req.url.startsWith('/api/orna/v1/pdf-metadata/')||req.url.startsWith('/api/orna/v1/pdf/'))return json({error:'unavailable'},503);
@@ -469,6 +480,10 @@ try{
   const pausedOperation=(await book(A)).progress.operationAt;
   await pausedReader.tab.close();
   assert.equal((await sync(A)).state,'disabled');
+  // The manual refresh schedules the independently authenticated activity
+  // endpoint even while ordinary catalog/progress synchronization is Off.
+  await wait(()=>activityRequests.some(request=>request.device==='A'&&request.mode==='off'),'Reading Activity sync while Cloud Sync is Off',45000);
+  passed('signed-in Reading Activity remains available with Cloud Sync Off');
   assert.equal(JSON.stringify([...catalog]),pausedCatalog);
   assert.equal(JSON.stringify([...rows]),pausedProgress);
   assert.equal(await book(A,cUrl),undefined);

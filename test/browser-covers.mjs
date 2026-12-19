@@ -630,11 +630,11 @@ try {
     const content=document.querySelector('#view-records').getBoundingClientRect();
     const title=document.querySelector('.records-page-title').getBoundingClientRect();
     const filter=document.querySelector('#reading-views').getBoundingClientRect();
-    const tabs=[...document.querySelectorAll('.library-tabs .top-tab')].map(el=>el.getBoundingClientRect());
-    return {sidebar:nav.right<=content.left, vertical:tabs.length===2&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
+    const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
+    return {sidebar:nav.right<=content.left, guestTab:tabs.length===1&&tabs[0].width>0&&tabs[0].height>0&&tabs[0].left>=nav.left&&tabs[0].right<=nav.right, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
   });
   assert.equal(layout.sidebar,true);
-  assert.equal(layout.vertical,true);
+  assert.equal(layout.guestTab,true);
   assert.ok(layout.titleHeight>0 && layout.topGap>=0 && layout.topGap<32,JSON.stringify(layout));
   assert.ok(layout.filterGap>=0 && layout.filterGap<=16,JSON.stringify(layout));
   // Guest has no Reading Activity entry; layout and record scrolling remain usable.

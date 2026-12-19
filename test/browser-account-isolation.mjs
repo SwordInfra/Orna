@@ -118,6 +118,10 @@ try{
     // Activity is a signed-in peer library page: the navigation remains on the left,
     // the dashboard alone scrolls, and My Records retains its existing layout.
     assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
+    assert.ok(await page.evaluate(()=>{
+      const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
+      return tabs.length===2&&tabs.every(tab=>tab.width>0&&tab.height>0)&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right;
+    }),'signed-in tabs are aligned vertically');
     await page.locator('[data-view="activity"]').click();
     await page.locator('#activity-metrics .activity-value').nth(3).filter({hasText:'2 min'}).waitFor({timeout:20000});
     assert.ok(requests.some(r=>r.path==='/api/orna/v1/reading-activity/sync'&&r.user==='A'));
