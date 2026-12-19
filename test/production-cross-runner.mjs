@@ -17,6 +17,7 @@ import {edgePdfRecordId,parseEdgeProgress} from '../src/native-progress.mjs';
 import {cloudReaderPath} from '../src/core.mjs';
 import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
+import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
 
@@ -63,18 +64,46 @@ let devices=[];
 async function launch(home,initialize=true){
   const profile=join(home,'.config','microsoft-edge');
   await mkdir(profile,{recursive:true});
-  await rm(join(profile,'DevToolsActivePort'),{force:true});
-  const proc=spawn(executable,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-dev-shm-usage','--renderer-process-limit=4',...(initialize?['--load-extension='+payload]:[]),'--window-size=1200,850','about:blank'],{env:{...process.env,HOME:home},stdio:['ignore','ignore','pipe']});
-  let stderr='';proc.stderr.on('data',c=>{stderr=(stderr+c).slice(-5000);});
-  const d={proc,profile,async stop(){
-    if(d.send)await d.send('Browser.close').catch(()=>{});
-    d.ws?.close();await d.browser?.close().catch(()=>{});
-    if(proc.exitCode===null)await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(5000)]);
-    if(proc.exitCode===null){proc.kill();await Promise.race([new Promise(r=>proc.once('exit',r)),sleep(3000)]);}
-  }};
-  devices.push(d);
-  const port=await wait(async()=>{if(proc.exitCode!==null)throw Error(stderr);return (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];},'Edge CDP port',30000);
-  const info=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();
+  // Retry only CDP startup, before interacting with the old or upgraded
+  // extension. Reuse the same profile and never retry acceptance assertions.
+  const {device:d,info:{port,info}}=await startEdgeWithRetry(async()=>{
+    await rm(join(profile,'DevToolsActivePort'),{force:true});
+    const proc=spawn(executable,['--headless=new','--no-sandbox','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-dev-shm-usage','--renderer-process-limit=4',...(initialize?['--load-extension='+payload]:[]),'--window-size=1200,850','about:blank'],{env:{...process.env,HOME:home},stdio:['ignore','ignore','pipe']});
+    let stderr='',spawnError;
+    proc.stderr.on('data',c=>{stderr=(stderr+c).slice(-8000);});
+    proc.on('error',error=>{spawnError=error;});
+    const stopped=()=>Boolean(spawnError||proc.exitCode!==null||proc.signalCode!==null);
+    const awaitExit=async ms=>{
+      if(stopped())return;
+      let done;
+      try{await Promise.race([new Promise(r=>{done=r;proc.once('exit',r);}),sleep(ms)]);}
+      finally{if(done)proc.removeListener('exit',done);}
+    };
+    const d={proc,profile,async stop(){
+      if(stopped())return;
+      if(d.send)await d.send('Browser.close').catch(()=>{});
+      d.ws?.close();await d.browser?.close().catch(()=>{});
+      if(!stopped()){
+        proc.kill('SIGTERM');await awaitExit(5000);
+        if(!stopped()){proc.kill('SIGKILL');await awaitExit(3000);}
+      }
+      if(!stopped())throw Error('Edge process did not exit; refusing another launch');
+    },ready:()=>waitEdgeCDP({
+      readPort:()=>readFile(join(profile,'DevToolsActivePort'),'utf8'),
+      fetchVersion:async port=>{
+        const response=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(2000)});
+        return response.ok?response.json():null;
+      },
+      processState:()=>stopped()?'exit='+proc.exitCode+' signal='+proc.signalCode+' '+(spawnError?.message||'')+' '+stderr:null,
+      diagnostic:()=>stderr
+    })};
+    // Keep even failed attempts available for final best-effort cleanup.
+    devices.push(d);
+    return d;
+  },{onFailure:(error,attempt)=>{
+    (report.startupFailures??=[]).push({home,attempt,error:error.message});
+    console.error('Edge startup attempt '+attempt+' failed:',error.message);
+  }});
   d.browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
   d.ws=new WebSocket(info.webSocketDebuggerUrl);
   await new Promise((r,j)=>{d.ws.onopen=r;d.ws.onerror=j;});
