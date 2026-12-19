@@ -9,7 +9,7 @@ try{
  await page.route('https://orna-update.test/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/src/styles.css"><header></header><main style="padding:16px"></main>'});
-  if(!/^\/src\/(?:styles\.css|[a-z-]+\.mjs)$/.test(path))return route.fulfill({status:404,body:''});
+  if(!/^\/src\/(?:styles\.css|[a-z0-9-]+\.mjs)$/.test(path))return route.fulfill({status:404,body:''});
   return route.fulfill({contentType:path.endsWith('.css')?'text/css':'text/javascript',body:await readFile('.'+path)});
  });
  for(const [width,height] of [[420,640],[1100,760]]){
