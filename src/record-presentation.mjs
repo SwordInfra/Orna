@@ -31,24 +31,34 @@ function duration(seconds=0){
   const mins=Math.floor(seconds/60);
   return mins>=60?t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60):t('{0} 分钟',mins);
 }
-// Share the same validated PDF progress between list and card views.
+// The first page is the starting position, not a recorded reading event.
+function pdfPageInfo(book,coverStatus={}){
+  const observed=Number.isSafeInteger(book.progress?.page)&&book.progress.page>0;
+  const page=observed?book.progress.page:1;
+  const total=[book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined,
+    book.progress?.pageCount,coverStatus.url&&coverStatus.url!==book.url?undefined:coverStatus.pageCount]
+    .find(count=>Number.isSafeInteger(count)&&count>=page);
+  return {page,total,observed};
+}
+export function pdfPageLabel(book,coverStatus={}){
+  const {page,total}=pdfPageInfo(book,coverStatus);
+  return total?t('第 {0} / {1} 页',page,total):t('第 {0} 页',page);
+}
+// Share the same validated PDF progress between list, card, details and popup.
 export function createPdfProgress(doc,book,coverStatus={}){
   const line=el(doc,'div','record-progress-line');
-  const page=book.progress?.page;
-  // Only display a total from the actual PDF or a validated detailed progress record.
-  const total=(book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined)??book.progress?.pageCount??(coverStatus.url&&coverStatus.url!==book.url?undefined:coverStatus.pageCount);
-  const validPage=Number.isSafeInteger(page)&&page>0;
-  const known=validPage&&Number.isSafeInteger(total)&&total>=page;
-  if(recordKind(book)==='pdf'){
-    line.append(el(doc,'span','pdf-reading-progress',known?t('第 {0} / {1} 页',page,total):validPage?t('第 {0} 页',page):t('页码未记录')));
-    if(known)line.append(el(doc,'span','record-progress-percent',Math.round(page/total*100)+'%'));
-  }
+  const {page,total,observed}=pdfPageInfo(book,coverStatus);
+  const fraction=total&&observed?page/total:0;
+  const percent=Math.round(fraction*100);
   let track=null;
-  if(recordKind(book)==='pdf'&&known){
-    const percent=Math.round(page/total*100);
-    track=el(doc,'div','record-progress-track');
-    track.setAttribute('role','progressbar');track.setAttribute('aria-label',t('阅读进度'));track.setAttribute('aria-valuenow',String(percent));
-    const bar=el(doc,'span','record-progress-fill');bar.style.width=page/total*100+'%';track.append(bar);
+  if(recordKind(book)==='pdf'){
+    line.append(el(doc,'span','pdf-reading-progress',pdfPageLabel(book,coverStatus)));
+    if(total){
+      line.append(el(doc,'span','record-progress-percent',percent+'%'));
+      track=el(doc,'div','record-progress-track');
+      track.setAttribute('role','progressbar');track.setAttribute('aria-label',t('阅读进度'));track.setAttribute('aria-valuenow',String(percent));
+      const bar=el(doc,'span','record-progress-fill');bar.style.width=fraction*100+'%';track.append(bar);
+    }
   }
   return {line,track};
 }

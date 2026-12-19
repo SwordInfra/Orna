@@ -186,7 +186,8 @@ function scheduleCover(book, { force = false } = {}) {
     const current=await records.get(book.id);
     if(!current?.tracked||current.url!==book.url)return;
     if(await cloudAvailable(current)){restoreAfter=current;return;}
-    if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)) return;
+    if (!force && ['ready', ...(web ? ['web-fallback'] : [])].includes(coverStatuses[book.id]?.state)
+        && !shouldRecoverCover(coverStatuses[book.id],{missingPageCount:missingCoverPageCount(current,coverStatuses[book.id])})) return;
     const previous=coverStatuses[book.id];
     let pageCount=current.pdfMetadata?.url===book.url?current.pdfMetadata.pageCount:previous?.url===book.url?previous.pageCount:undefined;
     const metadata=()=>!web&&Number.isSafeInteger(pageCount)&&pageCount>0?{pageCount,url:book.url}:{};
@@ -203,7 +204,15 @@ function scheduleCover(book, { force = false } = {}) {
       try {
         const timeout=new Promise((_,reject)=>{
           watchdog=createCoverWatchdog(()=>reject(new Error('封面生成超时')));
-          coverWatchdogs.set(jobId,watchdog);
+          coverWatchdogs.set(jobId,{report(progress){
+            const previousCount=watchdog.pageCount;
+            watchdog.report(progress);
+            if(!web&&previousCount===undefined&&watchdog.pageCount!==undefined){
+              pageCount=watchdog.pageCount;
+              // Publish document metadata before costly thumbnail rendering completes.
+              void setCoverStatus(book.id,{state:'rendering',...metadata()},book.url).catch(reportError);
+            }
+          }});
         });
         const render=renderInOffscreen(book,jobId,!web&&!pageCount,cloud?.url);
         result=await Promise.race([render,timeout]);
@@ -347,7 +356,7 @@ async function recoverCovers() {
   const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
   for (const book of books) {
     const status=coverStatuses[book.id];
-    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status);
+    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)});
     if (book.tracked && recover) {
       scheduleCover(book).catch(reportError);
     }

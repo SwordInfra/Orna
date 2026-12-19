@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {createRecordMetadata,createRecordEmptyState} from '../src/record-presentation.mjs';
+import {createRecordMetadata,createRecordEmptyState,pdfPageLabel} from '../src/record-presentation.mjs';
 import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
 import {setLocale} from '../src/i18n.mjs';
 
@@ -85,4 +85,15 @@ test('fresh library guides enrollment through the popup in every locale',()=>{
       assert.ok(filtered.textContent);
     }finally{setLocale('zh-CN');}
   }
+});
+
+test('new PDF displays its starting page and parsed total without creating a reading observation',()=>{
+  const fresh={...book,progress:undefined,pdfMetadata:{url:book.url,pageCount:616}};
+  const meta=createRecordMetadata(doc(),fresh,{state:'rendering'});
+  assert.equal(meta.querySelector('.pdf-reading-progress').textContent,'第 1 / 616 页');
+  assert.equal(meta.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'0');
+  assert.equal(pdfPageLabel(fresh),'第 1 / 616 页');
+  assert.equal(pdfPageLabel({...fresh,pdfMetadata:undefined}),'第 1 页');
+  assert.equal(pdfPageLabel({...fresh,url:'https://example.org/replaced.pdf'}),'第 1 页');
+  assert.equal(fresh.progress,undefined);
 });
