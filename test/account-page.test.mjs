@@ -46,7 +46,7 @@ test('account page displays a red semantic error and then guides the user to the
   }finally{delete globalThis.document;delete globalThis.window;delete globalThis.chrome;dom.window.close();}
 });
 
-test('opening Account while signed in does not navigate; Back reuses an existing library tab',async()=>{
+test('opening Account while signed in does not navigate; Back navigates the current tab even when another library tab exists',async()=>{
   const dom=new JSDOM(await readFile('src/account.html','utf8'));
   globalThis.document=dom.window.document;globalThis.window=dom.window;
   const user={name:'读者',email:'reader@example.test'}, events=[];
@@ -60,7 +60,7 @@ test('opening Account while signed in does not navigate; Back reuses an existing
     assert.equal(document.querySelector('#account-back span').textContent,'My records');
     document.getElementById('account-back').click();
     await new Promise(resolve=>setImmediate(resolve));
-    assert.deepEqual(events,[['update',2,{active:true,url:'chrome-extension://orna/src/library.html#records'}],['window',3,{focused:true}],['remove',1]]);
+    assert.deepEqual(events,[['update',1,{url:'chrome-extension://orna/src/library.html#records'}]]);
     events.length=0;
     await document.getElementById('account-logout').onclick();
     await document.getElementById('account-login').onclick();

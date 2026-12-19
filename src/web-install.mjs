@@ -10,12 +10,15 @@ export async function verifyWebInstall(api,message,sender,{userAgent=globalThis.
  try{
   if(!['mac','win'].includes((await api.runtime.getPlatformInfo()).os))return {ready:false};
   if(manifest.update_url!=='https://assets.swordlab.dev/orna/crx/update.xml'||manifest.permissions?.includes('nativeMessaging')||!/^[a-p]{32}$/.test(api.runtime.id)||!/\b(?:Chrome|Edg)\//.test(userAgent))return {ready:false};
-  if(message.type==='orna-crx-open-update'){
-   await api.tabs.create({url:api.runtime.getURL('src/library.html#settings-update'),active:true});
-   return {opened:true};
-  }
-  if(message.type==='orna-crx-open-library'){
-   await api.runtime.openOptionsPage();
+  if(message.type==='orna-crx-open-library'||message.type==='orna-crx-open-update'){
+   // Replace only the requesting install tab, never a different library tab.
+   // The tab may have navigated away while the platform check was pending.
+   const tabId=sender.tab?.id;
+   if(!Number.isInteger(tabId)||tabId<0||sender.frameId!==0)return {ready:false};
+   const tab=await api.tabs.get(tabId);
+   if(tab.url!==WEB_INSTALL_URL||tab.pendingUrl&&tab.pendingUrl!==WEB_INSTALL_URL)return {ready:false};
+   const route=message.type==='orna-crx-open-update'?'src/library.html#settings-update':'src/library.html';
+   await api.tabs.update(tabId,{url:api.runtime.getURL(route)});
    return {opened:true};
   }
   return {ready:true,version:manifest.version,browser,id:api.runtime.id,channel:'crx'};
