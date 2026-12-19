@@ -17,7 +17,13 @@ required.
 Production CRX installations expose **Settings → Software Update** in both
 the toolbar popup and the full library, immediately before About. **Check for
 updates** reads the existing public SwordLab release metadata endpoint and
-validates the installed extension ID, version, and immutable artifact URL.
+validates the installed extension ID and published version. The request includes
+the current manifest version and returns up to ten verified release notes in
+newest-first order. Notes are displayed in the user's language in the existing
+Software Update card; older versions are collapsed. **Later** dismisses the
+notice for that version, without requesting a native update or disabling the
+browser's own automatic updates. Missing notes do not block an otherwise
+valid newer version.
 Opening either view may reuse a five-minute discovery cache; it never invokes
 the browser's on-demand API or requests a permission automatically. If the
 existing optional SwordLab site access is absent, an explicit check may request
@@ -133,8 +139,11 @@ installation wizard.
   existing browser policies. They are not Apple-signed profiles; the user
   explicitly reviews and approves them in System Settings.
 
-The release script publishes and fetches back the immutable CRX and both browser
-profiles before advancing the update XML. The Chrome profile is issued only by
+The release script publishes and fetches back the immutable CRX, both browser
+profiles, and private versioned release notes before advancing the update XML.
+See [release notes authoring](../release-notes/README.md) for the mandatory
+contents and verification contract. The website reads only the published
+predecessor chain; staged notes are not discoverable. The Chrome profile is issued only by
 the authenticated website installation endpoint; native update transport stays shared.
 Chrome native qualification passed on [macOS](https://github.com/SwordInfra/Orna/actions/runs/50433073795),
 [Windows Server 2025](https://github.com/SwordInfra/Orna/actions/runs/50433073736),

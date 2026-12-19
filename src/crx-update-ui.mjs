@@ -1,5 +1,6 @@
-import {t} from './i18n.mjs';
+import {t,getLocale} from './i18n.mjs';
 import {isCrxDistribution,RELEASE_ORIGIN,UPDATE_STATE_KEY,UPDATE_NAMESPACE} from './crx-update-controller.mjs';
+import {NOTE_GROUPS} from './release-notes.mjs';
 export {isCrxDistribution};
 // Symmetric circular arrows, shared by the notification and settings navigation.
 const icon='<svg class="crx-update-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.66-5.66L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.66 5.66L4 15"/><path d="M4 20v-5h5"/></svg>';
@@ -16,8 +17,12 @@ export function createCrxUpdateSection(doc,manifest,inline){
       <div><span>当前版本</span><strong data-current-version></strong></div>
       <div data-target hidden><span>最新版本</span><strong data-target-version></strong></div>
     </div>
-    <button class="outline" type="button" data-check>检查更新</button>
-    <button class="primary" type="button" data-install hidden>立即更新</button>
+    <div class="crx-release-notes" data-notes hidden></div>
+    <div class="crx-update-actions">
+      <button class="outline" type="button" data-check>检查更新</button>
+      <button class="outline" type="button" data-later hidden>稍后更新</button>
+      <button class="primary" type="button" data-install hidden>立即更新</button>
+    </div>
   </div>
   <p class="crx-update-status" role="status" aria-live="polite" hidden></p>`;
  section.querySelector('[data-current-version]').textContent=manifest.version;
@@ -63,9 +68,40 @@ export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
  banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
  header.after(banner);
  const check=card.querySelector('[data-check]'),install=card.querySelector('[data-install]'),status=card.querySelector('.crx-update-status');
+ const later=card.querySelector('[data-later]'),notes=card.querySelector('[data-notes]');
+ let renderedNotes='';
  let state={installed:manifest.version,latest:'',ready:'',phase:'idle',revision:-1,dismissed:'',deadline:0};
  let localMode='',busy=false,timer;
  const newer=(a,b)=>{if(!a)return false;const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;};
+ function renderNotes(pending){
+  notes.hidden=!pending;
+  const history=Array.isArray(state.notes)?state.notes:[];
+  const start=history.findIndex(note=>note.version===pending);
+  const entries=start===-1?[]:history.slice(start);
+  const locale=getLocale(),key=JSON.stringify([pending,locale,entries]);
+  if(key===renderedNotes)return;
+  renderedNotes=key;notes.replaceChildren();
+  if(!pending)return;
+  const element=(tag,content,container)=>{
+   const node=doc.createElement(tag);node.textContent=content;container.append(node);return node;
+  };
+  element('h4',t('版本更新说明'),notes);
+  if(!entries.length){element('p',t('暂无版本说明'),notes);return;}
+  const labels={features:'新功能',improvements:'体验优化',fixes:'问题修复'};
+  entries.forEach((note,index)=>{
+   const container=doc.createElement(index?'details':'div');
+   container.className='crx-release-entry';notes.append(container);
+   const date=new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(note.publishedAt));
+   element(index?'summary':'p','Orna '+note.version+' · '+date,container).className='crx-release-heading';
+   const localized=note.locales[locale]||note.locales.en;
+   for(const group of NOTE_GROUPS){
+    if(!localized[group].length)continue;
+    element('h5',t(labels[group]),container);
+    const list=doc.createElement('ul');container.append(list);
+    for(const item of localized[group])element('li',item,list);
+   }
+  });
+ }
  function render(){
   const pending=state.ready||(newer(state.latest,manifest.version)?state.latest:'');
   const mode=localMode||state.phase;
@@ -74,6 +110,8 @@ export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
   check.hidden=!!pending;check.disabled=working;
   check.textContent=t(mode==='checking'?'检查中…':mode==='check-error'||mode==='permission-error'?'重新检查':'检查更新');
   install.hidden=!pending;install.disabled=working;
+  later.hidden=!pending;later.disabled=working;later.textContent=t('稍后更新');
+  renderNotes(pending);
   install.textContent=t(mode==='installing'?'正在下载更新…':mode==='restarting'?'正在重新启动 Orna…':['install-error','native-unavailable','throttled'].includes(mode)?'重新更新':'立即更新');
   card.querySelector('[data-target]').hidden=!pending;
   card.querySelector('[data-target] span').textContent=t(state.ready&&state.latest&&newer(state.latest,state.ready)?'待安装版本':'最新版本');
@@ -122,9 +160,9 @@ export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
   catch{localMode='install-error';}
   finally{busy=false;render();}
  });
- banner.querySelector('[data-dismiss]').addEventListener('click',()=>{
-  void send('dismiss').catch(()=>{});
- });
+ const dismiss=()=>{void send('dismiss').catch(()=>{});};
+ later.addEventListener('click',dismiss);
+ banner.querySelector('[data-dismiss]').addEventListener('click',dismiss);
  // No periodic native checks, no extra permission prompts on opening Orna.
  void send('snapshot').then(()=>send('discover')).catch(()=>{});
  render();

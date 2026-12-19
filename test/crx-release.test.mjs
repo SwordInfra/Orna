@@ -12,11 +12,11 @@ test('strict update XML binds one stable identity and immutable package URL',()=
 });
 test('publish verifies artifacts on public origin before pointer, rejects rollback and same-version identity changes',async()=>{
  const trace=[];
- const fixture={release:meta(),archive:'package',profiles:{edge:'edge-profile',chrome:'chrome-profile'},feed:'feed',current:async()=>null,
+ const fixture={release:meta(),archive:'package',profiles:{edge:'edge-profile',chrome:'chrome-profile'},notes:'notes.json',feed:'feed',current:async()=>null,
   put:async x=>trace.push('put:'+x.key),verifyPublic:async x=>trace.push('verify:'+x.key)};
  assert.equal(await publishCRX(fixture),'publish');
  const archive=meta().key;
- assert.deepEqual(trace,['put:'+archive,'verify:'+archive,...PROFILE_NAMES.flatMap(p=>['put:'+p.key,'verify:'+p.key]),'put:orna/crx/update.xml','verify:orna/crx/update.xml']);
+ assert.deepEqual(trace,['put:'+archive,'verify:'+archive,...PROFILE_NAMES.flatMap(p=>['put:'+p.key,'verify:'+p.key]),'put:orna/crx/notes/'+version+'.json','verify:orna/crx/notes/'+version+'.json','put:orna/crx/update.xml','verify:orna/crx/update.xml']);
  trace.length=0;
  assert.equal(await publishCRX({...fixture,current:async()=>({version,id,sha256:hash})}),'skip');
  assert.deepEqual(trace,[]);
@@ -30,7 +30,7 @@ test('publish verifies artifacts on public origin before pointer, rejects rollba
 test('pointer change during staging stops publication',async()=>{
  let checks=0;
  const writes=[];
- await assert.rejects(publishCRX({release:meta(),archive:'package',profiles:{edge:'a',chrome:'b'},feed:'feed',
+ await assert.rejects(publishCRX({release:meta(),archive:'package',profiles:{edge:'a',chrome:'b'},notes:'notes.json',feed:'feed',
  current:async()=>++checks===1?null:{version:'0.0.58',id,sha256:hash},put:async x=>writes.push(x.key),verifyPublic:async()=>{}}),/changed/);
  assert.ok(!writes.includes('orna/crx/update.xml'));
 });
@@ -54,10 +54,10 @@ test('public CRX verification follows exactly one account-bound presigned R2 red
 test('production release publishes and verifies both browser profiles before the update pointer',async()=>{
  const trace=[];
  assert.deepEqual(PROFILE_NAMES.map(p=>p.browser),['edge','chrome']);
- const fixture={release:meta(),archive:'package',profiles:{edge:'edge-profile',chrome:'chrome-profile'},feed:'feed',current:async()=>null,
+ const fixture={release:meta(),archive:'package',profiles:{edge:'edge-profile',chrome:'chrome-profile'},notes:'notes.json',feed:'feed',current:async()=>null,
   put:async x=>{assert.ok(x.file);trace.push(x.key);},verifyPublic:async()=>{}};
  await publishCRX(fixture);
- assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/profiles/Orna-chrome.mobileconfig','orna/crx/update.xml']);
+ assert.deepEqual(trace,[meta().key,'orna/crx/profiles/Orna-edge.mobileconfig','orna/crx/profiles/Orna-chrome.mobileconfig','orna/crx/notes/'+version+'.json','orna/crx/update.xml']);
  trace.length=0;
  await assert.rejects(publishCRX({...fixture,profiles:{edge:'edge-profile'}}),/profile/i);
  assert.deepEqual(trace,[]);
@@ -78,4 +78,23 @@ test('private installation profile verification uses only the authenticated R2 e
  await requestReleaseObject('orna/crx/update.xml',{account,token,fetcher});
  assert.equal(calls[0].url,'https://assets.swordlab.dev/orna/crx/update.xml');
  assert.equal(calls[0].options.headers,undefined);
+});
+
+test('release notes are mandatory and verified before advancing the pointer',async()=>{
+ const writes=[];
+ const fixture={release:meta(),archive:'package',profiles:{edge:'a',chrome:'b'},notes:'notes.json',feed:'feed',current:async()=>null,
+  put:async x=>writes.push(x.key),verifyPublic:async x=>{if(x.key.includes('/notes/'))throw Error('notes unavailable');}};
+ await assert.rejects(publishCRX({...fixture,notes:undefined}),/notes/i);
+ assert.deepEqual(writes,[]);
+ await assert.rejects(publishCRX(fixture),/notes unavailable/);
+ assert.ok(!writes.includes('orna/crx/update.xml'));
+});
+
+test('release authoring requires the exact candidate version and nonempty localized text',async()=>{
+ const {buildReleaseNote}=await import('../scripts/crx-release.mjs');
+ const locales=Object.fromEntries(['en','zh-CN','zh-TW','ja'].map(l=>[l,{features:['Reader'],improvements:[],fixes:[]}]));
+ const source={version,locales};
+ assert.deepEqual(buildReleaseNote(source,version,'0.0.56','2026-12-19'),{version,previousVersion:'0.0.56',publishedAt:'2026-12-19',locales});
+ for(const bad of [{...source,version:'0.0.58'},{...source,locales:{en:locales.en}},{...source,locales:{...locales,ja:{features:[],improvements:[],fixes:[]}}}])
+  assert.throws(()=>buildReleaseNote(bad,version,'0.0.56','2026-12-19'),/release notes/i);
 });

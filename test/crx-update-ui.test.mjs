@@ -11,7 +11,7 @@ afterEach(()=>{for(const win of windows.splice(0))win.close();});
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 function fixture({stored,installed=manifest,granted=false}={}){
  const listeners=[],changes=[],messages=[],calls=[],permissions=[];
- let fail=false,reply,version=installed.version,networkError=false,denied=false;
+ let fail=false,reply,version=installed.version,networkError=false,denied=false,notes=[];
  const runtime={id,getManifest:()=>installed,onUpdateAvailable:{addListener:fn=>listeners.push(fn)},onMessage:{addListener:fn=>messages.push(fn)},
    requestUpdateCheck:fn=>{calls.push('check');reply=fn;},
    reload:()=>{calls.push('reload');if(fail)throw Error('reload');},
@@ -19,8 +19,8 @@ function fixture({stored,installed=manifest,granted=false}={}){
  const api={runtime,permissions:{contains:async()=>granted,request:async value=>{permissions.push(value);return denied?false:(granted=true);}},storage:{local:{get:async()=>({}),set:async()=>{},remove:async()=>{}},session:{get:async()=>stored??{},remove:async key=>{if(stored)delete stored[key];},set:async patch=>{
    const old=stored??{};stored={...old,...patch};changes.forEach(fn=>fn(Object.fromEntries(Object.entries(patch).map(([k,v])=>[k,{oldValue:old[k],newValue:v}])),'session'));
  }},onChanged:{addListener:fn=>changes.push(fn)}}};
- const controller=registerNativeUpdate(api,{fetcher:async()=>{if(networkError)throw Error('network');return new Response(JSON.stringify({id,version,url:'https://assets.swordlab.dev/orna/crx/releases/'+'b'.repeat(64)+'/Orna-'+version+'.crx'}));}});
- return {api,calls,permissions,controller,setRelease:v=>version=v,networkError:()=>networkError=true,deny:()=>denied=true,
+ const controller=registerNativeUpdate(api,{fetcher:async()=>{if(networkError)throw Error('network');return new Response(JSON.stringify({id,version,notes,url:'https://assets.swordlab.dev/orna/crx/releases/'+'b'.repeat(64)+'/Orna-'+version+'.crx'}));}});
+ return {api,calls,permissions,controller,setRelease:v=>version=v,setNotes:n=>notes=n,networkError:()=>networkError=true,deny:()=>denied=true,
    emit:async version=>{listeners.forEach(fn=>fn({version}));await controller.snapshot();},
    reply:async(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;await controller.snapshot();},
    failReload:()=>{fail=true;},get stored(){return stored;}};
@@ -197,4 +197,35 @@ test('popup notification opens its existing settings dialog and scrolls to Softw
  ui.banner.querySelector('[data-open-update]').click();
  assert.equal(opens,1);assert.equal(scrolls,2);
  assert.deepEqual(x.calls,[]);
+});
+
+test('release notes are readable in both views, older versions collapse, Later never starts update',async()=>{
+ const {setLocale}=await import('../src/i18n.mjs');
+ const x=fixture({granted:true});x.setRelease('0.0.61');
+ const note=(version,previousVersion)=>({version,previousVersion,publishedAt:'2026-12-19',locales:Object.fromEntries(['en','zh-CN','zh-TW','ja'].map(l=>[l,{features:[l+' <img src=x onerror=alert(1)>'],improvements:[],fixes:[]}]))});
+ x.setNotes([note('0.0.61','0.0.60'),note('0.0.60','0.0.59')]);
+ try{
+  for(const lang of ['en','zh-CN','zh-TW','ja']){
+   setLocale(lang);
+   for(const [path,inline] of [['src/popup.html',false],['src/library.html',true]]){
+    const {ui}=await page(path,x.api,inline);
+    const notes=ui.card.querySelector('[data-notes]');
+    assert.equal(notes.hidden,false);
+    assert.match(notes.textContent,new RegExp(lang+' <img'));
+    assert.equal(notes.querySelector('img'),null);
+    assert.equal(notes.querySelectorAll('details').length,1);
+    assert.equal(notes.querySelector('details').open,false);
+    assert.equal(install(ui).hidden,false);
+    ui.card.querySelector('[data-later]').click();await tick();assert.equal(ui.banner.hidden,true);
+    assert.deepEqual(x.calls,[]);
+   }
+  }
+ }finally{setLocale('zh-CN');}
+});
+test('fallback notes cannot block a native staged update',async()=>{
+ const x=fixture();const {ui}=await page('src/library.html',x.api,true);
+ await x.emit('0.0.60');
+ assert.equal(ui.card.querySelector('[data-notes]').hidden,false);
+ assert.match(ui.card.querySelector('[data-notes]').textContent,/暂无版本说明/);
+ assert.equal(install(ui).hidden,false);
 });
