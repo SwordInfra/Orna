@@ -9,6 +9,7 @@ import {validateCoverJob} from '../src/cover-job-access.mjs';
 import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
 async function coverJobAccess(raw,message,{cache}={}){const lease=await openAccountLibrary(raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
+import {directReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
 function fixture(){
@@ -42,7 +43,7 @@ test('scoped worker commands and record storage isolate accounts and reject stal
   const id=created.book.id;
   assert.equal((await read()).books[0].title,'A secret');
   assert.equal((await f.send(a,'open-record',{bookId:id})).ok,true);
-  assert.ok(f.opened.some(t=>t.url.startsWith('file:///tmp/private-a.pdf')));
+  assert.ok(f.opened.some(t=>t.url===directReaderUrl('chrome-extension://test/src/reader/reader.html',id,a.accessId)),'signed-in Chrome routes its local PDF through the account-bound Reader even offline');
   await f.client.signOut();a.dispose();
   const guest=await f.open();
   assert.equal((await read()).books.length,0);

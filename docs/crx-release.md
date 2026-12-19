@@ -213,4 +213,4 @@ After verification, the explicit Get started action sends
 `{type:'orna-crx-open-library'}` to the same pinned extension ID.
 The extension validates the official sender and opens its own options/library page;
 older versions without this action require opening Orna from the toolbar.
-The official Install page supports Edge and Chrome on macOS and Windows, with Chrome restricted to eligible Plus/Pro accounts including qualifying trials or grants. The browser manages subsequent signed updates.
+The official Install page supports Edge and Chrome on macOS and Windows, for all activated accounts, including Free. The browser manages subsequent signed updates.
