@@ -1,5 +1,12 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const JA = Object.freeze({
+  "版本更新说明": "リリースノート",
+  "暂无版本说明": "リリースノートはありません。",
+  "稍后更新": "後で更新",
+  "新功能": "新機能",
+  "体验优化": "改善",
+  "问题修复": "不具合修正",
+
   "允许访问 PDF": "PDF へのアクセスを許可",
   "展开章节": "セクションを展開",
   "折叠章节": "セクションを折りたたむ",

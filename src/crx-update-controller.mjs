@@ -3,7 +3,7 @@
 export const UPDATE_URL='https://assets.swordlab.dev/orna/crx/update.xml';
 export const RELEASE_ORIGIN='https://swordlab.dev/*';
 export const RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/update/version';
-const LEGACY_RELEASE_ENDPOINT='https://swordlab.dev/api/products/orna/install/crx';
+import {normalizeHistory} from './release-notes.mjs';
 export const UPDATE_STATE_KEY='ornaCrxUpdateStateV2';
 export const UPDATE_NAMESPACE='orna-crx-update';
 // Session storage is cleared when an extension updates or reloads. Only the
@@ -24,24 +24,18 @@ const newer=(a,b)=>valid(a)&&valid(b)&&compare(a,b)>0;
 const target=s=>s.ready|| (newer(s.latest,s.installed)?s.latest:'');
 const working=s=>s.phase==='installing'||s.phase==='restarting';
 
-export async function fetchPublishedVersion(id,fetcher=fetch,timeout=5000){
+export async function fetchPublishedRelease(id,installed,fetcher=fetch,timeout=5000){
  const abort=new AbortController();let timer;
  try{
   return await Promise.race([
    new Promise((_,reject)=>{timer=setTimeout(()=>{abort.abort();reject(Error('Release check timed out'));},timeout);}),
    (async()=>{
     const options={cache:'no-store',credentials:'omit',redirect:'error',signal:abort.signal};
-    let response=await fetcher(RELEASE_ENDPOINT,options);
-    // During rolling deployment, a pre-version-endpoint server may return
-    // 404. Never fall back on an authorization error or service failure.
-    const legacy=response.status===404;
-    if(legacy)response=await fetcher(LEGACY_RELEASE_ENDPOINT,options);
+    const response=await fetcher(RELEASE_ENDPOINT+'?from='+encodeURIComponent(installed),options);
     if(!response.ok)throw Error('Release unavailable');
     const r=await response.json();
     if(!/^[a-p]{32}$/.test(id)||r?.id!==id||!valid(r.version))throw Error('Invalid release metadata');
-    if(legacy&&(typeof r.url!=='string'||!/^https:\/\/assets\.swordlab\.dev\/orna\/crx\/releases\/[a-f0-9]{64}\/Orna-[0-9.]+\.crx$/.test(r.url)||
-       !r.url.endsWith('/Orna-'+r.version+'.crx')))throw Error('Invalid legacy release metadata');
-    return r.version;
+    return {version:r.version,notes:normalizeHistory(r.notes,r.version,installed)};
    })()
   ]);
  }finally{clearTimeout(timer);}
@@ -51,7 +45,7 @@ export function createNativeUpdateController(api,{fetcher=fetch,now=Date.now}={}
  const runtime=api.runtime,installed=runtime.getManifest().version,session=api.storage.session,local=api.storage.local;
  let queue=Promise.resolve();
  const serial=fn=>{const result=queue.then(fn);queue=result.catch(()=>{});return result;};
- const initial=()=>({installed,latest:'',ready:'',phase:'idle',checkedAt:0,deadline:0,attempt:0,dismissed:'',revision:0});
+ const initial=()=>({installed,latest:'',notes:[],ready:'',phase:'idle',checkedAt:0,deadline:0,attempt:0,dismissed:'',revision:0});
  async function save(s,patch){
   const next={...s,...patch,revision:s.revision+1};
   await session.set({[UPDATE_STATE_KEY]:next});return next;
@@ -134,10 +128,10 @@ export function createNativeUpdateController(api,{fetcher=fetch,now=Date.now}={}
    if(!await api.permissions.contains({origins:[RELEASE_ORIGIN]}).catch(()=>false))
     return force&&!working(s)&&!target(s)?save(s,{phase:'check-error'}):s;
    try{
-    const version=await fetchPublishedVersion(runtime.id,fetcher);
+    const {version,notes}=await fetchPublishedRelease(runtime.id,installed,fetcher);
     const next={...s,latest:version,checkedAt:now()};
     const preserve=working(s)||(['throttled','native-unavailable','install-error'].includes(s.phase)&&target(next)===target(s)&&!!target(s));
-    return save(s,{latest:version,checkedAt:next.checkedAt,phase:preserve?s.phase:availablePhase(next)});
+    return save(s,{latest:version,notes,checkedAt:next.checkedAt,phase:preserve?s.phase:availablePhase(next)});
    }catch{
     // An unavailable service never erases an already known update or says
     // the installation is current. Leave native readiness intact.

@@ -1,5 +1,12 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "版本更新说明": "Release notes",
+  "暂无版本说明": "Release notes are unavailable.",
+  "稍后更新": "Later",
+  "新功能": "New features",
+  "体验优化": "Improvements",
+  "问题修复": "Fixes",
+
   "允许访问 PDF": "Allow PDF access",
   "展开章节": "Expand section",
   "折叠章节": "Collapse section",

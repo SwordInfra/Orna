@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'manifest.json'
+      - 'release-notes/**'
       - 'package*.json'
       - 'src/**'
       - 'vendor/**'
