@@ -1,0 +1,37 @@
+{
+  "version": "1.0.99",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [],
+      "fixes": [
+        "Returning to My records from Account now stays in the current tab.",
+        "Opening Orna after installation, or opening Software Update from the website, now uses the existing installation tab instead of creating another tab."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [],
+      "fixes": [
+        "从账号页面返回我的记录时，直接在当前标签页打开，不再跳转到其他标签页。",
+        "官网安装完成后打开 Orna，或从官网进入软件更新时，直接使用当前安装标签页，不再新建标签页。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [],
+      "fixes": [
+        "從帳號頁面返回我的記錄時，直接在目前分頁開啟，不再跳轉到其他分頁。",
+        "官網安裝完成後開啟 Orna，或從官網進入軟體更新時，直接使用目前安裝分頁，不再新增分頁。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [],
+      "fixes": [
+        "アカウント画面からマイレコードに戻る際、別のタブに切り替えず、現在のタブで表示するように修正しました。",
+        "公式サイトでのインストール完了後に Orna を開く場合や、ソフトウェア更新画面を開く場合に、新しいタブを作成せず、現在のインストールタブを使用するように修正しました。"
+      ]
+    }
+  }
+}
