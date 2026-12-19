@@ -4,12 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { createCategoryPicker } from '../src/categories.mjs';
 
-test('popup exposes enrollment while library only exposes records', async () => {
+test('popup exposes enrollment while library exposes records and activity', async () => {
   for (const path of ['src/popup.html', 'src/library.html']) {
     const html = await readFile(path, 'utf-8');
     const dom = new JSDOM(html);
     const tabs = [...dom.window.document.querySelectorAll('.top-tabs .top-tab')].map(tab => tab.textContent.trim());
-    assert.deepEqual(tabs, path.includes('popup')?['添加记录','我的记录']:['我的记录'], path);
+    assert.deepEqual(tabs, path.includes('popup')?['添加记录','我的记录']:['我的记录','阅读足迹'], path);
     assert.equal(html.includes('最近浏览'), false, path);
     assert.equal(html.includes('在线 PDF 尚未加入书架'), false, path);
   }

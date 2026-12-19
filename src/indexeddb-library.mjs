@@ -1,5 +1,6 @@
 // Transactional account-owned storage core. Not wired into the worker until
 // the migration and invalidation protocols are implemented and accepted.
+import {isActivityKey} from './reading-activity.mjs';
 import {recordSource} from './core.mjs';
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
@@ -141,7 +142,7 @@ function validateBook(book){
     (book.shelfId!=null&&(typeof book.shelfId!=='string'||!book.shelfId)))
     throw Error('Invalid record');
 }
-function validateMetadata(key){if(!metadataKeys.has(key))throw Error('Invalid library metadata key');}
+function validateMetadata(key){if(!metadataKeys.has(key)&&!isActivityKey(key))throw Error('Invalid library metadata key');}
 function unique(values){
   if(new Set(values).size!==values.length)throw Error('Duplicate mutation key');
 }

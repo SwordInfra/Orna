@@ -40,7 +40,7 @@ test('explicit enrollment creates exactly one tracked book for both sources', ()
 test('tracked only: revisit and reading time are updated after enrollment', () => {
   const before = enrollBook([], { url: online, title: 'Guide' }, 1000, 'reading').books;
   const touched = touchTrackedBook(before, online, 40000);
-  assert.equal(touched[0].openCount, 2);
+  assert.equal(touched[0].openCount, undefined);
   assert.equal(touched[0].lastOpenedAt, 40000);
   const updated = addReadingSeconds(touched, online, 15);
   assert.equal(updated[0].readSeconds, 15);
@@ -59,7 +59,8 @@ test('explicitly added suffixless online PDFs can still be tracked on revisit', 
     url, title: 'Download endpoint', allowSuffixlessOnline: true
   }, 1000, 'reading').book;
   const next = touchTrackedBook([book], 'https://example.org/download?id=42', 33000);
-  assert.equal(next[0].openCount, 2);
+  assert.equal(next[0].openCount, undefined);
+  assert.equal(next[0].lastOpenedAt,33000);
   assert.equal(addReadingSeconds(next, url, 30)[0].readSeconds, 30);
 });
 
@@ -75,7 +76,8 @@ test('web bookmarks preserve query and fragment, title and kind; track only exac
   assert.equal(findTrackedRecord(books, url).id, book.id);
   assert.equal(enrollBook(books, input, 2000, 'reading').added, false);
   assert.equal(findTrackedRecord(books, 'https://example.org/docs?q=1#/other'), undefined);
-  assert.equal(touchTrackedBook(books, url, 40000)[0].openCount, 2);
+  assert.equal(touchTrackedBook(books, url, 40000)[0].lastOpenedAt, 40000);
+  assert.equal(book.openCount,undefined);
   assert.equal(addReadingSeconds(books, url, 20)[0].readSeconds, 20);
   assert.strictEqual(addReadingSeconds(books, 'https://example.org/docs?q=1#/other', 20), books);
   assert.equal(recordKind({url: 'https://example.org/download?id=1'}), 'pdf');

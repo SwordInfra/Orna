@@ -30,6 +30,7 @@ test('record view keeps sidebar navigation and all filters outside the scrolling
   const css=await readFile('src/styles.css','utf8');
   assert.match(css,/\.library-tabs\s*\{[^}]*flex-direction:\s*column/);
   assert.match(css,/\.records-scroll\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(css,/\.library #view-activity:not\(\[hidden\]\)\s*\{[^}]*overflow-y:\s*auto/);
   assert.match(css,/\.records-header\s*\{[^}]*flex-shrink:\s*0/);
   const js=await readFile('src/library.js','utf8');
   assert.doesNotMatch(js,/\$\('#reading-views'\)\.scrollIntoView/);
@@ -42,7 +43,7 @@ test('all full-library views share the original centered maximum width',async()=
   assert.match(css,/\.library-main\s*\{[^}]*max-width:\s*1180px/);
   assert.match(css,/\.library-main\s*\{[^}]*margin:\s*0 auto/);
   const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
-  for(const selector of ['.library-tabs','#view-records','#view-settings']) {
+  for(const selector of ['.library-tabs','#view-records','#view-activity','#view-settings']) {
     assert.equal(doc.querySelector(selector).parentElement,doc.querySelector('.library-main'));
   }
 });

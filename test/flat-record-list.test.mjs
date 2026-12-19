@@ -15,7 +15,7 @@ test('full records view uses shared page, panel and violet control tokens with d
   }
   assert.match(css,/\.library #view-records \.record-row\s*\{[^}]*border-bottom:\s*1px solid var\(--line\)/);
   assert.match(css,/\.library #view-records :is\(\.record-read,\.reading-status-menu summary,\.category-trigger\)\s*,[\s\S]*?\{[^}]*background:\s*var\(--record-control\)[^}]*border-color:\s*var\(--accent-border\)/);
-  assert.match(css,/\.library:has\(#view-records:not\(\[hidden\]\)\) \.library-tabs \.top-tab.active\s*\{[^}]*background:\s*var\(--record-control\)/);
+  assert.match(css,/\.library:has\(:is\(#view-records,#view-activity\):not\(\[hidden\]\)\) \.library-tabs \.top-tab.active\s*\{[^}]*background:\s*var\(--record-control\)/);
 });
 
 test('record Read and status use equal intrinsic grid tracks and more menu expands only for category editing',async()=>{

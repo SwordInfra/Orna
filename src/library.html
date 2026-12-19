@@ -18,6 +18,7 @@
   <main class="library-main">
     <nav class="top-tabs library-tabs" aria-label="功能">
       <button class="top-tab active" type="button" data-view="records" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m16 5 3-1 4 15-3 1z"/></svg>我的记录</button>
+      <button class="top-tab" type="button" data-view="activity" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M5 15l4-5 4 3 6-8M16 5h3v3"/></svg>阅读足迹</button>
     </nav>
     <nav id="settings-nav" class="settings-nav" aria-label="设置分类" hidden>
       <div class="settings-nav-heading">设置</div>
@@ -51,6 +52,18 @@
         <nav id="pagination" class="record-pagination" aria-label="记录分页" hidden></nav>
         <p id="records-status" class="status" role="status" aria-live="polite"></p>
       </div>
+    </section>
+    <section id="view-activity" class="tab-view activity-view" aria-labelledby="activity-title" hidden>
+      <div class="activity-header"><h2 id="activity-title">阅读足迹</h2><div id="activity-periods" class="activity-periods" role="group" aria-label="统计范围"></div></div>
+      <p id="activity-range" class="activity-range"></p>
+      <div id="activity-metrics" class="activity-metrics"></div>
+      <div class="activity-panel">
+        <div class="activity-panel-heading"><h3>阅读日历</h3><span id="activity-calendar-year" class="activity-label"></span></div>
+        <div class="activity-calendar-scroll"><div id="activity-calendar" class="activity-calendar" role="group" aria-label="阅读日历"></div></div>
+        <div class="activity-calendar-footer"><span id="activity-day-detail" class="activity-label" aria-live="polite"></span><div class="activity-legend"><span>少</span><i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i><span>多</span></div></div>
+      </div>
+      <div class="activity-panel"><div class="activity-panel-heading"><h3>阅读时长趋势</h3></div><div id="activity-trend" class="activity-trend" role="group" aria-label="阅读时长趋势"></div></div>
+      <p class="activity-disclosure">阅读足迹仅在当前设备记录，时长为前台活动估算。</p>
     </section>
     <section id="view-settings" class="tab-view" role="region" aria-labelledby="settings-title" tabindex="0" hidden>
       <div id="settings-mount"></div>

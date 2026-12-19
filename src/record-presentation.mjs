@@ -27,10 +27,6 @@ function lastOpened(time,now){
   const clock=date.toLocaleTimeString(getLocale(),{hour:'2-digit',minute:'2-digit',hour12:false});
   return date.toDateString()===new Date(now).toDateString()?t('今天 {0}',clock):date.toLocaleDateString(getLocale())+' '+clock;
 }
-function duration(seconds=0){
-  const mins=Math.floor(seconds/60);
-  return mins>=60?t('{0} 小时 {1} 分钟',Math.floor(mins/60),mins%60):t('{0} 分钟',mins);
-}
 // The first page is the starting position, not a recorded reading event.
 function pdfPageInfo(book,coverStatus={}){
   const observed=Number.isSafeInteger(book.progress?.page)&&book.progress.page>0;
@@ -75,9 +71,7 @@ export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date
     if(icon)node.append(recordIcon(doc,icon));
     node.append(doc.createTextNode(label));meta.append(node);
   }
-  item('record-open-count',t('打开 {0} 次',book.openCount??0),'eye');
   item('record-last-opened',t('上次打开：{0}',lastOpened(book.lastOpenedAt,now)),'clock');
-  item('record-duration',t('阅读约 {0}',duration(book.readSeconds)));
   if(category)item('record-category-label',category);
   result.append(meta);return result;
 }

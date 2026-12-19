@@ -19,7 +19,7 @@ test('about appears in both interfaces, uses the runtime version and provides re
     assert.equal(doc.querySelector('header #open-about'),null);
     assert.equal(doc.querySelector('#open-settings').textContent.trim(),'设置');
     assert.ok(doc.querySelector('#open-settings').closest('header'));
-    assert.equal(doc.querySelectorAll('.top-tab').length,path.includes('popup')?2:1);
+    assert.equal(doc.querySelectorAll('.top-tab').length,2);
     const settings=installSettings(doc);
     const entry=settings.querySelector('#open-about');
     assert.equal(entry.querySelector('span').textContent,'关于');
