@@ -98,7 +98,9 @@ test('reading activity persists across IndexedDB cutover and stays account-isola
     const now=new Date(2026,11,19,12).getTime();
     let patch=await prepareReadingIncrement(lease,now,30);
     await store.update({...a,readSeconds:30},a,patch);
+    assert.deepEqual(await lease.activityDays(),{'2026-12-19':30});
     await lease.migrate();
+    assert.deepEqual(await lease.activityDays(),{'2026-12-19':30});
     assert.equal((await readReadingActivity(lease,'year',now)).seconds,30);
     const previous=await store.get('a');
     patch=await prepareReadingIncrement(lease,now+30000,30);
@@ -109,5 +111,6 @@ test('reading activity persists across IndexedDB cutover and stays account-isola
     await assert.rejects(readReadingActivity(lease,'year',now),/scope/i);
     const other=await f.open();await other.migrate();
     assert.equal((await readReadingActivity(other,'year',now)).seconds,0);
+    assert.deepEqual(await other.activityDays(),{});
   }finally{f.db.close();}
 });

@@ -33,6 +33,7 @@ export function installReadingActivity(root,{loadSummary}={}){
     root.removeAttribute('aria-busy');
     for(const button of controls)button.setAttribute('aria-pressed',String(button.dataset.period===period));
     q('activity-range').textContent=dates(summary.first,{month:'short',day:'numeric'})+' – '+dates(summary.last,{month:'short',day:'numeric',year:'numeric'});
+    q('activity-disclosure').textContent=t(summary.cloud==='synced'?'包含已同步及本机待同步的阅读足迹，时长为前台活动估算。':summary.cloud==='pending'?'正在等待云同步，目前显示本机阅读足迹。':'阅读足迹仅在当前设备记录，时长为前台活动估算。');
     const metrics=[
       ['阅读时长',duration(summary.seconds)],['活跃天数',formatNumber(summary.activeDays)],
       ['日均阅读时长',duration(summary.activeDays?Math.round(summary.seconds/summary.activeDays):0)],['累计阅读时长',duration(summary.totalSeconds)]

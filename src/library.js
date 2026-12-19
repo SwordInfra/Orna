@@ -102,7 +102,7 @@ function show(view) {
   });
   $('#view-records').hidden = view !== 'records';
   $('#view-activity').hidden = view !== 'activity';
-  if(view==='activity')void activityView.refresh();
+  if(view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
   $('#settings-nav').hidden = view !== 'settings';
@@ -419,7 +419,7 @@ function renderCover(book, target) {
 }
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
-  if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)))void activityView.refresh();
+  if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)||changes.ornaCloudProgressV1?.oldValue?.mode!==changes.ornaCloudProgressV1?.newValue?.mode))void activityView.refresh();
   if(changes.libraryReset){load(true).catch(console.error);return;}
   librarySnapshot.invalidate(changes);
   if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);
@@ -427,7 +427,7 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
 load().catch(console.error);
 
 command('refresh-native-progress').catch(()=>{});
-window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity')void activityView.refresh();});
+window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}});
 
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){

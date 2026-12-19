@@ -2,6 +2,7 @@ import {scopedReaderAllowed} from './reader/runtime.mjs';
 import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} from './reader/route.mjs';
 import {pageFromAnchor} from './reader/model.mjs';
 import {readerSource,readerPermissionOrigin,switchEnrolledPdf} from './reader/source.mjs';
+import {prepareReadingSyncIncrement} from './cloud-reading-activity.mjs';
 import {prepareReadingIncrement,readingSampleInterval} from './reading-activity.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
@@ -46,7 +47,7 @@ const DEFAULT_SHELF = 'reading';
 const ALARM_NAME = 'reading-tick';
 const CLOUD_ALARM='orna-cloud-progress';
 const SETTINGS_ALARM='orna-cloud-settings';
-const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress}=services;
+const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity}=services;
 const readerBase=chrome.runtime.getURL('src/reader/reader.html');
 const readerHandoffs=createCloudReaderHandoffs();
 const readerRoute={base:readerBase,accessId:services.lease.accessId};
@@ -56,10 +57,19 @@ const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   return cloudProgress.sync({bookIds,signal});
 },{background:true}));
 const visualProgress=getBrowserAdapter().visualProgress?.(chrome,{getScope:()=>pdfStorage.sessionScope(),onChanged:(before,next)=>cloudLifecycle.mark(changedOnlineIds(before,next))});
+let activitySync=null;
+function scheduleActivitySync({force=false}={}){
+  if(services.lease.owner==='guest')return Promise.resolve();
+  if(!activitySync)activitySync=serialWrite(signal=>cloudReadingActivity.sync({force,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])}),{background:true})
+    .catch(()=>{}).finally(()=>{activitySync=null;});
+  return activitySync;
+}
 async function syncCloudFallback(){
   await ready;
   await cloudLifecycle.flush();
-  const result=await serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});
+  let result;
+  try{result=await serialWrite(async signal=>{await ready;return cloudProgress.sync({all:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});},{background:true});}
+  finally{void scheduleActivitySync();}
   // A restored record can arrive before settings/identity are ready. Retry
   // failed thumbnail downloads after a successful catalog synchronization.
   if(result?.mode==='orna_cloud'){
@@ -314,6 +324,7 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
         before.mode!=='orna_cloud'||limitsExpanded(before.entitlementLimits,after.entitlementLimits)||
         after.localEnabled&&!before.localEnabled||after.onlineArchiveEnabled&&!before.onlineArchiveEnabled))
       void scheduleLibrarySync().catch(()=>{});
+    if(after?.mode==='orna_cloud'&&before?.mode!=='orna_cloud')void scheduleActivitySync({force:true});
     return result;
   },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
   return settingsRefresh;
@@ -482,6 +493,11 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const latest=await chrome.tabs.get(tab.id);
       if(latest.url!==tab.url||!latest.active||scope&&await pdfStorage.sessionScope()!==scope)return {reader:null};
       return {reader:matchTrackedPdfTab(book?[book]:[],latest,scope)?{bookId:book.id,scope}:null};
+    }
+    case 'refresh-reading-activity': {
+      // Return immediately: the page uses the durable local snapshot.
+      void scheduleActivitySync();
+      return {};
     }
     case 'refresh-native-progress': {
       const native=await refreshNativeProgress(false,signal);
@@ -825,6 +841,7 @@ async function readingTick() {
     const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
     const patch=await prepareReadingIncrement(services.storage,now,elapsed);
+    if(services.lease.owner!=='guest')Object.assign(patch,await prepareReadingSyncIncrement(services.storage,now,elapsed));
     const book=activeElapsed>=2?{...current,readSeconds:(current.readSeconds||0)+Math.round(activeElapsed)}:current;
     const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
     await records.update(next,current,patch);
@@ -864,7 +881,9 @@ listen(chrome.runtime.onMessage,(message,sender,reply)=>{
       result=serialWrite(async signal=>{await ready;return cloudProgress[message.type](signal);},{background:message.type==='status'});
     }
     return result;
-  }).then(async value=>{await assertActive();reply({ok:true,...value});}).catch(()=>reply({ok:false}));
+  }).then(async value=>{await assertActive();reply({ok:true,...value});
+    if(['sync','consent','attach'].includes(message.type))void scheduleActivitySync({force:true});
+  }).catch(()=>reply({ok:false}));
   return true;
 });
 listen(chrome.alarms.onAlarm,alarm => {
