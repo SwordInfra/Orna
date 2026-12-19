@@ -110,3 +110,28 @@ test('native Chrome acceptance reads the current epoch session and not the previ
     assert.deepEqual((await f.browser.storage.session.get(key))[key],legacy);
   }finally{a?.dispose();b?.dispose();again?.dispose();globalThis.chrome=original;}
 });
+
+test('reading activity requests use the active account credential and cannot follow an account switch',async()=>{
+  const {prepareReadingIncrement,readReadingActivity}=await import('../src/reading-activity.mjs');
+  const {prepareReadingSyncIncrement}=await import('../src/cloud-reading-activity.mjs');
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.open(),now=Date.now();let calls=0;
+  f.network(async(url,opts)=>{
+    assert.equal(url,'https://swordlab.dev/api/orna/v1/reading-activity/sync');
+    assert.equal(opts.headers.Authorization,'Bearer '+'a'.repeat(43));
+    const body=JSON.parse(opts.body);calls++;
+    return Response.json({reset_version:0,summaries:body.mutation_id?[{period:'ALL',read_seconds:30,active_days:1}]:[],...(body.mutation_id?{ack:body.mutation_id}:{})});
+  });
+  await a.storage.set({...await prepareReadingIncrement(a.storage,now,30),...await prepareReadingSyncIncrement(a.storage,now,30)});
+  await a.storage.set({[CLOUD_KEY]:{userId:'A',mode:'off'}});
+  await a.cloudReadingActivity.sync({force:true});assert.equal(calls,2);
+  assert.equal((await readReadingActivity(a.storage,'year',now)).totalSeconds,30);
+  await f.login('B','b1');
+  await assert.rejects(a.cloudReadingActivity.sync({force:true}),/scope/i);
+  const b=await f.open();assert.equal((await readReadingActivity(b.storage,'year',now)).totalSeconds,0);
+  f.network(async(url,opts)=>{assert.equal(opts.headers.Authorization,'Bearer '+'b'.repeat(43));calls++;return Response.json({reset_version:0,summaries:[]});});
+  await b.cloudReadingActivity.sync({force:true});assert.equal(calls,3);
+  await f.raw.remove(ACCOUNT_KEY);await f.raw.set({[ACCOUNT_EPOCH_KEY]:'guest'});
+  const guest=await f.open();await guest.cloudReadingActivity.sync({force:true});assert.equal(calls,3);
+  a.dispose();b.dispose();guest.dispose();
+});

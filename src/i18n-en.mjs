@@ -488,5 +488,6 @@ export const EN = Object.freeze({
   "少": "Less",
   "多": "More",
   "{0} 秒": "{0} sec",
-  "阅读足迹仅在当前设备记录，时长为前台活动估算。": "Activity is recorded on this device only; times are estimated from foreground activity."
+  "包含已同步及本机待同步的阅读足迹，时长为前台活动估算。": "Includes synced and locally pending activity; times are estimated from foreground activity.",
+  "正在等待云同步，目前显示本机阅读足迹。": "Waiting for Cloud Sync. Showing activity on this device.",
 });

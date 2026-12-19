@@ -28,6 +28,10 @@ const server=createServer(async(req,res)=>{
   if(commercial&&await commercial.handle(req,json,user))return;
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
+  if(req.url==='/api/orna/v1/reading-activity/sync'){
+    let body='';for await(const part of req)body+=part;const input=JSON.parse(body);
+    return json({reset_version:0,summaries:user==='A'?[{period:'ALL',read_seconds:120,active_days:1}]:[],...(input.mutation_id?{ack:input.mutation_id}:{})});
+  }
   if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
   if(req.url==='/api/orna/v1/account/heartbeat')return json({enabled:true});
   if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
@@ -85,6 +89,7 @@ try{
   assert.equal((await books()).length,0);
   let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
   await firstLogin.locator('#category-filter .category-trigger').waitFor();
+  assert.equal(await firstLogin.locator('[data-view=activity]').isVisible(),false);
   firstLogin=await setFixtureCredential(firstLogin,{user:{id:'A',name:'A',email:'A@test.invalid'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:A',expiresAt:Date.now()+3600000});
   const status=await waitForAsync(firstLogin,async()=>{
     const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
@@ -107,6 +112,49 @@ try{
   const library=await context.newPage();await library.goto(origin+'/src/library.html');
   const second=await context.newPage();await second.goto(origin+'/src/library.html');
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
+  {
+    const page=library;
+    await page.setViewportSize({width:1280,height:720});
+    // Activity is a signed-in peer library page: the navigation remains on the left,
+    // the dashboard alone scrolls, and My Records retains its existing layout.
+    assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
+    assert.ok(await page.evaluate(()=>{
+      const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
+      return tabs.length===2&&tabs.every(tab=>tab.width>0&&tab.height>0)&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right;
+    }),'signed-in tabs are aligned vertically');
+    await page.locator('[data-view="activity"]').click();
+    await page.locator('#activity-metrics .activity-value').nth(3).filter({hasText:'2 min'}).waitFor({timeout:20000});
+    assert.ok(requests.some(r=>r.path==='/api/orna/v1/reading-activity/sync'&&r.user==='A'));
+    await page.locator('#activity-metrics .activity-metric').nth(3).waitFor();
+    assert.equal(await page.locator('#view-records').isVisible(),false);
+    assert.equal(await page.locator('[data-view="activity"]').getAttribute('aria-selected'),'true');
+    assert.equal(await page.locator('[data-view="records"]').getAttribute('aria-selected'),'false');
+    await page.setViewportSize({width:1280,height:540});
+    const activityBounds=()=>page.evaluate(()=>{
+      const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+      const view=document.querySelector('#view-activity'),rect=view.getBoundingClientRect();
+      return {sidebar:nav.right<=rect.left,navTop:nav.top,navBottom:nav.bottom,scrollable:view.scrollHeight>view.clientHeight};
+    });
+    const activityBefore=await activityBounds();
+    assert.equal(activityBefore.sidebar,true);
+    assert.equal(activityBefore.scrollable,true);
+    const activityPane=await page.locator('#view-activity').boundingBox();
+    await page.mouse.move(activityPane.x+activityPane.width/2,activityPane.y+activityPane.height/2);
+    await page.mouse.wheel(0,10000);
+    await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
+    assert.deepEqual(await activityBounds(),activityBefore);
+    assert.equal(await page.evaluate(()=>window.scrollY),0);
+    await page.setViewportSize({width:600,height:680});
+    assert.ok(await page.evaluate(()=>{
+      const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+      const view=document.querySelector('#view-activity').getBoundingClientRect();
+      return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth;
+    }));
+    await page.setViewportSize({width:1280,height:720});
+    await page.locator('[data-view="records"]').click();
+    assert.equal(await page.locator('#view-activity').isVisible(),false);
+    console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
+  }
   // Token expiry alone must not clear the two open views.
   await control.evaluate(async()=>{
     const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
@@ -120,6 +168,7 @@ try{
     await page.getByText('A secret',{exact:true}).first().waitFor({state:'detached'});
     await page.locator('#category-filter .category-trigger').waitFor();
     assert.equal(await page.getByText('A secret',{exact:true}).count(),0);
+    assert.equal(await page.locator('[data-view=activity]').isVisible(),false);
   }
   assert.equal((await books()).length,0);
   assert.equal((await send('open-record',{bookId:created.book.id})).ok,false);

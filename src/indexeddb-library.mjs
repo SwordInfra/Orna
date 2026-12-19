@@ -1,6 +1,6 @@
 // Transactional account-owned storage core. Not wired into the worker until
 // the migration and invalidation protocols are implemented and accepted.
-import {isActivityKey} from './reading-activity.mjs';
+import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
 import {recordSource} from './core.mjs';
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
@@ -170,6 +170,9 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async records=>(await Promise.all(ids.map(id=>request(records.get([owner,id]))))).filter(Boolean).map(r=>r.book));
     },
     list:()=>guarded('readonly',async records=>(await request(records.index('membership').getAll(range([owner])))).map(r=>r.book)),
+    activityDays:()=>guarded('readonly',async(_records,_state,meta)=>Object.fromEntries(
+      (await request(meta.getAll(keyRange.bound([owner,ACTIVITY_PREFIX],[owner,ACTIVITY_PREFIX+'\uffff']))))
+        .filter(row=>isLocalActivityDay(row.key)&&row.value?.seconds>0).map(row=>[row.key.slice(ACTIVITY_PREFIX.length),row.value.seconds]))),
     async getMetadata(keys){
       keys.forEach(validateMetadata);
       return guarded('readonly',async(_records,_state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>request(meta.get([owner,key]))))).filter(Boolean).map(r=>[r.key,r.value])));

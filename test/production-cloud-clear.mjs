@@ -26,14 +26,14 @@ function knownFixture(p){
  return false;
 }
 function validStatus(s){
- return !!s&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads'].every(k=>counter(s.remaining?.[k]));
+ return !!s&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads','activity'].every(k=>counter(s.remaining?.[k]));
 }
 // These exact historical production CI runs were independently matched to
 // retained progress hashes during a read-only audit on 2026-12-13.
 const historicalProgressRuns=['47053567144-1','46799839769-1'];
 export function assertDisposableLibrary(data,status,ownerId){
  const counts=validateExport(data);
- if(!validStatus(status)||status.clearing||status.remaining.uploads!==0||
+ if(!validStatus(status)||status.clearing||status.remaining.uploads!==0||status.remaining.activity!==0||counts.activityDays!==0||
   status.remaining.catalog!==data.catalog.length||status.remaining.progress!==data.progress.length||
   counts.records<1||!data.catalog.every(row=>knownFixture(row.payload)))throw inventoryError();
  const keys=new Set(data.catalog.map(row=>row.progress_key).filter(Boolean));
@@ -49,11 +49,11 @@ export function assertDisposableLibrary(data,status,ownerId){
 export function assertUnchangedStatus(before,after){
  if(!validStatus(before)||!validStatus(after)||before.reset_version!==after.reset_version||
   before.settings_updated_at!==after.settings_updated_at||before.clearing!==after.clearing||
-  ['catalog','progress','uploads'].some(k=>before.remaining[k]!==after.remaining[k]))throw Error('Fixture inventory changed; refusing to clear');
+  ['catalog','progress','uploads','activity'].some(k=>before.remaining[k]!==after.remaining[k]))throw Error('Fixture inventory changed; refusing to clear');
 }
 export function assertClearedStatus(before,after){
  if(!validStatus(before)||!validStatus(after)||after.clearing||after.reset_version!==before.reset_version+1||
-  after.settings_updated_at===null||['catalog','progress','uploads'].some(k=>after.remaining[k]!==0))throw Error('Cloud clear did not complete');
+  after.settings_updated_at===null||['catalog','progress','uploads','activity'].some(k=>after.remaining[k]!==0))throw Error('Cloud clear did not complete');
 }
 async function json(response,label){
  if(!response.ok())throw Error(label+' returned HTTP '+response.status());
@@ -120,7 +120,7 @@ export async function verifyProductionClear({email,password,approved}){
   if(!allowedStart)throw Error('Clear start was not observed');
   assertClearedStatus(before,await status());
   const after=validateExport(await downloadMetadata(page,password));
-  if(after.records||after.categories||after.progress)throw Error('Metadata still exists after clear');
+  if(after.records||after.categories||after.progress||after.activityDays)throw Error('Metadata still exists after clear');
   const current=(await session())?.user,finalBilling=await billing();
   if(current?.id!==owner.id||!current.emailVerified||finalBilling.effective_plan!==initialBilling.effective_plan||
    JSON.stringify(finalBilling.subscription)!==JSON.stringify(initialBilling.subscription))throw Error('Account or subscription changed during clear');

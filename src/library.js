@@ -1,5 +1,5 @@
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
-import {installReadingActivity} from './reading-activity-ui.mjs';
+import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
@@ -60,10 +60,11 @@ const state = {
   view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
   categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
-const activityView=installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
+const activityAvailable=configureReadingActivityTab($('[data-view=activity]'),pageLibrary.signedIn);
+const activityView=activityAvailable?installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
   const value=await readReadingActivity(libraryApi.storage.local,period,now);
   await pageLibrary.assertActive();return value;
-}});
+}}):null;
 const recordView=installRecordView($('#record-view-switch'),window.localStorage,()=>{
   state.page=1;
   resetRecordScroll();
@@ -91,6 +92,7 @@ async function command(type, params = {}) {
 }
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function show(view) {
+  if(view==='activity'&&!activityAvailable)return;
   const enteringSettings=view==='settings'&&state.view!=='settings';
   const previousView=state.view;
   if (previousView==='records'&&view!=='records') recordsScrollTop=$('#records-scroll').scrollTop;
@@ -102,7 +104,7 @@ function show(view) {
   });
   $('#view-records').hidden = view !== 'records';
   $('#view-activity').hidden = view !== 'activity';
-  if(view==='activity')void activityView.refresh();
+  if(view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
   $('#settings-nav').hidden = view !== 'settings';
@@ -427,7 +429,7 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
 load().catch(console.error);
 
 command('refresh-native-progress').catch(()=>{});
-window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity')void activityView.refresh();});
+window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}});
 
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){

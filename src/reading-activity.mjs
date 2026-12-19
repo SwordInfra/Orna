@@ -2,9 +2,13 @@
 // No document identifiers or contributions are persisted in activity rows.
 // Summary updates are committed with the existing reading-status evidence.
 export const ACTIVITY_PREFIX='readingSummary:';
+export const CLOUD_ACTIVITY_PREFIX='readingCloudSummary:';
+export const READING_SYNC_KEY='readingActivitySyncV1';
 const PERIOD=/^(ALL|\d{4}(?:-\d{2}(?:-\d{2})?|-W\d{2})?)$/;
 export const activityKey=period=>ACTIVITY_PREFIX+period;
-export const isActivityKey=key=>typeof key==='string'&&key.startsWith(ACTIVITY_PREFIX)&&PERIOD.test(key.slice(ACTIVITY_PREFIX.length));
+export const cloudActivityKey=period=>CLOUD_ACTIVITY_PREFIX+period;
+export const isLocalActivityDay=key=>typeof key==='string'&&key.startsWith(ACTIVITY_PREFIX)&&/^\d{4}-\d{2}-\d{2}$/.test(key.slice(ACTIVITY_PREFIX.length));
+export const isActivityKey=key=>key===READING_SYNC_KEY||typeof key==='string'&&[ACTIVITY_PREFIX,CLOUD_ACTIVITY_PREFIX].some(prefix=>key.startsWith(prefix)&&PERIOD.test(key.slice(prefix.length)));
 const empty=()=>({seconds:0,activeDays:0});
 const pad=n=>String(n).padStart(2,'0');
 export function readingDate(value){
@@ -25,7 +29,7 @@ export function readingSampleInterval(previous,current){
   const seconds=(current.time-previous.time)/1000;
   return Number.isFinite(seconds)&&seconds>=2&&seconds<=35?seconds:0;
 }
-function splitTick(now,seconds){
+export function splitTick(now,seconds){
   if(!Number.isFinite(now)||!Number.isFinite(seconds)||seconds<=0||seconds>35)return [];
   let remaining=Math.round(seconds),end=now;
   const segments=[];
@@ -39,16 +43,16 @@ function splitTick(now,seconds){
   }
   return segments;
 }
-export async function prepareReadingIncrement(storage,now,seconds){
+export async function prepareReadingIncrement(storage,now,seconds,keyFor=activityKey){
   const segments=splitTick(now,seconds);
   if(!segments.length)return {};
-  const keys=[...new Set(segments.flatMap(s=>periodsForDay(s.day)))].map(activityKey);
+  const keys=[...new Set(segments.flatMap(s=>periodsForDay(s.day)))].map(keyFor);
   const values=await storage.get(keys),patch={};
   for(const key of keys)patch[key]=values[key]??empty();
   for(const segment of segments){
-    const firstDay=patch[activityKey(segment.day)].seconds===0;
+    const firstDay=patch[keyFor(segment.day)].seconds===0;
     for(const period of periodsForDay(segment.day)){
-      const key=activityKey(period),summary=patch[key];
+      const key=keyFor(period),summary=patch[key];
       patch[key]={seconds:summary.seconds+segment.seconds,activeDays:summary.activeDays+Number(firstDay)};
     }
   }
@@ -67,15 +71,25 @@ function dayRange(first,last){
   for(const d=new Date(first);d<=last;d.setDate(d.getDate()+1))result.push(readingDate(d));
   return result;
 }
+// The server returns exactly this bounded period window (zero rows omitted).
+export function snapshotPeriods(day){
+  const today=new Date(day+'T12:00:00'),year=today.getFullYear();
+  const first=new Date(year,0,1),last=new Date(year,11,31);
+  return [...new Set([...dayRange(first,last),...dayRange(start('week',today),today),
+    ...Array.from({length:12},(_,i)=>year+'-'+pad(i+1)),String(year),periodsForDay(day)[1],'ALL'])];
+}
 export async function readReadingActivity(storage,period,now=Date.now()){
   const today=new Date(now),first=start(period,today),annualDays=dayRange(start('year',today),today);
   const selectedDays=dayRange(first,today);
   const monthly=Array.from({length:today.getMonth()+1},(_,i)=>today.getFullYear()+'-'+pad(i+1));
   const selectedPeriod=periodsForDay(readingDate(today))[{week:1,month:2,year:3}[period]];
   const trendPeriods=period==='year'?monthly:selectedDays;
-  const keys=[...new Set([...annualDays,...trendPeriods,selectedPeriod,'ALL'])].map(activityKey);
-  const values=await storage.get(keys),summary=values[activityKey(selectedPeriod)]??empty();
-  const project=date=>({date,seconds:values[activityKey(date)]?.seconds||0});
+  const meta=await storage.get(READING_SYNC_KEY);
+  const synced=meta[READING_SYNC_KEY]?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
+  const keyFor=synced?cloudActivityKey:activityKey;
+  const keys=[...new Set([...annualDays,...trendPeriods,selectedPeriod,'ALL'])].map(keyFor);
+  const values=await storage.get(keys),summary=values[keyFor(selectedPeriod)]??empty();
+  const project=date=>({date,seconds:values[keyFor(date)]?.seconds||0});
   return {...summary,first:readingDate(first),last:readingDate(today),days:annualDays.map(project),
-    trend:trendPeriods.map(project),totalSeconds:values[activityKey('ALL')]?.seconds||0};
+    trend:trendPeriods.map(project),totalSeconds:values[keyFor('ALL')]?.seconds||0,cloud:synced?'synced':'pending'};
 }

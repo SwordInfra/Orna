@@ -1,11 +1,12 @@
 // Build a single set of account-bound domain services per authentication
 // epoch. No asynchronous operation may follow the active account into a
 // different namespace, even when the same record ID exists in both.
-import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential,cloudCredential} from './account-client.mjs';
 import {isLibraryStorageKey} from './account-library-storage.mjs';
 import {openApplicationLibrary} from './application-library.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
+import {createCloudReadingActivity} from './cloud-reading-activity.mjs';
 import {createCloudProgress} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {createPdfStorage} from './cloud-pdf-storage.mjs';
@@ -19,7 +20,20 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   const pdfStorage=createPdfStorage(browser,fetcher,{authorizedFetch,onSettingsInvalidated,onLocalEnabled});
   const pdfMetadata=createCloudPdfMetadata(browser,fetcher,{authorizedFetch,cache,getScope:()=>pdfStorage.sessionScope(),onMissingCount});
   const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
-  return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cache};
+  const activityCredential=async()=>{
+    const c=cloudCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+    return c?.user?.id?c:null;
+  };
+  const cloudReadingActivity=createCloudReadingActivity(storage,{enabled:activityCredential,request:async(body,signal)=>{
+    const c=await activityCredential();
+    if(!c)throw Error('Reading activity cloud sync disabled');
+    return authorizedFetch('https://swordlab.dev/api/orna/v1/reading-activity/sync',{
+      method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},
+      body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',
+      signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)
+    },c);
+  }});
+  return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity,cache};
 }
 
 export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,openLibrary=openApplicationLibrary,...options}={}){
@@ -50,6 +64,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   // These are browser/profile preferences, not account library contents.
   const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
   const storage={
+    async activityDays(){await assertActive();const days=await lease.activityDays();await assertActive();return days;},
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];
       if(!list.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)||key===ACCOUNT_KEY))throw Error('Invalid account library key');

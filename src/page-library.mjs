@@ -57,5 +57,5 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   const events={addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)};
   const api={...browser,runtime:{...browser.runtime,sendMessage:send},storage:{...browser.storage,local:lease,onChanged:events}};
   try{await assertActive();}catch(error){dispose();throw error;}
-  return {api,send,assertActive,cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose};
+  return {api,send,assertActive,signedIn:lease.owner!=='guest',cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose};
 }
