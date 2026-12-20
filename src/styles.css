@@ -1092,3 +1092,137 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .activity-disclosure { color:var(--muted); margin:0; }
 @media(max-width:900px) { .activity-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .activity-view { padding:18px 16px !important; } }
 @media(max-width:520px) { .activity-header h2 { font-size:20px; } .activity-panel { padding:15px; } .activity-metric { padding:13px; } .activity-value { font-size:19px; } .activity-plot { gap:2px; } .activity-bar-label { font-size:9px; } }
+
+
+/* Approved records V2: identity, source and reading are the same DOM in both
+   views. Only the grid placement changes; popup metadata is unaffected. */
+:root { --record-quiet:#f8f6fb; --reading-line:#e8e3ed; --record-meta-ink:#736b80; }
+:root[data-theme=dark] { --record-quiet:#2d2639; --reading-line:#443951; --record-meta-ink:#bdb2d0; }
+.library #view-records .record-row {
+  grid-template-columns:62px minmax(0,1fr) minmax(184px,218px) 105px;
+  grid-template-areas:"cover name reading actions" "cover source reading actions";
+  gap:0 15px; padding:15px 0; min-height:116px; align-items:center;
+}
+#view-records :is(.record-row,.record-card) > .cover-read-wrap { grid-area:cover; align-self:center; }
+#view-records .record-row .record-cover { width:62px; height:87px; box-shadow:none; border-radius:5px; }
+#view-records .record-name { grid-area:name; display:grid; gap:5px; min-width:0; align-self:end; margin-bottom:6px; }
+#view-records .record-name .inline-title-editor { align-items:center; gap:3px; height:auto; min-width:0; }
+#view-records .record-name .record-title-link { font:inherit; font-size:15px; font-weight:650; letter-spacing:-.13px; line-height:1.4; text-align:left; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink); border:0; padding:0; background:transparent; }
+#view-records .record-name .record-title-link:hover { color:var(--accent-dark); }
+#view-records .record-name .title-edit-button { width:22px; height:22px; flex:0 0 22px; opacity:.72; color:var(--muted-icon); }
+#view-records .record-name .title-edit-button:is(:hover,:focus-visible) { opacity:1; }
+#view-records .record-category-line { display:flex; align-items:center; min-width:0; }
+#view-records .record-category-line .category-picker { min-width:0; max-width:100%; }
+.library #view-records .record-category-line .category-trigger { display:inline-flex; justify-content:flex-start; gap:5px; width:auto; max-width:100%; height:21px; padding:3px 7px; border:1px solid transparent; border-radius:5px; background:var(--accent-pale); color:var(--accent-dark); font-size:11px; font-weight:550; line-height:1; white-space:nowrap; }
+#view-records .record-category-line .category-trigger svg { width:12px; height:12px; flex:none; color:currentColor; }
+#view-records .record-category-line .category-trigger > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.library #view-records .record-category-line .category-trigger.uncategorized { background:var(--record-quiet); color:var(--muted); font-weight:400; }
+.library #view-records .record-category-line .category-trigger:is(:hover,[aria-expanded=true]) { background:var(--accent-soft); border-color:var(--accent-border); }
+#view-records .record-descriptor { grid-area:source; display:flex; align-items:center; gap:7px; min-width:0; align-self:start; height:25px; }
+#view-records .record-source-group { display:inline-flex; align-items:center; flex:none; gap:3px; }
+#view-records .record-source-group .source-tag { display:inline-flex; align-items:center; gap:4px; background:none; padding:0; color:var(--muted); font-size:11px; white-space:nowrap; }
+#view-records .record-source-group .source-tag svg { width:13px; height:13px; }
+#view-records .record-source-group .pdf-cloud-icon { width:14px; height:14px; flex-basis:14px; }
+#view-records .record-origin { flex:1 1 auto; display:flex; align-items:center; gap:4px; height:24px; min-width:0; max-width:100%; padding-left:7px; position:relative; background:none; border:0; }
+#view-records .record-origin::before { content:""; position:absolute; left:0; top:7px; bottom:7px; border-left:1px solid var(--line); }
+#view-records .record-origin .file-origin { flex:0 1 auto; min-width:0; font-size:11px; color:var(--record-meta-ink); line-height:1.35; }
+.record-copy { display:grid; place-items:center; flex:0 0 23px; width:23px; height:23px; padding:0; color:var(--muted-icon); background:transparent; border:0; border-radius:5px; }
+.record-copy svg { width:13px; height:13px; color:currentColor; }
+.record-copy:is(:hover,:focus-visible) { color:var(--accent-dark); background:var(--accent-pale); }
+.record-copy.copied { color:var(--success); background:var(--success-bg); }
+#view-records .record-reading { grid-area:reading; display:grid; gap:6px; min-width:0; align-content:center; align-self:center; padding-left:14px; border-left:1px solid var(--reading-line); }
+.record-reading .reading-top { display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; gap:4px; min-width:0; font-variant-numeric:tabular-nums; }
+.library #view-records .record-reading .record-status-menu > summary { display:flex; align-items:center; gap:4px; width:auto; min-width:0; height:auto; min-height:0; padding:1px 0; background:transparent; border:0; border-radius:4px; }
+.library #view-records .record-reading .record-status-menu > summary:is(:hover,:focus-visible) { background:var(--accent-pale); }
+.library #view-records .record-reading .reading-state { font-size:11px; font-weight:550; color:var(--accent-dark); }
+.library #view-records .record-reading .reading-state[data-state=unread] { color:var(--muted); }
+.library #view-records .record-reading .reading-state[data-state=finished] { color:var(--success); }
+.library #view-records .record-reading .reading-state[data-state=finished]::before { background:var(--success); }
+.library #view-records .record-reading .status-chevron { font-size:11px; color:var(--muted-icon); }
+.record-reading .record-progress-percent { font-size:12px; font-weight:650; color:var(--accent-dark); white-space:nowrap; }
+.record-reading .record-progress-track,.record-reading .record-track-placeholder { width:100%; height:4px; }
+.record-reading .reading-bottom { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:8px; min-width:0; margin:0; font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--record-meta-ink); }
+.record-reading .pdf-reading-progress { flex:none; white-space:nowrap; color:var(--muted); font-weight:400; }
+.record-reading .record-last-opened { display:flex; justify-content:flex-end; align-items:center; gap:4px; min-width:0; font-size:10px; flex:0 1 auto; }
+.record-reading .record-last-opened-caption { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.record-reading .record-last-opened svg { width:12px; height:12px; flex:none; }
+#view-records .record-actions { grid-area:actions; display:flex; align-items:center; justify-content:flex-end; gap:5px; align-self:center; }
+.library #view-records .record-actions .record-read { width:72px; min-width:0; height:30px; min-height:30px; padding:0 8px; border:1px solid transparent; background:var(--accent-pale); color:var(--accent-dark); font-size:12px; font-weight:550; }
+.library #view-records .record-actions .record-read:hover { border-color:var(--accent-border); background:var(--accent-soft); }
+.library #view-records .record-actions .record-more-menu > summary { display:grid; place-items:center; box-sizing:border-box; width:27px; height:30px; min-width:0; padding:0; border:0; border-radius:5px; background:transparent; color:var(--muted-icon); }
+.library #view-records .record-actions .record-more-menu > summary:is(:hover,:focus-visible),.library #view-records .record-actions .record-more-menu[open] > summary { background:var(--accent-pale); color:var(--accent-dark); }
+.library #view-records .record-grid { gap:12px; }
+.library #view-records .record-card { display:grid; grid-template-columns:46px minmax(0,1fr) 22px; grid-template-areas:"cover name actions" "source source source" "reading reading reading"; grid-template-rows:66px 25px minmax(57px,auto); gap:9px 7px; padding:12px; min-height:190px; border-radius:9px; align-items:start; }
+#view-records .record-card > .cover-read-wrap { align-self:start; }
+#view-records .record-card .record-cover { width:46px; height:66px; border-radius:5px; }
+#view-records .record-card .record-name { grid-template-rows:36px 21px; gap:5px; align-self:start; margin:0; align-content:start; }
+#view-records .record-card .record-name .inline-title-editor { align-items:flex-start; gap:2px; min-height:0; }
+#view-records .record-card .record-name .record-title-link { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:13px; line-height:1.42; max-height:2.84em; letter-spacing:-.05px; white-space:normal; overflow-wrap:anywhere; }
+#view-records .record-card .record-name .title-edit-button { width:17px; flex-basis:17px; height:18px; }
+#view-records .record-card .record-name .title-edit-button svg { width:12px; height:12px; }
+.library #view-records .record-card .record-category-line .category-trigger { font-size:10px; padding:3px 6px; }
+#view-records .record-card .record-category-line .category-trigger svg { width:11px; height:11px; }
+#view-records .record-card .record-descriptor { gap:5px; }
+#view-records .record-card .record-source-group .source-tag { font-size:10px; gap:3px; }
+#view-records .record-card .record-source-group .source-tag svg { display:none; }
+#view-records .record-card .record-source-group .pdf-cloud-icon { width:13px; height:13px; flex-basis:13px; }
+#view-records .record-card .record-origin { padding-left:5px; }
+#view-records .record-card .record-origin .file-origin { font-size:10px; }
+#view-records .record-card .record-copy { width:21px; flex-basis:21px; }
+#view-records .record-card .record-reading { align-self:stretch; border-left:0; border-top:1px solid var(--reading-line); padding:8px 0 0; gap:6px; }
+#view-records .record-card .reading-bottom { gap:5px; }
+#view-records .record-card .record-last-opened svg { display:none; }
+#view-records .record-card .record-actions { align-self:start; }
+#view-records .record-card .record-actions .record-read { display:none; }
+.library #view-records .record-card .record-actions .record-more-menu > summary { width:22px; height:22px; }
+.record-detail-fields { display:grid; gap:13px; }
+.record-detail-field { display:grid; gap:5px; min-width:0; }
+.record-detail-label { font-size:11px; color:var(--muted); }
+.record-detail-field select { width:100%; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); padding:6px 8px; font-size:12px; }
+.record-detail-field .record-reading { display:grid; gap:6px; }
+.record-full-address { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; border:1px solid var(--line); border-radius:7px; padding:9px; }
+.record-full-address code { flex:1; min-width:0; font:inherit; font-size:12px; overflow-wrap:anywhere; user-select:all; }
+.record-full-address .record-copy { background:var(--accent-pale); color:var(--accent-dark); }
+@media(min-width:861px) and (max-width:1050px) {
+ .library #view-records .record-row { grid-template-columns:55px minmax(0,1fr) minmax(160px,180px) 94px; column-gap:10px; }
+ #view-records .record-row .record-cover { width:55px; height:78px; }
+ #view-records .record-row .record-reading { padding-left:10px; }
+ .library #view-records .record-actions .record-read { width:65px; }
+ .library #view-records .record-row .record-more-menu > summary { width:24px; }
+ #view-records .record-row .record-last-opened svg { display:none; }
+}
+@media(max-width:860px) {
+ .library #view-records .record-row { grid-template-columns:56px minmax(0,1fr) 92px; grid-template-areas:"cover name actions" "cover source actions" "cover reading reading"; gap:0 12px; min-height:125px; padding:13px 0; align-items:start; }
+ #view-records .record-row > .cover-read-wrap { align-self:start; }
+ #view-records .record-row .record-cover { width:56px; height:79px; }
+ #view-records .record-row .record-name { gap:4px; margin-bottom:3px; }
+ #view-records .record-row .record-descriptor { height:24px; }
+ #view-records .record-row .record-reading { padding:4px 0 0; border:0; align-self:start; gap:4px; }
+ #view-records .record-row .record-actions { align-self:start; }
+ .library #view-records .record-actions .record-read { width:63px; }
+}
+@media(max-width:650px) {
+ .library #view-records .record-row { grid-template-columns:48px minmax(0,1fr) 26px; grid-template-areas:"cover name actions" "cover source source" "cover reading reading"; column-gap:9px; }
+ #view-records .record-row .record-cover { width:48px; height:68px; }
+ #view-records .record-row .record-name .record-title-link { font-size:14px; }
+ #view-records .record-row .record-actions .record-read { display:none; }
+ .library #view-records .record-row .record-more-menu > summary { height:24px; width:24px; }
+ .library #view-records .record-card { padding:10px; column-gap:5px; }
+}
+@media(min-width:351px) and (max-width:420px) {
+ .library #view-records .record-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+ .library #view-records .record-card { grid-template-columns:38px minmax(0,1fr) 19px; grid-template-rows:61px 25px minmax(57px,auto); gap:7px 5px; padding:9px; min-height:173px; }
+ #view-records .record-card .record-cover { width:38px; height:55px; }
+ #view-records .record-card .record-name { grid-template-rows:34px 21px; gap:3px; }
+ #view-records .record-card .record-name .record-title-link { font-size:12px; }
+ .library #view-records .record-card .record-category-line .category-trigger { padding:3px 5px; }
+ #view-records .record-card .record-source-group .source-tag { font-size:9px; }
+ #view-records .record-card .record-source-group .pdf-cloud-icon { width:12px; height:12px; flex-basis:12px; }
+ #view-records .record-card .record-copy { width:19px; flex-basis:19px; }
+ #view-records .record-card .record-reading { gap:5px; }
+ #view-records .record-card .reading-bottom { font-size:10px; }
+ #view-records .record-card .record-last-opened { font-size:9px; }
+}
+
+#record-details-dialog { width:min(460px,calc(100% - 24px)); }
+.record-copy-feedback { flex:0 0 100%; font-size:11px; color:var(--muted); }

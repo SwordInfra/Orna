@@ -1,5 +1,11 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "复制完整地址": "複製完整網址",
+  "已复制": "已複製",
+  "复制失败，请在详细信息中手动复制": "複製失敗，請在詳細資訊中手動複製",
+  "文件网址": "檔案網址",
+  "上次打开": "上次開啟",
+
   "版本更新说明": "版本更新說明",
   "暂无版本说明": "暫無版本說明",
   "稍后更新": "稍後更新",
