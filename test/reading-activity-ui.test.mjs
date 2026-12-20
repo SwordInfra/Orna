@@ -15,7 +15,7 @@ test('activity dashboard uses the bounded summary loader, supports period switch
     const view=installReadingActivity(root,{loadSummary:async period=>{
       calls.push(period);
       return {first:today,last:today,seconds:1800,activeDays:2,totalSeconds:3600,
-        days:[{date:today,seconds:1800}],trend:[{date:period==='year'?today.slice(0,7):today,seconds:1800}]};
+        days:[{date:today,seconds:1800}],trend:[{date:today,seconds:1800}]};
     }});
     await view.refresh();
     assert.deepEqual(calls,['week']);
@@ -26,8 +26,23 @@ test('activity dashboard uses the bounded summary loader, supports period switch
     await Promise.resolve();
     assert.deepEqual(calls,['week','year']);
     assert.equal(root.querySelector('[data-period="year"]').getAttribute('aria-pressed'),'true');
-    root.querySelector('[data-date="'+today+'"]').click();
-    assert.match(root.querySelector('#activity-day-detail').textContent,/30 min/);
+    const cell=root.querySelector('[data-date="'+today+'"]');
+    cell.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+    const tooltip=root.querySelector('[role="tooltip"]');
+    assert.equal(tooltip.hidden,false);
+    assert.match(tooltip.textContent,/30 min/);
+    cell.dispatchEvent(new dom.window.MouseEvent('mouseleave'));
+    assert.equal(tooltip.hidden,true);
+    cell.focus();
+    assert.equal(tooltip.hidden,false);
+    cell.blur();
+    assert.equal(tooltip.hidden,true);
+    const column=root.querySelector('.activity-bar-column');
+    column.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+    assert.match(tooltip.textContent,/30 min/);
+    assert.equal(tooltip.hidden,false);
+    assert.match(root.querySelector('.activity-axis').textContent,/0 sec/);
+    assert.match(root.querySelector('.activity-axis').textContent,/30 min/);
   }finally{dom.window.close();setLocale('zh-CN');}
 });
 
@@ -41,4 +56,17 @@ test('Reading Activity is initially hidden and access depends only on signed-in 
   assert.equal(configureReadingActivityTab(tab,false),false);assert.equal(tab.hidden,true);
   assert.equal(configureReadingActivityTab(tab,true),true);assert.equal(tab.hidden,false);
  }finally{dom.window.close();}
+});
+
+test('trend scale adapts to empty, short and long reading durations',async()=>{
+  const {activityTrendScale}=await import('../src/reading-activity-ui.mjs');
+  for(const values of [[],[0],[17],[400],[1800],[7200],[160000],[9000000]]){
+    const {max,ticks}=activityTrendScale(values);
+    assert.ok(max>=Math.max(0,...values));
+    assert.equal(ticks[0],0);
+    assert.equal(ticks.at(-1),max);
+    assert.ok(ticks.length>=2&&ticks.length<=5);
+    assert.ok(ticks.every((tick,i)=>!i||tick-ticks[i-1]===ticks[1]));
+  }
+  assert.ok(activityTrendScale([7200]).max>activityTrendScale([17]).max);
 });
