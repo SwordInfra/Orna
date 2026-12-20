@@ -31,7 +31,7 @@ export function createReadingStatusLabel(doc, book) {
   node.textContent = statusLabel(status);
   return node;
 }
-export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onDetails, combined=false, onError = console.error}) {
+export function createReadingStatusMenu(doc, book, {onStatus, onRemove, categoryMount, onDetails, onMoveCategory, onCopy, combined=false, vertical=false, onError = console.error}) {
   const details = doc.createElement('details');
   details.className = 'reading-status-menu';
   const trigger = doc.createElement('summary');
@@ -55,8 +55,8 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
       icon.setAttribute('focusable','false');
       for(const x of [3,8,13]){
         const dot=doc.createElementNS(ns,'circle');
-        dot.setAttribute('cx',String(x));
-        dot.setAttribute('cy','8');
+        dot.setAttribute('cx',vertical?'8':String(x));
+        dot.setAttribute('cy',vertical?String(x):'8');
         dot.setAttribute('r','1.3');
         icon.append(dot);
       }
@@ -103,7 +103,9 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
     target.append(button);
     return button;
   }
+  if(onMoveCategory)addAction(t('移动到类别'),onMoveCategory,undefined,'folder').dataset.moveCategory='true';
   if(onDetails)addAction(t('详细信息'),onDetails,undefined,'info').dataset.menuAction='details';
+  if(onCopy)addAction(t('复制完整地址'),onCopy,undefined,'copy').dataset.menuAction='copy';
   if(onStatus){
     let group=panel;
     if(combined){
@@ -191,13 +193,14 @@ export function installReadingMenuDismiss(doc) {
 export function createMenuSafeRender(doc, render) {
   let pending = false;
   const flush = () => {
-    if (doc.querySelector('.reading-status-menu[open], .inline-title-editor[data-editing="true"]')) { pending = true; return; }
+    if (doc.querySelector('.reading-status-menu[open], .inline-title-editor[data-editing="true"], [data-record-category] .category-trigger[aria-expanded="true"]')) { pending = true; return; }
     pending = false;
     render();
   };
   doc.addEventListener('toggle', event => {
     if (pending && event.target.matches?.('.reading-status-menu') && !event.target.open) flush();
   }, true);
+  doc.addEventListener('record-category-toggle',()=>{if(pending)setTimeout(()=>{if(pending)flush();},0);});
   doc.addEventListener('title-edit-end',event=>{
     if(!pending)return;
     if(event.detail?.blur) setTimeout(()=>{if(pending)flush();},0);

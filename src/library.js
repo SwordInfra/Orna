@@ -19,11 +19,11 @@ import { categoryCounts } from './category-management.mjs';
 import { installAbout, installSettings } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { paginateRecords, renderPagination } from './record-pagination.mjs';
-import {installRecordView,createCardMetadata,CARD_PAGE_SIZE} from './record-card.mjs';
+import {installRecordView,CARD_PAGE_SIZE} from './record-card.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
-import {createRecordMetadata,createRecordEmptyState} from './record-presentation.mjs';
-import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
+import {createLibraryRecordSource,createLibraryReadingGroup,createLibrarySourceAddress,createRecordEmptyState,recordIcon} from './record-presentation.mjs';
+import { renderReadingViews, createReadingStatusLabel, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import { recordKind } from './core.mjs';
 import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
@@ -259,9 +259,9 @@ function recordRow(book,grid=false) {
     try { await command('open-record',{bookId:book.id}); }
     catch (error) { $('#records-status').textContent = t('无法打开文件：{0}',translateError(error)); }
   },{compact:grid});
-  const description = text('div', 'record-description', '');
+  const description = text('div', 'record-name', '');
   const title=createEditableTitle(document,book,{
-    onOpen:grid?openRecord:undefined,
+    onOpen:openRecord,
     titleClass:'record-title',
     onSave:async title=>{
       await command('rename-record',{bookId:book.id,title});
@@ -270,77 +270,88 @@ function recordRow(book,grid=false) {
     onError:error=>{ $('#records-status').textContent=translateError(error); }
   });
   description.append(title);
-  const category=state.categories.find(item=>item.id===book.shelfId);
   const metadataOptions={
-    category:category&&categoryDisplayName(category),
-    pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryScopedPdfStorage
+    pdfStorageStatus:state.pdfStorageStatuses[book.id],onRetry:retryScopedPdfStorage,
+    onCopySuccess:()=>addToast.success(t('已复制')),
+    onCopyError:()=>addToast.error(t('复制失败，请在详细信息中手动复制'))
   };
-  const card=grid?createCardMetadata(document,book,state.coverStatuses[book.id],metadataOptions):null;
-  if(grid)description.append(card.source);
-  else description.append(createRecordMetadata(document,book,state.coverStatuses[book.id],metadataOptions));
+  const source=createLibraryRecordSource(document,book,metadataOptions);
   const status = isWeb ? undefined : state.coverStatuses[book.id];
-  if (!grid&&!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'permission-required') {
-    description.append(text('small', 'cover-info', t('封面尚未授权，点击左侧「授权生成」')));
-  } else if (!grid&&!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'error') {
-    const reason = text('small', 'cover-info cover-error', t('封面失败：{0}',translateError(status.error || t('请重试'))));
-    reason.title = translateError(status.error || t('封面生成失败'));
-    description.append(reason);
+  // Keep cover recovery information, including on narrow layouts.
+  if (!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'permission-required') {
+    preview.title=t('封面尚未授权，点击左侧「授权生成」');
+  } else if (!cloudCoverPresentation(book,status,state.cloudMode)&&status?.state === 'error') {
+    preview.title=t('封面失败：{0}',translateError(status.error || t('请重试')));
   }
-  const right = text('div', 'record-controls', '');
-  const categoryMount = text('div', 'inline-category', '');
-  const picker = createCategoryPicker(categoryMount, {
-    inline:true,
-    getCategories: () => state.categories,
-    createCategory: async name => {
-      const result = await command('create-category', { name });
-      if (!state.categories.some(cat => cat.id === result.category.id)) state.categories.push(result.category);
+  const categoryMount = text('div', 'record-category-line', '');
+  const moveBook=async shelfId=>{
+    if(shelfId===book.shelfId)return;
+    try {await command('move-book',{bookId:book.id,shelfId});await load();}
+    catch(error){$('#records-status').textContent=translateError(error);}
+  };
+  const picker=createCategoryPicker(categoryMount,{
+    recordIcon:recordIcon(document,'folder'),
+    getCategories:()=>state.categories,
+    createCategory:async name=>{
+      const result=await command('create-category',{name});
+      if(!state.categories.some(cat=>cat.id===result.category.id))state.categories.push(result.category);
       return result;
     },
-    onSelect: async shelfId => {
-      more.open=false;
-      if (shelfId === book.shelfId) return;
-      try { await command('move-book', { bookId: book.id, shelfId }); }
-      catch (error) { $('#records-status').textContent = translateError(error); }
-    }
+    onSelect:moveBook
   });
   picker.select(book.shelfId);
   categoryPickers.push(picker);
-  const actions = text('div', 'row-actions', '');
+  description.append(categoryMount);
   const onStatus=async status=>{
-    await command('set-reading-status', {bookId:book.id, status});
-    await load();
+    await command('set-reading-status',{bookId:book.id,status});await load();
   };
   const onError=error=>{$('#records-status').textContent=translateError(error);};
-  const menu=grid?null:createReadingStatusMenu(document,book,{onStatus,onError});
-  const more = createReadingStatusMenu(document,book,{
-    ...(grid?{combined:true,onStatus,onDetails:()=>{
-      $('#record-details-name').textContent=book.title;
-      const metadata=createRecordMetadata(document,book,state.coverStatuses[book.id],{
-        ...metadataOptions,pdfStorageStatus:state.pdfStorageStatuses[book.id]
-      });
-      $('#record-details-content').replaceChildren(metadata);
-      detailsDialog.showModal();
-    }}:{}),
-    categoryMount,
-    onRemove: async () => {
-      if (!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title))) return;
-      await command('remove-book', {bookId:book.id});
+  const menu=createReadingStatusMenu(document,book,{onStatus,onError});
+  const reading=createLibraryReadingGroup(document,book,state.coverStatuses[book.id],{statusMenu:menu});
+  const showDetails=()=>{
+    $('#record-details-name').textContent=book.title;
+    const details=text('div','record-detail-fields','');
+    const field=(label,value)=>{
+      const group=text('div','record-detail-field','');
+      group.append(text('span','record-detail-label',t(label)),value);details.append(group);
+    };
+    const categories=document.createElement('select');
+    categories.setAttribute('aria-label',t('移动到类别'));
+    for(const category of state.categories){
+      const option=text('option','',categoryDisplayName(category));option.value=category.id;categories.append(option);
+    }
+    categories.value=book.shelfId;
+    categories.addEventListener('change',()=>moveBook(categories.value));
+    field('类别',categories);
+    field('阅读状态',createReadingStatusLabel(document,book));
+    if(!isWeb)field('阅读进度',createLibraryReadingGroup(document,book,state.coverStatuses[book.id]));
+    field(book.type==='local'?'文件网址':'URL',createLibrarySourceAddress(document,book,{...metadataOptions,full:true}));
+    if(isWeb)field('上次打开',reading.querySelector('.record-last-opened').cloneNode(true));
+    $('#record-details-content').replaceChildren(details);
+    detailsDialog.showModal();
+  };
+  const more=createReadingStatusMenu(document,book,{
+    combined:true,vertical:true,
+    onMoveCategory:()=>{
+      const trigger=categoryMount.querySelector('.category-trigger');
+      // Open after the originating menu click has finished bubbling.
+      setTimeout(()=>{if(trigger.isConnected){if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();trigger.focus({preventScroll:true});}},0);
+    },
+    onDetails:showDetails,
+    onCopy:book.url?()=>source.querySelector('.record-copy').click():undefined,
+    onRemove:async()=>{
+      if(!confirm(t('删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。',book.title)))return;
+      await command('remove-book',{bookId:book.id});
       await pageLibrary.cache.removeCover(book.id);
       await load();
-    },
-    onError: error => { $('#records-status').textContent = translateError(error); }
+    },onError
   });
-  if(grid){
-    const top=text('div','card-top','');
-    top.append(coverLink,description,more);
-    row.append(top,card.progress,card.footer);
-    return row;
-  }
-  actions.append(open, menu, more);
-  right.append(actions);
-  row.append(coverLink, description, right);
+  const actions=text('div','record-actions','');
+  actions.append(open,more);
+  row.append(coverLink,description,source,reading,actions);
   return row;
 }
+
 function renderCover(book, target) {
   const status = state.coverStatuses[book.id];
   const cloudCover=cloudCoverPresentation(book,status,state.cloudMode);

@@ -367,15 +367,29 @@ try {
     const row=[...document.querySelectorAll('.record-row')].find(el=>el.textContent.includes('Text PDF'));
     if(row?.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')!=='100'||!row.getBoundingClientRect().height)return false;
     const box=selector=>row.querySelector(selector).getBoundingClientRect();
-    const title=box('.record-title'),progress=box('.record-progress-line'),bar=box('.record-progress-track'),url=box('.source-meta'),stats=box('.record-meta');
-    const buttons=[...row.querySelectorAll('.row-actions > *')].map(n=>n.getBoundingClientRect());
-    return {ordered:title.bottom<=progress.top&&progress.bottom<=bar.top&&bar.bottom<=url.top&&url.bottom<=stats.top,
+    const title=box('.record-name'),progress=box('.reading-top'),bar=box('.record-progress-track'),url=box('.record-descriptor'),stats=box('.reading-bottom');
+    const buttons=[...row.querySelectorAll('.record-actions > *')].map(n=>n.getBoundingClientRect());
+    return {ordered:title.bottom<=url.top&&progress.bottom<=bar.top&&bar.bottom<=stats.top&&url.right<=progress.left,
       coverHeight:box('.record-cover').height,aligned:buttons.every(b=>Math.abs(b.top-buttons[0].top)<2),widths:buttons.map(b=>b.width)};
   })).jsonValue();
   assert.ok(recordGeometry.ordered,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.coverHeight>=76,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.aligned,JSON.stringify(recordGeometry));
   assert.equal(await pdfRow.locator('[role=progressbar]').getAttribute('aria-valuenow'),'100');
+  // Direct copy never copies the abbreviated address. The browser fixture
+  // observes the clipboard API call without changing the host clipboard.
+  const originalSource=await pdfRow.locator('.file-origin').getAttribute('title');
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__recordCopied=value;}}});
+  });
+  await pdfRow.locator('.record-copy').click();
+  await page.waitForFunction(expected=>window.__recordCopied===expected,originalSource);
+  assert.notEqual(await pdfRow.locator('.file-origin').textContent(),originalSource);
+  await pdfRow.locator('.record-category-line .category-trigger').click();
+  await pdfRow.locator('.record-category-line .category-popover').waitFor();
+  await pdfRow.locator('.record-category-line .category-trigger').click();
+  assert.equal(await pdfRow.locator('.record-category-line .category-popover').isVisible(),false);
+
   const shots=process.env.ORNA_UI_SCREENSHOTS;
   if(shots){await mkdir(shots,{recursive:true});await pdfRow.screenshot({path:join(shots,'record-row.png')});}
   await pdfRow.locator('.record-status-menu summary').click();
@@ -387,7 +401,7 @@ try {
   await pdfRow.locator('.record-more-menu summary').click();
   assert.ok(await pdfRow.locator('[data-move-category] svg').isVisible());
   assert.ok(await pdfRow.locator('.danger svg').isVisible());
-  assert.equal(await pdfRow.locator('.inline-category').isVisible(),false);
+  assert.equal(await pdfRow.locator('.record-category-line .category-popover').isVisible(),false);
   assert.ok((await pdfRow.locator('.record-more-menu .reading-menu-panel').boundingBox()).width<=170);
   if(shots)await pdfRow.locator('.record-more-menu .reading-menu-panel').screenshot({path:join(shots,'more-actions.png')});
   await pdfRow.locator('.record-more-menu summary').click();
@@ -504,6 +518,13 @@ try {
     for(const box of geometry)assert.deepEqual(box,{buttonWidth:22,buttonHeight:22,iconWidth:14,iconHeight:14,centered:true,contained:true});
   };
   await assertCardColumns(4);
+  assert.ok(await cards.evaluateAll(nodes=>nodes.every(card=>{
+    const box=selector=>card.querySelector(selector).getBoundingClientRect();
+    const name=box('.record-name'),category=box('.record-category-line'),source=box('.record-descriptor'),reading=box('.record-reading');
+    const copy=box('.record-copy'),bounds=card.getBoundingClientRect();
+    return category.top>=name.top && category.bottom<=source.top && source.bottom<=reading.top && copy.right<=bounds.right;
+  })));
+
   await assertCardMoreIcons();
   await page.setViewportSize({width:790,height:720});
   await assertCardColumns(2);
@@ -514,15 +535,14 @@ try {
   const grouped=card.locator('.card-action-panel');
   assert.equal(await grouped.locator('.reading-menu-header').count(),0);
   assert.equal(await grouped.locator('[data-menu-action=rename]').count(),0);
-  assert.equal(await grouped.locator('.card-menu-divider').count(),3);
-  assert.equal(await grouped.locator('.card-menu-status-group [data-reading-status]').count(),3);
-  assert.equal(await grouped.locator('.card-menu-status-group .selected').count(),1);
-  assert.equal(await grouped.locator('.card-menu-section-title').textContent(),'阅读状态');
+  assert.equal(await grouped.locator('.card-menu-status-group').count(),0);
+  assert.ok(await grouped.locator('[data-menu-action=copy]').isVisible());
+  assert.equal(await card.locator('.record-status-menu [data-reading-status]').count(),3);
   await card.locator('[data-menu-action=details]').click();
   const details=page.locator('#record-details-dialog');
   await details.waitFor();
   assert.match(await details.textContent(),/Paging article 21.*example\.invalid\/paging-21/s);
-  await details.locator('button').click();
+  await details.locator('.about-close').click();
   const pencil=card.locator('.title-edit-button');
   assert.equal(await pencil.isVisible(),true);
   await pencil.click();
@@ -658,6 +678,7 @@ try {
   await last.locator('.record-more-menu summary').click();
   await last.locator('[data-move-category]').click();
   const rowMenu=last.locator('.category-popover');
+  await rowMenu.waitFor();
   const panel=await rowMenu.boundingBox();
   assert.ok(panel.y>=0 && panel.y+panel.height<=720);
   await rowMenu.getByRole('option').first().click();
@@ -1011,10 +1032,10 @@ try {
     await page.waitForFunction(({theme,expected})=>{
       if(document.documentElement.dataset.theme!==theme)return false;
       const controls=[...document.querySelectorAll(
-        '#view-records .record-read,#view-records .record-status-menu summary,#view-records .record-more-menu summary,#category-filter .category-trigger,.library-about-entry > .outline'
+        '#category-filter .category-trigger,.library-about-entry > .outline'
       )].filter(el=>el.getClientRects().length>0 && (theme==='dark'||!el.closest('.library-about-entry')));
       const active=document.querySelector('.library-tabs .top-tab.active');
-      return controls.length>=(theme==='dark'?6:4) && active &&
+      return controls.length>=(theme==='dark'?3:1) && active &&
         getComputedStyle(active).backgroundColor===(theme==='dark'?expected.background:'rgb(233, 225, 244)') &&
         controls.every(el=>{
           const css=getComputedStyle(el);
@@ -1042,7 +1063,7 @@ try {
       const canvas=style('body').backgroundColor;
       const panel=style('#view-records');
       const control=style('.record-read');
-      const controls=['.record-read','.record-status-menu summary','.record-more-menu summary','#category-filter .category-trigger','.library-about-entry .outline'];
+      const controls=['#category-filter .category-trigger','.library-about-entry .outline'];
       const palette=controls.filter(selector=>theme==='dark'||!selector.startsWith('.library-about-entry')).map(selector=>style(selector));
       const row=style('.record-row'), group=style('.record-rows');
       const rows=[...document.querySelectorAll('.record-row')];
@@ -1053,19 +1074,19 @@ try {
         panel:panel.backgroundColor,
         panelBorder:panel.borderTopWidth==='1px' && panel.borderRadius==='12px',
         headerMatches:style('.records-header').backgroundColor===panel.backgroundColor,
-        branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color && s.borderTopColor===control.borderTopColor),
+        branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color),
         active:style('.library-tabs .top-tab.active').backgroundColor===(theme==='dark'?control.backgroundColor:'rgb(233, 225, 244)'),
         control:control.backgroundColor,
         threeLayers:new Set([canvas,panel.backgroundColor,control.backgroundColor]).size===3,
         flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
         divider:rows.length>1 && rows.every((row,i)=>getComputedStyle(row).borderBottomWidth===(i===rows.length-1?'0px':'1px')),
-        equalRecordButtons:buttons.every(([a,b])=>Math.abs(a.width-b.width)<1 && Math.abs(a.height-b.height)<1),
+        quietStatus:buttons.every(([a,b])=>a.width>0 && b.width>0) && style('.record-status-menu summary').backgroundColor==='rgba(0, 0, 0, 0)' && style('.record-more-menu summary').backgroundColor==='rgba(0, 0, 0, 0)',
         compact:style('.record-read').minWidth==='0px' && style('.record-status-menu summary').minWidth==='0px',
         equalButtons:headerButtons.length===2 && Math.abs(headerButtons[0].width-headerButtons[1].width)<1 && headerButtons[0].height===headerButtons[1].height,
         canvas
       };
     },theme);
-    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(239, 237, 242)'});
+    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,quietStatus:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(239, 237, 242)'});
     const status=page.locator('.record-status-menu').first();
     await status.locator('summary').click();
     const menu=await status.locator('.reading-menu-panel').evaluate(el=>({
@@ -1086,7 +1107,7 @@ try {
     const actionPanel=menuCard.locator('.card-action-panel');
     const menuTheme=await actionPanel.evaluate(panel=>{
       const danger=panel.querySelector('.danger');
-      const selected=panel.querySelector('.selected');
+      const selected=panel.closest('.record-card').querySelector('.record-status-menu .selected');
       const expected=document.createElement('span');
       expected.style.color='var(--danger)';
       expected.style.backgroundColor='var(--accent-pale)';
