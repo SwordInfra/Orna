@@ -405,6 +405,36 @@ try {
   assert.ok((await pdfRow.locator('.record-more-menu .reading-menu-panel').boundingBox()).width<=170);
   if(shots)await pdfRow.locator('.record-more-menu .reading-menu-panel').screenshot({path:join(shots,'more-actions.png')});
   await pdfRow.locator('.record-more-menu summary').click();
+  // Use the same persisted PDF in both actual views (not a mocked page count).
+  await page.locator('[data-record-view=grid]').click();
+  const pdfCard=page.locator('.record-card').filter({hasText:'Text PDF'});
+  await pdfCard.locator('.record-cover img').waitFor();
+  assert.equal(await pdfCard.locator('[role=progressbar]').getAttribute('aria-valuenow'),'100');
+  assert.equal(await pdfCard.locator('.pdf-reading-progress').textContent(),'第 1 / 1 页');
+  assert.equal(await pdfCard.locator('.record-progress-percent').textContent(),'100%');
+  assert.equal(await pdfCard.locator('.file-origin').getAttribute('title'),originalSource);
+  assert.ok(await pdfCard.evaluate(card=>{
+    const box=selector=>card.querySelector(selector).getBoundingClientRect();
+    const category=box('.record-category-line'),source=box('.record-descriptor'),reading=box('.reading-top'),bar=box('.record-progress-track'),bottom=box('.reading-bottom'),copy=box('.record-copy'),bounds=card.getBoundingClientRect();
+    return category.bottom<=source.top && source.bottom<=reading.top && reading.bottom<=bar.top && bar.bottom<=bottom.top && copy.right<=bounds.right && bottom.bottom<=bounds.bottom;
+  }));
+  await page.mouse.move(0,0);
+  if(shots){
+    await pdfCard.screenshot({path:join(shots,'pdf-record-card-light.png')});
+    await page.screenshot({path:join(shots,'mixed-record-cards-light.png')});
+  }
+  await page.evaluate(()=>{window.__recordCopied=null;});
+  await pdfCard.locator('.record-copy').click();
+  await page.waitForFunction(expected=>window.__recordCopied===expected,originalSource);
+  await pdfCard.locator('.record-more-menu summary').click();
+  await pdfCard.locator('[data-menu-action=details]').click();
+  const pdfDetails=page.locator('#record-details-dialog');
+  await pdfDetails.waitFor();
+  assert.equal(await pdfDetails.locator('.record-full-address code').textContent(),originalSource);
+  if(shots)await pdfDetails.screenshot({path:join(shots,'pdf-record-details-light.png')});
+  await pdfDetails.locator('.about-close').click();
+  await page.locator('[data-record-view=list]').click();
+  await pdfRow.waitFor();
   console.log('PASS approved record layout: ordered metadata, real progress, aligned actions and menu icons');
 
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
