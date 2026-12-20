@@ -5,15 +5,17 @@ import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
+import {installSelectionUI} from './selection-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{}}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
+  const hideSelection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
-  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
+  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer;
   let observer,stopResolution,rendering=false,closed=false;
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
@@ -27,15 +29,18 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function applyPalette(value,store){
     palette=normalizePalette(value);root.dataset.palette=palette;
     for(const [key,color] of Object.entries(READER_PALETTES[palette]))root.style.setProperty('--'+key,color);
-    for(const button of palettePanel.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.palette===palette));
+    for(const button of palettePanel.querySelectorAll('button[data-palette]'))button.setAttribute('aria-pressed',String(button.dataset.palette===palette));
     if(store){Promise.resolve(savePalette(palette)).catch(()=>{});invalidate();}
   }
   for(const [key,colors] of Object.entries(READER_PALETTES)){
     const button=document.createElement('button'),swatch=document.createElement('span');
-    button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;
-    button.append(swatch,t(labels[key]));button.onclick=()=>{applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
-    palettePanel.append(button);
+    button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;swatch.style.color=colors.pageInk;
+    swatch.textContent='Aa';const caption=document.createElement('span');caption.textContent=t(labels[key]);
+    button.append(swatch,caption);button.onclick=()=>{hideSelection();applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+    el('palette-grid').append(button);
   }
+  el('palette-close').onclick=()=>{toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+  el('search-close').onclick=()=>{toggle('search-panel','search-toggle',false);el('search-toggle').focus();};
   applyPalette(palette,false);
   document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
@@ -139,6 +144,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     finally{rendering=false;if(!closed&&slots.length&&[current,current-1,current+1].some(n=>n>=1&&n<=slots.length&&!active.has(n)&&!failed.has(n)))schedule();}
   }
   function invalidate(){
+    hideSelection();
     const anchor=slots[current-1]?.node;
     const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
     epoch++;failed.clear();for(const n of [...active.keys()])discard(n);
@@ -185,11 +191,13 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!matches.length)return;
     matchIndex=(matchIndex+delta+matches.length)%matches.length;
     el('search-count').textContent=(matchIndex+1)+' / '+matches.length;
+    el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
     jump(matches[matchIndex]);markText();
   }
   async function search(value){
     const query=value.trim().toLocaleLowerCase(),version=++searchEpoch;searchQuery=query;
     matches=[];matchIndex=-1;el('search-count').textContent=query?'…':'';
+    el('search-caption').hidden=true;el('search-prev').disabled=el('search-next').disabled=true;
     markText();if(!query)return;
     try{
       for(let n=1;n<=pdf.numPages;n++){
@@ -200,15 +208,24 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
         if(!active.has(n))page.cleanup();
       }
       if(version!==searchEpoch||closed)return;
-      if(matches.length)showMatch(1);else el('search-count').textContent='0';
-    }catch(error){if(!closed&&version===searchEpoch)onError(error);}
+      if(matches.length)showMatch(1);else {el('search-count').textContent=t('未找到匹配项');el('search-caption').hidden=true;}
+    }catch(error){if(!closed&&version===searchEpoch)el('search-count').textContent=t('搜索失败，请重试。');}
   }
   el('search-panel').onsubmit=event=>{
-    event.preventDefault();const value=el('search-input').value;
+    event.preventDefault();clearTimeout(searchTimer);const value=el('search-input').value;
     if(value.trim().toLocaleLowerCase()===searchQuery&&matches.length)showMatch(1);
     else void search(value);
   };
   el('search-prev').onclick=()=>showMatch(-1);
+  el('search-input').oninput=()=>{
+    clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;
+    el('search-clear').hidden=!el('search-input').value;el('search-prev').disabled=el('search-next').disabled=true;
+    el('search-caption').hidden=true;el('search-count').textContent=el('search-input').value.trim()?'…':'';
+    searchQuery='';markText();searchTimer=setTimeout(()=>void search(el('search-input').value),220);
+  };
+  el('search-clear').onclick=()=>{el('search-input').value='';el('search-input').oninput();el('search-input').focus();};
+  el('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();if(matches.length)showMatch(event.shiftKey?-1:1);else{clearTimeout(searchTimer);void search(el('search-input').value);}}};
+
   const ready=(async()=>{
     if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
@@ -227,5 +244,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
-  return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

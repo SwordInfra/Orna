@@ -1,0 +1,76 @@
+import {selectionPosition} from './translation.mjs';
+import {t} from '../i18n.mjs';
+const errors={
+ translation_not_configured:'请先配置 DeepSeek API Key。',
+ translation_invalid_key:'DeepSeek API Key 无效，请检查配置。',
+ translation_balance:'DeepSeek 余额不足。',
+ translation_rate_limited:'DeepSeek 请求频繁，请稍后重试。',
+ translation_model_error:'DeepSeek 模型不可用，请检查配置。',
+ translation_invalid_text:'请选择不超过 6000 个字符的文本。',
+ translation_permission:'请允许访问 DeepSeek 后重试。',
+ translation_unavailable:'翻译暂不可用，请重试。'
+};
+export function installSelectionUI({document,scroller,signal,translate,openTranslationSettings,targetLanguage='zh-CN'}){
+ const $=id=>document.getElementById(id),win=document.defaultView;
+ const bar=$('selection-toolbar'),panel=$('translation-panel'),target=$('translation-target'),run=$('translation-run'),result=$('translation-result'),copy=$('translation-copy'),settings=$('translation-settings');
+ if(!bar||!panel)return ()=>{};
+ const copyLabel=$('selection-copy-label'),translateButton=$('selection-translate');
+ if(!translate){translateButton.hidden=true;bar.querySelector('.selection-divider').hidden=true;}
+ if([...target.options].some(option=>option.value===targetLanguage))target.value=targetLanguage;
+ let selection=null,rect=null,version=0,dragging=false,copyTimer;
+ function hide(){
+  version++;selection=null;rect=null;bar.hidden=panel.hidden=true;result.textContent='';run.disabled=false;copy.hidden=settings.hidden=true;
+  clearTimeout(copyTimer);copyLabel.textContent=t('复制');
+ }
+ function place(node){
+  if(!rect)return;
+  const bounds={left:0,top:0,right:win.innerWidth,bottom:win.innerHeight};
+  const p=selectionPosition(rect,bounds,node.offsetWidth,node.offsetHeight);
+  node.style.left=p.left+'px';node.style.top=p.top+'px';
+ }
+ function capture(){
+  if(signal.aborted||dragging||!panel.hidden)return;
+  const selected=win.getSelection();if(!selected||selected.isCollapsed||!selected.rangeCount){hide();return;}
+  const range=selected.getRangeAt(0);
+  const inText=node=>scroller.contains(node)&&(node.nodeType===1?node:node.parentElement)?.closest('.textLayer');
+  if(!inText(range.startContainer)||!inText(range.endContainer)){hide();return;}
+  const value=selected.toString();if(!value.trim()){hide();return;}
+  rect=range.getBoundingClientRect();if(!rect.width||!rect.height){hide();return;}
+  selection=value;bar.hidden=false;place(bar);
+ }
+ function own(node){return bar.contains(node)||panel.contains(node);}
+ document.addEventListener('pointerdown',event=>{
+  if(own(event.target))return;
+  hide();dragging=scroller.contains(event.target);
+ },{signal});
+ document.addEventListener('pointerup',event=>{dragging=false;if(scroller.contains(event.target))win.requestAnimationFrame(capture);},{signal});
+ document.addEventListener('pointercancel',()=>{dragging=false;},{signal});
+ document.addEventListener('selectionchange',()=>{if(!dragging&&panel.hidden)win.requestAnimationFrame(capture);},{signal});
+ document.addEventListener('keyup',event=>{if(!own(event.target)&&event.key!=='Escape')win.requestAnimationFrame(capture);},{signal});
+ document.addEventListener('keydown',event=>{if(event.key==='Escape')hide();},{signal});
+ bar.addEventListener('pointerdown',event=>event.preventDefault(),{signal});
+ scroller.addEventListener('scroll',hide,{passive:true,signal});win.addEventListener('resize',hide,{signal});
+ $('selection-copy').onclick=async()=>{
+  if(!selection)return;
+  try{await win.navigator.clipboard.writeText(selection);copyLabel.textContent=t('已复制');clearTimeout(copyTimer);copyTimer=setTimeout(hide,700);}
+  catch{copyLabel.textContent=t('复制失败');place(bar);}
+ };
+ async function translateSelection(){
+  if(!selection||!translate||run.disabled)return;
+  clearTimeout(copyTimer);
+  const nonce=++version,text=selection;
+  bar.hidden=true;panel.hidden=false;result.textContent=t('正在翻译…');copy.hidden=settings.hidden=true;run.disabled=true;copy.textContent=t('复制译文');place(panel);
+  let reply;
+  try{reply=await translate(text,target.value);}catch{reply={ok:false,error:'translation_unavailable'};}
+  if(nonce!==version||signal.aborted)return;
+  run.disabled=false;
+  if(reply?.ok&&typeof reply.text==='string'&&reply.text.trim()){result.textContent=reply.text;copy.hidden=false;}
+  else{result.textContent=t(errors[reply?.error]||errors.translation_unavailable);settings.hidden=!['translation_not_configured','translation_invalid_key','translation_model_error'].includes(reply?.error);}
+  place(panel);
+ }
+ translateButton.onclick=translateSelection;run.onclick=translateSelection;
+ $('translation-close').onclick=hide;
+ settings.onclick=()=>openTranslationSettings?.();
+ copy.onclick=async()=>{try{await win.navigator.clipboard.writeText(result.textContent);copy.textContent=t('已复制');}catch{copy.textContent=t('复制失败');}};
+ signal.addEventListener('abort',hide,{once:true});return hide;
+}
