@@ -1,8 +1,13 @@
 import {t,getLocale} from './i18n.mjs';
-import {recordKind,recordLabel} from './core.mjs';
-import {createRecordUrlGroup} from './pdf-storage-ui.mjs';
+import {recordKind,recordLabel,cloudStoredLocal} from './core.mjs';
+import {createRecordUrlGroup,createPdfCloudIcon} from './pdf-storage-ui.mjs';
+
+import {shortRecordSource,copyRecordSource} from './record-source.mjs';
 
 const paths={
+  copy:'M8 8h12v12H8z M16 8V4H4v12h4',
+  file:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 15h6',
+  globe:'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c4 4 4 14 0 18 M12 3c-4 4-4 14 0 18',
   eye:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7v5l3 2',
   book:'M3 4h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z M12 7v14',
@@ -89,4 +94,79 @@ export function createRecordEmptyState(doc,{hasRecords}){
     el(doc,'p','empty-state-description',t('打开网页或 PDF，然后点击浏览器工具栏中的 Orna 图标添加记录。')));
   empty.append(content);
   return empty;
+}
+
+
+// Library views share identical identity/source/reading regions. The popup
+// retains its compact metadata layout and existing page-count semantics.
+function copyAddressButton(doc,book,{onCopySuccess,onCopyError}={}){
+  const button=el(doc,'button','record-copy');
+  button.type='button';
+  const label=t('复制完整地址');
+  button.title=label;button.setAttribute('aria-label',label);
+  button.append(recordIcon(doc,'copy'));
+  let timer;
+  button.addEventListener('click',async event=>{
+    event.stopPropagation();
+    try{
+      await copyRecordSource(book.url,doc.defaultView.navigator.clipboard);
+      button.classList.add('copied');button.replaceChildren(recordIcon(doc,'check'));
+      button.title=t('已复制');button.setAttribute('aria-label',button.title);
+      doc.defaultView.clearTimeout(timer);
+      timer=doc.defaultView.setTimeout(()=>{
+        button.classList.remove('copied');button.replaceChildren(recordIcon(doc,'copy'));
+        button.title=label;button.setAttribute('aria-label',label);
+      },1500);
+      onCopySuccess?.();
+    }catch{onCopyError?.();}
+  });
+  return button;
+}
+export function createLibrarySourceAddress(doc,book,{pdfStorageStatus,full=false,...options}={}){
+  const group=el(doc,'div',full?'record-full-address':'record-origin source-meta');
+  const original=book.url||'';
+  const address=original||(cloudStoredLocal(book,pdfStorageStatus)?'Orna Cloud':t('本地源路径不可用'));
+  const label=el(doc,full?'code':'span','file-origin',full||!original?address:shortRecordSource(original));
+  label.title=address;
+  group.append(label);
+  if(original){
+    if(full){
+      const feedback=el(doc,'span','record-copy-feedback');feedback.setAttribute('role','status');feedback.hidden=true;
+      const button=copyAddressButton(doc,book,{...options,onCopySuccess:()=>{feedback.hidden=false;feedback.textContent=t('已复制');},onCopyError:()=>{feedback.hidden=false;feedback.textContent=t('复制失败，请在详细信息中手动复制');}});
+      group.append(button,feedback);
+    }else group.append(copyAddressButton(doc,book,options));
+  }
+  return group;
+}
+export function createLibraryRecordSource(doc,book,options={}){
+  const result=el(doc,'div','record-descriptor');
+  const type=el(doc,'div','record-source-group');
+  const tag=el(doc,'span','source-tag');
+  tag.append(recordIcon(doc,recordKind(book)==='web'?'globe':'file'),doc.createTextNode(t(recordLabel(book))));
+  type.append(tag);
+  const cloud=createPdfCloudIcon(doc,book,options.pdfStorageStatus,t,options.onRetry);
+  if(cloud)type.append(cloud);
+  result.append(type,createLibrarySourceAddress(doc,book,options));
+  return result;
+}
+export function createLibraryReadingGroup(doc,book,coverStatus={}, {statusMenu,now=Date.now()}={}){
+  const result=el(doc,'div','record-reading');
+  const top=el(doc,'div','record-progress-line reading-top');
+  if(statusMenu)top.append(statusMenu);
+  const {line,track}=createPdfProgress(doc,book,coverStatus);
+  const percent=line.querySelector('.record-progress-percent');
+  const page=line.querySelector('.pdf-reading-progress');
+  if(percent)top.append(percent);
+  const bottom=el(doc,'div','record-meta reading-bottom');
+  bottom.append(page||el(doc,'span','record-page-placeholder'));
+  const date=lastOpened(book.lastOpenedAt,now);
+  const time=el(doc,'span','record-last-opened');
+  time.title=t('上次打开：{0}',date);
+  const caption=el(doc,'span','record-last-opened-caption',date);
+  time.append(recordIcon(doc,'clock'),caption);
+  bottom.append(time);
+  const spacer=el(doc,'div','record-track-placeholder');
+  spacer.setAttribute('aria-hidden','true');
+  result.append(top,track||spacer,bottom);
+  return result;
 }

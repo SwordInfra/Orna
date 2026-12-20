@@ -204,3 +204,8 @@ configuration and staged activation. No previous distribution channel is publish
 - [Subscription and trial onboarding](docs/subscription-ui.md) — gated first-run offer and account entitlement UI.
 
 - [Commercial release acceptance and rollback](docs/commercial-release.md) — production evidence, remaining operational gates and incident handling.
+
+
+### Library record presentation
+
+List and card views share identity (cover, title and editable category), source (type, PDF cloud state, abbreviated address and exact-copy action), and reading (status, page, percentage, last opened) groups. Desktop keeps four cards per row; responsive layouts reflow the same groups. Full source addresses remain available in Details; a record without a source has no copy button. This UI-only change does not alter stored records or cloud sync.

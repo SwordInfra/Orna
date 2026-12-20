@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {readFile} from 'node:fs/promises';
 import {paginateRecords} from '../src/record-pagination.mjs';
-import {installRecordView,createCardMetadata} from '../src/record-card.mjs';
+import {installRecordView} from '../src/record-card.mjs';
+import {createLibraryRecordSource,createLibraryReadingGroup} from '../src/record-presentation.mjs';
 import {createEditableTitle} from '../src/rename-ui.mjs';
 import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
 
@@ -33,18 +34,23 @@ test('card pagination uses 24 records; list still uses 10 and order is unchanged
   assert.equal(second.end,48);
   assert.equal(paginateRecords(records,9,24).page,3);
 });
-test('cards use real progress, source, canonical cloud icon, domain and status',()=>{
+test('shared source and reading group show real progress, canonical cloud state and compact URL',()=>{
   const d=doc();
-  const pdf=createCardMetadata(d,book,{},{category:'Tech',pdfStorageStatus:{status:'stored',title:book.title}});
-  assert.equal(pdf.source.querySelector('.pdf-cloud-icon').dataset.status,'stored');
-  assert.match(pdf.progress.textContent,/30.*100.*30%/);
-  assert.equal(pdf.progress.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'30');
-  assert.match(pdf.footer.textContent,/Tech.*阅读中/);
-  const unknown=createCardMetadata(d,{...book,progress:{page:30}},{});
-  assert.equal(unknown.progress.querySelector('[role=progressbar]'),null);
-  const web=createCardMetadata(d,{...book,kind:'web',url:'https://example.org/private?q=secret'},{});
-  assert.equal(web.progress.textContent,'example.org');
-  assert.equal(web.source.querySelector('.pdf-cloud-icon'),null);
+  const source=createLibraryRecordSource(d,book,{pdfStorageStatus:{status:'stored',title:book.title}});
+  assert.equal(source.querySelector('.pdf-cloud-icon').dataset.status,'stored');
+  assert.equal(source.querySelector('.file-origin').textContent,'example.org/a.pdf');
+  assert.equal(source.querySelector('.file-origin').title,book.url);
+  assert.ok(source.querySelector('.record-copy'));
+  const progress=createLibraryReadingGroup(d,book,{},{statusMenu:createReadingStatusMenu(d,book,{onStatus(){}})});
+  assert.equal(progress.querySelector('.pdf-reading-progress').textContent,'第 30 / 100 页');
+  assert.equal(progress.querySelector('.record-progress-percent').textContent,'30%');
+  assert.equal(progress.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'30');
+  assert.ok(progress.querySelector('.record-status-menu'));
+  const unknown=createLibraryReadingGroup(d,{...book,progress:{page:30}},{});
+  assert.equal(unknown.querySelector('[role=progressbar]'),null);
+  const web=createLibraryRecordSource(d,{...book,kind:'web',url:'https://example.org/private?q=secret'});
+  assert.equal(web.querySelector('.file-origin').textContent,'example.org/private');
+  assert.equal(web.querySelector('.pdf-cloud-icon'),null);
 });
 test('card title opens and adjacent pencil renames; grouped menu keeps remaining actions',async()=>{
   const d=doc();let opens=0;const changes=[];

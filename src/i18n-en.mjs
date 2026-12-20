@@ -1,5 +1,11 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "复制完整地址": "Copy full address",
+  "已复制": "Copied",
+  "复制失败，请在详细信息中手动复制": "Copy failed. Copy the address manually in Details.",
+  "文件网址": "File URL",
+  "上次打开": "Last opened",
+
   "版本更新说明": "Release notes",
   "暂无版本说明": "Release notes are unavailable.",
   "稍后更新": "Later",
