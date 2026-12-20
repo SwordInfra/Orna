@@ -80,3 +80,18 @@ test('two independent local libraries converge without uploading another deviceâ
  assert.deepEqual(a.remote.ALL,{period:'ALL',read_seconds:50,active_days:1});
  assert.equal(a.calls.filter(c=>c.mutation_id).length,2);
 });
+
+test('cloud snapshot includes the cross-year portion of the rolling 30-day trend',async()=>{
+ const f=fixture(),january=new Date(2027,0,5,12).getTime();
+ const client=createCloudReadingActivity(f.storage,{enabled:async()=>true,clock:()=>january,request:async()=>Response.json({
+  reset_version:0,summaries:[
+   {period:'2026-12-07',read_seconds:120,active_days:1},
+   {period:'2027-01-05',read_seconds:60,active_days:1}
+  ]
+ })});
+ await client.sync({force:true});
+ const view=await readReadingActivity(f.storage,'week',january);
+ assert.equal(view.cloud,'synced');
+ assert.deepEqual(view.trend[0],{date:'2026-12-07',seconds:120});
+ assert.deepEqual(view.trend.at(-1),{date:'2027-01-05',seconds:60});
+});

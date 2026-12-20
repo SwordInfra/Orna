@@ -50,7 +50,7 @@ test('view reads only bounded period rows, never books',async()=>{
   f.reads.length=0;
   const result=await readReadingActivity(f.storage,'year',at(2026,12,19));
   assert.equal(result.seconds,30);assert.equal(result.activeDays,1);assert.equal(result.totalSeconds,30);
-  assert.equal(result.days.length,353);assert.equal(result.trend.length,12);
+  assert.equal(result.days.length,353);assert.equal(result.trend.length,30);
   assert.equal(result.recent,undefined);
   assert.ok(f.reads.flat().length<=380);
   assert.deepEqual(f.reads.flat().filter(k=>k.startsWith('book:')),[]);
@@ -65,3 +65,16 @@ test('deleting records does not erase account-level activity',async()=>{
   assert.equal(result.totalSeconds,90);
 });
 
+
+test('rolling trend is independent of selected range and crosses calendar years',async()=>{
+  const f=fixture();
+  await f.records.replace([book('a')]);
+  await f.tick('a',at(2026,12,7),30);
+  await f.tick('a',at(2027,1,5),20);
+  for(const period of ['week','month','year']){
+    const result=await readReadingActivity(f.storage,period,at(2027,1,5));
+    assert.equal(result.trend.length,30);
+    assert.deepEqual(result.trend[0],{date:'2026-12-07',seconds:30});
+    assert.deepEqual(result.trend.at(-1),{date:'2027-01-05',seconds:20});
+  }
+});

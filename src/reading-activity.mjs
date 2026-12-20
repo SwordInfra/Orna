@@ -71,19 +71,21 @@ function dayRange(first,last){
   for(const d=new Date(first);d<=last;d.setDate(d.getDate()+1))result.push(readingDate(d));
   return result;
 }
+function recentDays(today){
+  const first=new Date(today);first.setDate(first.getDate()-29);
+  return dayRange(first,today);
+}
 // The server returns exactly this bounded period window (zero rows omitted).
 export function snapshotPeriods(day){
   const today=new Date(day+'T12:00:00'),year=today.getFullYear();
   const first=new Date(year,0,1),last=new Date(year,11,31);
-  return [...new Set([...dayRange(first,last),...dayRange(start('week',today),today),
+  return [...new Set([...dayRange(first,last),...recentDays(today),
     ...Array.from({length:12},(_,i)=>year+'-'+pad(i+1)),String(year),periodsForDay(day)[1],'ALL'])];
 }
 export async function readReadingActivity(storage,period,now=Date.now()){
   const today=new Date(now),first=start(period,today),annualDays=dayRange(start('year',today),today);
-  const selectedDays=dayRange(first,today);
-  const monthly=Array.from({length:today.getMonth()+1},(_,i)=>today.getFullYear()+'-'+pad(i+1));
   const selectedPeriod=periodsForDay(readingDate(today))[{week:1,month:2,year:3}[period]];
-  const trendPeriods=period==='year'?monthly:selectedDays;
+  const trendPeriods=recentDays(today);
   const meta=await storage.get(READING_SYNC_KEY);
   const synced=meta[READING_SYNC_KEY]?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
   const keyFor=synced?cloudActivityKey:activityKey;

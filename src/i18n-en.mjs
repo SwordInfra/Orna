@@ -490,6 +490,7 @@ export const EN = Object.freeze({
   "活跃天数": "Active days",
   "累计阅读时长": "Total reading time",
   "阅读日历": "Reading calendar",
+  "最近 30 天": "Last 30 days",
   "阅读时长趋势": "Reading time trend",
   "少": "Less",
   "多": "More",

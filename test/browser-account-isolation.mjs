@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {periodsForDay} from '../src/reading-activity.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
-import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -30,7 +31,7 @@ const server=createServer(async(req,res)=>{
   if(!user)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/reading-activity/sync'){
     let body='';for await(const part of req)body+=part;const input=JSON.parse(body);
-    return json({reset_version:0,summaries:user==='A'?[{period:'ALL',read_seconds:120,active_days:1}]:[],...(input.mutation_id?{ack:input.mutation_id}:{})});
+    return json({reset_version:0,summaries:user==='A'?periodsForDay(input.date).map(period=>({period,read_seconds:120,active_days:1})):[],...(input.mutation_id?{ack:input.mutation_id}:{})});
   }
   if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
   if(req.url==='/api/orna/v1/account/heartbeat')return json({enabled:true});
@@ -129,6 +130,29 @@ try{
     assert.equal(await page.locator('#view-records').isVisible(),false);
     assert.equal(await page.locator('[data-view="activity"]').getAttribute('aria-selected'),'true');
     assert.equal(await page.locator('[data-view="records"]').getAttribute('aria-selected'),'false');
+    assert.equal(await page.locator('.activity-bar-column').count(),30);
+    assert.ok(await page.evaluate(()=>{
+      const grid=document.querySelector('#activity-calendar'),scroll=grid.parentElement;
+      const cells=[...grid.querySelectorAll('.activity-cell')],rects=cells.map(cell=>cell.getBoundingClientRect());
+      const gridRect=grid.getBoundingClientRect(),scrollRect=scroll.getBoundingClientRect();
+      return Math.abs(gridRect.right-(scrollRect.right-3))<3
+        && Math.abs(Math.max(...rects.map(rect=>rect.right))-gridRect.right)<2
+        && rects.every(rect=>Math.abs(rect.width-rect.height)<1);
+    }),'desktop calendar fills available width with square day cells');
+    await page.locator('.activity-cell[data-date]').last().hover();
+    await page.locator('.activity-tooltip').filter({hasText:'2 min'}).waitFor();
+    await page.locator('.activity-bar-column').last().hover();
+    await page.locator('.activity-tooltip').filter({hasText:'2 min'}).waitFor();
+    assert.deepEqual(await page.locator('.activity-axis-label').allTextContents(),['0 sec','30 sec','1 min','1 min 30 sec','2 min']);
+    if(process.env.ORNA_UI_SCREENSHOTS){
+      await mkdir(process.env.ORNA_UI_SCREENSHOTS,{recursive:true});
+      await page.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-activity-trend-hover.png')});
+      await page.locator('.activity-cell[data-date]').last().hover();
+      await page.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-activity-calendar-hover.png')});
+    }
+    await page.locator('[data-period=year]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-period=year]').getAttribute('aria-pressed')==='true');
+    assert.equal(await page.locator('.activity-bar-column').count(),30);
     await page.setViewportSize({width:1280,height:540});
     const activityBounds=()=>page.evaluate(()=>{
       const nav=document.querySelector('.library-tabs').getBoundingClientRect();
