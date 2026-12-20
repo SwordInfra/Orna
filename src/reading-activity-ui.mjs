@@ -34,12 +34,17 @@ export function installReadingActivity(root,{loadSummary}={}){
     if(anchor&&activeAnchor!==anchor)return;
     tooltip.hidden=true;activeAnchor=null;
   }
-  function showTooltip(anchor,label){
-    activeAnchor=anchor;tooltip.textContent=label;tooltip.hidden=false;
-    const rect=anchor.getBoundingClientRect(),view=doc.defaultView,tip=tooltip.getBoundingClientRect();
+  function positionTooltip(){
+    if(!activeAnchor)return;
+    if(!activeAnchor.isConnected){hideTooltip();return;}
+    const rect=activeAnchor.getBoundingClientRect(),view=doc.defaultView,tip=tooltip.getBoundingClientRect();
+    if(rect.width&&rect.height&&(rect.bottom<=0||rect.top>=view.innerHeight||rect.right<=0||rect.left>=view.innerWidth)){hideTooltip();return;}
     const left=Math.max(8,Math.min(rect.left+(rect.width-tip.width)/2,view.innerWidth-tip.width-8));
     const top=rect.top-tip.height-8>=8?rect.top-tip.height-8:rect.bottom+8;
     tooltip.style.left=left+'px';tooltip.style.top=top+'px';
+  }
+  function showTooltip(anchor,label){
+    activeAnchor=anchor;tooltip.textContent=label;tooltip.hidden=false;positionTooltip();
   }
   function bindTooltip(node,label){
     node.setAttribute('aria-label',label);
@@ -49,8 +54,8 @@ export function installReadingActivity(root,{loadSummary}={}){
     node.addEventListener('blur',()=>hideTooltip(node));
     node.addEventListener('keydown',event=>{if(event.key==='Escape')hideTooltip(node);});
   }
-  doc.defaultView.addEventListener('scroll',()=>hideTooltip(),true);
-  doc.defaultView.addEventListener('resize',()=>hideTooltip());
+  doc.defaultView.addEventListener('scroll',positionTooltip,true);
+  doc.defaultView.addEventListener('resize',positionTooltip);
 
   const controls=periods.map(([value,label])=>{
     const button=el('button','activity-period',t(label));button.type='button';button.dataset.period=value;

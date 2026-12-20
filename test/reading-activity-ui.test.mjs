@@ -41,6 +41,8 @@ test('activity dashboard uses the bounded summary loader, supports period switch
     column.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
     assert.match(tooltip.textContent,/30 min/);
     assert.equal(tooltip.hidden,false);
+    dom.window.dispatchEvent(new dom.window.Event('scroll'));
+    assert.equal(tooltip.hidden,false,'scrolling repositions a hovered tooltip rather than dismissing it');
     assert.match(root.querySelector('.activity-axis').textContent,/0 sec/);
     assert.match(root.querySelector('.activity-axis').textContent,/30 min/);
   }finally{dom.window.close();setLocale('zh-CN');}
