@@ -128,8 +128,8 @@ export function installReadingActivity(root,{loadSummary}={}){
     axis.setAttribute('aria-hidden','true');
     const grid=el('div','activity-gridlines');grid.setAttribute('aria-hidden','true');
     for(const tick of ticks){
-      const label=el('span','activity-axis-label',duration(tick)),line=el('span','activity-gridline');
-      label.style.bottom=line.style.bottom=(tick/max*100)+'%';axis.append(label,el('span','activity-axis-spacer',duration(tick)));grid.append(line);
+      const label=el('span','activity-axis-label',preciseDuration(tick)),line=el('span','activity-gridline');
+      label.style.bottom=line.style.bottom=(tick/max*100)+'%';axis.append(label,el('span','activity-axis-spacer',preciseDuration(tick)));grid.append(line);
     }
     const bars=summary.trend.map((day,i)=>{
       const column=el('div','activity-bar-column'),track=el('div','activity-bar-track'),bar=el('div','activity-bar');

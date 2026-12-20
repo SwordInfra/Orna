@@ -15,7 +15,7 @@ test('activity dashboard uses the bounded summary loader, supports period switch
     const view=installReadingActivity(root,{loadSummary:async period=>{
       calls.push(period);
       return {first:today,last:today,seconds:1800,activeDays:2,totalSeconds:3600,
-        days:[{date:today,seconds:1800}],trend:[{date:today,seconds:1800}]};
+        days:[{date:today,seconds:1800}],trend:[{date:today,seconds:period==='year'?120:1800}]};
     }});
     await view.refresh();
     assert.deepEqual(calls,['week']);
@@ -39,12 +39,12 @@ test('activity dashboard uses the bounded summary loader, supports period switch
     assert.equal(tooltip.hidden,true);
     const column=root.querySelector('.activity-bar-column');
     column.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
-    assert.match(tooltip.textContent,/30 min/);
+    assert.match(tooltip.textContent,/2 min/);
     assert.equal(tooltip.hidden,false);
     dom.window.dispatchEvent(new dom.window.Event('scroll'));
     assert.equal(tooltip.hidden,false,'scrolling repositions a hovered tooltip rather than dismissing it');
     assert.match(root.querySelector('.activity-axis').textContent,/0 sec/);
-    assert.match(root.querySelector('.activity-axis').textContent,/30 min/);
+    assert.deepEqual([...root.querySelectorAll('.activity-axis-label')].map(tick=>tick.textContent),['0 sec','30 sec','1 min','1 min 30 sec','2 min']);
   }finally{dom.window.close();setLocale('zh-CN');}
 });
 
