@@ -226,7 +226,16 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
           const {books=[],[LIBRARY_KEY]:catalog}=await recordStore.list([LIBRARY_KEY]);
           if(catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
             const state=await rawSnapshot();
-            const list=books.filter(b=>descriptor(b)&&enabledFor(cfg,b)).sort((a,b)=>{
+            // Reserve the five slots for confirmed PDFs. Use the catalog snapshot
+            // to avoid hashing the backlog; eligible() still checks live state.
+            const onlineUrls=new Set(),localIds=new Set();
+            for(const row of Object.values(catalog.known||{})){
+              const p=row?.payload;
+              if(p?.source==='online_pdf')onlineUrls.add(p.url);
+              if(p?.source==='local_pdf')localIds.add(p.local_id);
+            }
+            const confirmed=book=>localPdf(book)?localIds.has(book.cloudLocalId):onlineUrls.has(book.url)&&cloudPdfUrl(book);
+            const list=books.filter(b=>enabledFor(cfg,b)&&confirmed(b)).sort((a,b)=>{
               const at=state.records[a.id],bt=state.records[b.id];
               return (at?.title===a.title?at.checkedAt:0)-(bt?.title===b.title?bt.checkedAt:0);
             });

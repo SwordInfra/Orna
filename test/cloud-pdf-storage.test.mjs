@@ -62,6 +62,67 @@ test('opt-in and catalog consent; source never receives account bearer; archive 
   assert.equal(await api.open(book),null);
   assert.equal(data[PDF_STORAGE_KEY].records.book.status,'stored');
 });
+test('unconfirmed PDFs cannot starve a confirmed online or local archive',async()=>{
+  const local={...book,type:'local',url:'file:///private/book.pdf',cloudLocalId:crypto.randomUUID()};
+  for(const target of [book,local]){
+    const f=await setup(target);
+    // Local copies can share a file path but have distinct catalog identities.
+    const waiting=Array.from({length:5},(_,i)=>target===local
+      ?{...local,id:'pending-'+i,cloudLocalId:crypto.randomUUID()}
+      :{...book,id:'pending-'+i,url:'https://example.test/pending-'+i+'.pdf'});
+    f.data.books.unshift(...waiting);
+    const removed=await libraryKey(userId,target===local
+      ?{source:'local_pdf',local_id:waiting[0].cloudLocalId}
+      :{source:'online_pdf',url:waiting[0].url});
+    f.data[LIBRARY_KEY].known[removed]={payload:null};
+    await f.api.configure({...settings,sync_local_pdfs:true});
+    await f.api.sync();
+    const {records}=await f.api.snapshot();
+    assert.equal(records[target.id]?.status,'stored');
+    assert.deepEqual(Object.keys(records),[target.id]);
+    assert.equal(f.requests.filter(r=>r[1]==='PUT').length,1);
+  }
+});
+
+test('an unconfirmed backlog consumes no identity hashes or slots in the five-book rotation',async t=>{
+  const f=await setup(),known=f.data[LIBRARY_KEY].known;
+  f.data[ACCOUNT_KEY].scope='fixture';
+  f.data.books.unshift(...Array.from({length:1000},(_,i)=>({...book,id:'pending-'+i,url:'https://example.test/pending-'+i+'.pdf'})));
+  for(let i=1;i<=5;i++){
+    const next={...book,id:'ready-'+i,url:'https://example.test/ready-'+i+'.pdf'};
+    const confirmed={...payload,url:next.url};
+    known[await libraryKey(userId,confirmed)]={payload:confirmed};
+    f.data.books.push(next);
+  }
+  const calls=[],api=createPdfStorage(f.browser,async url=>{calls.push(url);return Response.json({status:'stored'});});
+  await api.configure(settings);
+  const digest=t.mock.method(crypto.subtle,'digest');
+  await api.sync();
+  assert.equal(calls.length,5);
+  assert.ok(digest.mock.callCount()<=5);
+  assert.deepEqual(Object.keys((await api.snapshot()).records),['book','ready-1','ready-2','ready-3','ready-4']);
+  await api.sync();
+  assert.equal(calls.length,10);
+  assert.equal((await api.snapshot()).records['ready-5'].status,'stored');
+});
+
+test('a queued archive rechecks its catalog and account after selection',async()=>{
+  for(const revoke of ['catalog','account','source']){
+    const f=await setup(),next={...book,id:'next',url:'https://example.test/next.pdf'};
+    const confirmed={...payload,url:next.url},key=await libraryKey(userId,confirmed);
+    f.data.books.push(next);f.data[LIBRARY_KEY].known[key]={payload:confirmed};
+    const calls=[],api=createPdfStorage(f.browser,async url=>{
+      calls.push(url);
+      if(revoke==='catalog')delete f.data[LIBRARY_KEY].known[key];
+      if(revoke==='account')f.data[ACCOUNT_KEY].token='b'.repeat(43);
+      if(revoke==='source')next.url='https://example.test/changed.pdf';
+      return Response.json({status:'stored'});
+    });
+    await api.configure(settings);await api.sync();
+    assert.deepEqual(calls,[f.path]);
+  }
+});
+
 test('missing content permission stays unsynced; invalid PDF reports an error and is never uploaded',async()=>{
   const a=await setup();a.deny();await a.api.configure(settings);await a.api.sync();
   assert.equal((await a.api.snapshot()).records.book.status,'missing');
