@@ -170,6 +170,8 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async records=>(await Promise.all(ids.map(id=>request(records.get([owner,id]))))).filter(Boolean).map(r=>r.book));
     },
     list:()=>guarded('readonly',async records=>(await request(records.index('membership').getAll(range([owner])))).map(r=>r.book)),
+    activityKeys:()=>guarded('readonly',async(_records,_state,meta)=>
+      (await request(meta.getAllKeys(range([owner])))).map(([,key])=>key).filter(isActivityKey)),
     activityDays:()=>guarded('readonly',async(_records,_state,meta)=>Object.fromEntries(
       (await request(meta.getAll(keyRange.bound([owner,ACTIVITY_PREFIX],[owner,ACTIVITY_PREFIX+'\uffff']))))
         .filter(row=>isLocalActivityDay(row.key)&&row.value?.seconds>0).map(row=>[row.key.slice(ACTIVITY_PREFIX.length),row.value.seconds]))),

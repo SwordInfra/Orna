@@ -194,6 +194,24 @@ try{
     await services.storage.set({ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',readerPolicy:{enabled:false,validUntil:Date.now()+600000}}});
     const {readerAccess}=await import('/src/reader/runtime.mjs');
     if((await readerAccess(chrome,'edge')).allowed)throw Error('Reader policy update not visible');
+    const {createCloudProgress}=await import('/src/cloud-progress.mjs');
+    const cutoff=Date.now();
+    await services.records.replace([await services.records.get('app'),
+      {...globalThis.appFixture.book,id:'offline',firstOpenedAt:cutoff+1}],{
+      'readingSummary:2026-05-10':{seconds:60,activeDays:1},'readingCloudSummary:2026':{seconds:80,activeDays:1}
+    });
+    const progress=createCloudProgress(services.browser,async()=>Response.json({
+      user_id:'D',sync_mode:'off',reading_reset:{version:1,cleared_at:cutoff,clearing:false}
+    }));
+    await progress.refreshSettings();
+    if(await services.records.get('app')||!(await services.records.get('offline')))throw Error('Incorrect account membership');
+    const keys=await services.storage.activityKeys();
+    if(keys.some(k=>k.includes('2026')))throw Error('Old history keys survived account clear');
+    if((await services.storage.get('ornaCloudProgressV1')).ornaCloudProgressV1.readingReset.version!==1)throw Error('Missing reading reset');
+  });
+  await second.waitForFunction(()=>globalThis.appPage.events.some(e=>e['book:app']?.oldValue&&!e['book:app'].newValue));
+  await page.evaluate(async()=>{
+    const {client,services}=globalThis.appFixture;
     await client.signOut();services.dispose();
   });
   await second.waitForFunction(()=>globalThis.appPage.events.some(e=>e.discarded));

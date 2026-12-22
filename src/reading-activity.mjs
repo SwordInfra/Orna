@@ -31,29 +31,42 @@ export function readingSampleInterval(previous,current){
 }
 export function splitTick(now,seconds){
   if(!Number.isFinite(now)||!Number.isFinite(seconds)||seconds<=0||seconds>35)return [];
+  const start=now-Math.round(seconds*1000);
   let remaining=Math.round(seconds),end=now;
   const segments=[];
   while(remaining>0){
     const d=new Date(end-1);
     if(!Number.isFinite(d.getTime()))return [];
     const midnight=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
-    const count=Math.min(remaining,Math.max(1,Math.round((end-midnight)/1000)));
-    segments.unshift({day:readingDate(d),seconds:count});
+    const count=Math.min(remaining,Math.round((end-midnight)/1000));
+    if(count>0)segments.unshift({day:readingDate(d),start:Math.max(start,midnight),end,seconds:count});
     remaining-=count;end=midnight;
   }
   return segments;
 }
+// Activity is credited in whole seconds, but compare wall times before rounding.
+export function afterReadingClear({start,end,seconds},clearedAt){
+  if(end<=clearedAt)return 0;
+  return start>=clearedAt?seconds:Math.min(seconds,Math.round((end-clearedAt)/1000));
+}
+export function tickPeriods(segments){
+  return [...new Set(segments.flatMap(s=>periodsForDay(s.day)))];
+}
 export async function prepareReadingIncrement(storage,now,seconds,keyFor=activityKey){
   const segments=splitTick(now,seconds);
   if(!segments.length)return {};
-  const keys=[...new Set(segments.flatMap(s=>periodsForDay(s.day)))].map(keyFor);
-  const values=await storage.get(keys),patch={};
-  for(const key of keys)patch[key]=values[key]??empty();
+  const values=await storage.get([...tickPeriods(segments).map(keyFor),READING_SYNC_KEY]);
+  return readingIncrementPatch(values,segments,keyFor);
+}
+export function readingIncrementPatch(values,segments,keyFor=activityKey){
+  const patch={},clearedAt=values[READING_SYNC_KEY]?.clearedAt??0;
   for(const segment of segments){
-    const firstDay=patch[keyFor(segment.day)].seconds===0;
+    const credited=afterReadingClear(segment,clearedAt);
+    if(!credited)continue;
+    const firstDay=!values[keyFor(segment.day)]?.seconds;
     for(const period of periodsForDay(segment.day)){
-      const key=keyFor(period),summary=patch[key];
-      patch[key]={seconds:summary.seconds+segment.seconds,activeDays:summary.activeDays+Number(firstDay)};
+      const key=keyFor(period),summary=patch[key]??values[key]??empty();
+      patch[key]={seconds:summary.seconds+credited,activeDays:summary.activeDays+Number(firstDay)};
     }
   }
   return patch;

@@ -109,7 +109,7 @@ Confirm this acceptance before releasing the removal of local backup/import
 
 ## Production synthetic cloud clear
 
-After Website #201 is deployed and migration 0042 is verified, the
+After the account-clear Worker is deployed and migration 0052 is verified, the
 **Production synthetic cloud clear** workflow can exercise the actual
 Console password-confirmed clearing operation. Use reviewed main only:
 
@@ -138,9 +138,9 @@ populate it through an existing production synthetic sync scenario.
 The workflow then uses Chromium to confirm the password in the actual
 Console and verifies success, zero remaining catalog/progress/uploads,
 a second real metadata download with no rows, unchanged account and
-subscription, and Cloud Sync Off. No record content, credentials or
+subscription, and an unchanged Cloud Sync setting. No record content, credentials or
 screenshots are uploaded or logged. This is logical clearing acceptance;
 physical R2 reclamation and interruption/retry are covered by the
-Website isolated integration tests. The workflow leaves Cloud Sync Off;
-the existing scenario coordinator can re-enable ordinary synchronization
-on a later run. No new runtime code, schema or extension release is needed.
+Website isolated integration tests. The account must be dedicated to this workflow.
+The operation also clears account data on offline installations when they
+reconnect. Never use a personal account or a shared test account.
