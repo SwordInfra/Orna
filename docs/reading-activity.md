@@ -18,4 +18,12 @@ Every signed-in account automatically uploads durable idempotent daily deltas an
 
 On the first cloud-capable local write or sync, existing date summaries are seeded once into the outbox without scanning records. Local summaries and pending daily contributions persist in one serialized mutation. The worker batches at most 31 dates and limits each sync pass to four batches. Automatic sync is throttled to five minutes after successful sync, using the existing periodic/startup/online lifecycle. Cloud UI reads only the cached server aggregate per period, with new local samples incrementally applied; it never waits for network. Authoritative snapshots replace the optimistic cache only after the outbox is acknowledged. While the initial pull is pending or the account is offline before its first sync, the UI shows device-local activity.
 
-An uncertain request survives a worker restart or lost acknowledgement. While clearing, reads and writes are fenced; after cloud clear, automatic activity sync resumes even if ordinary Cloud Sync is Off. Old in-flight IDs are fenced by the server reset version; local-only unsent deltas remain eligible for future sync, and acknowledged historical data is not replayed. Cloud data export contains per-day global time, not receipts. The two stores remain account-isolated on logout and account switching; no guest data is silently attached to another account.
+An uncertain request survives a worker restart or lost acknowledgement. Until acknowledgement the device holds local time intervals without document identifiers. The service receives daily totals only.
+
+## Clear all reading data
+
+Console confirmation applies to the signed-in account across devices, including when library sync is off. It preserves the Cloud Sync setting and original PDF files. A device learns the cutoff and version from authenticated settings on its next refresh. Historical cloud-only clears never trigger local deletion.
+
+The worker commits the version alongside membership, categories, progress baselines and summaries. It retains books enrolled after the cutoff, later category changes, later deletion intents and the portion of unacknowledged reading time after the cutoff. Timestamps use the device clock. Legacy aggregates without timing evidence cannot be split and are discarded. Observing a page of an old book does not enroll it again.
+
+While clearing, writes wait. When the clear completes, sync uses the applied version in X-Orna-Reset-Version. A stale write receives HTTP 409 and the extension refreshes settings. Reading Activity resumes for signed-in accounts. Library sync follows the existing Cloud Sync setting and consent. The export includes daily totals and omits receipts.

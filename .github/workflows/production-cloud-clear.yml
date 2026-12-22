@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Authorize clearing only recognised synthetic data in the dedicated acceptance account
+        description: Authorize clearing all reading data across devices of the dedicated synthetic account only
         type: boolean
         default: false
         required: true

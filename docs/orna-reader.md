@@ -208,3 +208,6 @@ produce slightly different glyph pixels even at identical dimensions, so
 they are not treated as bit-identical source rasters.
 
 The toolbar uses three independent groups: brand and outline at left, page navigation and zoom centered on the entire window, search and palette at right. The PDF title appears only in the browser tab. Narrow windows use compact controls and a second row when needed.
+
+## Selection toolbar and DeepSeek BYOK
+Select text from the PDF text layer to copy it or translate it. Translation is available to every signed-in Orna account (including Free), independent of Cloud Sync. Configure a personal DeepSeek API key and model in SwordLab Console → Orna → Reader. Flash and Pro are suggested; any valid DeepSeek model identifier can be entered. The extension requests permission for the exact DeepSeek HTTPS origin upon an explicit translation click; its background worker obtains an account-bound credential from SwordLab over HTTPS and sends only selected text directly to DeepSeek. The key never enters page UI or extension persistent storage. No text or translation history is persisted. DeepSeek bills the user. The default target language follows the plugin language; users can change it in the translation panel. Closing the panel discards pending results. Copy, search, and paper colors do not depend on a configured key.

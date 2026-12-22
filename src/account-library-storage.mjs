@@ -91,6 +91,13 @@ export async function openAccountLibrary(raw){
   return {
     owner:identity.owner,accessId,
     assertActive,
+    async activityKeys(){
+      await assertActive();
+      const prefix=scoped('');
+      const keys=typeof raw.getKeys==='function'?await raw.getKeys():Object.keys(await raw.get(null));
+      await assertActive();
+      return keys.filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length)).filter(isActivityKey);
+    },
     async activityDays(){
       await assertActive();
       const prefix=scoped(''),keys=(typeof raw.getKeys==='function'?await raw.getKeys():Object.keys(await raw.get(null))).filter(key=>key.startsWith(prefix)&&isLocalActivityDay(key.slice(prefix.length)));

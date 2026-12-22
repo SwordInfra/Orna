@@ -184,7 +184,7 @@ without login or consuming a native update check. **Update now** requests a brow
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
 - [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
-- [Production synthetic cloud clear acceptance](docs/upgrade-acceptance.md#production-synthetic-cloud-clear) — protected, manual, fixture-only Console clearing.
+- [Production synthetic cloud clear acceptance](docs/upgrade-acceptance.md#production-synthetic-cloud-clear) — protected, manual, fixture-only Console clearing. See [Clear all reading data](docs/reading-activity.md#clear-all-reading-data) for device scope and offline behavior.
 
 ### Web installation
 
