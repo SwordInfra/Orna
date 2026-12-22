@@ -4,6 +4,7 @@
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential,cloudCredential} from './account-client.mjs';
 import {isLibraryStorageKey} from './account-library-storage.mjs';
 import {openApplicationLibrary} from './application-library.mjs';
+import {createAnnotationStore} from './annotation-store.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudReadingActivity} from './cloud-reading-activity.mjs';
@@ -68,7 +69,9 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   };
   // These are browser/profile preferences, not account library contents.
   const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
+  const annotationStore=createAnnotationStore(lease.owner);
   const storage={
+    async removeAnnotations(ids){await assertActive();await annotationStore.remove(ids);await assertActive();},
     async activityKeys(){await assertActive();const keys=await lease.activityKeys();await assertActive();return keys;},
     async activityDays(){await assertActive();const days=await lease.activityDays();await assertActive();return days;},
     async get(keys){
@@ -130,6 +133,6 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   try{
     await assertActive();
     const services=createLibraryServices(scopedBrowser,{...options,fetcher:bindFetch(fetcher),authorizedFetch:bindFetch(accountClient.authorizedFetch),cache:createScopedCoverCache({owner:lease.owner,assertActive},cache)});
-    return {...services,browser:scopedBrowser,lease,assertActive,signal:controller.signal,dispose};
+    return {...services,annotationStore,authorizedFetch:bindFetch(accountClient.authorizedFetch),browser:scopedBrowser,lease,assertActive,signal:controller.signal,dispose};
   }catch(error){dispose();throw error;}
 }

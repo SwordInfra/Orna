@@ -211,3 +211,33 @@ The toolbar uses three independent groups: brand and outline at left, page navig
 
 ## Selection toolbar and DeepSeek BYOK
 Select text from the PDF text layer to copy it or translate it. Translation is available to every signed-in Orna account (including Free), independent of Cloud Sync. Configure a personal DeepSeek API key and model in SwordLab Console → Orna → Reader. Flash and Pro are suggested; any valid DeepSeek model identifier can be entered. The extension requests permission for the exact DeepSeek HTTPS origin upon an explicit translation click; its background worker obtains an account-bound credential from SwordLab over HTTPS and sends only selected text directly to DeepSeek. The key never enters page UI or extension persistent storage. No text or translation history is persisted. DeepSeek bills the user. The default target language follows the plugin language; users can change it in the translation panel. Closing the panel discards pending results. Copy, search, and paper colors do not depend on a configured key.
+
+## PDF highlights
+
+Select text in Orna Reader and choose **Highlight**. Click a mark to change
+its color or remove it. The Reader paints a separate layer only on mounted
+pages. It stores PDF coordinates, so zooming or changing the reading palette
+keeps the highlight aligned. These marks stay outside the source PDF and
+are not visible in the browser's native viewer or a downloaded copy.
+
+- Each account and bookshelf entry has its own local IndexedDB snapshot.
+  A mark stores a random ID, color and one or more PDF rectangles with page
+  numbers. The snapshot also contains a fingerprint derived from PDF.js file
+  identifiers and file length. No selected text, page image or PDF bytes are
+  included in the annotation request. A different fingerprint blocks replay.
+- Each PDF supports up to 100 marks and 32 KiB of serialized annotation data,
+  with up to 512 rectangles per selection. A long selection can reach the size
+  limit first. Removing the book also removes its local highlights.
+- The Reader loads local data without holding up the first page. Only an
+  acknowledged, live PDF entry in the signed-in account's active cloud
+  catalog is eligible for background synchronization. PDF file storage and
+  subscription checks follow the existing bookshelf policy. Marking text
+  never enrolls a book, uploads a PDF or asks for cloud consent.
+- The worker coalesces edits for two seconds and sends one versioned snapshot
+  to the existing entry. On conflict it replays adds, color changes and
+  removals by ID against the server copy. A remote deletion wins over a
+  recolor. If the merged snapshot exceeds the cap, local edits stay pending
+  without truncating either copy. The next catalog sync or reopen retries
+  outstanding edits, including those made before the entry reached the cloud.
+- The API requires the [server change](https://github.com/SwordInfra/swordlab-website/pull/316)
+  and its database migration. Older servers leave local edits pending.

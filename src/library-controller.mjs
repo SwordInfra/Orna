@@ -1,3 +1,5 @@
+import {createPdfAnnotations} from './pdf-annotations.mjs';
+import {annotationChannel} from './reader/annotation-bridge.mjs';
 import {scopedReaderAllowed} from './reader/runtime.mjs';
 import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} from './reader/route.mjs';
 import {pageFromAnchor} from './reader/model.mjs';
@@ -51,6 +53,19 @@ const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingAct
 const readerBase=chrome.runtime.getURL('src/reader/reader.html');
 const readerHandoffs=createCloudReaderHandoffs();
 const readerRoute={base:readerBase,accessId:services.lease.accessId};
+const annotations=createPdfAnnotations({
+  store:services.annotationStore,storage:services.storage,authorizedFetch:services.authorizedFetch,
+  serialize:fn=>serialWrite(fn),onSettingsInvalidated:()=>scheduleSettingsRefresh(),
+  notify(id,fingerprint,error){
+    if(services.signal.aborted)return;
+    const channel=new BroadcastChannel(annotationChannel(readerRoute.accessId,id));
+    channel.postMessage({fingerprint,error});
+    channel.close();
+  }
+});
+function flushAnnotations(){
+  if(services.annotationStore&&services.lease.owner!=='guest')void annotations.flush().catch(reportError);
+}
 const ownReader=raw=>{const route=parseDirectReader(raw,readerBase);return route?.accessId===readerRoute.accessId?route:null;};
 const cloudLifecycle=createCloudLifecycle(bookIds=>serialWrite(async signal=>{
   await ready;
@@ -72,6 +87,7 @@ async function syncCloudFallback(){
   // A restored record can arrive before settings/identity are ready. Retry
   // failed thumbnail downloads after a successful catalog synchronization.
   if(result?.mode==='orna_cloud'){
+    flushAnnotations();
     const {books=[],coverStatuses={}}=await records.list(['coverStatuses']);
     for(const book of books)if(book.cloudPdfMetadata?.coverId&&coverStatuses[book.id]?.state!=='ready')scheduleCover(book,{force:true}).catch(reportError);
   }
@@ -450,6 +466,7 @@ function nativeKeyForCloudReader(url){
 async function handleAction(message,signal,receivedAt=performance.now(),sender) {
   await ready;
   switch (message.type) {
+    case 'reader-annotations':
     case 'reader-state':
     case 'reader-progress': {
       if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not enabled for this account');
@@ -460,6 +477,11 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const current=ownReader(tab.pendingUrl||tab.url);
       if(!direct||sender.frameId!==0||current?.bookId!==direct.bookId)throw Error('Reader source changed');
       const book=await records.get(direct.bookId);
+      if(message.type==='reader-annotations'){
+        if(!book?.tracked||recordKind(book)!=='pdf'||message.recordId!==book.id||
+           message.createdAt!==(book.firstOpenedAt??0))return {ok:false,error:'unavailable'};
+        return annotations.handle(book,message).catch(()=>({ok:false,error:'storage'}));
+      }
       if(!book?.tracked||recordKind(book)!=='pdf')return {tracked:false};
       if(message.type==='reader-state'){
         const state=await pdfStorage.snapshot();
@@ -471,7 +493,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         const latest=await chrome.tabs.get(tab.id);
         if(ownReader(latest.pendingUrl||latest.url)?.bookId!==direct.bookId||!await directReaderActive())throw Error('Reader source changed');
         await assertActive();
-        return {tracked:true,recordId:book.id,page:book.progress?.page,title:book.title,
+        return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
           downloadUrl:source?.url,sourceKind:source?.kind,
           permissionOrigin:source?null:readerPermissionOrigin(book),
           nativeUrl:readingUrl({...book,url:source?.url??normalizePdfUrl(book.url,{allowSuffixlessOnline:true})})};
@@ -779,10 +801,10 @@ async function scheduleLibrarySync(){
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
-  if(['reader-state','reader-progress'].includes(message.type)&&!readerPage(_sender.url,readerBase))return false;
+  if(['reader-state','reader-progress','reader-annotations'].includes(message.type)&&!readerPage(_sender.url,readerBase))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
-  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground:message.type==='open-record',background:message.type==='refresh-native-progress'})
+  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground:message.type==='open-record'||message.type==='reader-annotations'&&message.action!=='read',background:message.type==='refresh-native-progress'})
     .then(async result => {
       await assertActive();
       sendResponse({ ok: true, ...result });
@@ -888,7 +910,7 @@ listen(chrome.runtime.onMessage,(message,sender,reply)=>{
     }
     return result;
   }).then(async value=>{await assertActive();reply({ok:true,...value});
-    if(['sync','consent','attach'].includes(message.type))void scheduleActivitySync({force:true});
+    if(['sync','consent','attach'].includes(message.type)){flushAnnotations();void scheduleActivitySync({force:true});}
   }).catch(()=>reply({ok:false}));
   return true;
 });
@@ -908,6 +930,7 @@ listen(chrome.alarms.onAlarm,alarm => {
 const onLogin=()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});};
 const online=()=>{void ready.then(()=>scheduleSettingsRefresh()).then(()=>syncCloudFallback()).catch(()=>{});};
 const dispose=()=>{
+  annotations.dispose();
   services.dispose();
   if(libraryTimer!==null)clearTimeout(libraryTimer);
   for(const remove of removers)remove();
