@@ -18,7 +18,9 @@ export async function readPdfData(url, {fetcher=fetch, timers=globalThis, idleMs
   if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   try {
     controller.signal.throwIfAborted();
-    const response = await fetcher(url, {method:'GET', signal:controller.signal, credentials, redirect:'follow'});
+    const cloud=credentials==='omit';
+    const response = await fetcher(url, {method:'GET', signal:controller.signal, credentials, redirect:cloud?'error':'follow',
+      ...(cloud?{cache:'no-store',referrerPolicy:'no-referrer'}:{})});
     controller.signal.throwIfAborted();
     if (!response.ok) throw new Error('文件读取失败 (' + response.status + ')');
     if (Number(response.headers.get('content-length') || 0) > MAX_BYTES) {

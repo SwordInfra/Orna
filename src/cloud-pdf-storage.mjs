@@ -14,12 +14,36 @@ const descriptor=book=>localPdf(book)?{kind:'record',source:'local_pdf',local_id
 const enabledFor=(cfg,book)=>localPdf(book)?cfg?.localEnabled:cfg?.enabled;
 const anyEnabled=cfg=>cfg?.enabled||cfg?.localEnabled;
 const fail=code=>Object.assign(Error(code),{code});
+// A known, currently inaccessible historical locator is not a missing
+// upload slot. Keep transient failures distinct from definitive read errors.
+const unavailableLocator=new Set(['pdf_provider_authorization_required','pdf_provider_unavailable','pdf_storage_not_entitled',
+  'pdf_missing','drive_object_changed','drive_object_mismatch','drive_integrity_mismatch']);
+// Only legacy settings without a provider field default to Orna Cloud.
+// An explicit unsupported/malformed selection must never initiate an R2 upload.
+const selectedProvider=remote=>Object.hasOwn(remote,'pdf_storage_provider')
+  ?typeof remote.pdf_storage_provider==='string'?remote.pdf_storage_provider:'unsupported'
+  :'orna_cloud';
+const restoreConfig=state=>({scope:state.scope,userId:state.userId,resetVersion:state.resetVersion,enabled:state.enabled,
+  localEnabled:Boolean(state.localEnabled),preference:state.preference,provider:state.provider??'orna_cloud'});
 function r2Url(raw,user,key){
   const u=new URL(raw);
   if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname)||
     !u.pathname.startsWith('/orna-storage/'+encodeURIComponent(user)+'/'+key+'/')||
     !/^[a-f0-9]{64}$/.test(u.searchParams.get('X-Amz-Signature')||''))throw fail('invalid_signed_url');
   return u;
+}
+// /open-direct is authenticated; its returned URL may represent either the
+// historical R2 object or a ticket for the exact account-scoped record.
+// Never use this broader validator for R2 upload URLs.
+function readUrl(raw,user,key){
+  const u=new URL(raw);
+  if(u.origin==='https://swordlab.dev'){
+    const ticket=u.searchParams.get('ticket');
+    if(u.username||u.password||u.hash||u.pathname!=='/api/orna/v1/pdf/'+key+'/content'||
+      [...u.searchParams.keys()].length!==1||!ticket||ticket.length>2048||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(ticket))throw fail('invalid_signed_url');
+    return u;
+  }
+  return r2Url(raw,user,key);
 }
 async function* readPdfParts(response,controller){
   if(!response.ok)throw fail(response.status===404?'not_found':'source_unavailable');
@@ -80,7 +104,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     const c=await credential();if(!c||expectedToken&&(typeof expectedToken==='string'?c.token!==expectedToken:!sameCredential(c,expectedToken)))return;
     if(c.user?.id&&c.user.id!==remote.user_id)throw Error('Account changed');
     const scope=await credentialScope(c);
-    const next={scope,userId:remote.user_id,...(remote.reading_reset?{resetVersion:remote.reading_reset.version}:{}),enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source'};
+    const next={scope,userId:remote.user_id,...(remote.reading_reset?{resetVersion:remote.reading_reset.version}:{}),enabled:remote.sync_mode==='orna_cloud'&&remote.store_online_pdfs===true,localEnabled:remote.sync_mode==='orna_cloud'&&remote.sync_local_pdfs===true,preference:remote.online_pdf_preference==='cloud'?'cloud':'source',provider:selectedProvider(remote)};
     await serial(async()=>{
       if(!sameCredential(await credential(),c))return;
       const state=await rawSnapshot();
@@ -95,8 +119,9 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if(JSON.stringify(persisted)===JSON.stringify(next)&&oldLimit===storageLimit)return;
       const records=anyEnabled(next)&&sameAccount?Object.fromEntries(
         Object.entries(state.records).filter(([,entry])=>entry.source==='local_pdf'?next.localEnabled:next.enabled)):{};
-      if(capacityExpanded)for(const [id,entry] of Object.entries(records)){
-        if(entry.status==='error'&&entry.reason==='storage_quota_exceeded')
+      const providerChanged=sameAccount&&(state.provider??'orna_cloud')!==next.provider;
+      if(capacityExpanded||providerChanged)for(const [id,entry] of Object.entries(records)){
+        if(entry.status==='error'&&(capacityExpanded&&entry.reason==='storage_quota_exceeded'||providerChanged&&entry.reason==='pdf_provider_unavailable'))
           records[id]={...entry,attempts:0,retryAt:0};
       }
       // Do not write status for legacy servers that do not advertise PDF storage.
@@ -114,7 +139,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!response.ok){
       const code=await response.json().then(v=>v?.error).catch(()=>null);
       if(code==='reading_reset_required'||code==='clear_in_progress')onSettingsInvalidated();
-      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
+      throw fail(unavailableLocator.has(code)||['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
     }
     return response.json();
   }
@@ -151,6 +176,9 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       if(result.status!=='missing')throw fail('storage_unavailable');
       const previous=(await rawSnapshot()).records[book.id];
       if(!force&&previous?.status==='error'&&previous.retryAt>Date.now()){await setRecord(c,cfg,book,'error',previous.reason,true);return;}
+      // The historical locator is checked first; until external upload ships,
+      // never transfer a missing PDF to a different backend.
+      if(cfg.provider!=='orna_cloud'){await setRecord(c,cfg,book,'error','pdf_provider_unavailable');return;}
       if(localPdf(book)&&!book.url){await setRecord(c,cfg,book,'missing','local_file_unlinked');return;}
       const source=new URL(book.url),origins=[source.protocol+'//'+source.hostname+'/*'];
       const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&hasFileSchemeAccess(browser):browser.permissions.contains({origins});
@@ -192,7 +220,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       await setRecord(c,cfg,book,'stored');
     }catch(error){
       const previous=(await rawSnapshot()).records[book.id];
-      if(previous?.status==='stored'&&!session&&!['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))return;
+      if(previous?.status==='stored'&&!session&&!unavailableLocator.has(error.code)&&!['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))return;
       if(['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))onSettingsInvalidated();
       await setRecord(c,cfg,book,'error',error.code==='cancelled'?'transfer_interrupted':error.code);
     }
@@ -252,7 +280,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!config)await serial(async()=>{
       if(config)return;
       const state=await rawSnapshot();
-      if(state.scope&&anyEnabled(state))config={scope:state.scope,userId:state.userId,resetVersion:state.resetVersion,enabled:state.enabled,localEnabled:Boolean(state.localEnabled),preference:state.preference};
+      if(state.scope&&anyEnabled(state))config=restoreConfig(state);
     });
     return anyEnabled(config)||running?start(true):undefined;
   }
@@ -263,7 +291,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     // A suspended MV3 service worker may have lost the in-memory config.
     // The authenticated status/start endpoints recheck server consent before
     // any source download, even when restoring this scoped local snapshot.
-    if(!config)config={scope:state.scope,userId:state.userId,resetVersion:state.resetVersion,enabled:state.enabled,localEnabled:state.localEnabled,preference:state.preference};
+    if(!config)config=restoreConfig(state);
     if(!anyEnabled(config)||config.scope!==state.scope)return {accepted:false};
     pendingRetries.set(id,state.scope);
     start(false).catch(()=>{});
@@ -278,7 +306,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     try{
       const key=await libraryKey(state.userId,descriptor(book));
       const {url}=await request(key,c,state,'POST',undefined,'/open-direct',signal);
-      const u=r2Url(url,state.userId,key);
+      const u=readUrl(url,state.userId,key);
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||!sameCredential(await credential(),c)||
          latest.scope!==state.scope||latest.resetVersion!==state.resetVersion||!usable(latest))return null;

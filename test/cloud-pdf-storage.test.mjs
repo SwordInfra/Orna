@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 import {createPdfStorage,PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {createPdfCloudIcon,createRecordUrlGroup} from '../src/pdf-storage-ui.mjs';
+import {createPdfCloudIcon,createRecordUrlGroup,pdfStorageUiChanged} from '../src/pdf-storage-ui.mjs';
 import {findTrackedRecord,describeRecordUrl} from '../src/core.mjs';
 import {edgePdfRecordId,progressKeys,applyNativeProgress} from '../src/native-progress.mjs';
 
@@ -18,7 +18,7 @@ async function setup(bookInput=book){
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
-  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null,quota=false;
+  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null,quota=false,openUrl=direct,openError=null,openHook=null,statusError=null;
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const fetcher=async(url,options)=>{
@@ -31,16 +31,16 @@ async function setup(bookInput=book){
     }
     if(url.startsWith(direct)){assert.equal(options.headers?.Authorization,undefined);assert.equal(options.method,'PUT');parts.push(options.body.byteLength);return new Response(null,{headers:{ETag:'c'.repeat(32)}});}
     assert.equal(options.headers.Authorization,'Bearer '+token);
-    if(url===path&&options.method==='GET')return Response.json({status:stored?'stored':'missing'});
+    if(url===path&&options.method==='GET')return statusError?Response.json({error:statusError},{status:statusError==='pdf_missing'?404:409}):Response.json({status:stored?'stored':'missing'});
     if(url===path+'/upload-start')return Response.json({session:'session',partSize:8*1024*1024,maxBytes:1024**3});
     if(url===path+'/upload-part'){if(quota)return Response.json({error:'storage_quota_exceeded'},{status:409});const part=JSON.parse(options.body);assert.equal(part.partNumber,parts.length+1);return Response.json({url:direct+'&uploadId=upload&partNumber='+part.partNumber});}
     if(url===path+'/upload-complete'){assert.equal(JSON.parse(options.body).size,parts.reduce((a,b)=>a+b,0));stored=true;return Response.json({status:'stored'});}
     if(url===path+'/upload-abort')return Response.json({status:'aborted'});
-    if(url===path+'/open-direct')return Response.json({url:direct});
+    if(url===path+'/open-direct'){await openHook?.();return openError?Response.json({error:openError},{status:409}):Response.json({url:openUrl});}
     assert.fail('unexpected URL '+url);
   };
   const api=createPdfStorage(browser,fetcher);
-  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,quota:v=>quota=v};
+  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,quota:v=>quota=v,stored:v=>stored=v,openUrl:v=>openUrl=v,openError:v=>openError=v,openHook:v=>openHook=v,statusError:v=>statusError=v};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -326,4 +326,64 @@ test('account clear fences in-flight PDF work and never forwards its version to 
   await createPdfStorage(f.browser,f.fetcher).sync();
   assert.equal(f.requests.filter(r=>r[1]==='PUT').length,1);
   for(const r of f.requests)assert.equal(r[4],r[0].startsWith(f.path)?'4':undefined);
+});
+
+
+// The actual recorded provider owns the read route; the selected default is
+// only relevant to new uploads. Never permit a signed control URL to escape
+// the authenticated record or become a separately enrolled record.
+test('external PDF read tickets work with any default, including cloud-only local records and covers',async()=>{
+  const f=await setup();f.stored(true);
+  const ticket=f.path+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln';
+  await f.api.configure({...settings,pdf_storage_provider:'google_drive',online_pdf_preference:'cloud'});
+  assert.match((await f.api.open(book))?.url,/r2\.cloudflarestorage\.com/,'historical R2 remains readable under external default');
+  f.openUrl(ticket);
+  for(const provider of ['orna_cloud','google_drive','dropbox']){
+    await f.api.configure({...settings,pdf_storage_provider:provider,online_pdf_preference:'cloud'});
+    await f.api.sync();
+    const source=await f.api.open(book);
+    assert.equal(source?.url,ticket);assert.equal((await f.api.open(book,{forCover:true}))?.url,ticket);
+    assert.equal(describeRecordUrl(ticket,'pdf'),null);
+    assert.equal(findTrackedRecord([{...book,cloudReader:{path:new URL(ticket).pathname,scope:source.scope}}],ticket+'#page=7')?.id,book.id);
+    assert.doesNotMatch(JSON.stringify(f.data),/eyJhbGciOiJIUzI1NiJ9/);
+  }
+  const restored={...book,type:'local',url:'',cloudLocalId:crypto.randomUUID()};
+  const local=await setup(restored);local.stored(true);local.openUrl(local.path+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln');
+  await local.api.configure({...settings,sync_local_pdfs:true,pdf_storage_provider:'orna_cloud'});
+  await local.api.sync();assert.equal((await local.api.open(restored))?.url,local.path+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln');
+});
+test('external ticket is bound to the exact server origin and record; account changes discard it',async()=>{
+  const f=await setup();f.stored(true);
+  await f.api.configure({...settings,online_pdf_preference:'cloud'});
+  const ticket=f.path+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln';
+  for(const bad of [ticket.replace(f.key,'a'.repeat(43)),ticket.replace('swordlab.dev','swordlab.dev.evil.test'),ticket.replace('https:','http:'),ticket.replace('https://','https://user:pass@'),ticket+'&ticket=x',ticket+'&uploadId=x',ticket+'#page=3',f.path+'/content?ticket=',f.path+'/content?ticket=not-a-jwt',f.path+'/content?ticket='+('a'.repeat(2049))+'.b.c']){
+    f.openUrl(bad);assert.equal(await f.api.open(book),null,bad.slice(0,120));
+  }
+  f.openUrl(ticket);f.openHook(()=>{f.data[ACCOUNT_KEY]={token:'b'.repeat(43),expiresAt:Date.now()+100000};});
+  assert.equal(await f.api.open(book),null);
+});
+test('unsupported external upload defaults never fall back to R2, including restored service workers',async()=>{
+  for(const provider of ['google_drive','dropbox','future_provider',null]){
+    const f=await setup();await f.api.configure({...settings,pdf_storage_provider:provider});
+    const restarted=createPdfStorage(f.browser,f.fetcher);await restarted.sync();
+    assert.equal((await restarted.snapshot()).records.book.reason,'pdf_provider_unavailable');
+    assert.equal(f.requests.some(r=>r[0]===book.url||r[0].endsWith('/upload-start')||r[1]==='PUT'),false);
+    await restarted.configure({...settings,pdf_storage_provider:'orna_cloud'});await restarted.sync();
+    assert.equal((await restarted.snapshot()).records.book.status,'stored');
+  }
+});
+
+
+test('authoritative external read failures override stored status without reuploading; transient failures do not',async()=>{
+  const {document}=new JSDOM('').window;
+  const failures={pdf_provider_authorization_required:'PDF 存储授权失效，请在控制台重新授权后重试',pdf_provider_unavailable:'PDF 存储服务暂不可用，请检查控制台设置后重试',pdf_missing:'云端 PDF 已丢失或发生变化，请检查存储服务后重试',drive_object_changed:'云端 PDF 已丢失或发生变化，请检查存储服务后重试',pdf_storage_not_entitled:'PDF 云存储权益不足，请检查套餐后重试'};
+  for(const [code,label] of Object.entries(failures)){
+    const f=await setup();f.stored(true);await f.api.configure({...settings,pdf_storage_provider:'google_drive',online_pdf_preference:'cloud'});await f.api.sync();
+    f.statusError('storage_connection_busy');await f.api.sync();assert.equal((await f.api.snapshot()).records.book.status,'stored');
+    f.statusError(code);f.openError(code);await f.api.sync();const entry=(await f.api.snapshot()).records.book;
+    assert.equal(entry.status,'error');assert.equal(entry.reason,code);
+    assert.equal(createPdfCloudIcon(document,book,entry).title,label);
+    assert.equal(await f.api.open(book),null);assert.equal(f.requests.some(r=>r[0].endsWith('/upload-start')||r[1]==='PUT'),false);
+    assert.equal(pdfStorageUiChanged({oldValue:{records:{book:{...entry,reason:'network_error'}}},newValue:{records:{book:entry}}}),true);
+  }
 });
