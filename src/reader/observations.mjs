@@ -6,15 +6,28 @@ export function readerInitialObservation(source,total,saved){
   return {page:anchor??(validPage(saved)&&saved<=total?saved:1),observe:anchor!==null&&anchor!==saved};
 }
 
-// An explicit PDF page is a one-time navigation, not the resume position.
-// Call only after first paint so failed downloads and permission retries keep it.
-export function consumeReaderAnchor(source,total,{location,history}=globalThis){
-  if(location.href!==source||pageFromAnchor(source,total)===null)return;
-  const url=new URL(source),fragment=new URLSearchParams(url.hash.slice(1));
-  fragment.delete('page');
-  url.hash=fragment.toString();
-  try{history.replaceState(history.state,'',url.href);}
-  catch{/* History updates can be refused during navigation. Keep reading. */}
+// Keep the opening destination during a failed render or an immediate reload.
+// The canvas can paint before text rendering or the first local progress write.
+// A coalesced write for a later page is an equally valid resume position.
+export function createOpeningAnchor(source,total,saved,environment=globalThis){
+  const page=pageFromAnchor(source,total);
+  if(page===null)return null;
+  let visible=false,durable=page===saved,finished=false;
+  function settle(){
+    if(finished||!visible||!durable)return;
+    finished=true;
+    const {location,history}=environment;
+    if(location.href!==source)return;
+    const url=new URL(source),fragment=new URLSearchParams(url.hash.slice(1));
+    fragment.delete('page');
+    url.hash=fragment.toString();
+    try{history.replaceState(history.state,'',url.href);}
+    catch{/* History updates can be refused during navigation. Keep reading. */}
+  }
+  return {
+    painted(){visible=true;settle();},
+    confirmed(){durable=true;settle();}
+  };
 }
 
 // A bounded coalescing window, not a trailing debounce: continuous scrolling

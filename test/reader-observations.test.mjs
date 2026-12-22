@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
+import {createOpeningAnchor,createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
 function harness(send){
   let now=1000,id=0;const timers=new Map(),sent=[];
   const writer=createReaderObservations({send:sample=>{sent.push(sample);return send?.(sample)??Promise.resolve({ok:true});},
@@ -35,25 +35,57 @@ test('ordinary restored position is not a new observation; a rendered explicit a
   assert.deepEqual(readerInitialObservation('https://example.test/a.pdf',12,undefined),{page:1,observe:false});
 });
 
-test('a painted opening anchor is consumed once without changing the record or session',async()=>{
-  const {consumeReaderAnchor}=await import('../src/reader/observations.mjs');
-  const base='chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/reader/reader.html?record=b&session=s';
-  const source=base+'#page=7';
-  const location={href:source},state={position:1},writes=[];
-  const history={state,replaceState(s,_,href){assert.equal(s,state);writes.push(href);location.href=href;}};
-  assert.deepEqual(readerInitialObservation(source,50,3),{page:7,observe:true});
-  consumeReaderAnchor(source,50,{location,history});
-  assert.deepEqual(writes,[base]);
-  assert.deepEqual(readerInitialObservation(location.href,50,28),{page:28,observe:false});
-  assert.deepEqual(readerInitialObservation(source,50,28),{page:7,observe:true});
-  location.href=base+'#page=9';
-  consumeReaderAnchor(source,50,{location,history});
+function readerHistory(href){
+  const location={href},state={position:1},writes=[];
+  const history={state,replaceState(s,_,next){
+    assert.equal(s,state);
+    writes.push(next);
+    location.href=next;
+  }};
+  return {location,history,writes};
+}
+const route='chrome-extension://test/reader.html?record=b&session=s';
+
+test('only a valid opening page is removed, preserving the route, metadata and newer navigations',()=>{
+  const source=route+'#page=7&zoom=auto',env=readerHistory(source);
+  createOpeningAnchor(source,50,7,env).painted();
+  assert.deepEqual(env.writes,[route+'#zoom=auto']);
   for(const hash of ['','#page=0','#page=51','#page=2&page=7','#other=1']){
-    location.href=base+hash;
-    consumeReaderAnchor(location.href,50,{location,history});
+    assert.equal(createOpeningAnchor(route+hash,50,3,env),null);
   }
-  assert.deepEqual(writes,[base]);
-  location.href=base+'#page=3&zoom=auto';
-  consumeReaderAnchor(location.href,50,{location,history});
-  assert.equal(location.href,base+'#zoom=auto');
+  env.location.href=source;
+  const opening=createOpeningAnchor(source,50,3,env);
+  opening.painted();
+  env.location.href=route+'#page=9';
+  opening.confirmed();
+  assert.equal(env.location.href,route+'#page=9');
+  assert.equal(env.writes.length,1);
+});
+
+test('first paint keeps an unsaved destination through immediate reload or a failed text layer',()=>{
+  const source=route+'#page=7',env=readerHistory(source);
+  const opening=createOpeningAnchor(source,50,28,env);
+  opening.painted();
+  // Until the text layer finishes no initial observation is emitted.
+  assert.deepEqual(readerInitialObservation(env.location.href,50,28),{page:7,observe:true});
+  assert.deepEqual(env.writes,[]);
+  // A later successful write may coalesce the opening page with the next page.
+  opening.confirmed();
+  assert.deepEqual(env.writes,[route]);
+  assert.deepEqual(readerInitialObservation(env.location.href,50,8),{page:8,observe:false});
+  assert.deepEqual(readerInitialObservation(source,50,8),{page:7,observe:true});
+  env.location.href=source;
+  opening.confirmed();
+  assert.deepEqual(env.writes,[route],'late replies cannot consume a new navigation');
+});
+
+test('already saved and early acknowledged positions still require a visible page',()=>{
+  for(const saved of [7,28]){
+    const env=readerHistory(route+'#page=7');
+    const opening=createOpeningAnchor(env.location.href,50,saved,env);
+    if(saved!==7)opening.confirmed();
+    assert.deepEqual(env.writes,[]);
+    opening.painted();
+    assert.deepEqual(env.writes,[route]);
+  }
 });

@@ -4,7 +4,7 @@ import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs'
 import {installReaderView} from './view.mjs';
 import {parseDirectReader} from './route.mjs';
 import {readerFetchOptions} from './source.mjs';
-import {consumeReaderAnchor,createReaderObservations} from './observations.mjs';
+import {createOpeningAnchor,createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
@@ -12,13 +12,16 @@ import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.m
 const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
 const abort=new AbortController();
-let session,view,record,accessId,monitor,recordId,libraryLease,closing=false;
+let session,view,record,accessId,monitor,recordId,libraryLease,openingAnchor,closing=false;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
 const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId,...fields});
 const observations=createReaderObservations({send:async sample=>{
   const result=await command('reader-progress',{...sample,...(recordId?{recordId}:{})});
-  if(result?.ok&&result.tracked&&result.recordId&&!recordId)recordId=result.recordId;
+  if(!closing&&result?.ok&&result.tracked&&result.recordId){
+    recordId??=result.recordId;
+    if(result.recordId===recordId)openingAnchor?.confirmed();
+  }
   return result;
 }});
 function error(message,allowFallback=true){
@@ -99,10 +102,11 @@ try{
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
   recordId=record?.recordId;
+  openingAnchor=createOpeningAnchor(source,session.pdf.numPages,record?.page);
   view=installReaderView({pdf:session.pdf,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
     savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint(){
       loading.complete();
-      consumeReaderAnchor(source,session.pdf.numPages);
+      openingAnchor?.painted();
     },onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
 }catch(e){if(!closing){stop();error(t(e?.message||'无法读取 PDF。'));}}
