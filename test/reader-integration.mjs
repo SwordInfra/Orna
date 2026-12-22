@@ -305,6 +305,49 @@ try{
   await read("document.querySelector('#next').click()");
   await wait(()=>read("document.querySelector('#page-number').value==='8' && !!document.querySelector('[data-page=\"8\"][data-rendered=\"true\"]')"),'next page');
   await wait(()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page===8))"),'tracked v2 progress');
+  // At minimum zoom multiple destinations share a clamped scroll position.
+  // Exercise real PDF.js canvas and text layers in both branded browsers.
+  await read("for(let i=0;i<20;i++)document.querySelector('#zoom-out').click()");
+  const jumpTo=n=>read(`(()=>{
+    const input=document.querySelector('#page-number');
+    input.value=String(${n});input.dispatchEvent(new Event('change'));
+  })()`);
+  await jumpTo(12);
+  const overview=await wait(()=>read(`(()=>{
+    const scroller=document.querySelector('#scroller'),top=scroller.getBoundingClientRect().top;
+    const visible=[...document.querySelectorAll('.pdf-page')].filter(node=>{
+      const r=node.getBoundingClientRect();return r.top<top+scroller.clientHeight&&r.bottom>top;
+    });
+    if(visible.length<=3||visible.some(node=>{
+      const canvas=node.querySelector('canvas');
+      return !node.dataset.rendered||!canvas?.width||!canvas.height;
+    }))return false;
+    const canvases=[...document.querySelectorAll('.pdf-page canvas')];
+    return {pages:visible.length,count:canvases.length,pixels:canvases.reduce((n,c)=>n+c.width*c.height,0)};
+  })()`),'all visible pages painted at minimum zoom');
+  assert.equal(overview.count,overview.pages);
+  assert.ok(overview.pixels<=48000000);
+  await wait(()=>savedPage(12),'last page persisted at minimum zoom');
+  await jumpTo(11);
+  await wait(()=>savedPage(11),'explicit page wins at the clamped end');
+  await read(`(()=>{
+    const span=[...document.querySelectorAll('[data-page="11"] .textLayer span')].find(s=>s.textContent.trim());
+    const range=document.createRange();range.selectNodeContents(span);
+    const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+  })()`);
+  await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection visible in overview');
+  const nudged=await read(`(async()=>{
+    const s=document.querySelector('#scroller'),before=s.scrollTop;
+    s.scrollTop-=2;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const page=document.querySelector('[data-page="11"]').getBoundingClientRect(),top=s.getBoundingClientRect().top;
+    return {moved:s.scrollTop<before,full:page.top>=top&&page.bottom<=top+s.clientHeight,
+      current:document.querySelector('#page-number').value,hidden:document.querySelector('#selection-toolbar').hidden};
+  })()`);
+  assert.deepEqual(nudged,{moved:true,full:true,current:'11',hidden:true});
+  await read("getSelection().removeAllRanges();for(let i=0;i<3;i++)document.querySelector('#fit').click()");
+  await wait(()=>read(`document.querySelector('#fit').dataset.mode==='auto' &&
+    !!document.querySelector('[data-page="11"][data-rendered="true"]')`),'return from overview to auto');
   await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page 3';document.querySelector('#search-panel').requestSubmit()");
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
