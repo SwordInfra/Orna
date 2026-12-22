@@ -4,7 +4,7 @@ import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs'
 import {installReaderView} from './view.mjs';
 import {parseDirectReader} from './route.mjs';
 import {readerFetchOptions} from './source.mjs';
-import {createReaderObservations} from './observations.mjs';
+import {consumeReaderAnchor,createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
@@ -100,7 +100,10 @@ try{
   if(closing)throw Error(t('Orna Reader 已关闭。'));
   recordId=record?.recordId;
   view=installReaderView({pdf:session.pdf,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
-    savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint:loading.complete,onError:()=>error(t('此页面暂时无法渲染。'))});
+    savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint(){
+      loading.complete();
+      consumeReaderAnchor(source,session.pdf.numPages);
+    },onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
 }catch(e){if(!closing){stop();error(t(e?.message||'无法读取 PDF。'));}}
 // Also clean up a load that failed before the account monitor was attached.

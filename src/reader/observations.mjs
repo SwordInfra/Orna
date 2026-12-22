@@ -6,6 +6,17 @@ export function readerInitialObservation(source,total,saved){
   return {page:anchor??(validPage(saved)&&saved<=total?saved:1),observe:anchor!==null&&anchor!==saved};
 }
 
+// An explicit PDF page is a one-time navigation, not the resume position.
+// Call only after first paint so failed downloads and permission retries keep it.
+export function consumeReaderAnchor(source,total,{location,history}=globalThis){
+  if(location.href!==source||pageFromAnchor(source,total)===null)return;
+  const url=new URL(source),fragment=new URLSearchParams(url.hash.slice(1));
+  fragment.delete('page');
+  url.hash=fragment.toString();
+  try{history.replaceState(history.state,'',url.href);}
+  catch{/* History updates can be refused during navigation. Keep reading. */}
+}
+
 // A bounded coalescing window, not a trailing debounce: continuous scrolling
 // cannot starve persistence. Retry the newest failed observation only, retaining
 // its actual operation time. The serialized record service fences old writes.

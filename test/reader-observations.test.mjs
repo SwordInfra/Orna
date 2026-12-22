@@ -34,3 +34,26 @@ test('ordinary restored position is not a new observation; a rendered explicit a
   assert.deepEqual(readerInitialObservation('https://example.test/a.pdf#page=99',12,3),{page:3,observe:false});
   assert.deepEqual(readerInitialObservation('https://example.test/a.pdf',12,undefined),{page:1,observe:false});
 });
+
+test('a painted opening anchor is consumed once without changing the record or session',async()=>{
+  const {consumeReaderAnchor}=await import('../src/reader/observations.mjs');
+  const base='chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/reader/reader.html?record=b&session=s';
+  const source=base+'#page=7';
+  const location={href:source},state={position:1},writes=[];
+  const history={state,replaceState(s,_,href){assert.equal(s,state);writes.push(href);location.href=href;}};
+  assert.deepEqual(readerInitialObservation(source,50,3),{page:7,observe:true});
+  consumeReaderAnchor(source,50,{location,history});
+  assert.deepEqual(writes,[base]);
+  assert.deepEqual(readerInitialObservation(location.href,50,28),{page:28,observe:false});
+  assert.deepEqual(readerInitialObservation(source,50,28),{page:7,observe:true});
+  location.href=base+'#page=9';
+  consumeReaderAnchor(source,50,{location,history});
+  for(const hash of ['','#page=0','#page=51','#page=2&page=7','#other=1']){
+    location.href=base+hash;
+    consumeReaderAnchor(location.href,50,{location,history});
+  }
+  assert.deepEqual(writes,[base]);
+  location.href=base+'#page=3&zoom=auto';
+  consumeReaderAnchor(location.href,50,{location,history});
+  assert.equal(location.href,base+'#zoom=auto');
+});
