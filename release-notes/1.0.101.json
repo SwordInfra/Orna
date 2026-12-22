@@ -1,0 +1,49 @@
+{
+  "version": "1.0.101",
+  "locales": {
+    "en": {
+      "features": [
+        "The new “Clear all reading data” action in the Orna Console removes this account’s library, categories, reading progress, Reading Activity and PDFs stored in Orna Cloud. Original PDF files on your computer stay in place."
+      ],
+      "improvements": [
+        "Offline devices apply the change when they reconnect. Books added and reading time recorded after the clear are kept. Your Cloud Sync settings stay the same."
+      ],
+      "fixes": [
+        "Fixed a sync issue that could block later edits after clearing cloud data."
+      ]
+    },
+    "zh-CN": {
+      "features": [
+        "在 Orna 控制台确认「清空全部阅读数据」后，会清除此账号在各设备和云端的书架记录、分类、阅读进度、阅读足迹及 Orna Cloud 中的 PDF 副本。电脑上的原始 PDF 文件会保留。"
+      ],
+      "improvements": [
+        "离线设备重新连接后会同步清空，保留清空后新增的书籍和阅读时长。云同步设置保持不变。"
+      ],
+      "fixes": [
+        "修复了清空云端数据后，后续编辑可能无法同步的问题。"
+      ]
+    },
+    "zh-TW": {
+      "features": [
+        "在 Orna 控制台確認「清空全部閱讀資料」後，會清除此帳號在各裝置與雲端的書架記錄、分類、閱讀進度、閱讀足跡及 Orna Cloud 中的 PDF 副本。電腦上的原始 PDF 檔案會保留。"
+      ],
+      "improvements": [
+        "離線裝置重新連線後會同步清空，保留清空後新增的書籍和閱讀時長。雲端同步設定維持不變。"
+      ],
+      "fixes": [
+        "修正清空雲端資料後，後續編輯可能無法同步的問題。"
+      ]
+    },
+    "ja": {
+      "features": [
+        "Orna コンソールで「すべての読書データを消去」を確定すると、このアカウントの本棚の記録、カテゴリ、読書の進捗、読書アクティビティが各端末とクラウドから削除されます。Orna Cloud の PDF コピーも削除されますが、パソコン上の元の PDF ファイルは残ります。"
+      ],
+      "improvements": [
+        "オフラインの端末には再接続時に反映されます。消去後に追加した本と読書時間は保持され、クラウド同期の設定も変わりません。"
+      ],
+      "fixes": [
+        "クラウドデータを消去した後に編集内容が同期されなくなることがある問題を修正しました。"
+      ]
+    }
+  }
+}

@@ -15,6 +15,7 @@ export function createScopedCoverCache(lease,cache=rawCache){
   return {
     getCoverBlob:guarded(id=>cache.getCoverBlob(key(id))),
     putCover:guarded((id,blob)=>cache.putCover(key(id),blob)),
+    removeCovers:guarded(ids=>cache.removeCovers?cache.removeCovers(ids.map(key)):Promise.all(ids.map(id=>cache.removeCover(key(id))))),
     removeCover:guarded(id=>cache.removeCover(key(id)))
   };
 }

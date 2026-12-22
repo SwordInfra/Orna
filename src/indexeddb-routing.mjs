@@ -102,6 +102,7 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
         return marker?.phase==='committed'||marker?.phase==='complete'?library.revision():null;
       });
     },
+    activityKeys(){return locked('shared',async()=>await route()==='legacy'?lease.activityKeys():library.activityKeys());},
     activityDays(){return locked('shared',async()=>await route()==='legacy'?lease.activityDays():library.activityDays());},
     get(keys){
       const list=keysFor(keys);

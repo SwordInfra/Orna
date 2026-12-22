@@ -22,7 +22,7 @@ async function setup(bookInput=book){
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const fetcher=async(url,options)=>{
-    requests.push([url,options.method,options.headers?.Authorization,options.headers?.['X-Orna-Dataset-Epoch']]);
+    requests.push([url,options.method,options.headers?.Authorization,options.headers?.['X-Orna-Dataset-Epoch'],options.headers?.['X-Orna-Reset-Version']]);
     if(url===book.url){
       assert.equal(options.credentials,'omit');assert.equal(options.headers?.Authorization,undefined);
       if(hold)await hold;
@@ -364,4 +364,27 @@ test('capacity increase rearms exhausted quota retries but preserves ordinary er
   assert.equal(data[PDF_STORAGE_KEY].records.other.retryAt,Number.MAX_SAFE_INTEGER);
   await api.sync();assert.equal(data[PDF_STORAGE_KEY].records.book.status,'stored');
   await api.sync();assert.equal(requests.filter(r=>r[1]==='PUT').length,1);
+});
+
+test('account clear fences in-flight PDF work and never forwards its version to a source or signed R2 URL',async()=>{
+  const f=await setup();
+  const generation=version=>({...settings,reading_reset:{version,cleared_at:Date.now(),clearing:false}});
+  await f.api.configure(generation(3));
+  let release;
+  f.hold(new Promise(resolve=>{release=resolve;}));
+  const first=f.api.sync();
+  try{
+    for(let i=0;i<100&&!f.requests.some(r=>r[0]===book.url);i++)await new Promise(r=>setTimeout(r,5));
+    assert.ok(f.requests.some(r=>r[0]===book.url));
+    await f.api.invalidateForReset();
+    await f.api.configure(generation(4));
+  }finally{release();}
+  await first;
+  assert.equal(f.requests.filter(r=>r[1]==='PUT').length,0);
+  assert.equal(f.requests.find(r=>r[0].endsWith('/upload-abort'))[4],'3');
+  assert.deepEqual((await f.api.snapshot()).records,{});
+  f.requests.length=0;
+  await createPdfStorage(f.browser,f.fetcher).sync();
+  assert.equal(f.requests.filter(r=>r[1]==='PUT').length,1);
+  for(const r of f.requests)assert.equal(r[4],r[0].startsWith(f.path)?'4':undefined);
 });
