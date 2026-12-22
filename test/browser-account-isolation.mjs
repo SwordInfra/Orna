@@ -18,22 +18,22 @@ import {tmpdir} from 'node:os';
 const root=await mkdtemp(join(tmpdir(),'orna-account-isolation-'));
 const extension=join(root,'extension'),profile=join(root,'profile');
 let context,commercial=null;
-let online=true,mode='orna_cloud';
+let online=true,mode='orna_cloud',reset;
 const requests=[];
 let cloudRows=[],releaseCovers,coverGate,failedCover=false,coverAttempts=0,cloudJpeg;
 const server=createServer(async(req,res)=>{
   const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':req.headers.authorization==='Bearer '+'c'.repeat(43)?'C':req.headers.authorization==='Bearer '+'d'.repeat(43)?'D':null;
   requests.push({path:req.url,user});
-  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
+  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type,x-orna-reset-version','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   if(req.method==='OPTIONS')return json({});
   if(commercial&&await commercial.handle(req,json,user))return;
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/reading-activity/sync'){
     let body='';for await(const part of req)body+=part;const input=JSON.parse(body);
-    return json({reset_version:0,summaries:user==='A'?periodsForDay(input.date).map(period=>({period,read_seconds:120,active_days:1})):[],...(input.mutation_id?{ack:input.mutation_id}:{})});
+    return json({reset_version:user==='A'&&reset?reset.version:0,summaries:user==='A'&&!reset?periodsForDay(input.date).map(period=>({period,read_seconds:120,active_days:1})):[],...(input.mutation_id?{ack:input.mutation_id}:{})});
   }
-  if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
+  if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1,...(user==='A'&&reset?{reading_reset:reset}:{})});
   if(req.url==='/api/orna/v1/account/heartbeat')return json({enabled:true});
   if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
   if(user==='C'&&req.url==='/api/orna/v1/library/list'){
@@ -213,6 +213,28 @@ try{
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
   assert.equal((await books()).length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
+  // A is offline at clear time. Both open pages should refresh on reconnect.
+  reset={version:1,cleared_at:created.book.firstOpenedAt,clearing:false};
+  const fresh=await send('enroll-link',{title:'Offline addition',url:'https://example.test/after-clear'});
+  assert.ok(fresh.ok&&fresh.book.firstOpenedAt>reset.cleared_at,JSON.stringify(fresh));
+  online=true;
+  await waitForAsync(control,async()=>{
+    const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const status=await send({namespace:'orna-cloud',type:'sync'});
+    return status.state==='disabled';
+  },undefined,{timeout:20000,polling:300});
+  for(const page of [library,second]){
+    await page.getByText('A secret',{exact:true}).first().waitFor({state:'detached',timeout:10000});
+    await page.getByText('Offline addition',{exact:true}).first().waitFor({timeout:10000});
+  }
+  assert.deepEqual((await books()).map(b=>b.id),[fresh.book.id]);
+  const guest=await control.evaluate(async()=>{
+    const {libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+    const key=libraryStorageKey('guest','bookIndex');
+    return (await chrome.storage.local.get(key))[key];
+  });
+  assert.equal(guest.length,1);
+  console.log('PASS account clear across two open views, with offline enrollment and guest isolation');
   await library.close();await second.close();
   // A fresh identity has no records or cache. Hold both cloud GETs to
   // inspect the initial UI, fail one download, then exercise its retry.

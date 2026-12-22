@@ -11,7 +11,7 @@ const fixture={
  ],
  progress:[{key:'b'.repeat(43),page:3,updated_at:2,operation_at:null}],reading_activity:[]
 };
-const status={reset_version:1,clearing:false,settings_updated_at:42,remaining:{catalog:2,progress:1,uploads:0,activity:0}};
+const status={scope:'all_reading_data',user_id:'disposable-fixture-owner',reset_version:1,clearing:false,settings_updated_at:42,remaining:{catalog:2,progress:1,uploads:0,activity:0}};
 
 test('only explicitly identified synthetic fixture records with matching inventory can be cleared',()=>{
  assert.deepEqual(assertDisposableLibrary(fixture,status),{records:1,categories:1,progress:1,activityDays:0});
@@ -46,9 +46,14 @@ test('allowlist recognises exact CI web and local PDF sources, never arbitrary l
 });
 test('status must remain unchanged before clear; completed operation has new version and zero rows',()=>{
  assert.doesNotThrow(()=>assertUnchangedStatus(status,structuredClone(status)));
+ assert.throws(()=>assertUnchangedStatus(status,{...status,user_id:'other'}),/changed/);
  assert.throws(()=>assertUnchangedStatus(status,{...status,settings_updated_at:43}),/changed/);
  assert.throws(()=>assertUnchangedStatus(status,{...status,remaining:{...status.remaining,progress:2}}),/changed/);
- assert.doesNotThrow(()=>assertClearedStatus(status,{...status,reset_version:2,settings_updated_at:43,remaining:{catalog:0,progress:0,uploads:0,activity:0}}));
+ const done={...status,reset_version:2,remaining:{catalog:0,progress:0,uploads:0,activity:0}};
+ assert.doesNotThrow(()=>assertClearedStatus(status,done));
+ assert.throws(()=>assertClearedStatus(status,{...done,settings_updated_at:43}),/complete/);
+ assert.throws(()=>assertDisposableLibrary(fixture,{...status,scope:'cloud_only'}),/inventory|fixture/i);
+ assert.throws(()=>assertDisposableLibrary(fixture,{...status,scope:undefined}),/inventory|fixture/i);
  assert.throws(()=>assertClearedStatus(status,{...status,reset_version:2,clearing:true,remaining:{catalog:0,progress:0,uploads:0,activity:0}}),/complete/);
 });
 test('production clear is main-only manual dispatch with explicit destructive acknowledgement and protected environment',async()=>{
