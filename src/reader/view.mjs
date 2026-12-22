@@ -20,7 +20,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
   const slots=[],active=new Map();let outlineTree;
-  let requestedOffset=null,wanted=new Set();
+  let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
   function toggle(id,button,open){
@@ -60,7 +60,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function jump(number){
     if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;
     slots[number-1].node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
-    requestedOffset=scroller.scrollTop;
+    pinnedPage=number;
     setCurrent(number);el('page-number').value=String(number);schedule();
   }
   function discard(number){
@@ -93,9 +93,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       // dimensions lazily. Keep the active page at its existing offset.
       const change=slot.node.getBoundingClientRect().height-beforeHeight;
       if(change){
-        const anchored=requestedOffset===scroller.scrollTop;
         if(number<current)scroller.scrollTop+=change;
-        if(anchored)requestedOffset=scroller.scrollTop;
         schedule();
       }
       alignSlot(slot);
@@ -144,11 +142,17 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(closed||!slots.length)return;
     const top=scroller.getBoundingClientRect().top,height=scroller.clientHeight,bottom=top+height;
     const rects=readerVisibleRects(slots.length,i=>slots[i].node.getBoundingClientRect(),top,bottom);
+    // Several complete pages can share the same scroll position. Preserve
+    // the user's destination through small scrolls, but never restore an
+    // old target after it leaves the viewport. Allow for subpixel rounding.
+    if(pinnedPage!==null&&!rects.some(r=>r.page===pinnedPage&&r.top>=top-1&&r.bottom<=bottom+1)){
+      pinnedPage=null;
+    }
     const offset=scroller.scrollTop;
-    if(requestedOffset!==offset)requestedOffset=null;
-    const atEnd=offset>0&&scroller.scrollHeight-height-offset<=1;
-    const preferred=requestedOffset!==null?current:atEnd?slots.length:null;
-    const number=visiblePage(rects,top,bottom,preferred);
+    if(pinnedPage===null&&offset>0&&scroller.scrollHeight-height-offset<=1&&rects.at(-1)?.page===slots.length){
+      pinnedPage=slots.length;
+    }
+    const number=pinnedPage??visiblePage(rects,top,bottom);
     if(number)setCurrent(number);
     if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
     // Give visible pages priority. Only prefetch when the normal window has room.
@@ -181,7 +185,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
     epoch++;failed.clear();for(const n of [...active.keys()])discard(n);
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
-    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;requestedOffset=scroller.scrollTop;setCurrent(current,false);schedule();}
+    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current,false);schedule();}
   }
   const modeLabels={auto:'自动缩放',width:'适应宽度',page:'适应页面',manual:'缩放'};
   function updateMode(){

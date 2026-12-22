@@ -71,12 +71,10 @@ export function readerVisibleRects(count,read,top,bottom){
   return rects;
 }
 
-export function visiblePage(rects,top,bottom,requested){
+export function visiblePage(rects,top,bottom){
   let selected=null,max=0;
   for(const rect of rects){
     const overlap=Math.max(0,Math.min(rect.bottom,bottom)-Math.max(rect.top,top));
-    // Scroll clamping at the end can leave several complete pages in view.
-    if(rect.page===requested&&overlap>0&&rect.top>=top-1&&rect.bottom<=bottom+1)return requested;
     if(overlap>max||(overlap>0&&overlap===max&&rect.page<selected)){
       selected=rect.page;max=overlap;
     }

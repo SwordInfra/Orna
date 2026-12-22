@@ -37,7 +37,7 @@ async function fixture(t,{count=100,width=600,height=800,dpr=1,viewport=800,slow
   const el=id=>{if(!nodes.has(id))nodes.set(id,new Node(id));return nodes.get(id);};
   const scroll=Object.assign(el('scroller'),{clientHeight:viewport,clientWidth:1250,scrollTop:0});
   const globals={
-    document:Object.assign(el('doc'),{getElementById:el,documentElement:el('html'),createElement:tag=>new Node(tag),createDocumentFragment:()=>el('fragment')}),
+    document:Object.assign(el('doc'),{getElementById:id=>id==='selection-toolbar'?null:el(id),documentElement:el('html'),createElement:tag=>new Node(tag),createDocumentFragment:()=>el('fragment')}),
     requestAnimationFrame:fn=>frames.push(fn),ResizeObserver:class{observe(){}disconnect(){}},
     devicePixelRatio:dpr,matchMedia:()=>({addEventListener(){},removeEventListener(){}})
   };
@@ -111,6 +111,43 @@ test('clamped jumps preserve the requested page even when multiple pages fit',as
   await f.jump(98);await f.refresh();
   assert.equal(f.el('page-number').value,'98');
   assert.deepEqual(f.changes,[100,98]);
+});
+
+test('a fully visible destination survives tiny scrolls without spurious progress writes',async t=>{
+  const f=await fixture(t);
+  for(let i=0;i<20;i++)f.el('zoom-out').onclick();
+  await f.settle();await f.jump(98);
+  const scroll=f.el('scroller'),target=f.el('fragment').children[97];
+  for(const delta of [-1,-1,2]){
+    scroll.scrollTop+=delta;
+    await f.refresh();
+    const rect=target.getBoundingClientRect();
+    assert.ok(rect.top>=0&&rect.bottom<=scroll.clientHeight);
+    assert.equal(f.el('page-number').value,'98');
+    assert.deepEqual(f.changes,[98]);
+  }
+  // Releasing a clipped destination must not resurrect it on the way back.
+  scroll.scrollTop-=scroll.clientHeight-target.getBoundingClientRect().bottom+5;
+  await f.refresh();
+  assert.notEqual(f.el('page-number').value,'98');
+  scroll.scrollTop=scroll.scrollHeight-scroll.clientHeight;
+  await f.refresh();
+  assert.equal(f.el('page-number').value,'100');
+});
+
+test('scrolling away from a reached end preserves the last page while fully visible',async t=>{
+  const f=await fixture(t);
+  for(let i=0;i<10;i++)f.el('zoom-out').onclick();
+  await f.settle();
+  const scroll=f.el('scroller');
+  scroll.scrollTop=scroll.scrollHeight-scroll.clientHeight;
+  await f.refresh();
+  scroll.scrollTop-=2;
+  await f.refresh();
+  assert.deepEqual(f.changes,[100]);
+  scroll.scrollTop=0;
+  await f.refresh();
+  assert.equal(f.el('page-number').value,'1');
 });
 
 test('manual scrolling releases the jump and selects the last page at the bottom',async t=>{
