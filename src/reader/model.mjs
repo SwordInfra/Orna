@@ -53,10 +53,30 @@ export function boundedViewport(page,scale,dpr=1,maxPixels=16000000){
   return {viewport,outputScale:unrestricted?dpr:outputScale,pixelWidth,pixelHeight,cssWidth:css.width,cssHeight:css.height};
 }
 
-export function visiblePage(rects,top,bottom){
+// Page slots are vertically ordered, including mixed-size PDFs. Locate the
+// first intersection by its bottom edge, then read only the visible range.
+export function readerVisibleRects(count,read,top,bottom){
+  const rects=[];
+  if(bottom<=top)return rects;
+  let lo=0,hi=count;
+  while(lo<hi){
+    const mid=Math.floor((lo+hi)/2);
+    if(read(mid).bottom<=top)lo=mid+1;else hi=mid;
+  }
+  for(let i=lo;i<count;i++){
+    const rect=read(i);
+    if(rect.top>=bottom)break;
+    rects.push({page:i+1,top:rect.top,bottom:rect.bottom});
+  }
+  return rects;
+}
+
+export function visiblePage(rects,top,bottom,requested){
   let selected=null,max=0;
   for(const rect of rects){
     const overlap=Math.max(0,Math.min(rect.bottom,bottom)-Math.max(rect.top,top));
+    // Scroll clamping at the end can leave several complete pages in view.
+    if(rect.page===requested&&overlap>0&&rect.top>=top-1&&rect.bottom<=bottom+1)return requested;
     if(overlap>max||(overlap>0&&overlap===max&&rect.page<selected)){
       selected=rect.page;max=overlap;
     }
@@ -121,8 +141,8 @@ export function readerScale(mode,width,height,availableWidth,availableHeight){
 }
 
 // Render at physical screen density rather than capping Retina at 2x.
-// Keep at most three page canvases; worst-case live backing pixels 48M
-// (about 183 MiB RGBA, excluding PDF.js caches and browser overhead).
+// Normally the current and adjacent pages fit this three-canvas budget.
+// At smaller zoom, share the same 48M backing pixels across visible pages.
 export const READER_MAX_CANVAS_PIXELS=16000000;
 export const READER_MAX_ACTIVE_PAGES=3;
 export function readerRasterOptions(dpr){
