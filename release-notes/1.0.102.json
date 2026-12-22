@@ -1,0 +1,45 @@
+{
+  "version": "1.0.102",
+  "locales": {
+    "en": {
+      "features": [
+        "Select text in Orna Reader to copy it or translate it without leaving the PDF.",
+        "Configure your own DeepSeek API key and model in Orna Console → Reader. Translation is available to all signed-in Orna accounts, including Free."
+      ],
+      "improvements": [
+        "Refined document search and reading palette panels with Orna’s visual design. Selected text is sent directly to DeepSeek only when you request translation."
+      ],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [
+        "在 Orna 阅读器中划词即可复制或翻译，无需离开 PDF。",
+        "在 Orna 控制台 → 阅读器配置自己的 DeepSeek API Key 和模型，所有已登录账号（包括 Free）均可使用翻译。"
+      ],
+      "improvements": [
+        "文档搜索和阅读配色面板采用更精致的 Orna 品牌样式。仅在主动请求翻译时，选中的文本才会直接发送给 DeepSeek。"
+      ],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [
+        "在 Orna 閱讀器中選取文字即可複製或翻譯，無需離開 PDF。",
+        "在 Orna 控制台 → 閱讀器設定自己的 DeepSeek API Key 和模型，所有已登入帳號（包括 Free）均可使用翻譯。"
+      ],
+      "improvements": [
+        "文件搜尋和閱讀配色面板採用更精緻的 Orna 品牌樣式。只有主動請求翻譯時，選取的文字才會直接傳送給 DeepSeek。"
+      ],
+      "fixes": []
+    },
+    "ja": {
+      "features": [
+        "Orna リーダーでテキストを選択すると、PDF を離れることなくコピーや翻訳ができます。",
+        "Orna コンソール → リーダーでご自身の DeepSeek API キーとモデルを設定できます。Free を含むすべてのサインイン済みアカウントで翻訳を利用できます。"
+      ],
+      "improvements": [
+        "文書検索と読書配色パネルを Orna のデザインに合わせて改善しました。選択したテキストは翻訳を実行したときだけ DeepSeek に直接送信されます。"
+      ],
+      "fixes": []
+    }
+  }
+}
