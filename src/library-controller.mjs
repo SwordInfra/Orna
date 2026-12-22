@@ -2,8 +2,8 @@ import {scopedReaderAllowed} from './reader/runtime.mjs';
 import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} from './reader/route.mjs';
 import {pageFromAnchor} from './reader/model.mjs';
 import {readerSource,readerPermissionOrigin,switchEnrolledPdf} from './reader/source.mjs';
-import {prepareReadingSyncIncrement} from './cloud-reading-activity.mjs';
-import {prepareReadingIncrement,readingSampleInterval} from './reading-activity.mjs';
+import {prepareReadingTick} from './cloud-reading-activity.mjs';
+import {readingSampleInterval} from './reading-activity.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess,browserKind} from './browser/identity.mjs';
@@ -259,6 +259,10 @@ function scheduleCover(book, { force = false } = {}) {
 // Cloud-restored records need locally generated covers, just like enrollments.
 function libraryChanged(changes,area){
   if(area!=='local'||!schemaReady||services.signal.aborted)return;
+  const settings=changes[CLOUD_KEY];
+  if(changes.libraryReset||settings?.newValue?.readingReset?.version!==settings?.oldValue?.readingReset?.version){
+    invalidateNativeCache();visualProgress?.invalidate();readerHandoffs.clear();
+  }
   if(changes.libraryReset){void recoverCovers().catch(reportError);return;}
   if(changes[PDF_STORAGE_KEY]){
     const {oldValue,newValue}=changes[PDF_STORAGE_KEY];
@@ -315,6 +319,11 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
     if(onlyMissing&&before?.settingsScope===scope&&typeof before.mode==='string')return;
     const result=await cloudProgress.refreshSettings(AbortSignal.any([signal,AbortSignal.timeout(10000)]));
     const {[CLOUD_KEY]:after}=await chrome.storage.local.get(CLOUD_KEY);
+    if(after?.readingReset&&!after.readingReset.clearing&&
+      (before?.readingReset?.version!==after.readingReset.version||before?.readingReset?.clearing)){
+      void scheduleActivitySync({force:true});
+      if(after.mode==='orna_cloud')void scheduleLibrarySync().catch(()=>{});
+    }
     // The authoritative settings refresh updates the persisted, scoped snapshot.
     // A legacy server without the additive limits contract retains its old
     // periodic sync behavior (local archive enablement still has its callback).
@@ -812,7 +821,7 @@ listen(chrome.tabs.onRemoved,tabId=>{
   serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);},{background:true})
     .then(()=>cloudLifecycle.flush()).catch(()=>{});
 });
-listen(chrome.runtime.onStartup,()=>{scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});});
+listen(chrome.runtime.onStartup,()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});});
 // Best effort when the worker is alive; the alarm retries if it was suspended.
 
 
@@ -838,7 +847,7 @@ async function readingTick() {
     if(!current?.tracked)return;
     const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
-    const patch=services.lease.owner==='guest'?{}:{...await prepareReadingIncrement(services.storage,now,elapsed),...await prepareReadingSyncIncrement(services.storage,now,elapsed)};
+    const patch=services.lease.owner==='guest'?{}:await prepareReadingTick(services.storage,now,elapsed);
     const book=activeElapsed>=2?{...current,readSeconds:(current.readSeconds||0)+Math.round(activeElapsed)}:current;
     const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
     await records.update(next,current,patch);
@@ -897,7 +906,7 @@ listen(chrome.alarms.onAlarm,alarm => {
 
 
 const onLogin=()=>{scheduleSettingsRefresh();syncCloudFallback().catch(()=>{});};
-const online=()=>{void ready.then(()=>syncCloudFallback()).catch(()=>{});};
+const online=()=>{void ready.then(()=>scheduleSettingsRefresh()).then(()=>syncCloudFallback()).catch(()=>{});};
 const dispose=()=>{
   services.dispose();
   if(libraryTimer!==null)clearTimeout(libraryTimer);

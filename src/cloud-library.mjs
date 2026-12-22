@@ -298,7 +298,11 @@ export function createCloudLibrary(storage){
         if(row.sequence<=cursor||row.sequence>page.next_cursor)throw Error('Invalid library cursor');
         cursor=row.sequence;
         const previous=state.known[row.key],pending=state.pending[row.key],intent=state.deletes[row.key];
-        if(!previous||row.revision>previous.revision){
+        // Sequence survives a Console clear, but the recreated key starts at
+        // revision 1 again. A newer sequence with the same revision and
+        // mutation ID only refreshes metadata. A push can be ahead of a pull.
+        const advances=row.sequence>(previous?.sequence??0);
+        if(advances&&(row.revision!==previous?.revision||row.mutation_id!==previous?.mutation_id)){
           // If the server applied our in-flight write, preserve edits made
           // after the request was sent; otherwise the new remote revision wins.
           const own=pending?.mutation_id===row.mutation_id;
@@ -308,8 +312,8 @@ export function createCloudLibrary(storage){
           }
           delete state.pending[row.key];
           state.known[row.key]=row;
-        }else if(row.revision===previous.revision&&row.sequence>previous.sequence){state.known[row.key]=row;}
-        if(state.known[row.key]?.revision===row.revision)applyMetadata(row);
+        }else if(advances){state.known[row.key]=row;}
+        if(state.known[row.key]?.sequence===row.sequence)applyMetadata(row);
         count++;
       }
       if(page.next_cursor!==cursor)throw Error('Invalid library cursor');
@@ -373,8 +377,9 @@ export function createCloudLibrary(storage){
     await save({books,shelves});
     let quotaExceeded=false;
     const rejected={...state.quotaRejected};
-    for(let i=0;i<changes.length;i+=20){
+    for(let i=0;i<changes.length;){
       const batch=changes.slice(i,i+20);
+      i+=batch.length; // A short batch can append retries.
       for(const c of batch)state.pending[c.key]=c;
       await save();
       const response=await call('push',{changes:batch});
@@ -389,6 +394,18 @@ export function createCloudLibrary(storage){
           continue;
         }
         delete rejected[change.key];
+        if(result.status==='conflict'&&result.record===null&&change.base_revision>0&&
+            state.known[change.key]?.revision===change.base_revision){
+          // Console clear removes rows but preserves the sequence. Forget only
+          // this missing baseline. A delete has converged; an edit gets one
+          // create attempt through the usual durable, account-checked path.
+          // A tombstone is a real record and still goes through reconciliation.
+          delete state.known[change.key];
+          delete state.deletes[change.key];
+          delete state.pending[change.key];
+          if(change.payload)changes.push({...change,base_revision:0,mutation_id:crypto.randomUUID()});
+          continue;
+        }
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(userId,result.record);
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');

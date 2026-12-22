@@ -29,6 +29,13 @@ async function txStore(mode, apply) {
 export async function getCoverBlob(id) {
   return txStore('readonly', store => store.get(id));
 }
+export async function removeCovers(ids) {
+  if(!ids.length)return;
+  return txStore('readwrite',store=>{
+    for(const id of ids.slice(0,-1))store.delete(id);
+    return store.delete(ids.at(-1));
+  });
+}
 export async function removeCover(id) {
   return txStore('readwrite', store => store.delete(id));
 }
