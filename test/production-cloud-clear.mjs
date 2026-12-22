@@ -26,14 +26,14 @@ function knownFixture(p){
  return false;
 }
 function validStatus(s){
- return !!s&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads','activity'].every(k=>counter(s.remaining?.[k]));
+ return s?.scope==='all_reading_data'&&typeof s.user_id==='string'&&!!s.user_id&&counter(s.reset_version)&&typeof s.clearing==='boolean'&&(s.settings_updated_at===null||counter(s.settings_updated_at))&&['catalog','progress','uploads','activity'].every(k=>counter(s.remaining?.[k]));
 }
 // These exact historical production CI runs were independently matched to
 // retained progress hashes during a read-only audit on 2026-12-13.
 const historicalProgressRuns=['47053567144-1','46799839769-1'];
 export function assertDisposableLibrary(data,status,ownerId){
  const counts=validateExport(data);
- if(!validStatus(status)||status.clearing||status.remaining.uploads!==0||status.remaining.activity!==0||counts.activityDays!==0||
+ if(!validStatus(status)||ownerId&&status.user_id!==ownerId||status.clearing||status.remaining.uploads!==0||status.remaining.activity!==0||counts.activityDays!==0||
   status.remaining.catalog!==data.catalog.length||status.remaining.progress!==data.progress.length||
   counts.records<1||!data.catalog.every(row=>knownFixture(row.payload)))throw inventoryError();
  const keys=new Set(data.catalog.map(row=>row.progress_key).filter(Boolean));
@@ -47,13 +47,13 @@ export function assertDisposableLibrary(data,status,ownerId){
  return counts;
 }
 export function assertUnchangedStatus(before,after){
- if(!validStatus(before)||!validStatus(after)||before.reset_version!==after.reset_version||
+ if(!validStatus(before)||!validStatus(after)||before.user_id!==after.user_id||before.reset_version!==after.reset_version||
   before.settings_updated_at!==after.settings_updated_at||before.clearing!==after.clearing||
   ['catalog','progress','uploads','activity'].some(k=>before.remaining[k]!==after.remaining[k]))throw Error('Fixture inventory changed; refusing to clear');
 }
 export function assertClearedStatus(before,after){
- if(!validStatus(before)||!validStatus(after)||after.clearing||after.reset_version!==before.reset_version+1||
-  after.settings_updated_at===null||['catalog','progress','uploads','activity'].some(k=>after.remaining[k]!==0))throw Error('Cloud clear did not complete');
+ if(!validStatus(before)||!validStatus(after)||before.user_id!==after.user_id||after.clearing||after.reset_version!==before.reset_version+1||
+  after.settings_updated_at!==before.settings_updated_at||['catalog','progress','uploads','activity'].some(k=>after.remaining[k]!==0))throw Error('Cloud clear did not complete');
 }
 async function json(response,label){
  if(!response.ok())throw Error(label+' returned HTTP '+response.status());
@@ -92,7 +92,8 @@ export async function verifyProductionClear({email,password,approved}){
   const owner=(await session())?.user;
   if(!owner?.id||!owner.emailVerified||owner.email?.toLowerCase()!==email.toLowerCase())throw Error('Dedicated acceptance identity not verified');
   await noDevices();
-  const before=await status(),initialBilling=await billing();
+  const before=await status(),initialBilling=await billing(),initialMode=(await settings()).sync_mode;
+  if(!['off','orna_cloud'].includes(initialMode))throw Error('Unrecognised sync mode');
   const page=await context.newPage();
   await page.goto(origin+'/console/orna/data/',{waitUntil:'domcontentloaded',timeout:30000});
   await page.locator('#clear-card').waitFor({state:'visible'});
@@ -105,7 +106,7 @@ export async function verifyProductionClear({email,password,approved}){
   await page.route(origin+clearPath,async route=>{
    if(route.request().method()==='GET')return route.continue();
    const input=route.request().postDataJSON();
-   if(allowedStart||route.request().method()!=='POST'||input?.confirm!==true||
+   if(allowedStart||route.request().method()!=='POST'||input?.confirm!==true||input.expected_user_id!==owner.id||input.scope!=='all_reading_data'||input.expected_clearing!==false||
     input.reset_version!==before.reset_version||input.settings_updated_at!==before.settings_updated_at){
     return route.abort();
    }
@@ -124,8 +125,8 @@ export async function verifyProductionClear({email,password,approved}){
   const current=(await session())?.user,finalBilling=await billing();
   if(current?.id!==owner.id||!current.emailVerified||finalBilling.effective_plan!==initialBilling.effective_plan||
    JSON.stringify(finalBilling.subscription)!==JSON.stringify(initialBilling.subscription))throw Error('Account or subscription changed during clear');
-  if((await settings()).sync_mode!=='off')throw Error('Cloud Sync was not turned off');
-  return {cleared:counts,remaining:after,cloudSync:'off',accountPreserved:true,subscriptionPreserved:true};
+  if((await settings()).sync_mode!==initialMode)throw Error('Cloud Sync setting changed');
+  return {cleared:counts,remaining:after,cloudSync:initialMode,accountPreserved:true,subscriptionPreserved:true};
  }finally{
   if(context){await context.request.post(origin+'/api/auth/sign-out',{headers:{Origin:origin},data:{},timeout:15000}).catch(()=>{});await context.close();}
   await browser.close();

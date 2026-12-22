@@ -7,6 +7,7 @@ import {openApplicationLibrary} from './application-library.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
 import {createCloudReadingActivity} from './cloud-reading-activity.mjs';
+import {CLOUD_KEY,resetHeaders} from './reading-reset.mjs';
 import {createCloudProgress} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {createPdfStorage} from './cloud-pdf-storage.mjs';
@@ -19,7 +20,7 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   const records=createRecordStore(storage),cloudLibrary=createCloudLibrary(storage);
   const pdfStorage=createPdfStorage(browser,fetcher,{authorizedFetch,onSettingsInvalidated,onLocalEnabled});
   const pdfMetadata=createCloudPdfMetadata(browser,fetcher,{authorizedFetch,cache,getScope:()=>pdfStorage.sessionScope(),onMissingCount});
-  const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
+  const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,cache,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
   const activityCredential=async()=>{
     const c=cloudCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
     return c?.user?.id?c:null;
@@ -27,11 +28,15 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   const cloudReadingActivity=createCloudReadingActivity(storage,{enabled:activityCredential,request:async(body,signal)=>{
     const c=await activityCredential();
     if(!c)throw Error('Reading activity cloud sync disabled');
-    return authorizedFetch('https://swordlab.dev/api/orna/v1/reading-activity/sync',{
-      method:'POST',headers:{Authorization:'Bearer '+c.token,'Content-Type':'application/json'},
+    const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+    if(cfg&&(cfg.userId!==c.user.id||cfg.readingReset?.clearing))throw Error('Reading activity awaiting settings');
+    const response=await authorizedFetch('https://swordlab.dev/api/orna/v1/reading-activity/sync',{
+      method:'POST',headers:{...resetHeaders(cfg?.readingReset?.version),Authorization:'Bearer '+c.token,'Content-Type':'application/json'},
       body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',
       signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)
     },c);
+    if(response.status===409)onSettingsInvalidated();
+    return response;
   }});
   return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity,cache};
 }
@@ -64,6 +69,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   // These are browser/profile preferences, not account library contents.
   const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
   const storage={
+    async activityKeys(){await assertActive();const keys=await lease.activityKeys();await assertActive();return keys;},
     async activityDays(){await assertActive();const days=await lease.activityDays();await assertActive();return days;},
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];

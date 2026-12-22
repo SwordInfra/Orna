@@ -1,6 +1,7 @@
 import {createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY,storedCredential,sameCredential} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
+import {resetHeaders} from './reading-reset.mjs';
 import {recordKind} from './core.mjs';
 import {getCoverBlob,putCover} from './cover-cache.mjs';
 import {COVER_RENDERER_VERSION} from './cover-state.mjs';
@@ -15,9 +16,9 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
     const data=await storage.get([ACCOUNT_KEY,LIBRARY_KEY,'ornaCloudProgressV1']);
     const c=data[ACCOUNT_KEY],catalog=data[LIBRARY_KEY],cfg=data.ornaCloudProgressV1;
     if(!storedCredential(c)||!catalog?.metadataSupported||catalog.consentRequired||catalog.mode!=='orna_cloud'||cfg?.mode!=='orna_cloud'||cfg.userId!==catalog.userId||cfg.settingsScope!==await getScope())return null;
-    return {c,catalog,userId:catalog.userId};
+    return {c,catalog,userId:catalog.userId,version:cfg.readingReset?.version};
   }
-  const active=async ctx=>{const next=await context();return sameCredential(next?.c,ctx.c)&&next.userId===ctx.userId;};
+  const active=async ctx=>{const next=await context();return sameCredential(next?.c,ctx.c)&&next.userId===ctx.userId&&next.version===ctx.version;};
   async function identity(ctx,book){
     if(!book?.tracked||recordKind(book)!=='pdf'||book.type==='local'&&!uuid(book.cloudLocalId))return null;
     const source=book.type==='local'?'local_pdf':'online_pdf';
@@ -27,7 +28,7 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
   }
   async function request(ctx,key,{body,cover=false}={}){
     if(!await active(ctx))throw Error('Account changed');
-    const r=await authorizedFetch(API+key+(cover?'/cover':''),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+ctx.c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)},ctx.c);
+    const r=await authorizedFetch(API+key+(cover?'/cover':''),{method:body?'POST':'GET',headers:{...resetHeaders(ctx.version),Authorization:'Bearer '+ctx.c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)},ctx.c);
     if(!r.ok||!await active(ctx))throw Error('PDF metadata unavailable');
     return r;
   }
