@@ -58,3 +58,13 @@ test('external cancellation interrupts the current download and clears its watch
   }),/Cover rendering cancelled/);
   assert.equal(cancelled,true);assert.equal(clock.pending(),0);
 });
+
+
+test('cloud cover downloads omit credentials and refuse redirects without changing source downloads',async()=>{
+  const seen=[];const fetcher=async(_url,opts)=>{seen.push(opts);return new Response('%PDF-');};
+  await readPdfData('https://swordlab.dev/api/orna/v1/pdf/key/content?ticket=a.b.c',{fetcher,credentials:'omit'});
+  await readPdfData('https://example.test/book.pdf',{fetcher});
+  assert.equal(seen[0].credentials,'omit');assert.equal(seen[0].redirect,'error');
+  assert.equal(seen[0].referrerPolicy,'no-referrer');assert.equal(seen[0].cache,'no-store');
+  assert.equal(seen[1].credentials,'include');assert.equal(seen[1].redirect,'follow');
+});
