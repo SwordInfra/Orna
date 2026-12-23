@@ -1,23 +1,26 @@
-import {READER_PALETTES,normalizePalette,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
+import {READER_PALETTES,normalizePalette,readerVisibleRects,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
+import {installSelectionUI} from './selection-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{}}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
+  const hideSelection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
-  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false;
+  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer;
   let observer,stopResolution,rendering=false,closed=false;
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
   const slots=[],active=new Map();let outlineTree;
+  let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
   function toggle(id,button,open){
@@ -27,15 +30,18 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function applyPalette(value,store){
     palette=normalizePalette(value);root.dataset.palette=palette;
     for(const [key,color] of Object.entries(READER_PALETTES[palette]))root.style.setProperty('--'+key,color);
-    for(const button of palettePanel.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.palette===palette));
+    for(const button of palettePanel.querySelectorAll('button[data-palette]'))button.setAttribute('aria-pressed',String(button.dataset.palette===palette));
     if(store){Promise.resolve(savePalette(palette)).catch(()=>{});invalidate();}
   }
   for(const [key,colors] of Object.entries(READER_PALETTES)){
     const button=document.createElement('button'),swatch=document.createElement('span');
-    button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;
-    button.append(swatch,t(labels[key]));button.onclick=()=>{applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
-    palettePanel.append(button);
+    button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;swatch.style.color=colors.pageInk;
+    swatch.textContent='Aa';const caption=document.createElement('span');caption.textContent=t(labels[key]);
+    button.append(swatch,caption);button.onclick=()=>{hideSelection();applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+    el('palette-grid').append(button);
   }
+  el('palette-close').onclick=()=>{toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+  el('search-close').onclick=()=>{toggle('search-panel','search-toggle',false);el('search-toggle').focus();};
   applyPalette(palette,false);
   document.title=title;
   el('palette-toggle').onclick=()=>{toggle('search-panel','search-toggle',false);toggle('palette-panel','palette-toggle',palettePanel.hidden);};
@@ -54,6 +60,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function jump(number){
     if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;
     slots[number-1].node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
+    pinnedPage=number;
     setCurrent(number);el('page-number').value=String(number);schedule();
   }
   function discard(number){
@@ -69,9 +76,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       span.classList.toggle('match',!!searchQuery&&text.toLocaleLowerCase().includes(searchQuery));
     }
   }
-  async function render(number,version){
+  async function render(number,version,maxPixels){
     if(closed||version!==epoch||active.has(number)||failed.has(number))return;
     const slot=slots[number-1],state={abort:new AbortController(),canvas:document.createElement('canvas'),text:document.createElement('div')};
+    state.maxPixels=maxPixels;
+    state.canvas.width=state.canvas.height=0;
     state.text.className='textLayer';
     active.set(number,state);slot.node.dataset.pending='true';state.canvas.style.visibility='hidden';slot.node.append(state.canvas,state.text);
     try{
@@ -82,12 +91,17 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       slot.width=base.width;slot.height=base.height;sizeSlot(slot);
       // Pages above the current reading position can acquire their real
       // dimensions lazily. Keep the active page at its existing offset.
-      if(number<current)scroller.scrollTop+=slot.node.getBoundingClientRect().height-beforeHeight;
+      const change=slot.node.getBoundingClientRect().height-beforeHeight;
+      if(change){
+        if(number<current)scroller.scrollTop+=change;
+        schedule();
+      }
       alignSlot(slot);
       const colors=READER_PALETTES[palette];
-      const {viewport,cssWidth,cssHeight}=await renderReaderPage(page,state.canvas,{scale,...raster,signal:state.abort.signal,
+      const {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale,...raster,maxPixels,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
+      state.capped=outputScale<raster.dpr;
       state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){painted=true;onFirstPaint();}
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
@@ -126,24 +140,52 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   }
   async function update(){
     if(closed||!slots.length)return;
-    const bounds=scroller.getBoundingClientRect();
-    const rects=slots.map((s,i)=>({page:i+1,top:s.node.getBoundingClientRect().top,bottom:s.node.getBoundingClientRect().bottom}));
-    const number=visiblePage(rects,bounds.top,bounds.bottom);
+    const top=scroller.getBoundingClientRect().top,height=scroller.clientHeight,bottom=top+height;
+    const rects=readerVisibleRects(slots.length,i=>slots[i].node.getBoundingClientRect(),top,bottom);
+    // Several complete pages can share the same scroll position. Preserve
+    // the user's destination through small scrolls, but never restore an
+    // old target after it leaves the viewport. Allow for subpixel rounding.
+    if(pinnedPage!==null&&!rects.some(r=>r.page===pinnedPage&&r.top>=top-1&&r.bottom<=bottom+1)){
+      pinnedPage=null;
+    }
+    const offset=scroller.scrollTop;
+    if(pinnedPage===null&&offset>0&&scroller.scrollHeight-height-offset<=1&&rects.at(-1)?.page===slots.length){
+      pinnedPage=slots.length;
+    }
+    const number=pinnedPage??visiblePage(rects,top,bottom);
     if(number)setCurrent(number);
     if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
-    const wanted=new Set([current,current-1,current+1].filter(n=>n>=1&&n<=slots.length).slice(0,READER_MAX_ACTIVE_PAGES));
-    for(const n of [...active.keys()])if(!wanted.has(n))discard(n);
+    // Give visible pages priority. Only prefetch when the normal window has room.
+    wanted=new Set([current,...rects.map(r=>r.page)]);
+    for(const n of [current-1,current+1]){
+      if(wanted.size<READER_MAX_ACTIVE_PAGES&&n>=1&&n<=slots.length)wanted.add(n);
+    }
+    const maxPixels=Math.min(raster.maxPixels,Math.floor(raster.maxPixels*READER_MAX_ACTIVE_PAGES/wanted.size));
+    for(const [n,state] of active){
+      // Enforce the new budget before allocating. Keep full-density pages
+      // that already fit, even if the visible count changes during scrolling.
+      if(!wanted.has(n)||state.canvas.width*state.canvas.height>maxPixels||
+         (state.maxPixels!==maxPixels&&(!state.done||state.capped)))discard(n);
+    }
     for(const n of wanted)alignSlot(slots[n-1]);
-    if(rendering)return;rendering=true;const version=epoch;
-    try{for(const n of wanted){if(version!==epoch||closed||Math.abs(n-current)>1)break;await render(n,version);}}
-    finally{rendering=false;if(!closed&&slots.length&&[current,current-1,current+1].some(n=>n>=1&&n<=slots.length&&!active.has(n)&&!failed.has(n)))schedule();}
+    if(rendering)return;rendering=true;const version=epoch,batch=wanted;
+    try{
+      for(const n of batch){
+        if(version!==epoch||closed||batch!==wanted)break;
+        await render(n,version,maxPixels);
+      }
+    }finally{
+      rendering=false;
+      if(!closed&&[...wanted].some(n=>!active.has(n)&&!failed.has(n)))schedule();
+    }
   }
   function invalidate(){
+    hideSelection();
     const anchor=slots[current-1]?.node;
     const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
     epoch++;failed.clear();for(const n of [...active.keys()])discard(n);
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
-    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;setCurrent(current,false);schedule();}
+    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current,false);schedule();}
   }
   const modeLabels={auto:'自动缩放',width:'适应宽度',page:'适应页面',manual:'缩放'};
   function updateMode(){
@@ -185,11 +227,13 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!matches.length)return;
     matchIndex=(matchIndex+delta+matches.length)%matches.length;
     el('search-count').textContent=(matchIndex+1)+' / '+matches.length;
+    el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
     jump(matches[matchIndex]);markText();
   }
   async function search(value){
     const query=value.trim().toLocaleLowerCase(),version=++searchEpoch;searchQuery=query;
     matches=[];matchIndex=-1;el('search-count').textContent=query?'…':'';
+    el('search-caption').hidden=true;el('search-prev').disabled=el('search-next').disabled=true;
     markText();if(!query)return;
     try{
       for(let n=1;n<=pdf.numPages;n++){
@@ -200,15 +244,24 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
         if(!active.has(n))page.cleanup();
       }
       if(version!==searchEpoch||closed)return;
-      if(matches.length)showMatch(1);else el('search-count').textContent='0';
-    }catch(error){if(!closed&&version===searchEpoch)onError(error);}
+      if(matches.length)showMatch(1);else {el('search-count').textContent=t('未找到匹配项');el('search-caption').hidden=true;}
+    }catch(error){if(!closed&&version===searchEpoch)el('search-count').textContent=t('搜索失败，请重试。');}
   }
   el('search-panel').onsubmit=event=>{
-    event.preventDefault();const value=el('search-input').value;
+    event.preventDefault();clearTimeout(searchTimer);const value=el('search-input').value;
     if(value.trim().toLocaleLowerCase()===searchQuery&&matches.length)showMatch(1);
     else void search(value);
   };
   el('search-prev').onclick=()=>showMatch(-1);
+  el('search-input').oninput=()=>{
+    clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;
+    el('search-clear').hidden=!el('search-input').value;el('search-prev').disabled=el('search-next').disabled=true;
+    el('search-caption').hidden=true;el('search-count').textContent=el('search-input').value.trim()?'…':'';
+    searchQuery='';markText();searchTimer=setTimeout(()=>void search(el('search-input').value),220);
+  };
+  el('search-clear').onclick=()=>{el('search-input').value='';el('search-input').oninput();el('search-input').focus();};
+  el('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();if(matches.length)showMatch(event.shiftKey?-1:1);else{clearTimeout(searchTimer);void search(el('search-input').value);}}};
+
   const ready=(async()=>{
     if(pdf.numPages>20000)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     const base=(await pdf.getPage(current)).getViewport({scale:1});
@@ -227,5 +280,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
-  return {ready,close(){closed=true;epoch++;searchEpoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

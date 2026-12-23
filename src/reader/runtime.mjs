@@ -1,9 +1,10 @@
-import {ACCOUNT_KEY,cloudCredential,credentialScope} from '../account-client.mjs';
+import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
 import {browserKind} from '../browser/identity.mjs';
 import {readerEnabled} from './policy.mjs';
 import {parseDirectReader} from './route.mjs';
+import {DEEPSEEK_ORIGIN,TRANSLATION_CONFIG_URL,translationRequest} from './translation.mjs';
 
 const validCredential=value=>{
   const c=cloudCredential(value);
@@ -34,12 +35,32 @@ export async function readerAccess(browser,kind=browserKind(),{openLibrary=openA
     return {allowed:true,accessId:lease.accessId};
   }finally{lease.dispose?.();}
 }
-export function installReaderRuntime(browser,ready){
+export function installReaderRuntime(browser,ready,accountClient){
   const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser)).catch(()=>({allowed:false}));
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
-    if(message?.namespace!=='orna-reader'||message.type!=='authorize')return false;
+    if(message?.namespace!=='orna-reader'||!['authorize','translate'].includes(message.type))return false;
     const direct=parseDirectReader(sender.url,browser.runtime.getURL('src/reader/reader.html'));
     if(sender.id!==browser.runtime.id||sender.frameId!==0||!direct)return false;
+    if(message.type==='translate'){
+      if(!accountClient)return false;
+      void (async()=>{
+        await ready;
+        const expected=validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+        const assertActive=async()=>{
+          const grant=await access(),current=validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+          if(!grant.allowed||grant.accessId!==direct.accessId||!sameCredential(current,expected))throw Error('translation_unavailable');
+        };
+        if(!await browser.permissions.contains({origins:[DEEPSEEK_ORIGIN]}))throw Error('translation_permission');
+        const credential=async()=>{
+          const response=await accountClient.authorizedFetch(TRANSLATION_CONFIG_URL,{method:'GET',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)},expected);
+          if(!response.ok)throw Error('translation_unavailable');
+          return response.json();
+        };
+        const text=await translationRequest(message,{credential,assertActive});
+        reply({ok:true,text});
+      })().catch(error=>reply({ok:false,error:/^translation_[a-z_]+$/.test(error?.message)?error.message:'translation_unavailable'}));
+      return true;
+    }
     access().then(value=>reply({ok:true,...(value.accessId===direct.accessId?value:{allowed:false})}),()=>reply({ok:false,allowed:false}));
     return true;
   });

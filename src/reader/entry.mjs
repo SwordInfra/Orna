@@ -8,7 +8,8 @@ import {createOpeningAnchor,createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
-import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
+import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t,getLocale} from '../i18n.mjs';
+import {DEEPSEEK_ORIGIN} from './translation.mjs';
 const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
 const abort=new AbortController();
@@ -104,6 +105,11 @@ try{
   recordId=record?.recordId;
   openingAnchor=createOpeningAnchor(source,session.pdf.numPages,record?.page);
   view=installReaderView({pdf:session.pdf,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
+    targetLanguage:getLocale(),translate:async(text,target)=>{
+      // Request only the fixed provider origin from the explicit button gesture.
+      if(!await chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]}))return {ok:false,error:'translation_permission'};
+      return chrome.runtime.sendMessage({namespace:'orna-reader',type:'translate',text,target});
+    },openTranslationSettings:()=>chrome.tabs.create({url:'https://swordlab.dev/console/orna/reading/#translation-config'}),
     savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint(){
       loading.complete();
       openingAnchor?.painted();
