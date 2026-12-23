@@ -99,6 +99,17 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     },
     async remove(keys){await assertActive();await lease.remove(keys);await assertActive();}
   };
+  for(const method of ['findTracked','enroll','readSnapshot']){
+    if(typeof lease[method]!=='function')continue;
+    storage[method]=async(...args)=>{
+      // Requests mixing profile preferences and library keys use get().
+      if(method==='readSnapshot'&&!args[0].every(isLibraryStorageKey))return;
+      await assertActive();
+      const result=await lease[method](...args);
+      await assertActive();
+      return result;
+    };
+  }
   // Supply a narrow storage facade to the existing domain services. The
   // account client still owns its own unscoped credential storage.
   const sessionKeys=new Set(['readingSample','chromeVisualProgressSessions','nativeProgressDiscovery']);

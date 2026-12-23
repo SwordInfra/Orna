@@ -1,6 +1,6 @@
-// The only persistent record layout: one key per book and a compact
-// identity index. The index is committed alongside membership changes.
-// Record mutations are serialized by the background command queue.
+// Storage-compatible operations for bulk library work. On IndexedDB the
+// membership array is synthesized only when a caller explicitly requests it.
+// Single-address commands use native lookups and transactions instead.
 export const BOOK_INDEX='bookIndex';
 export const BOOK_PREFIX='book:';
 export const bookKey=id=>BOOK_PREFIX+id;
@@ -25,7 +25,12 @@ export function createRecordStore(storage){
     const {[BOOK_INDEX]:index=[],...rest}=await storage.get([BOOK_INDEX,...extras]);
     return {index,...rest};
   }
+  // An IndexedDB membership scan already materializes each complete row.
+  // Reuse it for bulk callers instead of issuing a second get per book.
+  const readSnapshot=extras=>storage.readSnapshot?.(extras);
   async function list(extras=[]){
+    const snapshot=await readSnapshot(extras);
+    if(snapshot)return snapshot;
     const {index,...rest}=await readIndex(extras);
     return {...rest,books:await getMany(index.map(e=>e.id))};
   }
@@ -57,7 +62,11 @@ export function createRecordStore(storage){
       await storage.removeAnnotations?.(removed.map(key=>key.slice(BOOK_PREFIX.length))).catch(()=>{});
     }
   }
-  return {get,getMany,list,readIndex,identities,update,replace};
+  return {get,getMany,list,readIndex,readSnapshot,identities,update,replace,
+    findTracked:url=>storage.findTracked(url),
+    shelves:async()=>(await storage.get('shelves')).shelves??[],
+    enroll:(url,prepare)=>storage.enroll(url,prepare)
+  };
 }
 
 // A page-local cache, never shared between account leases. The authoritative
@@ -72,6 +81,16 @@ export function createLibrarySnapshotReader(store){
     const task=tail.then(async()=>{
       const changed=dirty;dirty=new Set();
       try{
+        const snapshot=await store.readSnapshot?.(extras);
+        if(snapshot){
+          const next=new Map();
+          for(const book of snapshot.books)if(book.tracked===true){
+            const unchanged=!full&&!changed.has(book.id)&&cache?.get(book.id);
+            next.set(book.id,unchanged||book);
+          }
+          cache=next;
+          return {...snapshot,books:[...next.values()]};
+        }
         const {index,...rest}=await store.readIndex(extras);
         const previous=full||!cache?new Map():cache;
         const ids=index.filter(entry=>entry.tracked===true).map(entry=>entry.id);

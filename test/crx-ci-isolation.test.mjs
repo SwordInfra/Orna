@@ -24,3 +24,9 @@ test('Linux PR validation retains all CRX harness tests and does not require pro
  assert.match(validate,/node --test test\/crx-acceptance\/\*\.test\.mjs/);
  assert.doesNotMatch(validate,/macos-15|r2-fixture\.mjs stage/);
 });
+test('native retention exercises the application library after verified cutover',()=>{
+ const run=readFileSync('test/crx-acceptance/run.mjs','utf8');
+ assert.ok(run.includes('openApplicationLibrary(chrome.storage.local)'));
+ assert.doesNotMatch(run,/openAccountLibrary\(/);
+ assert.match(run,/lease\.revision\(\)/);
+});

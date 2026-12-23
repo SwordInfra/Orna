@@ -58,7 +58,7 @@ This is logical startup work, not a measured elapsed-time or physical disk-I/O c
 [Orna #280](https://github.com/SwordInfra/Orna/issues/280) covers popup startup. To isolate the time a user waits for **Add current record**, run the following from the repository root after installing dependencies and Chromium as above.
 
 ```sh
-BENCH_RECORDS=1000 BENCH_SAMPLES=5 BENCH_CACHE=warm,cold BENCH_TIMEOUT_MS=60000 \
+BENCH_RECORDS=100,1000,10000 BENCH_SAMPLES=5 BENCH_CACHE=warm,cold BENCH_TIMEOUT_MS=60000 \
   BENCH_OUTPUT=/tmp/orna-popup.json node scripts/benchmark-popup.mjs
 ```
 
@@ -70,13 +70,23 @@ Times start at popup navigation or the corresponding click. Ready means the curr
 
 Linux, Node 22.22.1, Chromium 141.0.7390.37 and a separate Playwright 1.56.1 installation matching the available browser for both revisions. Project dependencies are unchanged. Five samples per case, milliseconds **P50 / P95**. With this small sample P95 is the slowest observation. Treat the timings as a local comparison only.
 
-| Action | Warm 6057242 | Warm #280 | Cold 6057242 | Cold #280 |
+| Action | Warm 6057242 | Warm IndexedDB | Cold 6057242 | Cold IndexedDB |
 | --- | ---: | ---: | ---: | ---: |
-| Open to enabled Add | 901 / 1,060 | 543 / 585 | 1,180 / 1,254 | 553 / 568 |
-| Click to background reply | 403 / 476 | 71 / 90 | 361 / 454 | 72 / 96 |
-| Click to saved confirmation | 1,082 / 1,130 | 73 / 96 | 1,020 / 1,266 | 74 / 98 |
-| Switch to first visible records | 871 / 1,158 | 136 / 174 | 940 / 1,095 | 144 / 170 |
+| Open to enabled Add | 901 / 1,060 | 430 / 549 | 1,180 / 1,254 | 671 / 739 |
+| Click to background reply | 403 / 476 | 31 / 34 | 361 / 454 | 50 / 64 |
+| Click to saved confirmation | 1,082 / 1,130 | 33 / 37 | 1,020 / 1,266 | 53 / 67 |
+| Switch to first visible records | 871 / 1,158 | 107 / 126 | 940 / 1,095 | 171 / 201 |
 
 On Add, hidden rows and cover lookups each fell from 1,000 to zero. Opening Records after saving built 10 rows initially, down from 1,001. Cover lookups measure calls to the cache helper. They do not count HTTP requests.
 
-Single cold smoke runs with 5,000 and 10,000 existing PDFs confirmed zero hidden rows and cover lookups, with 10 initial list rows. The membership index still scales with library size. Records still reads the tracked library for sorting and filtering. On this runner popup readiness exceeded the proposed 200 ms P50 and 400 ms P95 goals. Keep signed-in plan comparisons, account startup, and larger-scale storage work tracked in #280, #245 and #246.
+### Warm samples by library size
+
+| Existing records | Click to saved, P50 / P95 (ms) | Switch to Records, P50 / P95 (ms) |
+| ---: | ---: | ---: |
+| 100 | 50 / 73 | 89 / 133 |
+| 1,000 | 33 / 37 | 107 / 126 |
+| 10,000 | 39 / 44 | 296 / 431 |
+
+All three cases used IndexedDB and five samples each. Machine load varied between runs. The repeatable check is the storage operation count. The intermediate implementation at fdbc737 still read 10,000 entries and wrote 10,001, which occupied 927,899 bytes as UTF-8 JSON in this synthetic profile. The final enrollment transaction uses address lookup, writes one new record, and updates local metadata. Tests reject full scans on this path and verify that duplicate enrollment writes no record.
+
+These measurements exclude the one-time migration. Records still reads the tracked library for sorting and filtering. Independent background cover recovery and native progress work can also touch the full library. Popup readiness exceeded the proposed 200 ms P50 and 400 ms P95 goals. Signed-in plan comparisons, account startup and the larger reference matrix remain under #280, #245 and #246.

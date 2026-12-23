@@ -125,9 +125,11 @@ async function readingData(write=false){
  try{
   return await bounded(()=>p.evaluate(async({write,token})=>{
    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-   const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+   const {openApplicationLibrary}=await import(chrome.runtime.getURL('src/application-library.mjs'));
    const {createScopedCoverCache}=await import(chrome.runtime.getURL('src/scoped-cover-cache.mjs'));
-   const lease=await openAccountLibrary(chrome.storage.local);
+   const lease=await openApplicationLibrary(chrome.storage.local);
+   // Do not let the harness pass by writing and then reading retired keys.
+   if(!Number.isSafeInteger(await lease.revision()))throw Error('Guest migration not committed');
    if(lease.owner!=='guest')throw Error('Disposable CRX profile must use the guest library');
    const {putCover,getCoverBlob}=createScopedCoverCache(lease);
    const store=createRecordStore(lease),id='crx-series-'+token;

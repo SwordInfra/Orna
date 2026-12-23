@@ -107,7 +107,7 @@ The former prototype's implicitly auto-collected entries are dropped by the exis
 
 See [page performance benchmarks](docs/page-benchmark.md).
 For the toolbar popup, measure [PDF enrollment and the first visible records](docs/page-benchmark.md#popup-pdf-enrollment).
-See [account-scoped IndexedDB library](docs/indexeddb-library.md) for the staged storage design.
+See [account-scoped IndexedDB library](docs/indexeddb-library.md) for migration, recovery, and single-record enrollment.
 
 ## Development
 

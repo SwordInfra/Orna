@@ -5,7 +5,8 @@ import {openLibraryDatabase,createIndexedLibrary} from '../src/indexeddb-library
 import {migrateAccountLibrary} from '../src/indexeddb-migration.mjs';
 import {openAccountLibrary,libraryStorageKey,LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
-import {identity,bookKey,BOOK_INDEX} from '../src/record-store.mjs';
+import {applyReadingReset} from '../src/reading-reset.mjs';
+import {identity,bookKey,BOOK_INDEX,createRecordStore} from '../src/record-store.mjs';
 
 const book=(id,extra={})=>({id,title:id,url:'https://example.invalid/'+id+'.pdf',tracked:true,shelfId:'reading',...extra});
 const books=[book('z'),book('a',{readSeconds:300}),book('local',{url:'',type:'local',cloudLocalId:'local-id',readingStatus:'finished'})];
@@ -145,5 +146,43 @@ test('empty owner migration commits without requiring a legacy index',async()=>{
     await f.library.mutate({puts:[book('new')]});
     assert.equal((await f.migrate()).recordCount,0);
     assert.deepEqual(await f.library.list(),[book('new')]);
+  }finally{f.db.close();}
+});
+
+test('a real reading reset migrates both null status values and keeps post-reset additions',async()=>{
+  const f=await fixture();try{
+    f.raw.set=async patch=>Object.assign(f.data,structuredClone(patch));
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'A'}};
+    f.data[ACCOUNT_EPOCH_KEY]='A-1';
+    const lease=await openAccountLibrary(f.raw);
+    const records=createRecordStore(lease);
+    const retained=book('new',{firstOpenedAt:101});
+    await records.replace([book('a',{firstOpenedAt:99}),retained]);
+    const cfg={userId:'A',mode:'orna_cloud',readingReset:{version:1,cleared_at:100,clearing:false}};
+    await applyReadingReset({browser:{storage:{local:lease}},records,cfg,assertActive:lease.assertActive});
+    const keys=['ornaPdfStorageV1','ornaCloudSyncStatusV1','ornaCloudProgressV1'];
+    const expected={ornaPdfStorageV1:null,ornaCloudSyncStatusV1:null,ornaCloudProgressV1:cfg};
+    assert.deepEqual(await lease.get(keys),expected);
+    const result=await migrateAccountLibrary(f.db,f.raw,lease,{keyRange:IDBKeyRange,assertExclusive:async()=>{}});
+    assert.equal(result.phase,'complete');
+    const migrated=createIndexedLibrary(f.db,lease,{keyRange:IDBKeyRange});
+    assert.deepEqual(await migrated.list(),[retained]);
+    assert.deepEqual(await migrated.getMetadata(keys),expected);
+    assert.deepEqual(await lease.get(keys),{});
+  }finally{f.db.close();}
+});
+
+test('reset exceptions do not weaken validation or source verification',async()=>{
+  const f=await fixture();try{
+    f.put('guest',{ornaPdfStorageV1:null,ornaCloudSyncStatusV1:null,ornaCloudProgressV1:null});
+    await assert.rejects(f.migrate(),/invalid ornaCloudProgressV1/);
+    f.put('guest',{ornaCloudProgressV1:{},ornaCloudSyncStatusV1:false});
+    await assert.rejects(f.migrate(),/invalid ornaCloudSyncStatusV1/);
+    f.put('guest',{ornaCloudSyncStatusV1:{}});
+    let calls=0;
+    await assert.rejects(f.migrate({assertExclusive:async()=>{if(++calls===3)throw Error('interrupted');}}),/interrupted/);
+    f.put('guest',{ornaPdfStorageV1:{}});
+    await assert.rejects(f.migrate(),/source changed/i);
+    assert.equal(remaining(f).length,Object.keys(values).length);
   }finally{f.db.close();}
 });

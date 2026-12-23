@@ -3,11 +3,12 @@
 import {registerWebInstall} from './web-install.mjs';
 import {registerNativeUpdate} from './crx-update-controller.mjs';
 import {installAccountBackground} from './account-background.mjs';
-import {createAccountClient,ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from './account-client.mjs';
+import {createAccountClient,ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,storedCredential} from './account-client.mjs';
 import {ensureSchema} from './data-schema.mjs';
 import {initializeAccountLibraries} from './account-library-storage.mjs';
 import {installReaderRuntime} from './reader/runtime.mjs';
 import {createAccountLibraryRouter} from './account-library-router.mjs';
+import {createWorkerLibrary} from './worker-library.mjs';
 
 registerWebInstall(chrome);
 registerNativeUpdate(chrome);
@@ -26,11 +27,29 @@ const ready=(async()=>{
   if((await chrome.alarms.get?.('orna-device-heartbeat'))?.periodInMinutes!==1)await chrome.alarms.create('orna-device-heartbeat',{periodInMinutes:1});
   return version;
 })();
-const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready});
-installReaderRuntime(chrome,ready,accountClient);
+const openLibrary=createWorkerLibrary();
+const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready,openLibrary});
+installReaderRuntime(chrome,ready,accountClient,{openLibrary});
+async function pageReady(){
+  const version=await ready;
+  const raw=chrome.storage.local;
+  const credential=storedCredential((await raw.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+  // An old credential without a verified owner needs the account recovery
+  // page. Do not guess an owner or migrate the guest library on its behalf.
+  if(!credential||credential.user?.id){
+    const lease=await openLibrary(raw);
+    lease.dispose();
+  }
+  return version;
+}
+// Also prepare the active library on a worker wake without an open page.
+void pageReady().catch(()=>{});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-schema'||message.type!=='ready'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
-  ready.then(version=>reply({ok:true,version}),()=>reply({ok:false,error:'schema_unavailable'}));
+  // The account page never opens a library. Preserve logout and recovery
+  // if this owner's migration fails, while still enforcing the root schema.
+  const accountPage=sender.url.split('#')[0]===chrome.runtime.getURL('src/account.html');
+  (accountPage?ready:pageReady()).then(version=>reply({ok:true,version}),()=>reply({ok:false,error:'schema_unavailable'}));
   return true;
 });
 async function maintain(){

@@ -1,6 +1,7 @@
 // Local-only packaged MV3 benchmark. One real loopback PDF and a temporary
 // guest profile. The popup runs as a page so it can stay open after saving.
 import {chromium} from 'playwright';
+import {waitForAsync} from '../test/browser-wait.mjs';
 import {mkdtemp,readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -37,7 +38,7 @@ async function launch(profile,fresh){
   report.browser=await control.evaluate(()=>navigator.userAgent);
   // The install handler opens the permission guide asynchronously. Wait for
   // the actual guide tab before clearing its flag in this disposable profile.
-  if(fresh)await control.waitForFunction(async()=>{
+  if(fresh)await waitForAsync(control,async()=>{
     const tabs=await chrome.tabs.query({url:chrome.runtime.getURL('src/welcome.html')});
     return tabs.length>0;
   },null,{timeout});
@@ -50,7 +51,7 @@ async function launch(profile,fresh){
 }
 
 async function seed(size,prepare=false){
-  await control.evaluate(async ({n,prepare})=>{
+  const backend=await control.evaluate(async ({n,prepare})=>{
     const {openApplicationLibrary}=await import('./application-library.mjs');
     const {createRecordStore}=await import('./record-store.mjs');
     const {COVER_RENDERER_VERSION}=await import('./cover-state.mjs');
@@ -72,8 +73,12 @@ async function seed(size,prepare=false){
         if(books.some(b=>previous?.[b.id]?.state!=='error'))throw Error('Fixture cover work escaped initialization');
       }
       await store.replace(books,{shelves:[{id:'reading',name:'Uncategorized'}],coverStatuses});
+      if((await store.identities()).length!==n)throw Error('Seed membership mismatch');
+      return Number.isSafeInteger(await lease.revision())?'indexeddb':'chrome.storage.local';
     }finally{lease.dispose();}
   },{n:size,prepare});
+  if(report.backend&&report.backend!==backend)throw Error('Library backend changed between samples');
+  report.backend=backend;
 }
 
 async function measure(url){
@@ -180,7 +185,7 @@ try{
     const summary=summarize(rows,fields);
     report.cases.push({records,cache,summary,rows});
     const results=Object.fromEntries(fields.map(k=>[k,['p50','p95'].map(q=>Math.round(summary.metrics[k][q]*10)/10)]));
-    console.log(JSON.stringify({records,cache,samples,...results}));
+    console.log(JSON.stringify({records,cache,samples,backend:report.backend,...results}));
     await rm(profile,{recursive:true,force:true});
   }
 }finally{

@@ -24,7 +24,7 @@ import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-li
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Reader is used only for explicitly opened enrolled PDF records. */
 import {
-  normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, findTrackedRecord, recordKind, enrollBook, touchTrackedBook, renameRecord
+  normalizePdfUrl, cloudReaderPath, matchTrackedPdfTab, describeRecordUrl, deriveRecordTitle, recordKind, createEnrolledBook, renameRecord
 } from './core.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
@@ -413,10 +413,8 @@ async function updateKnownTab(tab) {
   if (!direct&&!describeRecordUrl(raw)&&!cloudReaderPath(raw)) return;
   await serialWrite(async () => {
     await ready;
-    const { books = [] } = await records.list();
-    const url=direct?books.find(b=>b.id===direct.bookId&&b.tracked)?.url:raw;
-    const next = touchTrackedBook(books, url, Date.now());
-    if (next !== books) await records.replace(next,{},books);
+    const book=direct?await records.get(direct.bookId):await records.findTracked(raw);
+    if(book?.tracked)await records.update({...book,lastOpenedAt:Date.now()},book);
   });
 }
 
@@ -517,10 +515,9 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         return {reader:book?.tracked&&recordKind(book)==='pdf'&&latest.active&&latest.url===tab.url?{bookId:book.id,scope:await pdfStorage.sessionScope()}:null};
       }
       const scope=cloudReaderPath(tab.url)?await pdfStorage.sessionScope():null;
-      const candidate=matchTrackedPdfTab(await records.identities(),tab,scope);
-      const book=candidate&&await records.get(candidate.id);
+      const book=await records.findTracked(tab.url);
       const latest=await chrome.tabs.get(tab.id);
-      if(latest.url!==tab.url||!latest.active||scope&&await pdfStorage.sessionScope()!==scope)return {reader:null};
+      if(!matchTrackedPdfTab(book?[book]:[],tab,scope)||latest.url!==tab.url||!latest.active||scope&&await pdfStorage.sessionScope()!==scope)return {reader:null};
       return {reader:matchTrackedPdfTab(book?[book]:[],latest,scope)?{bookId:book.id,scope}:null};
     }
     case 'refresh-reading-activity': {
@@ -734,7 +731,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
     }
     case 'create-category-and-enroll': {
       // Resolve and validate the URL BEFORE writing either category or record.
-      // These two changes share a single storage.local.set commit.
+      // Both changes commit in the same database transaction.
       const name = validateCategoryName(message.name);
       let input,currentTab;
       if (message.url !== undefined) {
@@ -763,33 +760,18 @@ async function openEnrolledReader(tab,book){
   catch(error){reportError(error);return false;} // enrollment already committed
 }
 
-async function addBook(input,shelfId,category) {
-  const {index,shelves=[]}=await records.readIndex(['shelves']);
-  if(category)assertCategoryUnique(shelves,category.name);
-  const targetShelf=category?.id??(shelves.some(s=>s.id===shelfId)?shelfId:DEFAULT_SHELF);
-  // Identity entries contain every field needed for URL matching. Only a
-  // duplicate needs the actual record (e.g. to preserve title and progress).
-  const {added,book:match,books}=enrollBook(index,input,Date.now(),targetShelf);
-  let book;
-  if(added)book=stampRecordFields(match);
-  else{
-    book=await records.get(match.id);
-    if(!book?.tracked||book.id!==match.id||book.url!==match.url||recordKind(book)!==recordKind(match))
-      throw Error('记录不存在。');
-    if(category)book=stampRecordFields({...book,shelfId:category.id},book);
-  }
-  if(added||category||books.length!==index.length){
-    // Unchanged entries retain the same references on both sides of the
-    // diff. Commit the one changed book and any new category atomically,
-    // preserving replace()'s cleanup of legacy untracked entries.
-    const next=added||category?books.map(entry=>entry===match?book:entry):books;
-    await records.replace(next,category?{shelves:[...shelves,category]}:{},index);
-  }
-  return {added,book};
+function addBook(input,shelfId,category) {
+  return records.enroll(input.url,(previous,shelves)=>{
+    if(category)assertCategoryUnique(shelves,category.name);
+    const target=category?.id??(shelves.some(s=>s.id===shelfId)?shelfId:DEFAULT_SHELF);
+    if(previous&&!category)return {book:previous};
+    const book=previous?{...previous,shelfId:target}:createEnrolledBook(input,Date.now(),target);
+    return {book:stampRecordFields(book,previous),...(category?{shelves:[...shelves,category]}:{})};
+  });
 }
 
 listen(chrome.runtime.onInstalled,details => {
-  serialWrite(async () => { await ready; await openWelcomeOnInstall(details); }).catch(reportError);
+  serialWrite(async () => { await ready; await openWelcomeOnInstall(details,chrome); }).catch(reportError);
   if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
@@ -863,8 +845,9 @@ async function readingTick() {
     const [tab]=await chrome.tabs.query({active:true,windowId:focusedWindow.id});
     if(tab?.status==='complete'&&!tab.pendingUrl){url=tab.url;tabId=tab.id;}
   }
-  const books=await records.identities(),direct=ownReader(url);
-  const bookId=(direct?books.find(b=>b.id===direct.bookId&&b.tracked):findTrackedRecord(books,url))?.id??null;
+  const direct=ownReader(url);
+  const active=direct?await records.get(direct.bookId):url&&await records.findTracked(url);
+  const bookId=active?.tracked?active.id:null;
   const {readingSample}=await chrome.storage.session.get('readingSample');
   const sample={bookId,tabId,time:now,accessId:services.lease.accessId};
   await chrome.storage.session.set({readingSample:sample});

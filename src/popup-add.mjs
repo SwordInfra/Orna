@@ -1,5 +1,5 @@
 import { describeRecordUrl, findTrackedRecord } from './core.mjs';
-import { BOOK_INDEX, bookKey } from './record-store.mjs';
+import { BOOK_INDEX, BOOK_PREFIX, bookKey } from './record-store.mjs';
 
 // The sentinel is not a persisted category ID.
 export const NEW_CATEGORY = '__new_category__';
@@ -23,37 +23,32 @@ export function buildAddAction({target,mode,tabId,category,name}) {
   return {type:mode === 'link' ? 'enroll-link' : 'enroll-current',params:{...params,shelfId:category}};
 }
 
-// On Add we need membership for pasted URLs and only one full record for
-// the current title, shelf and preview. A Reader tab is matched exclusively
-// by the ID resolved by the background controller for this account.
+// A Reader tab is matched exclusively by the ID resolved for this account.
+// The address and categories can be read concurrently. Enrollment rechecks
+// both in a single transaction on submit.
 export async function readAddTarget(store, {url, reader = false, bookId}) {
-  const {index, shelves = []} = await store.readIndex(['shelves']);
-  const match = reader
-    ? index.find(entry => entry.tracked === true && entry.id === bookId)
-    : findTrackedRecord(index, url);
-  const book = match && await store.get(match.id);
-  const existing = book?.tracked === true && book.id === match.id &&
-    (reader || findTrackedRecord([book], url)) ? book : undefined;
-  return {index, shelves, existing};
+  const [shelves,book] = await Promise.all([
+    store.shelves(),
+    reader ? bookId && store.get(bookId) : url && store.findTracked(url)
+  ]);
+  const existing = book?.tracked === true &&
+    (reader ? book.id === bookId : findTrackedRecord([book],url)) ? book : undefined;
+  return {shelves,existing};
 }
 
-// An enrollment may notify the popup before or after its reply. Use changes
-// only as invalidations; the command reply and scoped reads own the data.
-export function addNeedsRefresh(changes, {index, shelves, existing}) {
-  if (changes.libraryReset) return true;
-  if (changes[BOOK_INDEX]) {
-    const next = changes[BOOK_INDEX].newValue;
-    if (next?.length !== index.length || index.some((book,i) => {
-      const entry = next[i];
-      return book.id !== entry.id || book.url !== entry.url || book.tracked !== entry.tracked ||
-        book.kind !== entry.kind || book.cloudReader?.path !== entry.cloudReader?.path;
-    })) return true;
-  }
+// A committed change can arrive before or after the command reply. Only
+// invalidate a matching target, and never trust the event as a saved value.
+export function addNeedsRefresh(changes, {url, shelves, existing}) {
+  if (changes.libraryReset || changes[BOOK_INDEX]) return true;
   if (changes.shelves) {
     const next = changes.shelves.newValue;
     if (next?.length !== shelves.length || shelves.some((s,i) => s.id !== next[i].id || s.name !== next[i].name)) return true;
   }
   const change = existing && changes[bookKey(existing.id)];
-  if (!change) return false;
-  return ['id','url','kind','tracked','title','shelfId'].some(key => change.newValue?.[key] !== existing[key]);
+  if (change && ['id','url','kind','tracked','title','shelfId'].some(key => change.newValue?.[key] !== existing[key])) return true;
+  return Boolean(url) && Object.keys(changes).some(key=>{
+    if (!key.startsWith(BOOK_PREFIX)) return false;
+    const book = changes[key].newValue;
+    return book && book.id !== existing?.id && Boolean(findTrackedRecord([book],url));
+  });
 }

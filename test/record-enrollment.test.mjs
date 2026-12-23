@@ -7,12 +7,12 @@ import {fixtureStorage} from './record-storage-fixture.mjs';
 
 const tab={id:7,url:'https://example.test/new.pdf#page=7',title:'New'};
 async function fixture(t,status){
-  const reads=[],writes=[],listeners=[];
+  const reads=[],writes=[],listeners=[],installed=[];
   const data={books:[],shelves:[{id:'reading',name:'未分类'}]};
   const storage=fixtureStorage(data,{onRead:keys=>reads.push(...keys),onWrite:keys=>writes.push(keys)});
   const browser={
     storage:{local:storage},permissions:{contains:async()=>false},alarms:{},tabs:{get:async()=>tab},
-    runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:{addListener:fn=>listeners.push(fn)}}
+    runtime:{id:'test',onInstalled:{addListener:fn=>installed.push(fn)},getURL:path=>'chrome-extension://test/'+path,onMessage:{addListener:fn=>listeners.push(fn)}}
   };
   const controller=createLibraryController({
     browser,storage,records:createRecordStore(storage),lease:{owner:'guest',accessId:'test'},
@@ -31,10 +31,10 @@ async function fixture(t,status){
     const sender={id:'test',url:browser.runtime.getURL('src/popup.html')};
     for(const fn of listeners)fn({namespace,type,accessId:'test',...params},sender,resolve);
   });
-  return {send,data,reads,writes,storage};
+  return {send,data,reads,writes,storage,installed};
 }
 
-test('PDF enrollment writes only the new record and membership, even with a new category',async t=>{
+test('PDF enrollment writes only the new record and an optional new category',async t=>{
   for(const create of [false,true]){
     const {send,data,reads,writes}=await fixture(t);
     const old=structuredClone(data.books);
@@ -45,8 +45,8 @@ test('PDF enrollment writes only the new record and membership, even with a new 
     assert.deepEqual(data.books.slice(0,-1),old);
     assert.deepEqual(data.books.at(-1),response.book);
     assert.deepEqual(Object.keys(response.book.libraryFieldTimes).sort(),['category_id','reading_status','title']);
-    assert.equal(reads.filter(k=>k.startsWith('book:old')).length,0);
-    assert.deepEqual(writes[0].sort(),[BOOK_INDEX,bookKey(response.book.id),...(create?['shelves']:[])].sort());
+    assert.equal(reads.filter(k=>k===BOOK_INDEX||k.startsWith('book:old')).length,0);
+    assert.deepEqual(writes[0].sort(),[bookKey(response.book.id),...(create?['shelves']:[])].sort());
   }
 });
 
@@ -94,15 +94,15 @@ test('a mismatched indexed record cannot be moved to a new category',async t=>{
   assert.deepEqual(data,original);
 });
 
-test('concurrent attempts enroll once and drop obsolete untracked entries',async t=>{
+test('concurrent attempts enroll once without scanning or mutating untracked entries',async t=>{
   const {send,data}=await fixture(t);
   data.books.push({id:'untracked',tracked:false,url:'https://example.test/new.pdf'});
   const [first,second]=await Promise.all([send('enroll-current',{tabId:tab.id}),send('enroll-link',{url:tab.url})]);
   assert.equal(first.added,true);
   assert.equal(second.added,false);
   assert.deepEqual(second.book,first.book);
-  assert.equal(data.books.length,101);
-  assert.ok(data.books.every(book=>book.tracked));
+  assert.equal(data.books.filter(book=>book.tracked).length,101);
+  assert.deepEqual(data.books.find(b=>b.id==='untracked'),{id:'untracked',tracked:false,url:'https://example.test/new.pdf'});
 });
 
 test('explicit adds interrupt cancellable background I/O before committing',async t=>{
@@ -118,4 +118,36 @@ test('explicit adds interrupt cancellable background I/O before committing',asyn
     assert.equal((await operation).added,true);
     assert.equal(interrupted,true,type);
   }
+});
+
+test('worker delegates the check and write in one transaction without consulting bookIndex',async t=>{
+  const {send,storage,reads,writes}=await fixture(t);
+  let committed;
+  storage.enroll=async (url,prepare)=>{
+    assert.equal(url,'https://example.test/new.pdf');
+    const {book,shelves}=prepare(undefined,[{id:'reading',name:'Reading'}]);
+    assert.equal(shelves.length,2);
+    assert.equal(book.shelfId,shelves[1].id);
+    committed=book;
+    return {book,added:true};
+  };
+  const response=await send('create-category-and-enroll',{name:'Papers',tabId:tab.id});
+  assert.equal(response.added,true,response.error);
+  assert.ok(committed);
+  assert.deepEqual(response.book,committed);
+  assert.ok(!reads.includes(BOOK_INDEX));
+  assert.deepEqual(writes,[]);
+});
+
+test('an install event checks the scoped library before presenting the first-run guide',async t=>{
+  const {data,installed,storage}=await fixture(t);
+  const written=Promise.withResolvers();
+  const set=storage.set;
+  storage.set=async patch=>{
+    await set(patch);
+    if(patch.welcomeIntroduced)written.resolve(patch);
+  };
+  installed[0]({reason:'install'});
+  assert.deepEqual(await written.promise,{welcomeIntroduced:true});
+  assert.equal(data.welcomeAuthorizationPending,undefined);
 });

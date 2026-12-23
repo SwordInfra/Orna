@@ -37,3 +37,9 @@ test('the chosen mode alone determines enrollment and new category is atomic',()
   assert.deepEqual(buildAddAction({target,mode:'link',tabId:7,category:NEW_CATEGORY,name:' AI '}),{type:'create-category-and-enroll',params:{url:target.url,name:'AI'}});
   assert.throws(()=>buildAddAction({target,mode:'link',category:NEW_CATEGORY,name:'  '}));
 });
+
+test('link mode cannot be clicked before the popup has registered its handlers',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const html=await readFile('src/popup.html','utf8');
+  assert.match(html,/<button id="add-mode-toggle"[^>]*\bdisabled\b/);
+});

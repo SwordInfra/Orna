@@ -2,7 +2,7 @@ import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {coalesceRefresh,mountPopupRecords} from './popup-records.mjs';
-import {identity,createLibrarySnapshotReader,createRecordStore,recordChanges} from './record-store.mjs';
+import {createLibrarySnapshotReader,createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -70,7 +70,7 @@ function renderAdd() {
   const current = mode === 'current';
   const target = targetDescriptor();
   const alias=current&&isReaderTab(activeTab?.url);
-  const existing = current ? currentBook : target && findTrackedRecord(addIndex,target.url);
+  const existing = current ? currentBook : linkBook;
   const display = existing || target;
   const creating = picker.value === NEW_CATEGORY;
   const fileBlocked = Boolean(target?.url.startsWith('file:') && !fileAllowed);
@@ -158,7 +158,8 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
   $('#view-records').hidden = view !== 'records';
   if (view === 'records') {
     clearAddFeedback();
-    addIndex = [];
+    ++linkVersion;
+    linkBook = undefined;
     message('');
   } else {
     disposeRows?.();
@@ -180,7 +181,22 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 
 const store = createRecordStore(libraryApi.storage.local);
 let snapshots = createLibrarySnapshotReader(store);
-let currentBook, addIndex = [], addShelves = [], recordsLoaded = false, refreshedProgress = false;
+let currentBook, linkBook, linkVersion = 0, addShelves = [], recordsLoaded = false, refreshedProgress = false;
+
+// A pasted URL can change again before its lookup completes. Keep Enter
+// responsive: the transaction always checks the submitted address itself.
+function refreshLink() {
+  const version = ++linkVersion;
+  const target = mode === 'link' && targetDescriptor();
+  linkBook = undefined;
+  renderAdd();
+  if (!target) return;
+  store.findTracked(target.url).then(book=>{
+    if (version !== linkVersion || busy) return;
+    linkBook = book;
+    renderAdd();
+  }).catch(error=>{if (version === linkVersion) reportLoadError(error);});
+}
 
 async function loadAdd(version) {
   const [[tab], allowed] = await Promise.all([
@@ -193,19 +209,19 @@ async function loadAdd(version) {
     try { bookId = (await command('resolve-pdf-reader', {tabId:tab.id,expectedUrl:tab.url})).reader?.bookId; }
     catch { /* Unresolved Reader pages must not be offered for enrollment. */ }
   }
-  const {index,shelves,existing} = await readAddTarget(store, {url:tab?.url,reader,bookId});
+  const {shelves,existing} = await readAddTarget(store, {url:tab?.url,reader,bookId});
   await pageLibrary.assertActive();
   if (version !== loadVersion) return;
   activeTab = tab;
   fileAllowed = allowed;
-  addIndex = index;
   addShelves = shelves;
   currentBook = existing;
   picker.refresh(categoryOptions(shelves));
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
   existingIdentity = existing?.id;
   $('#view-add').ariaBusy = 'false';
-  renderAdd();
+  if (mode === 'link') refreshLink();
+  else renderAdd();
 }
 
 async function loadRecords(version) {
@@ -407,6 +423,7 @@ async function add() {
   clearAddFeedback();
   const startedAt=Date.now();
   busy = true;
+  ++linkVersion;
   pendingChanges = {};
   ++loadVersion;
   message('');
@@ -418,7 +435,7 @@ async function add() {
     // arrive before the reply, and must not delay the success feedback.
     if (result.book) {
       if (mode === 'current' || (!isReaderTab(activeTab?.url) && findTrackedRecord([result.book],activeTab?.url))) currentBook = result.book;
-      if (result.added || !findTrackedRecord(addIndex,target.url)) addIndex.push(identity(result.book));
+      if (mode === 'link') linkBook = result.book;
     }
     if (result.category) {
       addShelves.push(result.category);
@@ -444,17 +461,18 @@ $('#add-mode-toggle').addEventListener('click',()=>{
     const existing = currentBook;
     if (existing && picker.value !== NEW_CATEGORY) picker.select(existing.shelfId);
   }
-  renderAdd();
+  refreshLink();
   if (mode === 'link') $('#online-url').focus();
 });
-$('#online-url').addEventListener('input',()=>{ clearAddFeedback();message(''); renderAdd(); });
+$('#online-url').addEventListener('input',()=>{ clearAddFeedback();message(''); refreshLink(); });
 $('#new-category-name').addEventListener('input',()=>{ clearAddFeedback();message(''); renderAdd(); });
 $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
   add().catch(error=>{message('');popupFeedback.error(translateError(error));});
 });
 function refreshAdd(changes) {
-  if (addNeedsRefresh(changes, {index:addIndex, shelves:addShelves, existing:currentBook})) {
+  if (addNeedsRefresh(changes, {url:activeTab?.url,shelves:addShelves,existing:currentBook}) ||
+      mode === 'link' && addNeedsRefresh(changes, {url:targetDescriptor()?.url,shelves:addShelves,existing:linkBook})) {
     load().catch(reportLoadError);
   } else if (currentBook && changes.coverStatuses) {
     const {oldValue,newValue} = changes.coverStatuses;
