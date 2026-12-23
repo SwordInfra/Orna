@@ -9,7 +9,7 @@ import {createOpeningAnchor,createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
-import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t,getLocale} from '../i18n.mjs';
+import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
 import {DEEPSEEK_ORIGIN} from './translation.mjs';
 const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
@@ -64,8 +64,20 @@ async function checkAccess(){
   stop();document.title='Orna Reader';record=null;error(t('Orna Reader 已关闭。'),false);
 }
 try{
+  // Track language changes even while the PDF is opening. Changing the target
+  // must not reload the document or run UI localization on its text layer.
+  let targetLanguage;
+  const languageFor=choice=>resolveLanguage(choice,chrome.i18n.getUILanguage());
+  const onLanguage=(changes,area)=>{
+    if(area!=='local'||!Object.hasOwn(changes,LANGUAGE_KEY))return;
+    targetLanguage=languageFor(changes[LANGUAGE_KEY].newValue);
+    view?.setTargetLanguage(targetLanguage);
+  };
+  chrome.storage.onChanged.addListener(onLanguage);
+  abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onLanguage),{once:true});
   const stored=await chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']);
-  setLocale(resolveLanguage(stored[LANGUAGE_KEY],chrome.i18n.getUILanguage()));localizeStatic(document);
+  targetLanguage??=languageFor(stored[LANGUAGE_KEY]);
+  setLocale(targetLanguage);localizeStatic(document);
   const palette=normalizePalette(stored.readerPalette);document.documentElement.dataset.palette=palette;
   for(const [key,color] of Object.entries(READER_PALETTES[palette]))document.documentElement.style.setProperty('--'+key,color);
   loading.stage('opening');
@@ -108,7 +120,7 @@ try{
   openingAnchor=createOpeningAnchor(source,session.pdf.numPages,record?.page);
   const highlights=createAnnotationBridge({pdf:session.pdf,byteLength,recordId,createdAt:record.createdAt,accessId,command,signal:abort.signal});
   view=installReaderView({pdf:session.pdf,highlights,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
-    targetLanguage:getLocale(),translate:async(text,target)=>{
+    targetLanguage,translate:async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
       if(!await chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]}))return {ok:false,error:'translation_permission'};
       return chrome.runtime.sendMessage({namespace:'orna-reader',type:'translate',text,target});
