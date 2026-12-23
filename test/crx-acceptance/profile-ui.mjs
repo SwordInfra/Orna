@@ -32,7 +32,12 @@ export function chooseAction(lines,title,mode,state={}){
    return null;
   }
   if(install)return {type:'c',...install};
-  if(titleLine&&has('Profile not installed')&&has('Double-click to review'))
+  // On a 1080p desktop Vision can omit the small gray review hint.
+  // Only open the exact test row in Device Management. This cannot consent.
+  const downloaded=titleLine&&normal(titleLine.text)===normal(title)&&
+   has('System Settings')&&has('Device Management')&&has('Downloaded')&&
+   !button(['cancel','show details']);
+  if(titleLine&&(downloaded||(has('Profile not installed')&&has('Double-click to review'))))
    return {type:'dc',...titleLine};
  }
  const expectedHost=state.expectedHost||'swordlab.dev';

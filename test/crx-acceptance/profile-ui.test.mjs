@@ -6,6 +6,19 @@ const title='Orna CRX Test edge';
 test('review downloaded test profile by double click',()=>{
  assert.deepEqual(chooseAction(lines(title,'Profile not installed. Double-click to review.'),title,'profile'),{type:'dc',text:title,x:100,y:100});
 });
+test('review the exact downloaded profile when Vision misses the small review hint',()=>{
+ const panel=['System Settings Edit','Protile Downloaded','> Device Management','Work or School Account','Sign In...'];
+ for(const name of [title,'Orna CRX Test chrome']){
+  const screen=lines(...panel,name);
+  assert.deepEqual(chooseAction(screen,name,'profile'),{type:'dc',...screen.at(-1)});
+ }
+ for(const texts of [
+  [...panel,title+' copy'],[...panel,'Orna CRX Test chrome'],[title],
+  ['System Settings','Device Management',title],['Downloaded','Device Management',title],
+  ['System Settings','Downloaded',title],[...panel,title,'Show Details','Cancel'],
+  [...panel,title,'Are you sure you want to install profile “Other”?']
+ ])assert.equal(chooseAction(lines(...texts),title,'profile'),null);
+});
 test('click Install only with test title visible',()=>{
  assert.equal(chooseAction(lines(title,'Install...'),title,'profile').type,'c');
  assert.equal(chooseAction(lines('Other profile','Install'),title,'profile'),null);
