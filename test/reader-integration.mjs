@@ -1,4 +1,4 @@
-// Exercise the actual Orna payload, worker, account settings and MIME reader in
+// Exercise the actual Orna payload, worker, account settings and explicit record reader in
 // real branded browsers. The temporary fixture points the account API at a
 // local contract server; no production credentials or standalone reader.
 import assert from 'node:assert/strict';
@@ -9,9 +9,13 @@ import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {transform} from 'esbuild';
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {readerScale,PDF_CSS_SCALE,READER_PALETTES} from '../src/reader/model.mjs';
+import {smallTextCrop,instrumentReaderColors,measureSmallText} from './reader-raster-evidence.mjs';
 
 const executable=process.env.ORNA_READER_BROWSER;
 assert.ok(executable);
@@ -20,20 +24,27 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader');
+const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let preference=edge,eligible=true,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0;
+let preference=edge,eligible=false,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
+let annotationRequests=0;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return json({});
-  if(req.url==='/cloud-fixture.pdf'){cloudDownloads++;assert.equal(req.headers.authorization,undefined);res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url==='/cloud-fixture.pdf'){
+    cloudDownloads++;assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined);
+    res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});
+    const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
+    finishCloudDownload=()=>res.end(pdf.subarray(half));return;
+  }
   if(req.url.startsWith('/book.pdf')){res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url.startsWith('/api/orna/v1/annotations/'))annotationRequests++;
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
     settingsRequests++;
-    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',reader_enabled:preference,reader_entitled_until:eligible?Date.now()+3600000:null});
+    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',pdf_storage_provider:'orna_cloud',reader_enabled:preference,reader_entitled_until:eligible?Date.now()+3600000:null});
   }
   if(req.url.endsWith('/open-direct')&&cloudEnabled)return json({url:signedUrl});
   if(req.url.endsWith('/progress/pull'))return json({records:[]});
@@ -50,18 +61,27 @@ try{
   await configureCloudFixtureOrigin(payload,origin);
   const key=await libraryKey(user.id,{kind:'record',source:'online_pdf',url});
   signedUrl='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user.id+'/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/'+encodeURIComponent(cloudName)+'.pdf?X-Amz-Signature='+'b'.repeat(64);
-  // Only the disposable payload uses the local contract server for R2.
-  // Preserve production signing URL validation, authorization and tab routing.
+  const externalTicket='https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln';
+  // Only the disposable payload uses the local contract server for PDF bytes.
+  // Preserve production URL validation, authorization and tab routing.
   const pdfModule=join(payload,'src/cloud-pdf-storage.mjs');
   const pdfSource=await readFile(pdfModule,'utf8');
   assert.ok(pdfSource.includes('https://swordlab.dev/api/orna/v1/pdf/'));
   await writeFile(pdfModule,pdfSource.replace('https://swordlab.dev/api/orna/v1/pdf/',origin+'/api/orna/v1/pdf/'));
   const readerEntry=join(payload,'src/reader/entry.mjs');
   const originalEntry=await readFile(readerEntry,'utf8');
-  await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>fixtureFetch(url==='+JSON.stringify(signedUrl)+'?'+JSON.stringify(origin+'/cloud-fixture.pdf')+':url,options);\n'+originalEntry);
+  await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>{if('+JSON.stringify([signedUrl,externalTicket])+'.includes(url)){if(options.credentials!==\"omit\"||options.redirect!==\"error\")throw Error(\"Unsafe cloud read\");return fixtureFetch('+JSON.stringify(origin+'/cloud-fixture.pdf')+',options);}return fixtureFetch(url,options);};\n'+originalEntry);
+  // Observe the actual unmodified getImageData strips in the disposable
+  // payload, before the production mapper writes them back. Independent
+  // PDF.js/canvas renders can differ (e.g. browser font rasterization), even
+  // at identical geometry. The same-raster check is strictly pixel-exact.
+  const colorModule=join(payload,'src/reader/colors.mjs');
+  const colorSource=await readFile(new URL('../src/reader/colors.mjs',import.meta.url),'utf8');
+  const compile=async code=>(await transform(code,{loader:'js',minify:true,format:'esm',target:'chrome120',legalComments:'inline',sourcemap:false})).code;
+  await writeFile(colorModule,await instrumentReaderColors(colorSource,await readFile(colorModule,'utf8'),compile));
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-  manifest.host_permissions.push('http://127.0.0.1/*');
+  manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
   await writeFile(manifestPath,JSON.stringify(manifest));
   proc=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+join(root,'profile'),'--window-size=1280,900','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let id=0,buffer='',stderr='';const pending=new Map();
@@ -98,28 +118,187 @@ try{
   const control=await send('Target.createTarget',{url:'chrome-extension://'+extension.id+'/src/privacy.html'});
   const ctl=await attach(control.targetId);
   await wait(()=>ctl("chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}).then(x=>x.ok)"),'schema ready');
-  const handler=()=>ctl("(chrome.mimeHandler??globalThis.browser?.mimeHandler).getMimeHandlerOptions('application/pdf').then(x=>x.enabled)");
-  assert.equal(await handler(),false,'guest native by default');
+  const allowed=()=>ctl("import(chrome.runtime.getURL('src/reader/runtime.mjs')).then(m=>m.readerAccess(chrome)).then(x=>x.allowed)");
+  const action=(type,params={})=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send("+JSON.stringify({namespace:'weblibrary',type,...params})+"))");
+  const refresh=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
+  const readerTabs=()=>ctl("chrome.tabs.query({}).then(t=>t.filter(x=>x.url?.includes('/src/reader/reader.html?record=')))");
+  const nativeTab=async source=>wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==="+JSON.stringify(source)+"&&t.status==='complete'))"),'native PDF tab');
+  assert.equal(await ctl("Object.hasOwn(chrome.runtime.getManifest(),'mime_types_handler')"),false);
+  assert.equal(await allowed(),false,'guest not entitled');
   await ctl("chrome.storage.local.set({swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await handler();},'eligible MIME registration');
-  assert.ok(settingsRequests>0,'must obtain authoritative settings through the normal route');
-  const enroll=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'enroll-link',url:"+JSON.stringify(url)+",title:'Fixture PDF',shelfId:'reading'}))");
-  assert.equal(enroll.ok,true,JSON.stringify(enroll));
+  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
+  if(edge)assert.ok(settingsRequests>0,'Edge must obtain its preference through the normal route');
   await send('Target.createTarget',{url:url+'#page=7'});
-  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url.includes(extension.id+'/src/reader/reader.html')),'Orna Reader MIME target');
+  const originalTab=await nativeTab(url+'#page=7');
+  assert.equal((await readerTabs()).length,0,'ordinary PDF must stay native even when entitled');
+  // Measure the same 400-point vector marker in the actual native Edge PDF
+  // compositor and the explicit Orna page. No private zoom DOM dependency.
+  async function captureMarker(tab){
+    return wait(async()=>{
+      await sleep(550); // respect captureVisibleTab's two-per-second limit
+      const measured=await ctl(`(async()=>{
+        const tab=await chrome.tabs.get(${tab.id});if(!tab.active)return null;
+        const png=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
+        const image=await createImageBitmap(await (await fetch(png)).blob());
+        try{
+          const canvas=new OffscreenCanvas(image.width,image.height);
+          const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0);
+          const {data}=ctx.getImageData(0,0,image.width,image.height);
+          let longest=0,rows=0;
+          for(let y=0;y<image.height;y++){
+            let run=0,row=0;
+            for(let x=0;x<image.width;x++){
+              const k=(y*image.width+x)*4;
+              if(data[k]>225&&data[k+1]<40&&data[k+2]>225){run++;row=Math.max(row,run);}else run=0;
+            }
+            if(row>30){longest=Math.max(longest,row);rows++;}
+          }
+          return rows>=4?{markerPixels:longest,viewportPixels:image.width}:null;
+        }finally{image.close();}
+      })()`);
+      return measured;
+    },'visible vector marker');
+  }
+  const nativeGeometry=edge?await captureMarker(originalTab):null;
+  const enroll=await action('enroll-current',{tabId:originalTab.id,expectedUrl:url,shelfId:'reading'});
+  assert.equal(enroll.ok,true,JSON.stringify(enroll));assert.equal(enroll.readerOpened,true);
+  await wait(()=>ctl("chrome.tabs.get("+originalTab.id+").then(t=>t.url?.includes('/src/reader/reader.html?record='))"),'same-tab enrollment switch');
+  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'Orna Reader record target');
   const read=await attach(target.targetId);
   const state=()=>read(`({page:document.querySelector('#page-number')?.value,rendered:!!document.querySelector('[data-page="7"][data-rendered="true"]'),text:document.querySelector('[data-page="7"] .textLayer')?.textContent,toolbar:getComputedStyle(document.querySelector('#toolbar')).backgroundColor,palette:document.documentElement.dataset.palette,status:document.querySelector('#status')?.hidden})`);
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
   assert.equal(initial.toolbar,'rgb(121, 82, 200)');
+  const toolbarLayout=await read(`(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,width:r.width};};return {bar:rect('toolbar'),left:rect('toolbar-left'),center:rect('toolbar-center'),right:rect('toolbar-right'),duplicate:!!document.getElementById('document-title')};})()`);
+  assert.equal(toolbarLayout.duplicate,false);
+  const readingFocus=await read("(()=>{const s=document.getElementById('scroller');s.focus({preventScroll:true});const result={focused:document.activeElement===s,outline:getComputedStyle(s).outlineStyle};s.blur();return result;})()");
+  assert.deepEqual(readingFocus,{focused:true,outline:'none'},'reading viewport must not draw a focus border');
+
+  assert.ok(Math.abs((toolbarLayout.center.left+toolbarLayout.center.right-toolbarLayout.bar.left-toolbarLayout.bar.right)/2)<=1,'primary controls centered on whole viewport');
+  assert.ok(toolbarLayout.left.right<=toolbarLayout.center.left&&toolbarLayout.center.right<=toolbarLayout.right.left,'toolbar groups do not overlap');
+
+  if(edge){
+    const custom=await captureMarker(originalTab);
+    const ratio=custom.markerPixels/nativeGeometry.markerPixels;
+    console.log('EDGE PDF VISUAL PARITY',JSON.stringify({native:nativeGeometry,orna:custom,scaleRatio:ratio}));
+    assert.equal(custom.viewportPixels,nativeGeometry.viewportPixels,'same physical browser viewport');
+    // Automatic mode now deliberately leaves reading margins. Compare the
+    // explicit width mode to native below, rather than force a large default.
+  }
+  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
+  // measure the backing store, not a model-only approximation.
+  const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+  const dpiRead=async expression=>{
+    const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},dpiSession);
+    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
+  async function verifySmallText(dpr,palette='original'){
+    if(palette==='original'){
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+    }else{
+      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
+    }
+    const colors=READER_PALETTES[palette];
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
+    const hi=await wait(async()=>{
+      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
+        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
+    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    console.log('READER DPR READY',JSON.stringify(hi));
+    assert.ok(hi.width*hi.height<=16000000);
+    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
+    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
+    // Compare the composed screenshot with the actual raster over 8/10pt
+    // text. A backing-store-only check cannot detect a second CSS resample.
+    const result=await dpiRead(`(async()=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
+      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
+      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
+      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
+      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
+      const imageSize={width:image.width,height:image.height};
+      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
+      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
+      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
+      // Use the exact source pixels that this canvas's color mapping read.
+      // For original mode no mapping occurs; the unmodified canvas is source.
+      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
+      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
+      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
+      // Independently check total glyph coverage against white mode to detect
+      // gross rendering regressions without requiring two separately rendered
+      // browser canvases to be bit-identical (hinting/backend may differ).
+      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
+      const reference=globalThis.__smallTextReference;
+      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
+      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
+        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
+    })()`);
+    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
+    assert.ok(result.dark>100,'fixture contains visible small text');
+    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
+    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
+    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
+  }
+  try{
+    for(const dpr of [1.25,2.5]){
+      await verifySmallText(dpr);
+      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
+      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
+      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
+    }
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+  }finally{
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
+    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
+  }
+
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
-  const before=await geometry();assert.ok(Math.abs(before.width-(before.available-40))<=2,'initial PDF fits available width');
+  const before=await geometry();
+  const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
+  const expected=612*readerScale('auto',612,792,before.available,viewportHeight);
+  assert.ok(Math.abs(before.width-expected)<=2,'initial PDF uses bounded automatic zoom');
+  assert.equal(await read("document.querySelector('#fit').dataset.mode"),'auto');
+  assert.equal(await read("document.querySelector('#zoom-label').textContent"),Math.round(expected/612/PDF_CSS_SCALE*100)+'%');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:300,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='false'"),'toolbar auto hides');
   assert.deepEqual(await geometry(),before,'hiding toolbar must not move the PDF');
   await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:2,bubbles:true}))");
   await wait(()=>read("document.querySelector('#toolbar').dataset.visible==='true'"),'toolbar reveals at top');
   assert.deepEqual(await geometry(),before,'revealing toolbar must not move the PDF');
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-(g.available-40))<=2;},'explicit fit width');
+  if(edge){
+    await wait(()=>read("!!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'explicit width rendered');
+    const full=await captureMarker(originalTab);
+    assert.ok(full.markerPixels/nativeGeometry.markerPixels>=.95,'explicit full-width mode must not be substantially smaller than fresh native Edge');
+    console.log('EDGE EXPLICIT WIDTH',JSON.stringify({native:nativeGeometry,orna:full}));
+  }
+
+  await read("document.querySelector('#fit').click()");
+  await wait(async()=>{const g=await geometry();return Math.abs(g.width-612*readerScale('page',612,792,g.available,viewportHeight))<=2;},'explicit fit page');
+  await read("document.querySelector('#fit').click()");
+  await wait(()=>read("document.querySelector('#fit').dataset.mode==='auto' && document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')!==null"),'return to auto zoom');
+  await wait(()=>read("!document.querySelector('#outline-toggle').disabled"),'outline resolved');
+  await read("document.querySelector('#outline-toggle').click()");
+  const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('.outline-link')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('.outline-link')).lineHeight),row:document.querySelector('.outline-row').getBoundingClientRect().height,nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width,selected:document.querySelector('.outline-link[aria-current=location]')?.textContent,expanded:document.querySelector('.outline-expand').getAttribute('aria-expanded')})");
+  assert.ok(outline.font===14&&outline.line===20&&outline.row>=32&&outline.nested&&outline.width>=290,JSON.stringify(outline));
+  assert.equal(outline.selected,'Section Seven');assert.equal(outline.expanded,'true');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'false');
+  assert.equal(await read("document.querySelector('#page-number').value"),'7','collapse must not navigate');
+  await read("document.querySelector('.outline-expand').click()");
+  assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'true');
+  await read("document.querySelector('#outline-close').click()");
+  assert.equal(await read("document.querySelector('#outline').hidden"),true);
+  await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
+
   const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
   await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
   await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
@@ -129,16 +308,135 @@ try{
   await read("document.querySelector('#next').click()");
   await wait(()=>read("document.querySelector('#page-number').value==='8' && !!document.querySelector('[data-page=\"8\"][data-rendered=\"true\"]')"),'next page');
   await wait(()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page===8))"),'tracked v2 progress');
+  // At minimum zoom multiple destinations share a clamped scroll position.
+  // Exercise real PDF.js canvas and text layers in both branded browsers.
+  await read("for(let i=0;i<20;i++)document.querySelector('#zoom-out').click()");
+  const jumpTo=n=>read(`(()=>{
+    const input=document.querySelector('#page-number');
+    input.value=String(${n});input.dispatchEvent(new Event('change'));
+  })()`);
+  await jumpTo(12);
+  const overview=await wait(()=>read(`(()=>{
+    const scroller=document.querySelector('#scroller'),top=scroller.getBoundingClientRect().top;
+    const visible=[...document.querySelectorAll('.pdf-page')].filter(node=>{
+      const r=node.getBoundingClientRect();return r.top<top+scroller.clientHeight&&r.bottom>top;
+    });
+    if(visible.length<=3||visible.some(node=>{
+      const canvas=node.querySelector('canvas');
+      return !node.dataset.rendered||!canvas?.width||!canvas.height;
+    }))return false;
+    const canvases=[...document.querySelectorAll('.pdf-page canvas')];
+    return {pages:visible.length,count:canvases.length,pixels:canvases.reduce((n,c)=>n+c.width*c.height,0)};
+  })()`),'all visible pages painted at minimum zoom');
+  assert.equal(overview.count,overview.pages);
+  assert.ok(overview.pixels<=48000000);
+  await wait(()=>savedPage(12),'last page persisted at minimum zoom');
+  await jumpTo(11);
+  await wait(()=>savedPage(11),'explicit page wins at the clamped end');
+  await read(`(()=>{
+    const span=[...document.querySelectorAll('[data-page="11"] .textLayer span')].find(s=>s.textContent.trim());
+    const range=document.createRange();range.selectNodeContents(span);
+    const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+  })()`);
+  await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection visible in overview');
+  const nudged=await read(`(async()=>{
+    const s=document.querySelector('#scroller'),before=s.scrollTop;
+    s.scrollTop-=2;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const page=document.querySelector('[data-page="11"]').getBoundingClientRect(),top=s.getBoundingClientRect().top;
+    return {moved:s.scrollTop<before,full:page.top>=top&&page.bottom<=top+s.clientHeight,
+      current:document.querySelector('#page-number').value,hidden:document.querySelector('#selection-toolbar').hidden};
+  })()`);
+  assert.deepEqual(nudged,{moved:true,full:true,current:'11',hidden:true});
+  await read("getSelection().removeAllRanges();for(let i=0;i<3;i++)document.querySelector('#fit').click()");
+  await wait(()=>read(`document.querySelector('#fit').dataset.mode==='auto' &&
+    !!document.querySelector('[data-page="11"][data-rendered="true"]')`),'return from overview to auto');
   await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page 3';document.querySelector('#search-panel').requestSubmit()");
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
-  assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=5"));
+  assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
   await wait(()=>savedPage(3),'backward page persisted');
+  // Use an actual substring of the PDF.js text layer. This Free account has
+  // a local book and no cloud catalog record. Highlighting must work offline.
+  await read("document.querySelector('#search-clear').click();document.querySelector('#search-close').click()");
+  function selectedWord(select=false){
+    const line=[...document.querySelectorAll('.pdf-page[data-page="3"] .textLayer span')].find(s=>s.textContent.includes('Reader'));
+    const offset=line.textContent.indexOf('Reader'),range=document.createRange();
+    range.setStart(line.firstChild,offset);range.setEnd(line.firstChild,offset+6);
+    if(select){const selection=getSelection();selection.removeAllRanges();selection.addRange(range);}
+    return range.getBoundingClientRect().toJSON();
+  }
+  const word=await read('('+selectedWord+')(true)');
+  assert.ok(word.width>0&&word.top>0&&word.bottom<await read('innerHeight'));
+  await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection actions for title text');
+  assert.deepEqual(await read(`['copy','translate','highlight'].map(action=>!!document.querySelector('#selection-'+action)?.getClientRects().length)`),[true,true,true]);
+  await clickAt(target.targetId,await read("document.querySelector('#selection-highlight').getBoundingClientRect().toJSON()"));
+  const markSelector='.pdf-page[data-page="3"][data-rendered=true] .highlight-layer .highlight-rect';
+  async function markGeometry(evaluate,color){
+    const mark=await wait(()=>evaluate(`(()=>{
+      const nodes=document.querySelectorAll('${markSelector}'),node=nodes[0];
+      if(nodes.length!==1||node.dataset.color!=='${color}')return false;
+      const style=getComputedStyle(node);
+      if(style.visibility!=='visible'||+style.opacity<=0||style.backgroundColor==='rgba(0, 0, 0, 0)')return false;
+      return {id:node.dataset.id,fill:style.backgroundColor,box:node.getBoundingClientRect().toJSON(),word:(${selectedWord})()};
+    })()`),'one highlight on page 3 with color '+color);
+    assert.ok(mark.id);
+    for(const edge of ['left','right','top','bottom']){
+      assert.ok(Math.abs(mark.box[edge]-mark.word[edge])<3,'highlight follows selected text '+edge+' '+JSON.stringify(mark));
+    }
+    return mark;
+  }
+  async function clickAt(targetId,box){
+    const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+    try{
+      for(const type of ['mousePressed','mouseReleased']){
+        await send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:box.x+box.width/2,y:box.y+box.height/2},sessionId);
+      }
+    }finally{await send('Target.detachFromTarget',{sessionId});}
+  }
+  async function editMark(targetId,evaluate,{box},action){
+    // A real pointer must reach the text layer through the transparent overlay.
+    await clickAt(targetId,box);
+    await wait(()=>evaluate("!document.querySelector('#highlight-toolbar').hidden"),'click highlight to edit');
+    await clickAt(targetId,await evaluate('document.querySelector('+JSON.stringify('#highlight-toolbar '+action)+').getBoundingClientRect().toJSON()'));
+  }
+  const added=await markGeometry(read,0);
+  await read("document.querySelector('#zoom-in').click()");
+  const zoomed=await markGeometry(read,0);
+  assert.equal(zoomed.id,added.id);
+  assert.ok(zoomed.box.width>added.box.width*1.1,'highlight scales with the rerendered PDF');
+  await editMark(target.targetId,read,zoomed,'[data-color="2"]');
+  const recolored=await markGeometry(read,2);
+  assert.equal(recolored.id,added.id);
+  assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
+  assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  const savedOperation=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.find(b=>b.url==="+JSON.stringify(url)+")?.progress?.operationAt)");
+  const readingTime=await savedOperation();
+  assert.ok(Number.isSafeInteger(readingTime)&&readingTime>0);
+  const beforeReload=await read("performance.timeOrigin");
+  await ctl("chrome.tabs.reload("+originalTab.id+")");
+  await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
+  await wait(()=>savedPage(3),'reload did not restore the old opening page');
+  const reloadedMark=await markGeometry(read,2);
+  assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;
+  await ctl("chrome.tabs.remove("+originalTab.id+")");
   await send('Target.createTarget',{url});
-  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.url.includes(extension.id+'/src/reader/reader.html')),'reopened Orna Reader');
+  const ordinary=await nativeTab(url);
+  assert.equal((await readerTabs()).length,0,'saved PDF opened outside Orna stays native');
+  const openSaved=await action('open-record',{bookId:enroll.book.id});
+  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));assert.notEqual(openSaved.timings?.reusedTab,true,'native tab must not be reused in Reader mode');
+  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'reopened Orna Reader');
+  assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   const resumed=await attach(restored.targetId);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
+  const persisted=await markGeometry(resumed,2);
+  assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
+  assert.equal(persisted.fill,recolored.fill);
+  assert.equal(await savedOperation(),readingTime,'reload and ordinary reopen must preserve the observation timestamp');
+  await editMark(restored.targetId,resumed,persisted,'#highlight-remove');
+  await wait(()=>resumed("!document.querySelector('.highlight-rect')"),'remove highlight');
+  assert.equal(annotationRequests,0,'local-only book must not read or write cloud annotations');
   // A view bound to a removed record must not write to a newly enrolled
   // record for the same URL.
   const remove=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'remove-book',bookId:"+JSON.stringify(enroll.book.id)+"}))");
@@ -153,40 +451,71 @@ try{
   // Change account preference using the real settings refresh path. Chrome
   // ignores saved off while Edge returns to native. Cloud Sync is off throughout.
   preference=false;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return (await handler())===!edge;},'browser-specific saved off');
+  await wait(async()=>{await refresh();return (await allowed())===!edge;},'browser-specific saved off');
+  const nativeOrReader=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(nativeOrReader.ok,true,JSON.stringify(nativeOrReader));
   if(edge){
+    assert.equal(nativeOrReader.timings?.reusedTab,true,'Edge disabled reuses native tab');
+    assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.active)"),true);
     preference=true;
-    await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'Edge re-enabled');
+    await wait(async()=>{await refresh();return await allowed();},'Edge re-enabled');
+  }else{
+    assert.notEqual(nativeOrReader.timings?.reusedTab,true,'Chrome never reuses native PDF');
+    await wait(async()=>(await readerTabs()).some(t=>t.url.includes('record='+reenroll.book.id)),'Chrome ignores saved off');
   }
-  eligible=false;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return !(await handler());},'entitlement loss disables Reader');
+  // Reader stays enabled through upgrade and downgrade, even with sync off.
   eligible=true;
-  await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");return await handler();},'entitlement recovery re-enables Reader');
+  await refresh();assert.equal(await allowed(),true,'paid account keeps Reader');
+  eligible=false;
+  await refresh();assert.equal(await allowed(),true,'Free account keeps Reader');
+  // Close all fixture record views so the cloud case must open a fresh tab.
+  await ctl("chrome.tabs.query({}).then(ts=>Promise.all(ts.filter(t=>t.url?.includes('/src/reader/reader.html?record=')).map(t=>chrome.tabs.remove(t.id))))");
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
-  await send('Target.closeTarget',{targetId:oldTarget}).catch(()=>{});
-  await send('Target.closeTarget',{targetId:restored.targetId}).catch(()=>{});
-  // Close the outer PDF tabs too; Target.closeTarget on an OOPIF may fail.
-  await ctl("chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>t.url?.startsWith("+JSON.stringify(url)+")).map(t=>chrome.tabs.remove(t.id))))");
-  cloudEnabled=true;
+  assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
+  eligible=true;cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
   const cloudOpen=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
   assert.equal(cloudOpen.ok,true,JSON.stringify(cloudOpen));
   const top=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record=')),'cloud Reader top-level page');
   const cloudRead=await attach(top.targetId);
+  const loading=await wait(async()=>{const state=await cloudRead("({stage:document.querySelector('#status')?.dataset.stage,visible:!document.querySelector('#status')?.hidden,progress:parseInt(document.querySelector('#loading-detail')?.textContent),logo:document.querySelector('#loading-logo')?.complete,animation:getComputedStyle(document.querySelector('#loading-logo')).animationName,painted:!!document.querySelector('.pdf-page[data-painted=true]')})");return state.stage==='download'&&state.logo&&state.progress>0&&state.progress<100&&state;},'real download progress before first page');
+  assert.ok(loading.visible&&!loading.painted);
+  assert.equal(loading.animation,'orna-breathe');
+  assert.equal(loading.progress,Math.floor(100*Math.floor(pdf.length/2)/pdf.length));
+  finishCloudDownload();
   await wait(()=>cloudRead("!!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'cloud PDF rendered');
   assert.equal(await cloudRead('document.title'),cloudName);
+  assert.equal(await cloudRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready'"),true);
   const browserTab=await wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.includes('/src/reader/reader.html?record=')&&t.title==="+JSON.stringify(cloudName)+"))"),'actual browser tab book title');
   assert.ok(!browserTab.url.includes('X-Amz-'));
   assert.equal(cloudDownloads,1);
   const reopened=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
   assert.equal(reopened.timings?.reusedTab,true,'reuse actual cloud reader tab');
   assert.equal(cloudDownloads,1);
+  // Changing the default is not required for a historical external PDF.
+  // The same real Reader path must consume a fresh SwordLab ticket, not a
+  // provider credential or the original source. Only fixture I/O is mocked.
+  await ctl("chrome.tabs.remove("+browserTab.id+")");
+  await wait(async()=>!(await readerTabs()).length,'R2 reader closed');
+  signedUrl=externalTicket;
+  const externalOpen=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(externalOpen.ok,true,JSON.stringify(externalOpen));
+  const externalTop=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+reenroll.book.id)),'external Reader top-level page');
+  assert.ok(!externalTop.url.includes('ticket='));
+  const externalRead=await attach(externalTop.targetId);
+  await wait(()=>cloudDownloads===2,'external ticket download');
+  finishCloudDownload();
+  await wait(()=>externalRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready' && !!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'external PDF rendered');
+  assert.equal(await externalRead('document.title'),cloudName);
+  assert.equal((await action('open-record',{bookId:reenroll.book.id})).timings?.reusedTab,true);
+  assert.equal(cloudDownloads,2);
   // Real credential loss must disable interception and invalidate open Reader.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
-  await wait(async()=>!(await handler()),'logout disables MIME handler');
-  console.log('PASS',version.trim(),'actual Orna worker/settings, MIME reader, palette, navigation, tracked progress, search and logout');
+  await wait(async()=>!(await allowed()),'logout revokes Reader access');
+  assert.equal(annotationRequests,0,'enabling sync without a known catalog record cannot sync annotations');
+  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search, local highlights and logout');
 }finally{
   if(send)await send('Browser.close').catch(()=>{});
   if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([once(proc,'exit'),sleep(2000)]);}

@@ -1,10 +1,14 @@
 // Build a single set of account-bound domain services per authentication
 // epoch. No asynchronous operation may follow the active account into a
 // different namespace, even when the same record ID exists in both.
-import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
-import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.mjs';
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential,cloudCredential} from './account-client.mjs';
+import {isLibraryStorageKey} from './account-library-storage.mjs';
+import {openApplicationLibrary} from './application-library.mjs';
+import {createAnnotationStore} from './annotation-store.mjs';
 import {createRecordStore} from './record-store.mjs';
 import {createCloudLibrary} from './cloud-library.mjs';
+import {createCloudReadingActivity} from './cloud-reading-activity.mjs';
+import {CLOUD_KEY,resetHeaders} from './reading-reset.mjs';
 import {createCloudProgress} from './cloud-progress.mjs';
 import {createCloudStatus} from './cloud-status.mjs';
 import {createPdfStorage} from './cloud-pdf-storage.mjs';
@@ -17,13 +21,30 @@ export function createLibraryServices(browser,{fetcher=fetch,authorizedFetch=(ur
   const records=createRecordStore(storage),cloudLibrary=createCloudLibrary(storage);
   const pdfStorage=createPdfStorage(browser,fetcher,{authorizedFetch,onSettingsInvalidated,onLocalEnabled});
   const pdfMetadata=createCloudPdfMetadata(browser,fetcher,{authorizedFetch,cache,getScope:()=>pdfStorage.sessionScope(),onMissingCount});
-  const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
-  return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cache};
+  const cloudProgress=createCloudStatus(browser,createCloudProgress(browser,fetcher,{authorizedFetch,cache,library:cloudLibrary,pdfStorage,pdfMetadata,onSettingsInvalidated}),{isOffline});
+  const activityCredential=async()=>{
+    const c=cloudCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+    return c?.user?.id?c:null;
+  };
+  const cloudReadingActivity=createCloudReadingActivity(storage,{enabled:activityCredential,request:async(body,signal)=>{
+    const c=await activityCredential();
+    if(!c)throw Error('Reading activity cloud sync disabled');
+    const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
+    if(cfg&&(cfg.userId!==c.user.id||cfg.readingReset?.clearing))throw Error('Reading activity awaiting settings');
+    const response=await authorizedFetch('https://swordlab.dev/api/orna/v1/reading-activity/sync',{
+      method:'POST',headers:{...resetHeaders(cfg?.readingReset?.version),Authorization:'Bearer '+c.token,'Content-Type':'application/json'},
+      body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',
+      signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)
+    },c);
+    if(response.status===409)onSettingsInvalidated();
+    return response;
+  }});
+  return {storage,records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity,cache};
 }
 
-export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,...options}={}){
+export async function createAccountLibraryServices(browser,accountClient,{fetcher=fetch,cache=rawCache,openLibrary=openApplicationLibrary,...options}={}){
   const raw=browser.storage.local;
-  const lease=await openAccountLibrary(raw);
+  const lease=await openLibrary(raw);
   const controller=new AbortController();
   const reason=()=>new DOMException('Account library scope changed','AbortError');
   function invalidate(){controller.abort(reason());}
@@ -38,6 +59,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   browser.storage.onChanged?.addListener(onChanged);
   const dispose=()=>{
     invalidate();
+    lease.dispose?.();
     browser.storage.onChanged?.removeListener?.(onChanged);
   };
   const assertActive=async()=>{
@@ -47,7 +69,11 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   };
   // These are browser/profile preferences, not account library contents.
   const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
+  const annotationStore=createAnnotationStore(lease.owner);
   const storage={
+    async removeAnnotations(ids){await assertActive();await annotationStore.remove(ids);await assertActive();},
+    async activityKeys(){await assertActive();const keys=await lease.activityKeys();await assertActive();return keys;},
+    async activityDays(){await assertActive();const days=await lease.activityDays();await assertActive();return days;},
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];
       if(!list.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)||key===ACCOUNT_KEY))throw Error('Invalid account library key');
@@ -107,6 +133,6 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   try{
     await assertActive();
     const services=createLibraryServices(scopedBrowser,{...options,fetcher:bindFetch(fetcher),authorizedFetch:bindFetch(accountClient.authorizedFetch),cache:createScopedCoverCache({owner:lease.owner,assertActive},cache)});
-    return {...services,browser:scopedBrowser,lease,assertActive,signal:controller.signal,dispose};
+    return {...services,annotationStore,authorizedFetch:bindFetch(accountClient.authorizedFetch),browser:scopedBrowser,lease,assertActive,signal:controller.signal,dispose};
   }catch(error){dispose();throw error;}
 }

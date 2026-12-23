@@ -1,0 +1,49 @@
+{
+  "version": "1.0.100",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "Redesigned My records list and card views with clearer information hierarchy, category labels, compact source paths and one-click copying of the full address.",
+        "Reading calendar now fills the available width and shows daily reading time on hover.",
+        "Reading time trend now shows the last 30 days with an adaptive time axis and hover details."
+      ],
+      "fixes": [
+        "The 30-day reading trend includes synchronized data across calendar years."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "重构我的记录列表与卡片布局，统一信息层级与分类标签，优化长路径及网址显示，支持一键复制完整地址。",
+        "全年阅读日历自适应填满可用宽度，鼠标悬停即可查看当日阅读时长。",
+        "阅读时长趋势固定展示最近 30 天，支持自适应时间纵轴和悬停查看详情。"
+      ],
+      "fixes": [
+        "最近 30 天的阅读趋势可正确展示跨年的云同步数据。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "重新設計我的記錄清單與卡片版面，統一資訊層級與分類標籤，改善長路徑及網址顯示，支援一鍵複製完整位址。",
+        "全年閱讀日曆自適應填滿可用寬度，滑鼠懸停即可查看當日閱讀時長。",
+        "閱讀時長趨勢固定顯示最近 30 天，支援自適應時間縱軸及懸停查看詳細資訊。"
+      ],
+      "fixes": [
+        "最近 30 天的閱讀趨勢可正確顯示跨年的雲端同步資料。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "マイレコードのリストとカードを再設計し、情報の階層とカテゴリラベルを統一しました。長いパスやURLの表示を改善し、完全なアドレスをワンクリックでコピーできます。",
+        "年間読書カレンダーが利用可能な幅に合わせて表示され、マウスを合わせるとその日の読書時間を確認できます。",
+        "読書時間の推移は直近30日間を表示し、時間軸の自動調整とホバーによる詳細表示に対応しました。"
+      ],
+      "fixes": [
+        "直近30日間の読書時間の推移で、年をまたぐクラウド同期データも正しく表示されます。"
+      ]
+    }
+  }
+}

@@ -59,7 +59,10 @@ for(const [platform,workflow,scope,results] of platforms){
   assert.doesNotMatch(yaml,/ORNA_CRX_PRODUCTION_SIGNING_KEY|continue-on-error:\s*true|pull_request_target:/);
  });
 }
-test('macOS release gate checks supported Edge, while standalone validation retains existing dual-browser matrix',()=>{
- const yaml=read('crx-acceptance');
- assert.match(yaml,/browser: \$\{\{ fromJSON\(inputs\.release_gate && '\["edge"\]' \|\| '\["edge","chrome"\]'\) \}\}/);
+test('both native release workflows require Chrome and Edge on every new release',()=>{
+ for(const workflow of ['crx-acceptance','crx-windows-acceptance']){
+  const yaml=read(workflow);
+  assert.match(yaml,/browser: \[edge, chrome\]/);
+  assert.doesNotMatch(yaml,/inputs\.release_gate && '\["edge"\]'/);
+ }
 });

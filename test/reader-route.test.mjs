@@ -8,7 +8,7 @@ test('top-level cloud Reader route carries only a record ID and account session 
  assert.equal(new URL(route).hash,'#page=79');
  assert.ok(!route.includes('https:'));
  assert.equal(parseDirectReader(base,base),null);
- assert.equal(readerPage(base,base),true);
+ assert.equal(readerPage(base,base),false);
  assert.equal(readerPage(route,base),true);
  for(const invalid of [route+'&url=https://example.test',route.replace('#page=79','&url=https://example.test'),route.replace('record-1','https://evil.test'),route.replace('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src'),route.replace('?record=','?other=')]){
   if(invalid.includes('#page=79&url'))continue; // fragments are not source authorization

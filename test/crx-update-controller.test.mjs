@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNativeUpdateController,fetchPublishedVersion,registerNativeUpdate,UPDATE_STATE_KEY,UPDATE_INTENT_KEY,UPDATE_SUCCESS_KEY} from '../src/crx-update-controller.mjs';
+import {createNativeUpdateController,fetchPublishedRelease,registerNativeUpdate,UPDATE_STATE_KEY,UPDATE_INTENT_KEY,UPDATE_SUCCESS_KEY} from '../src/crx-update-controller.mjs';
 
 const id='a'.repeat(32),version='0.0.64',feed='https://assets.swordlab.dev/orna/crx/update.xml';
 const manifest={version,update_url:feed};
@@ -20,28 +20,18 @@ function fixture({initial={},persistent={},granted=true,installed=manifest,exist
    reply:(status,v,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,v?{version:v}:undefined);delete runtime.lastError;},
    failReload:()=>failReload=true,get fetches(){return fetches;},get data(){return data;}};
 }
-test('release discovery verifies identity and version; legacy fallback only on 404; never sends credentials',async()=>{
+test('release discovery verifies identity and version, requests history and never sends credentials',async()=>{
  let seen;
- const current={id,version:'0.0.65'};
- assert.equal(await fetchPublishedVersion(id,async(url,init)=>{seen={url,init};return Response.json(current);}),current.version);
- assert.equal(seen.url,'https://swordlab.dev/api/products/orna/update/version');
+ const current={id,version:'0.0.65',notes:[]};
+ assert.deepEqual(await fetchPublishedRelease(id,version,async(url,init)=>{seen={url,init};return Response.json(current);}),{version:current.version,notes:[]});
+ assert.equal(seen.url,'https://swordlab.dev/api/products/orna/update/version?from='+version);
  assert.equal(seen.init.credentials,'omit');assert.equal(seen.init.redirect,'error');
- for(const bad of [{...current,id:'c'.repeat(32)},{...current,version:'65536.0.1'}]){
-  await assert.rejects(fetchPublishedVersion(id,async()=>Response.json(bad)));
+ for(const bad of [{...current,id:'c'.repeat(32)},{...current,version:'65536.0.1'}])
+  await assert.rejects(fetchPublishedRelease(id,version,async()=>Response.json(bad)));
+ for(const status of [401,403,404,503]){
+  let n=0;await assert.rejects(fetchPublishedRelease(id,version,async()=>{n++;return new Response(null,{status});}));assert.equal(n,1);
  }
- const calls=[];
- assert.equal(await fetchPublishedVersion(id,async(url,init)=>{
-  calls.push(url);assert.equal(init.credentials,'omit');assert.equal(init.redirect,'error');
-  return calls.length===1?new Response(null,{status:404}):Response.json(release());
- }),current.version);
- assert.deepEqual(calls,['https://swordlab.dev/api/products/orna/update/version','https://swordlab.dev/api/products/orna/install/crx']);
- for(const bad of [{...release(),url:'https://evil.test/Orna-0.0.65.crx'},{...release(),version:'0.0.66'}]){
-  await assert.rejects(fetchPublishedVersion(id,async url=>url.endsWith('/version')?new Response(null,{status:404}):Response.json(bad)));
- }
- for(const status of [401,403,503]){
-  let n=0;await assert.rejects(fetchPublishedVersion(id,async()=>{n++;return new Response(null,{status});}));assert.equal(n,1);
- }
- await assert.rejects(fetchPublishedVersion(id,()=>new Promise(()=>{}),20),/timed out/);
+ await assert.rejects(fetchPublishedRelease(id,version,()=>new Promise(()=>{}),20),/timed out/);
 });
 test('opening UI and repeatedly checking versions never consumes native check; cache applies only to automatic discovery',async()=>{
  const x=fixture();
@@ -142,4 +132,17 @@ test('failed reload clears durable intent; no success is claimed',async()=>{
  assert.equal(x.persistent[UPDATE_INTENT_KEY],undefined);
  assert.equal((await x.ctrl.snapshot()).phase,'install-error');
  assert.deepEqual(x.opened,[]);
+});
+
+test('discovery requests version-bound release history and ignores malformed notes without blocking updates',async()=>{
+ const x=fixture();
+ const note={version:'0.0.65',previousVersion:'0.0.64',publishedAt:'2026-12-19',locales:Object.fromEntries(['en','zh-CN','zh-TW','ja'].map(l=>[l,{features:['Reader'],improvements:[],fixes:[]}]))};
+ x.setRelease({...release(),notes:[note]});
+ const state=await x.ctrl.discover({force:true});
+ assert.deepEqual(state.notes,[note]);
+ assert.deepEqual(x.calls,[]);
+ x.setRelease({...release(),notes:[{...note,version:'0.0.99'}]});
+ const invalid=await x.ctrl.discover({force:true});
+ assert.equal(invalid.latest,'0.0.65');
+ assert.deepEqual(invalid.notes,[]);
 });

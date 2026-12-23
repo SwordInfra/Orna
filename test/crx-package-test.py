@@ -51,7 +51,7 @@ class CRXPackage(unittest.TestCase):
         with self.assertRaises(ValueError): load_payload(self.root/'payload')
         with self.assertRaises(ValueError): make_zip({**self.files, 'installed-version.json': b'{}'})
     def test_public_profile_scope(self):
-        self.assertEqual(tuple(PRODUCTION_BROWSERS),('edge',))
+        self.assertEqual(tuple(PRODUCTION_BROWSERS),('edge','chrome'))
     def test_profile_is_narrow_stable_and_removable(self):
         for browser,domain in [('edge','com.microsoft.Edge'),('chrome','com.google.Chrome')]:
             data=profile_bytes(browser,self.eid,r2_account='a'*32)

@@ -16,6 +16,7 @@ import { installAbout, installSettings } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
+import {pdfPageLabel} from './record-presentation.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import {parseDirectReader} from './reader/route.mjs';
@@ -232,7 +233,7 @@ function renderRecords() {
   if (!books.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('还没有记录。在「添加记录」中收藏网页或 PDF。');
+    empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('打开网页或 PDF，然后点击浏览器工具栏中的 Orna 图标添加记录。');
     list.append(empty);
     return;
   }
@@ -262,7 +263,7 @@ function renderRecords() {
       : coverStatus?.state === 'rendering' ? t(' · 封面生成中')
       : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
       : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
-    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+(book.progress?t('第 {0} 页',book.progress.page):t('页码未记录')):''}${coverLabel}`;
+    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+pdfPageLabel(book,coverStatus):''}${coverLabel}`;
     if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))detail.textContent+=' · '+t('本地源路径不可用');
     const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryScopedPdfStorage);
     if(cloudIcon)detail.append(' ',cloudIcon);
@@ -346,7 +347,7 @@ $('#add-form').addEventListener('submit',event=>{
   add().catch(error=>{message('');popupFeedback.error(translateError(error));});
 });
 libraryApi.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
+  if (area === 'local' && (changes.libraryReset || recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
 });
 load().catch(error => { message(translateError(error)); });
 

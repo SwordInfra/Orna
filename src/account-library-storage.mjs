@@ -3,6 +3,7 @@
 // account when an asynchronous operation resumes. This is application-level
 // isolation, not encryption of the browser profile.
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,storedCredential,credentialIdentity} from './account-client.mjs';
+import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
 import {BOOK_INDEX,BOOK_PREFIX} from './record-store.mjs';
 
 export const LIBRARY_LAYOUT_KEY='ornaAccountLibraryLayoutV1';
@@ -10,7 +11,7 @@ export const LIBRARY_NAMESPACE_PREFIX='ornaLibrary:';
 const VERSION=1;
 const accountOwner=id=>'account:'+id;
 const fields=new Set([BOOK_INDEX,'shelves','coverStatuses','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1']);
-export const isLibraryStorageKey=key=>typeof key==='string'&&(fields.has(key)||key.startsWith(BOOK_PREFIX));
+export const isLibraryStorageKey=key=>typeof key==='string'&&(fields.has(key)||key.startsWith(BOOK_PREFIX)||isActivityKey(key));
 export const libraryStorageKey=(owner,key)=>LIBRARY_NAMESPACE_PREFIX+encodeURIComponent(owner)+':'+key;
 const libraryKeys=data=>Object.keys(data).filter(isLibraryStorageKey);
 const validUserId=id=>typeof id==='string'&&id.length>0;
@@ -90,6 +91,20 @@ export async function openAccountLibrary(raw){
   return {
     owner:identity.owner,accessId,
     assertActive,
+    async activityKeys(){
+      await assertActive();
+      const prefix=scoped('');
+      const keys=typeof raw.getKeys==='function'?await raw.getKeys():Object.keys(await raw.get(null));
+      await assertActive();
+      return keys.filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length)).filter(isActivityKey);
+    },
+    async activityDays(){
+      await assertActive();
+      const prefix=scoped(''),keys=(typeof raw.getKeys==='function'?await raw.getKeys():Object.keys(await raw.get(null))).filter(key=>key.startsWith(prefix)&&isLocalActivityDay(key.slice(prefix.length)));
+      const values=keys.length?await raw.get(keys):{};
+      await assertActive();
+      return Object.fromEntries(keys.filter(key=>values[key]?.seconds>0).map(key=>[key.slice(prefix.length+ACTIVITY_PREFIX.length),values[key].seconds]));
+    },
     async get(keys){
       const list=keysFor(keys);
       await assertActive();

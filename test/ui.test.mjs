@@ -4,12 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { createCategoryPicker } from '../src/categories.mjs';
 
-test('popup and full UI show exactly two top-level sections', async () => {
+test('popup exposes enrollment while library exposes records and activity', async () => {
   for (const path of ['src/popup.html', 'src/library.html']) {
     const html = await readFile(path, 'utf-8');
     const dom = new JSDOM(html);
     const tabs = [...dom.window.document.querySelectorAll('.top-tabs .top-tab')].map(tab => tab.textContent.trim());
-    assert.deepEqual(tabs, ['添加记录', '我的记录'], path);
+    assert.deepEqual(tabs, path.includes('popup')?['添加记录','我的记录']:['我的记录','阅读足迹'], path);
     assert.equal(html.includes('最近浏览'), false, path);
     assert.equal(html.includes('在线 PDF 尚未加入书架'), false, path);
   }
@@ -22,7 +22,7 @@ test('my records has no redundant add-record button or native source select', as
   assert.equal(page.querySelector('#new-record'), null);
   assert.equal(page.querySelector('select#source-filter'), null);
   assert.ok(page.querySelector('#source-filter'));
-  assert.ok([...page.querySelectorAll('.top-tab')].some(t => t.textContent === '添加记录'));
+  assert.equal(page.querySelector('[data-view="add"]'),null);
 });
 
 test('category picker creates category inline and auto-selects it', async () => {
@@ -125,7 +125,7 @@ test('Settings has no manual backup entrypoints and retains native PDF resume', 
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/library-controller.mjs','utf8');
   assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
-  assert.match(background,/if\(cloud&&useReader&&await directReaderActive\(\)\)\{[\s\S]*?chrome\.tabs\.create\(\{url:directReaderUrl\(readerBase,book\.id,readerRoute\.accessId\)\}\);\s*\}else\{[\s\S]*?chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
+  assert.match(background,/if\(useReader&&await directReaderActive\(\)\)\{[\s\S]*?chrome\.tabs\.create\(\{url:directReaderUrl\(readerBase,book\.id,readerRoute\.accessId\)\}\);\s*\}else\{[\s\S]*?chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });
@@ -136,7 +136,7 @@ test('web bookmarks share record navigation and never require PDF cover renderin
     ['src/popup.html', 'src/library.html', 'src/popup.js', 'src/library.js'].map(path => readFile(path, 'utf8'))
   );
   for (const html of [popup, library]) {
-    assert.ok(html.includes('网页 / PDF 链接'));
+    assert.equal(html.includes('网页 / PDF 链接'),html===popup);
     assert.doesNotMatch(html,/id="link-(?:is-pdf|kind)"/);
   }
   assert.ok(libraryJs.includes("name: t('网页')"));

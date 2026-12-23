@@ -1,0 +1,209 @@
+# Account-scoped IndexedDB library (#244, #246)
+
+## Stage 1: transactional storage core
+
+`src/indexeddb-library.mjs` defines the new library database and the
+account-bound access layer. It is not activated by the production worker
+or pages yet. No user data is copied or removed in this stage; the existing
+`chrome.storage.local` library remains authoritative until cutover.
+
+- One record per stable owner and record ID. Native compound indexes cover
+  reading status, category, source, and newest-first order. The membership
+  ordinal preserves stable ordering for ties. Only boundary timestamp groups
+  are expanded to reproduce the current locale-aware ID tie ordering.
+- Per-owner transactional counts supply global, status, category and combined
+  filter totals without counting all matching index entries on each read.
+  Ordinary page progress updates write the record and revision, not the
+  count summary or membership ordinal. Changes to counted dimensions update
+  the relevant buckets. Counts can grow with category cardinality, so this
+  is not an unconditional constant-size structure.
+- A mutation can atomically commit records, deletions, library metadata
+  (shelves, cover statuses and cloud synchronization state), count changes
+  and revision. An expected revision supports stale-writer rejection. Reads
+  of a page and its counts/revision share a read transaction. Unchanged
+  writes do not increment the revision. Success is reported after transaction
+  completion, not after a request succeeds.
+- Scope is captured from the existing account lease; every transaction
+  checks that lease before and after the database operation. Keys and index
+  ranges always include the owner. A logout/epoch change rejects stale
+  results. This is application-level isolation, not encryption. A write
+  already committed under the old owner cannot be rolled back by a later
+  epoch change; the integration must serialize writer lifecycle and
+  cutover with account transitions, including re-login to the same owner.
+- Exact title/URL substring matching retains the existing semantics and
+  scans the owner's records. Deep-page cursor advances and exceptionally
+  large equal-timestamp groups are also not constant-time. A full list
+  accessor is provided for existing consumers that need it.
+
+## Verification
+
+```sh
+node --test test/indexeddb-library.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+The first suite uses a dev-only IndexedDB implementation for deterministic
+transaction and fault-injection coverage. The second uses the actual browser
+IndexedDB in a disposable MV3 fixture and is included in the existing Linux
+browser CI. No production account, network or data is required. Tests cover
+record/metadata atomicity, revision conflict, all source/category/status
+combinations, global counts, locale-sensitive ties, substring search,
+concurrent writes, account isolation, restart and injected quota failure
+after a record write. They also verify that a page-progress update does not
+rewrite aggregate counts.
+
+## Stage 2: restart-safe legacy migration
+
+`src/indexeddb-migration.mjs` implements per-owner migration, but is not
+called by the production worker yet. The integration must hold a genuine
+exclusive writer/lifecycle barrier before entering migration and until
+the durable cutover has been observed. A callback assertion is required;
+it does not itself acquire a cross-context lock. The active account lease
+is checked throughout. The old quarantine namespace is intentionally
+left unchanged and never imported into an active account.
+
+| Durable phase | Source of truth | Recovery after interruption |
+| --- | --- | --- |
+| No marker | Legacy scoped storage | Validate and import again |
+| `copied` | Legacy scoped storage (writes quiesced) | Verify unchanged source, commit cutover |
+| `committed` | IndexedDB | Verify and remove only remaining old keys |
+| `complete` | IndexedDB | No further import or cleanup |
+
+The legacy record index, every referenced record, categories and cloud
+synchronization state are validated before import. Null deletion tombstones
+are not imported. One bounded legacy-owner snapshot is imported in a
+single IndexedDB transaction; records, counts, metadata and the copied
+marker commit together after readback verification. The legacy source is
+read again before cutover. A SHA-256 manifest of individual canonical JSON
+values is persisted with the marker, so cleanup can recognize partially
+removed source keys without re-importing old values or trusting a stale
+source. Cleanup removes up to 256 keys per call and is retryable. After
+cleanup the compact complete marker replaces the manifest. Existing
+destination data without a migration marker, malformed source data or
+unexpected source changes fail closed; no automatic conflict resolution
+or deletion is attempted. A failed import transaction leaves the old
+store untouched. Any new authoritative IndexedDB writes after cutover
+survive cleanup retries.
+
+The migration is lazy per active owner; inactive accounts and credentials,
+device preferences and quarantined records are not modified. The old
+store is currently capped by Chrome's storage quota, and the import uses
+a whole-owner snapshot rather than staging unbounded multi-account
+payloads. Very large legacy owners and real browser storage-pressure
+failures still need qualification. Downgrade to pre-cutover extension
+versions after deletion is not a supported fallback.
+
+Verify:
+
+```sh
+node --test test/indexeddb-library.test.mjs test/indexeddb-migration.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+Unit tests inject a transaction failure, stop after copying, interrupt
+cleanup, reopen the database, check duplicate migration and preserve
+newer target edits. They also cover invalid source, changed legacy
+values, empty libraries, metadata, pathless PDFs and account switches.
+The existing real Chromium fixture now exercises a 700-record legacy
+migration, interrupted cleanup and resumption after reopening.
+
+## Stage 3: cross-context storage routing
+
+`src/indexeddb-routing.mjs` implements the account-bound storage facade
+with existing `get/set/remove` semantics. The production application now
+uses the facade (see stage 4); the automatic migration is not yet enabled.
+
+- Each owner has one Web Locks name. Reads take a shared lock, mutations
+  and migration take an exclusive lock. Each operation rechecks the
+  durable migration phase while holding the lock and checks the captured
+  account lease before and after use. Lock unavailability fails closed;
+  no in-memory lock or unsafe migration fallback.
+- With no marker, the legacy scoped storage remains authoritative.
+  A copied marker blocks regular operations pending recovery. A committed
+  or complete marker routes to IndexedDB even if cleanup fails. Existing
+  routed handles do not retain a stale backend decision.
+- A single revision-consistent snapshot reads requested keys. A patch
+  combines book changes, membership/order and library metadata in one
+  transaction, including cloud progress/catalog journal changes. Missing
+  membership, unindexed records and mismatched identities are rejected.
+  `bookIndex` is synthesized from authoritative rows, never persisted as
+  a second copy. Membership reordering retains the old list semantics.
+  Physical tombstone cleanup becomes a no-op after deletion in IndexedDB.
+- Locking covers each storage call, not arbitrary domain read/modify/write
+  sequences. Retain the worker mutation queue and coordinate account
+  lifecycle transitions with it. The compatibility read of bookIndex
+  materializes owner rows; this is not yet the optimized first-page query
+  path. The application integration below supplies notifications and the
+  account-epoch barrier.
+
+Verification:
+
+```sh
+node --test test/indexeddb-routing.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+Tests cover record-store operations, exact membership ordering, direct
+cloud-progress patches, cleanup failure and recovery, stale leases and
+queued writes. The native Chromium regression uses two independent
+extension documents and database connections and proves a migration
+cannot overtake a held legacy write and a queued write reaches IndexedDB
+after cutover.
+
+## Stage 4: application integration and committed notifications
+
+The worker's account services, cloud sync, reading-library pages, Popup,
+and Reader use `openApplicationLibrary`. No production consumer opens
+the raw legacy handle directly. The legacy storage remains authoritative
+for owners without a migration marker; automatic migration is not invoked
+by this stage. For a committed owner, all application reads and writes
+route to IndexedDB.
+
+- The account-epoch Web Lock is acquired in shared mode before each owner
+  lock. Credential writes acquire it exclusively, so sign-in/out and
+  credential changes cannot overlap an in-flight library operation.
+  Network requests are never made while holding these locks.
+- After a successful IndexedDB transaction, a scoped BroadcastChannel
+  publishes revision and changed keys with old/new values. Same-context
+  listeners receive the committed event directly. No additional durable
+  event log or duplicate copy of records is created.
+- A missed or out-of-order revision causes full invalidation. Focus and
+  visibility changes reconcile the durable revision for pages, and the
+  existing reading alarm does so for the worker. Legacy changes continue
+  to use storage.onChanged. Reader revalidates policy after subscribing,
+  on policy changes and on focus, with the existing periodic check.
+- Account epoch changes invalidate old leases and remove private views.
+  A failed transaction or an unchanged patch emits no commit event.
+- The compatibility facade is intentionally not the final query path:
+  reads of bookIndex still materialize the full owner index, and changed
+  values can be large for bulk commits. This stage does not establish an
+  end-to-end performance gain.
+
+Verification:
+
+```sh
+node --test test/indexeddb-library-events.test.mjs test/account-library-controller.test.mjs test/schema-startup.test.mjs
+node test/browser-indexeddb-library.mjs
+```
+
+The native two-page fixture explicitly migrates a synthetic account and
+checks the real service and page adapters, committed record/metadata
+notifications, Reader policy changes and logout invalidation. Unit tests
+also exercise dropped notifications, revision gaps, failed writes, no-ops
+and credential transitions waiting for an in-flight write.
+
+## Remaining stages
+
+1. Enable automatic per-owner migration at the worker's account-library
+   initialization boundary. Update actual browser/upgrade fixtures to
+   use the routed data store, prove recovery after interrupted cutover
+   and qualify the release on real Chrome and Edge. Existing legacy
+   fixture access must not bypass the lock once migration is enabled.
+2. Integrate query-based library and Popup UI with global filtering,
+   exact ordering and page-sized materialization. Validate search and
+   deep pages. Run #245's real browser capacity and performance matrix
+   before production release.
+
+No manifest version or extension permissions have changed. This stage
+wires the production storage facade but does not automatically migrate
+existing user libraries or publish a new version.

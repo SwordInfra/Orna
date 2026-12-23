@@ -56,6 +56,10 @@ jobs:
           fi
   fixture:
     needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, chrome]
     if: needs.scope.outputs.windows == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
@@ -79,7 +83,7 @@ jobs:
           set -euo pipefail
           node scripts/build-extension-payload.mjs "$RUNNER_TEMP/orna-payload"
           nonce=$(openssl rand -hex 16)
-          python3 test/crx-acceptance/prepare.py "$RUNNER_TEMP/crx-test" edge "https://assets.swordlab.dev/orna/crx-ci/$nonce/" "$RUNNER_TEMP/orna-payload" "$CLOUDFLARE_ACCOUNT_ID"
+          python3 test/crx-acceptance/prepare.py "$RUNNER_TEMP/crx-test" ${{ matrix.browser }} "https://assets.swordlab.dev/orna/crx-ci/$nonce/" "$RUNNER_TEMP/orna-payload" "$CLOUDFLARE_ACCOUNT_ID"
       - name: Stage real signed R2 fixture
         env:
           ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -88,12 +92,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-crx-fixture
+          name: windows-crx-fixture-${{ matrix.browser }}
           path: ${{ runner.temp }}/crx-test/
           if-no-files-found: warn
           retention-days: 1
-  edge:
+  native:
     needs: fixture
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, chrome]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_gate && inputs.windows11 && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 25
     steps:
@@ -118,7 +126,7 @@ jobs:
           "ORNA_CRX_CI_WRANGLER_JS=$cli" >> $env:GITHUB_ENV
       - uses: actions/download-artifact@v4
         with:
-          name: windows-crx-fixture
+          name: windows-crx-fixture-${{ matrix.browser }}
           path: ${{ runner.temp }}/crx-test
       - name: Record and verify Windows runner identity
         shell: pwsh
@@ -135,21 +143,25 @@ jobs:
               throw 'Expected an actual Windows 11 ARM64 client OS'
             }
           }
-      - name: Verify normal Edge installation and five consecutive native updates on unmanaged Windows
+      - name: Verify normal ${{ matrix.browser }} installation and five consecutive native updates on unmanaged Windows
         timeout-minutes: 15
         shell: pwsh
         env:
           ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: node test/crx-acceptance/run.mjs edge "$env:RUNNER_TEMP/crx-test"
+        run: node test/crx-acceptance/run.mjs ${{ matrix.browser }} "$env:RUNNER_TEMP/crx-test"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: crx-windows-edge-evidence
+          name: crx-windows-${{ matrix.browser }}-evidence
           path: ${{ runner.temp }}/crx-test/evidence/
           if-no-files-found: warn
   cleanup:
-    needs: [fixture, edge]
+    needs: [fixture, native]
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, chrome]
     if: always() && needs.fixture.result != 'skipped' && needs.fixture.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:
@@ -161,7 +173,7 @@ jobs:
           node-version: '22'
       - uses: actions/download-artifact@v4
         with:
-          name: windows-crx-fixture
+          name: windows-crx-fixture-${{ matrix.browser }}
           path: ${{ runner.temp }}/crx-test
       - name: Delete only this experiment's fixture objects
         env:
@@ -170,7 +182,7 @@ jobs:
         run: node test/crx-acceptance/r2-fixture.mjs cleanup "$RUNNER_TEMP/crx-test"
   release-gate:
     name: Require successful native release acceptance
-    needs: [scope, fixture, edge, cleanup]
+    needs: [scope, fixture, native, cleanup]
     if: always() && inputs.release_gate
     runs-on: ubuntu-latest
     steps:
@@ -179,7 +191,7 @@ jobs:
           REQUIRED: ${{ needs.scope.outputs.windows }}
           SCOPE: ${{ needs.scope.result }}
           FIXTURE: ${{ needs.fixture.result }}
-          NATIVE: ${{ needs.edge.result }}
+          NATIVE: ${{ needs.native.result }}
           CLEANUP: ${{ needs.cleanup.result }}
         shell: bash
         run: |

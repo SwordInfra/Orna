@@ -10,7 +10,7 @@
 
 ## M1 — Records UI and first-page covers
 
-- [x] Two top tabs: **添加记录** and **我的记录**.
+- [x] Popup enrollment; full library defaults to **我的记录**.
 - [x] Rename UI vocabulary from bookshelf to categories.
 - [x] Custom category selector that creates categories inline and selects them.
 - [x] Atomically create a category and enroll or move the current PDF into it.

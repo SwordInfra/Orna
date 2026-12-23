@@ -24,18 +24,22 @@ The full-library Add Record and My Records cards share their outer edges and ali
 
 The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation. Online PDF storage status icons sit immediately before the URL; long URLs are truncated without hiding the status or retry action.
 
-The toolbar popup and full-page interface use two tabs:
+The toolbar popup supports adding records and My Records; the full-page library includes My Records and Reading Activity:
 
-- **添加记录** (Add Record): the full library has two independent tabs, **Online link** and **Local PDF**. Paste an HTTP(S) URL or browse for a local PDF, choose or create a category, and explicitly add the record. The popup still supports one-click enrollment of the current webpage or PDF and a separate URL mode. The full library no longer scans or lists open tabs.
-- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, approximate reading duration, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Rename a saved record using the pencil beside its title in either interface; edit in place and press Enter to save (Escape or losing focus cancels); this changes only its title and preserves its ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
+- **添加记录** (Add Record): open a webpage or PDF in the browser and use the Orna toolbar popup to add it, choose or create a category, or paste another HTTP(S) URL in the popup. The full library opens My Records directly.
+- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Rename a saved record using the pencil beside its title in either interface; edit in place and press Enter to save (Escape or losing focus cancels); this changes only its title and preserves its ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
 
-The **最近浏览** (Recently Browsed) section is intentionally deferred; there is no third tab. It may be added later as a filter inside My Records.
+The **最近浏览** (Recently Browsed) section is intentionally deferred. Reading Activity summarizes measured foreground activity for saved records, not general browsing history.
 
 **Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
 ## Reading status and smart views
 
-The full library uses left navigation for Add Record and My Records. Settings uses its own fixed category navigation (General, Appearance, Access permissions, Cloud Sync, About) with a continuously scrollable right pane and synchronized active section. Back returns to the preceding library view. Cloud Sync links directly to the Orna Console for server-managed sync mode and PDF storage preferences; the extension retains local sync status and actions, grouped with the last successful sync time. Both access-permission rows show their current grant status separately from the Settings button; the content authorization dialog uses the primary brand button for Done. Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one collection (no category sections), sorted by last reading time. The full library offers [list and card views](docs/record-views.md), with 10 and 24 records per page respectively. Changing any filter or view returns to page one. A new or existing record with under five minutes of recorded foreground reading is Unread; at five minutes it becomes Reading. Finished is always a deliberate user choice. Use the row's more-actions menu to explicitly mark any state; manual choices override the time-based rule, reopening does not reset them, and changing state does not erase reading history or move the record.
+The full library uses left navigation for My Records and Reading Activity. Settings uses its own fixed category navigation (General, Appearance, Access permissions, Cloud Sync, About) with a continuously scrollable right pane and synchronized active section. Back returns to the preceding library view. Cloud Sync links directly to the Orna Console for server-managed sync mode and PDF storage preferences; the extension retains local sync status and actions, grouped with the last successful sync time. Both access-permission rows show their current grant status separately from the Settings button; the content authorization dialog uses the primary brand button for Done. Both My Records interfaces provide All / Unread / Reading / Finished views, with counts. Full-page views combine with category and search filters; type filtering is available within a selected category. All matching records share one collection (no category sections), sorted by last reading time. The full library offers [list and card views](docs/record-views.md), with 10 and 24 records per page respectively. Changing any filter or view returns to page one. A record becomes Reading once it accumulates 30 seconds of measured foreground reading or an actual PDF observation reaches page 2 or later. Finished remains a deliberate user choice. Explicitly marking a record Unread starts a fresh evidence window without erasing prior reading history; another 30 seconds or a new observation beyond page one returns it to Reading. The displayed starting page and background PDF metadata do not count as actual reading.
+
+## Reading activity
+
+The full library's **Reading Activity** page summarizes observed foreground reading by local calendar date. Switch between this week, month and year for reading time, active days, average time per active day, cumulative reading time and a reading-time chart. The annual calendar shows accumulated daily time and can be explored with the mouse or arrow keys. Activity is available on Chrome and Edge after signing in, for Free, Plus and Pro; guests do not see the page or collect global activity. Every measurement updates account-scoped materialized day/week/month/year/ALL summaries in the same mutation as its record; the page reads only preaggregated rows. Deleting an individual record does not erase account-level activity. Activity rows contain no record identifiers or open counts. Every signed-in account automatically synchronizes only daily time deltas and reads account-wide materialized summaries, independently of the separate Cloud Sync setting or paid entitlement. Existing cumulative readSeconds are not assigned to invented historical dates. See [reading activity semantics](docs/reading-activity.md).
 
 ## Webpage covers
 
@@ -44,6 +48,7 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 ## Direct distribution
 
 - [CRX3 production distribution (Linux)](docs/crx-release.md)
+- [Release notes authoring](release-notes/README.md)
 - [Windows native uninstall acceptance](test/crx-windows-uninstall/README.md)
 
 ## Install and update
@@ -72,7 +77,7 @@ Cloud Sync 仍为可选功能。正常原地升级保留当前账号和本地阅
 ## Webpage bookmarks
 
 - Save any supported HTTP/HTTPS webpage from the toolbar or by pasting its URL. No page access permission or content fetch is required for ordinary web records. The title of an open tab is used automatically; pasted links use the domain/path as a fallback.
-- The same categories, URL deduplication, search, approximate foreground reading time, last visited time and open count work for both webpages and PDFs. Only explicitly saved records are tracked.
+- The same categories, URL deduplication, search, last visited time and reading-status detection work for both webpages and PDFs. Only explicitly saved records are tracked.
 - The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a record first activates its existing tab across browser windows (the most recently used one when several match), without reloading or changing the current reading position. Only when no matching tab exists is a new tab opened. Webpages retain their full URL including query and fragment; PDFs ignore the page fragment and continue to use the native PDF viewer.
 - Webpage URLs retain query parameters and fragments, including hash-based application routes. Distinct web fragments are treated as distinct links; PDF URL fragments are stripped as before.
 - URLs with a .pdf pathname are recognized automatically. If a PDF URL lacks that suffix, explicitly select **当前链接是 PDF** or **作为 PDF 添加**; the extension does not inspect webpage content or perform MIME detection.
@@ -89,7 +94,7 @@ When an explicitly enrolled PDF is added, Orna automatically schedules a backgro
 
 - On fresh installation, Orna opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **设置 → 关于 → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **设置 → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
 - For local PDFs, the extension's **file URL access** setting is necessary.
-- The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
+- The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. After adding a PDF, the same background job parses its total pages and saves them as soon as they are available, independently of thumbnail rendering or reading progress. A new record displays page 1 (and the actual total when available) without storing a fabricated progress observation; existing page positions are preserved. Older cached covers missing a total are backfilled automatically. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
 - Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry using already granted permissions.
 - Some online sources with login, redirects or restrictive access rules may still fail to generate covers. Failed covers report an error on the record row and can be retried.
 - New records are classified automatically: URL paths ending in `.pdf` (case-insensitive, ignoring query parameters and fragments) are PDFs; other HTTP(S) links are webpages. Existing record types are preserved. In the full library Local PDF tab, Browse files opens the browser’s native local directory listing, starting in the latest saved PDF folder (or filesystem root). The selected PDF is shown in a compact card with its filename and original path, with Replace and Remove actions. The Online link and Local PDF drafts remain independent. The independent category picker lists existing categories and a new-category option, even before typing a URL. Click Add or press Enter to save; the button is disabled until a source is entered or selected. A successful addition clears the active source and restores focus to the URL field or Browse files button while keeping the selected category. Addition results appear in a dismissible top-right toast: success fades after two seconds, errors show the reason, and consecutive results replace the existing toast. Invalid or duplicate links retain their input, and new-category enrollment remains atomic. No PDF copy is created. Local file access must be enabled.
@@ -101,6 +106,7 @@ All records are user-selected. In Off mode metadata stays in `chrome.storage.loc
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
 See [page performance benchmarks](docs/page-benchmark.md).
+See [account-scoped IndexedDB library](docs/indexeddb-library.md) for the staged storage design.
 
 ## Development
 
@@ -114,6 +120,8 @@ npm test
 npx playwright install --with-deps --no-shell chromium
 npm run test:browser
 ```
+
+In Orna Reader, select text to [highlight it](docs/orna-reader.md#pdf-highlights), change its color or remove it. Highlights save locally and sync only for PDFs already in your cloud bookshelf. The original PDF stays unchanged.
 
 See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [Orna Reader development](docs/orna-reader.md). GUI verification in real Edge/Chrome is still necessary before publishing.
 
@@ -133,7 +141,7 @@ Reading progress is captured locally and may be synchronized through Orna Cloud.
 
 1. Open a saved PDF in Edge and turn several pages. Enable **Allow access to file URLs** in extension details.
 2. Orna automatically discovers the active Edge profile after file access is granted. No manual path entry is needed. On macOS and Linux it checks conventional profile directories, verifies a fresh marker in its own extension storage journal, then reads only that profile's `Pdf/pdfSQLite` database. It never modifies the browser database or its journal/WAL; page restoration uses normal browser navigation. It retains page numbers only for explicitly saved PDFs; it does not save or export the SQLite database or profile marker.
-3. Return to My Records or wait for the existing 30-second reading alarm. The PDF row displays **Page N**; a missing sample shows **Page not recorded**.
+3. Return to My Records or wait for the existing 30-second reading alarm. The PDF row displays the observed page (or the starting page 1) and the actual total when available.
 4. Sign in and enable eligible Cloud Sync on another device to restore synchronized records. Online PDFs and accessible identical local paths can be opened via **Continue reading**. If the original path is unavailable on the current device, use its existing cloud archive when available. Otherwise the original file cannot be opened from this record.
 5. If the PDF is already open, Continue reading activates that reader without changing its current position. Otherwise it opens the native reader at `#page=N`. The receiving device automatically identifies its own Edge profile for further collection. Restored progress is protected before Continue reading is used. After opening, the expected page or a newly changed native row relative to a captured pre-open baseline can advance progress. If the database was unavailable before opening, the first nonmatching sample is treated as a baseline rather than replacing the restored page.
 
@@ -166,7 +174,7 @@ rechecks access explicitly. Product activation remains on the website. See
 The deployment must allowlist the stable Edge/Chrome extension IDs; unpacked
 test IDs require explicit allowlisting too. See [architecture](docs/architecture.md).
 
-Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design and automatic entitlement reconciliation](docs/cloud-progress.md), and [online PDF storage](docs/online-pdf-storage.md).
+Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progress sync design and automatic entitlement reconciliation](docs/cloud-progress.md), and [PDF storage and provider read transport](docs/online-pdf-storage.md).
 
 ## Web distribution on macOS and Windows
 
@@ -178,7 +186,7 @@ without login or consuming a native update check. **Update now** requests a brow
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
 - [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
-- [Production synthetic cloud clear acceptance](docs/upgrade-acceptance.md#production-synthetic-cloud-clear) — protected, manual, fixture-only Console clearing.
+- [Production synthetic cloud clear acceptance](docs/upgrade-acceptance.md#production-synthetic-cloud-clear) — protected, manual, fixture-only Console clearing. See [Clear all reading data](docs/reading-activity.md#clear-all-reading-data) for device scope and offline behavior.
 
 ### Web installation
 
@@ -198,3 +206,8 @@ configuration and staged activation. No previous distribution channel is publish
 - [Subscription and trial onboarding](docs/subscription-ui.md) — gated first-run offer and account entitlement UI.
 
 - [Commercial release acceptance and rollback](docs/commercial-release.md) — production evidence, remaining operational gates and incident handling.
+
+
+### Library record presentation
+
+List and card views share identity (cover, title and editable category), source (type, PDF cloud state, abbreviated address and exact-copy action), and reading (status, page, percentage, last opened) groups. Desktop keeps four cards per row; responsive layouts reflow the same groups. Full source addresses remain available in Details; a record without a source has no copy button. This UI-only change does not alter stored records or cloud sync.

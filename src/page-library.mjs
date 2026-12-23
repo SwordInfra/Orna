@@ -2,7 +2,8 @@
 // lease. When identity changes, discard the complete view before reloading;
 // old dialogs, search text, URLs and export callbacks must not survive.
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
-import {openAccountLibrary,libraryStorageKey} from './account-library-storage.mjs';
+import {libraryStorageKey} from './account-library-storage.mjs';
+import {openApplicationLibrary} from './application-library.mjs';
 import {createScopedCoverCache} from './scoped-cover-cache.mjs';
 import * as rawCache from './cover-cache.mjs';
 
@@ -10,12 +11,22 @@ const scopedMessages=new Set(['weblibrary','orna-cloud','orna-pdf-storage']);
 export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   document.body.replaceChildren();
   location.reload();
-},cache=rawCache}={}){
+},cache=rawCache,openLibrary=openApplicationLibrary,view=globalThis.window}={}){
   let dead=false;
   const raw=browser.storage.local;
-  const lease=await openAccountLibrary(raw);
+  const lease=await openLibrary(raw);
   const listeners=new Set();
-  const discard=()=>{if(!dead){dead=true;invalidate();}};
+  const emit=(changes,area)=>{if(!dead)for(const fn of listeners)fn(changes,area);};
+  const reconcile=()=>{void lease.reconcile?.().catch(()=>assertActive().catch(()=>{}));};
+  const visible=()=>{if(view?.document?.visibilityState==='visible')reconcile();};
+  const dispose=()=>{
+    if(dead)return;
+    dead=true;listeners.clear();lease.dispose?.();
+    browser.storage.onChanged.removeListener?.(onChanged);
+    view?.removeEventListener('focus',reconcile);
+    view?.document?.removeEventListener('visibilitychange',visible);
+  };
+  const discard=()=>{if(!dead){dispose();invalidate();}};
   const onChanged=(changes,area)=>{
     if(area!=='local'||dead)return;
     const account=changes[ACCOUNT_KEY];
@@ -24,9 +35,12 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
     }
     const prefix=libraryStorageKey(lease.owner,'');
     const relevant=Object.fromEntries(Object.entries(changes).filter(([k])=>k.startsWith(prefix)).map(([k,v])=>[k.slice(prefix.length),v]));
-    if(Object.keys(relevant).length)for(const fn of listeners)fn(relevant,area);
+    if(Object.keys(relevant).length)emit(relevant,area);
   };
   browser.storage.onChanged.addListener(onChanged);
+  lease.onChanged?.addListener(emit);
+  view?.addEventListener('focus',reconcile);
+  view?.document?.addEventListener('visibilitychange',visible);
   async function assertActive(){
     if(dead)throw Error('Account library scope changed');
     try{
@@ -42,6 +56,6 @@ export async function createPageLibrary(browser=chrome,{invalidate=()=>{
   };
   const events={addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)};
   const api={...browser,runtime:{...browser.runtime,sendMessage:send},storage:{...browser.storage,local:lease,onChanged:events}};
-  try{await assertActive();}catch(error){browser.storage.onChanged.removeListener?.(onChanged);throw error;}
-  return {api,send,assertActive,cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose:()=>{dead=true;browser.storage.onChanged.removeListener?.(onChanged);}};
+  try{await assertActive();}catch(error){dispose();throw error;}
+  return {api,send,assertActive,signedIn:lease.owner!=='guest',cache:createScopedCoverCache(lease,cache),cacheIdentity:id=>lease.accessId+':'+id,dispose};
 }

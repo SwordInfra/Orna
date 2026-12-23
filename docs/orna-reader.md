@@ -7,22 +7,22 @@ This is developer documentation, not a claim that Reader or Chrome is available 
 
 - [#268](https://github.com/SwordInfra/Orna/issues/268): real Edge and Chrome 158 each
   passed 18 disposable feasibility cases ([CI](https://github.com/SwordInfra/Orna/actions/runs/49088087838)).
-  Use one shared MIME Handler + packaged PDF.js route, initialized disabled.
+  The MIME feasibility result is historical. The owner subsequently chose explicit record navigation rather than global interception.
 - [#269](https://github.com/SwordInfra/Orna/issues/269): approved minimalist UI.
   The purple toolbar remains fixed; the entire workspace, including outline,
   follows the selected reading palette. Retain continuous reading, page jump,
   zoom/fit-width, collapsible hierarchical outline, search/select/copy and
   accurate progress. No print, download, thumbnails or duplicate library UI.
-- Chrome Plus/Pro (qualifying trial/grant included) always uses Reader.
-  Edge Plus/Pro follows the account preference, set in Console regardless of
-  the Console browser. Edge Free keeps its native viewer; Chrome Free has no
-  Orna access. Activation is part of #271 and release acceptance, not this core.
+- Chrome always uses Reader when opening from Orna, regardless of plan.
+  Edge follows the account preference (off by default), set in Console regardless of
+  the Console browser. Free, Plus and Pro all have access. Activation and account
+  isolation remain unchanged; Cloud Sync and PDF storage retain separate entitlements.
 
 ## Core boundary (#270)
 
 The shared reader core does not fetch arbitrary caller-provided URLs. The
-actual extension MIME entry consumes only the browser-provided stream after
-checking the existing account settings. The authorized source adapter supplies
+actual extension entry resolves only an authorized, account-bound saved record
+after checking the account scope (and the Edge preference when applicable). The authorized source adapter supplies
 PDF bytes; the document session owns the PDF.js loading task
 and closes it on cancellation, load failure or caller teardown. Password
 challenges are delegated to the caller; the core never stores a password.
@@ -45,8 +45,7 @@ record, through the existing progress service (#272).
 Remaining acceptance: full account lifecycle, cross-device and cloud progress,
 source/tab identity edge cases, palette fidelity, complex/password PDF and
 memory acceptance, minimum browser versions and distribution.
-The observed Edge fallback refetch requires special care for POST and single-use
-sources. Real branded browsers and platform distribution still gate release.
+POST and single-use sources cannot generally be replayed by an independent reader. Real branded browsers and platform distribution still gate release.
 
 ## Validation
 
@@ -58,28 +57,35 @@ sources. Real branded browsers and platform distribution still gate release.
 
 ## Integrated Reader activation
 
-The normal Orna manifest declares the MIME handler disabled. The background
-reconciles the account-scoped settings snapshot (including the authoritative
-Reader entitlement expiry and saved preference), not the Console browser.
-Missing or expired policy disables it; the initial offline bound is one hour
-and never extends past the server entitlement expiry. Edge follows the saved
-preference; eligible Chrome activates regardless of that preference. Opening
-a Reader page revalidates access before consuming the MIME stream. Existing
-account and record storage remain unchanged; direct observations are routed
-through the serialized library controller for already enrolled PDFs only.
-Native samplers are suppressed while the custom Reader is effective, and direct
-page writes mark the native restore baseline pending.
+The manifest no longer declares a MIME handler. Ordinary PDF browsing stays
+native in both browsers, even for already enrolled URLs. Reader access still
+uses authoritative entitlement expiry and the existing one-hour offline bound.
+Edge follows the saved preference; eligible Chrome ignores the Edge preference.
+The same account-bound top-level Reader route serves authorized local, online
+and cloud PDFs. Clicking Continue reading uses only matching Reader tabs in
+Reader mode; native PDF tab reuse is limited to Edge with Reader disabled.
+Webpage tab reuse is unchanged. Explicit enrollment of the current PDF
+switches the same tab if the Reader is eligible, preserving a valid URL page
+anchor; adding another URL does not open it. The current native page cannot be
+inferred from a Chrome native viewer without an explicit anchor.
 
-The account preference is managed in Orna Console > Reader (Website #253).
-Deploy its additive migration before enabling a normal release; no separate
-QA extension, new login or manual test configuration is required.
+The Reader resolves source bytes from the stored record, never from URL
+parameters supplied by a caller. Existing website grants and file access
+remain required; users can grant the particular site from the Reader if it
+is missing. Signed cloud URLs are resolved from the authenticated storage
+service, not persisted in the Reader URL. Online requests include ordinary
+site credentials where the browser permits them, while local/cloud requests
+omit credentials; redirects are rejected rather than following a potentially
+untrusted destination. Authenticated POST, expiring/single-use links, custom
+request headers and some cookie configurations may be non-replayable; the
+error UI offers an explicit, revalidated native fallback. Enrollment is
+preserved on open failure. Edge native collection remains available alongside
+the custom Reader; old native rows must not overwrite custom observations.
 
-The real-browser integration workflow builds the actual Orna payload with a
-local fixture account API and verifies initial disabled state, entitlement
-activation, MIME rendering, text, palette, page progress, search and logout.
-This does not substitute for the release gate or prove production entitlement
-and complex-document acceptance.
-
+The real browser integration checks ordinary native navigation, same-tab
+enrollment, durable resume, title, cloud fetch, preference-driven reuse,
+entitlement and logout. Public Chrome distribution remains a separate task.
+No database migration or new broad host permissions are introduced.
 
 ## Progress reliability (#272)
 
@@ -117,27 +123,134 @@ production acceptance.
 The toolbar is a purple overlay that hides 1.2 seconds after interaction
 ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
-resize the scroll viewport. The initial zoom fits the available reading width
-with a 40 CSS-pixel total gutter; each page is fitted independently. Manual
-zoom leaves fit mode, the fit control restores it.
+resize the scroll viewport. Initial zoom uses a comfortable automatic reading width (see below).
 
-A MIME handler runs in a browser-managed frame. Its document title does not
-reliably control the outer browser tab (the built-in PDF viewer has a private
-title API). For an entitled cloud-backed saved record, open a normal Orna
-Reader extension tab with only the record ID and session fence in its URL.
-The title is the saved record title, with a decoded filename fallback.
-Resolve the actual bytes through the existing authorized PDF storage service.
+The independent extension tab uses the saved record title, with a decoded
+filename fallback. Its address contains only the record ID and session fence.
 A short-lived one-use in-memory handoff reuses freshly signed URLs from
-continue-reading; after worker restart/reload, request a fresh URL. Never
-store signed download URLs in browser history or accept a caller-supplied
-arbitrary URL in this route. Preserve record identity and the original
-progress model; old account sessions cannot reopen or update a record.
-A recognized cloud MIME navigation may transition to that route before
-consuming the stream. Ordinary online/local PDF navigation keeps the MIME
-stream, including single-use URLs and POST, and may retain a browser-generated
-outer tab title. The public MIME API exposes no title setter. No new
-permissions or database migrations are required.
+continue-reading; after worker restart/reload, request a fresh URL.
+The signed URL is never persisted in the custom Reader address.
 
-Browser integration checks inspect the outer tabs API title, fit dimensions,
-overlay stability and tab reuse with a disposable signed-URL transport
-fixture. Production document bytes and credentials are not used.
+## Reading layout and opening feedback
+
+Automatic zoom uses 96/72 CSS pixels per PDF point at 100%, a comfortable
+portrait reading width (aim for 85% of the viewport, retain natural size when
+it fits, and cap at 150% nominal zoom) and fit both dimensions for landscape.
+Narrow viewports still fit the page width. This is an explicit Orna policy, not a
+claim about Edge's proprietary default calculation. One document-wide scale
+preserves relative page sizes. The existing fit control cycles width, page
+and automatic modes; zoom buttons select manual scale. The outline stays collapsible and uses an Edge-inspired tree layout: 14px text,
+20px line height, minimum 32px row height and 16px indentation per level.
+Long chapter titles wrap. Separate disclosure controls expand/collapse
+branches without navigation; the current chapter gets a full-row highlight
+and brand-colored leading marker. Its ancestors open on chapter changes, not
+on every scroll event. A close control and independently scrolling 300px
+sidebar follow the reading palette. Typography is an Orna design choice
+inspired by the Microsoft Learn PDF reader illustration, not a measured
+copy of the current proprietary Edge CSS.
+
+Opening, receiving bytes, parsing and painting the first page retain a
+centered breathing Orna logo and short localized status, without a card or
+progress bar. Download percentage is based only on actual bytes and a
+trustworthy content length; unknown size shows received bytes. First paint
+dismisses the loader; individual pending pages use a smaller matching logo.
+Reduced-motion preferences disable the animation. The current buffer cap
+and bounded download behavior remain unchanged. Streaming first-page
+render before the entire PDF has arrived is not implemented here.
+
+
+## Native-scale and high-DPI acceptance
+
+Portrait automatic mode retains reading margins on roomy screens and limits
+zoom relative to the document size. Explicit fit-width still uses the full
+available width (40 CSS pixel total horizontal gutter). Landscape automatic
+mode fits both dimensions and applies the nominal maximum. The renderer uses the actual device pixel ratio,
+including fractional values above 2. Repaint on resolution changes while
+preserving the reading position. A media-query listener and lightweight
+250ms DPR check handle density changes even when CSS viewport size is unchanged. Three active canvases (current and adjacent
+pages), each capped at 16 million pixels, limit live canvas backing allocations
+to 48 million pixels (~183 MiB RGBA). This does not bound decoded image/font
+caches or other browser overhead. Very large pages/high zoom may still reach
+the raster budget; tiled rendering is not implemented here.
+
+The real Edge integration measures a known vector marker in the same PDF,
+first in a fresh native tab and then in the custom Reader, at the same physical
+viewport. It logs the measured initial ratio and verifies that explicit full-width
+mode is not substantially smaller than the fresh native view. This is not a claim of bit-identical rendering or universal
+Edge zoom parity across platforms, user preferences and document layouts.
+Both branded browser tests verify an actual 2.5x DPR canvas, its backing
+dimensions, page retention and returning to the original display density.
+
+### Small-font clarity
+
+The backing canvas dimensions, CSS page dimensions and physical page origin
+are aligned to both CSS and physical pixel grids for common fractional
+display ratios (e.g. four CSS pixels at 1.25x). PDF coordinates stay unrounded;
+the text-selection layer shares the canvas geometry. This eliminates the
+avoidable fractional bitmap resize that can soften small glyphs even when
+the canvas has enough backing pixels. Restricted large canvases may still
+be scaled. The real-browser fixture contains 8pt and 10pt serif text and
+compares a visible composed screenshot crop against the corresponding canvas
+pixels at 1.25x and 2.5x device density in automatic mode. This checks the
+compositor rather than inferring font clarity from canvas allocation alone;
+it does not establish identical native Edge font hinting or guarantee
+improvement for low-resolution scanned PDFs.
+
+### Theme clarity
+
+The original, warm, green and night modes all rasterize through PDF.js with
+the original document colors, without its accessibility HCM pageColors
+filter (which applies a luminance conversion and redraws the canvas).
+Non-original modes then map each RGB component directly between the chosen
+paper and page-ink endpoints using 256-entry lookup tables. This preserves
+neutral anti-aliasing coverage, avoids spatial resampling and maintains
+stronger text contrast with independent page-ink colors; UI/outline colors
+remain unchanged. Light themes tint source colors; night reverses component
+polarity, including pictures, rather than preserving original image colors.
+Original mode is unchanged. Mapping uses bounded strips and yields between
+strips for cancellation and responsiveness; the existing canvas pixel budget
+still applies. A partially recolored page is not presented.
+
+The branded browser screenshot acceptance checks 8/10pt text in all four
+palettes at 1.25x and 2.5x DPR. The disposable fixture captures the exact
+pre-map crop from the already-read color mapping strips and compares it
+with the finished canvas (at most one quantization step). It separately
+checks total glyph coverage against the white mode and verifies screenshot
+composition against the current canvas. Independent PDF render passes can
+produce slightly different glyph pixels even at identical dimensions, so
+they are not treated as bit-identical source rasters.
+
+The toolbar uses three independent groups: brand and outline at left, page navigation and zoom centered on the entire window, search and palette at right. The PDF title appears only in the browser tab. Narrow windows use compact controls and a second row when needed.
+
+## Selection toolbar and DeepSeek BYOK
+Select text from the PDF text layer to copy it or translate it. Translation is available to every signed-in Orna account (including Free), independent of Cloud Sync. Configure a personal DeepSeek API key and model in SwordLab Console → Orna → Reader. Flash and Pro are suggested; any valid DeepSeek model identifier can be entered. The extension requests permission for the exact DeepSeek HTTPS origin upon an explicit translation click; its background worker obtains an account-bound credential from SwordLab over HTTPS and sends only selected text directly to DeepSeek. The key never enters page UI or extension persistent storage. No text or translation history is persisted. DeepSeek bills the user. The default target language follows the plugin language; users can change it in the translation panel. Closing the panel discards pending results. Copy, search, and paper colors do not depend on a configured key.
+
+## PDF highlights
+
+Select text in Orna Reader and choose **Highlight**. Click a mark to change
+its color or remove it. The Reader paints a separate layer only on mounted
+pages. It stores PDF coordinates, so zooming or changing the reading palette
+keeps the highlight aligned. These marks stay outside the source PDF and
+are not visible in the browser's native viewer or a downloaded copy.
+
+- Each account and bookshelf entry has its own local IndexedDB snapshot.
+  A mark stores a random ID, color and one or more PDF rectangles with page
+  numbers. The snapshot also contains a fingerprint derived from PDF.js file
+  identifiers and file length. No selected text, page image or PDF bytes are
+  included in the annotation request. A different fingerprint blocks replay.
+- Each PDF supports up to 100 marks and 32 KiB of serialized annotation data,
+  with up to 512 rectangles per selection. A long selection can reach the size
+  limit first. Removing the book also removes its local highlights.
+- The Reader loads local data without holding up the first page. Only an
+  acknowledged, live PDF entry in the signed-in account's active cloud
+  catalog is eligible for background synchronization. PDF file storage and
+  subscription checks follow the existing bookshelf policy. Marking text
+  never enrolls a book, uploads a PDF or asks for cloud consent.
+- The worker coalesces edits for two seconds and sends one versioned snapshot
+  to the existing entry. On conflict it replays adds, color changes and
+  removals by ID against the server copy. A remote deletion wins over a
+  recolor. If the merged snapshot exceeds the cap, local edits stay pending
+  without truncating either copy. The next catalog sync or reopen retries
+  outstanding edits, including those made before the entry reached the cloud.
+- The API requires the [server change](https://github.com/SwordInfra/swordlab-website/pull/316)
+  and its database migration. Older servers leave local edits pending.

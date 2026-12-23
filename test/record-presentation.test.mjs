@@ -1,20 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {createRecordMetadata,createRecordEmptyState} from '../src/record-presentation.mjs';
+import {createRecordMetadata,createRecordEmptyState,pdfPageLabel} from '../src/record-presentation.mjs';
 import {createReadingStatusMenu} from '../src/reading-status-ui.mjs';
 import {setLocale} from '../src/i18n.mjs';
 
 const doc=()=>new JSDOM('').window.document;
 const now=new Date(2026,11,1,10,32).getTime();
 const book={title:'Designing Data-Intensive Applications',kind:'pdf',type:'online',url:'https://example.org/book.pdf',progress:{version:2,page:128},openCount:12,lastOpenedAt:now,readSeconds:600};
-test('approved metadata order and real page percentage; retain category, duration and time',()=>{
+test('approved metadata order and real page percentage; retain category and last-read time, not per-record activity statistics',()=>{
   const d=doc();
   const meta=createRecordMetadata(d,book,{pageCount:616},{category:'技术',now});
   assert.deepEqual([...meta.children].map(n=>n.className),['record-progress-line','record-progress-track','source-meta','record-meta']);
   assert.match(meta.querySelector('.record-progress-line').textContent,/第 128 \/ 616 页.*21%/);
   assert.equal(meta.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'21');
-  assert.match(meta.querySelector('.record-meta').textContent,/打开 12 次.*上次打开：今天 10:32.*阅读约 10 分钟.*技术/);
+  assert.match(meta.querySelector('.record-meta').textContent,/上次打开：今天 10:32.*技术/);
+  assert.equal(meta.querySelector('.record-open-count'),null);
+  assert.equal(meta.querySelector('.record-duration'),null);
   assert.equal(meta.querySelector('.record-meta svg').getAttribute('aria-hidden'),'true');
   assert.ok(meta.querySelector('.source-url-group .file-origin'));
 });
@@ -70,21 +72,30 @@ test('local PDF keeps its source type and local path independently of cloud stor
 });
 
 
-test('fresh library has a localized actionable empty state; filtered results never show the add action',()=>{
-  const d=doc();let adds=0;
-  for(const [locale,title,action] of [['zh-CN','暂无阅读记录','添加记录'],['en','No reading records yet','Add record'],['zh-TW','暫無閱讀記錄','新增記錄'],['ja','読書記録はまだありません','記録を追加']]){
+test('fresh library guides enrollment through the popup in every locale',()=>{
+  const d=doc();
+  for(const [locale,title] of [['zh-CN','暂无阅读记录'],['en','No reading records yet'],['zh-TW','暫無閱讀記錄'],['ja','読書記録はまだありません']]){
     setLocale(locale);
     try{
-      const empty=createRecordEmptyState(d,{hasRecords:false,onAdd:()=>adds++});
+      const empty=createRecordEmptyState(d,{hasRecords:false});
       assert.equal(empty.querySelector('.empty-state-title').textContent,title);
-      assert.equal(empty.querySelector('button').getAttribute('aria-label'),action);
+      assert.equal(empty.querySelector('button'),null);
+      assert.match(empty.querySelector('.empty-state-description').textContent,/Orna/);
       assert.equal(empty.querySelector('svg').getAttribute('aria-hidden'),'true');
-      assert.ok(empty.querySelector('.empty-state-legacy').textContent);
-      empty.querySelector('button').click();
-      const filtered=createRecordEmptyState(d,{hasRecords:true,onAdd:()=>adds++});
-      assert.equal(filtered.querySelector('button'),null);
+      const filtered=createRecordEmptyState(d,{hasRecords:true});
+      assert.equal(filtered.querySelector('.empty-state-description'),null);
       assert.ok(filtered.textContent);
     }finally{setLocale('zh-CN');}
   }
-  assert.equal(adds,4);
+});
+
+test('new PDF displays its starting page and parsed total without creating a reading observation',()=>{
+  const fresh={...book,progress:undefined,pdfMetadata:{url:book.url,pageCount:616}};
+  const meta=createRecordMetadata(doc(),fresh,{state:'rendering'});
+  assert.equal(meta.querySelector('.pdf-reading-progress').textContent,'第 1 / 616 页');
+  assert.equal(meta.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),'0');
+  assert.equal(pdfPageLabel(fresh),'第 1 / 616 页');
+  assert.equal(pdfPageLabel({...fresh,pdfMetadata:undefined}),'第 1 页');
+  assert.equal(pdfPageLabel({...fresh,url:'https://example.org/replaced.pdf'}),'第 1 页');
+  assert.equal(fresh.progress,undefined);
 });

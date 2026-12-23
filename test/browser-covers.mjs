@@ -152,12 +152,12 @@ try {
   await localePage.goto('chrome-extension://'+id+'/src/library.html');
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
-  await localePage.locator('.empty-state-content .primary').waitFor({state:'visible'});
+  await localePage.locator('.empty-state-description').waitFor({state:'visible'});
   await localePage.waitForFunction(()=>document.querySelector('[data-account-entry]').dataset.accountState==='signed-out' &&
     getComputedStyle(document.querySelector('[data-account-entry]')).backgroundColor==='rgb(121, 82, 200)');
   assert.equal(await localePage.locator('.records-page-title').textContent(),'My records');
   assert.equal(await localePage.locator('.empty-state-title').textContent(),'No reading records yet');
-  assert.equal(await localePage.locator('.empty-state-legacy').isVisible(),false);
+  assert.match(await localePage.locator('.empty-state-description').textContent(),/Orna icon/);
   assert.equal(await localePage.locator('.site-header').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
   assert.equal(await localePage.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(239, 237, 242)');
   const emptyLayout=await localePage.evaluate(()=>{
@@ -185,8 +185,7 @@ try {
     return points.map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data).slice(0,3));
   },{png:emptyScreenshot.toString('base64'),points:emptyLayout.points});
   assert.deepEqual(painted,[[239,237,242],[239,237,242],[245,243,248]]);
-  await localePage.locator('.empty-state-content .primary').click();
-  assert.equal(await localePage.locator('#view-add').isVisible(),true);
+  assert.equal(await localePage.locator('#view-add').count(),0);
   await localePage.locator('.top-tab[data-view="records"]').click();
   // The settings and popup must no longer offer local file export/import.
   await localePage.locator('#open-settings').click();
@@ -209,6 +208,7 @@ try {
   await localePage.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   await sibling.waitForFunction(()=>document.documentElement.lang==='zh-CN' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await sibling.locator('[data-view="add"]').textContent(),'添加记录');
+  assert.equal(await localePage.locator('[data-view="add"]').count(),0);
   assert.equal(await localePage.locator('#settings-backup').count(),0);
   assert.equal(await sibling.locator('.settings-backup-link').count(),0);
   await sibling.close();
@@ -361,18 +361,35 @@ try {
     const book=books.find(b=>b.title==='Text PDF');
     await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.replace(books.map(b=>b.id===book.id?{...b,progress:{version:2,page:1,updatedAt:Date.now()}}:b)));
   });
-  await pdfRow.locator('.record-progress-track').waitFor();
-  const recordGeometry=await pdfRow.evaluate(row=>{
+  // An unread PDF now already has a progress track at zero. Wait for the
+  // actual persisted reading observation and a visible, settled row.
+  const recordGeometry=await (await page.waitForFunction(()=>{
+    const row=[...document.querySelectorAll('.record-row')].find(el=>el.textContent.includes('Text PDF'));
+    if(row?.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')!=='100'||!row.getBoundingClientRect().height)return false;
     const box=selector=>row.querySelector(selector).getBoundingClientRect();
-    const title=box('.record-title'),progress=box('.record-progress-line'),bar=box('.record-progress-track'),url=box('.source-meta'),stats=box('.record-meta');
-    const buttons=[...row.querySelectorAll('.row-actions > *')].map(n=>n.getBoundingClientRect());
-    return {ordered:title.bottom<=progress.top&&progress.bottom<=bar.top&&bar.bottom<=url.top&&url.bottom<=stats.top,
+    const title=box('.record-name'),progress=box('.reading-top'),bar=box('.record-progress-track'),url=box('.record-descriptor'),stats=box('.reading-bottom');
+    const buttons=[...row.querySelectorAll('.record-actions > *')].map(n=>n.getBoundingClientRect());
+    return {ordered:title.bottom<=url.top&&progress.bottom<=bar.top&&bar.bottom<=stats.top&&url.right<=progress.left,
       coverHeight:box('.record-cover').height,aligned:buttons.every(b=>Math.abs(b.top-buttons[0].top)<2),widths:buttons.map(b=>b.width)};
-  });
+  })).jsonValue();
   assert.ok(recordGeometry.ordered,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.coverHeight>=76,JSON.stringify(recordGeometry));
   assert.ok(recordGeometry.aligned,JSON.stringify(recordGeometry));
   assert.equal(await pdfRow.locator('[role=progressbar]').getAttribute('aria-valuenow'),'100');
+  // Direct copy never copies the abbreviated address. The browser fixture
+  // observes the clipboard API call without changing the host clipboard.
+  const originalSource=await pdfRow.locator('.file-origin').getAttribute('title');
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__recordCopied=value;}}});
+  });
+  await pdfRow.locator('.record-copy').click();
+  await page.waitForFunction(expected=>window.__recordCopied===expected,originalSource);
+  assert.notEqual(await pdfRow.locator('.file-origin').textContent(),originalSource);
+  await pdfRow.locator('.record-category-line .category-trigger').click();
+  await pdfRow.locator('.record-category-line .category-popover').waitFor();
+  await pdfRow.locator('.record-category-line .category-trigger').click();
+  assert.equal(await pdfRow.locator('.record-category-line .category-popover').isVisible(),false);
+
   const shots=process.env.ORNA_UI_SCREENSHOTS;
   if(shots){await mkdir(shots,{recursive:true});await pdfRow.screenshot({path:join(shots,'record-row.png')});}
   await pdfRow.locator('.record-status-menu summary').click();
@@ -384,10 +401,40 @@ try {
   await pdfRow.locator('.record-more-menu summary').click();
   assert.ok(await pdfRow.locator('[data-move-category] svg').isVisible());
   assert.ok(await pdfRow.locator('.danger svg').isVisible());
-  assert.equal(await pdfRow.locator('.inline-category').isVisible(),false);
+  assert.equal(await pdfRow.locator('.record-category-line .category-popover').isVisible(),false);
   assert.ok((await pdfRow.locator('.record-more-menu .reading-menu-panel').boundingBox()).width<=170);
   if(shots)await pdfRow.locator('.record-more-menu .reading-menu-panel').screenshot({path:join(shots,'more-actions.png')});
   await pdfRow.locator('.record-more-menu summary').click();
+  // Use the same persisted PDF in both actual views (not a mocked page count).
+  await page.locator('[data-record-view=grid]').click();
+  const pdfCard=page.locator('.record-card').filter({hasText:'Text PDF'});
+  await pdfCard.locator('.record-cover img').waitFor();
+  assert.equal(await pdfCard.locator('[role=progressbar]').getAttribute('aria-valuenow'),'100');
+  assert.equal(await pdfCard.locator('.pdf-reading-progress').textContent(),'第 1 / 1 页');
+  assert.equal(await pdfCard.locator('.record-progress-percent').textContent(),'100%');
+  assert.equal(await pdfCard.locator('.file-origin').getAttribute('title'),originalSource);
+  assert.ok(await pdfCard.evaluate(card=>{
+    const box=selector=>card.querySelector(selector).getBoundingClientRect();
+    const category=box('.record-category-line'),source=box('.record-descriptor'),reading=box('.reading-top'),bar=box('.record-progress-track'),bottom=box('.reading-bottom'),copy=box('.record-copy'),bounds=card.getBoundingClientRect();
+    return category.bottom<=source.top && source.bottom<=reading.top && reading.bottom<=bar.top && bar.bottom<=bottom.top && copy.right<=bounds.right && bottom.bottom<=bounds.bottom;
+  }));
+  await page.mouse.move(0,0);
+  if(shots){
+    await pdfCard.screenshot({path:join(shots,'pdf-record-card-light.png')});
+    await page.screenshot({path:join(shots,'mixed-record-cards-light.png')});
+  }
+  await page.evaluate(()=>{window.__recordCopied=null;});
+  await pdfCard.locator('.record-copy').click();
+  await page.waitForFunction(expected=>window.__recordCopied===expected,originalSource);
+  await pdfCard.locator('.record-more-menu summary').click();
+  await pdfCard.locator('[data-menu-action=details]').click();
+  const pdfDetails=page.locator('#record-details-dialog');
+  await pdfDetails.waitFor();
+  assert.equal(await pdfDetails.locator('.record-full-address code').textContent(),originalSource);
+  if(shots)await pdfDetails.screenshot({path:join(shots,'pdf-record-details-light.png')});
+  await pdfDetails.locator('.about-close').click();
+  await page.locator('[data-record-view=list]').click();
+  await pdfRow.waitFor();
   console.log('PASS approved record layout: ordered metadata, real progress, aligned actions and menu icons');
 
   console.log('PASS persistent profile: legacy stuck/error/missing cache recovered; existing records preserved and UI displays covers');
@@ -501,6 +548,13 @@ try {
     for(const box of geometry)assert.deepEqual(box,{buttonWidth:22,buttonHeight:22,iconWidth:14,iconHeight:14,centered:true,contained:true});
   };
   await assertCardColumns(4);
+  assert.ok(await cards.evaluateAll(nodes=>nodes.every(card=>{
+    const box=selector=>card.querySelector(selector).getBoundingClientRect();
+    const name=box('.record-name'),category=box('.record-category-line'),source=box('.record-descriptor'),reading=box('.record-reading');
+    const copy=box('.record-copy'),bounds=card.getBoundingClientRect();
+    return category.top>=name.top && category.bottom<=source.top && source.bottom<=reading.top && copy.right<=bounds.right;
+  })));
+
   await assertCardMoreIcons();
   await page.setViewportSize({width:790,height:720});
   await assertCardColumns(2);
@@ -511,15 +565,14 @@ try {
   const grouped=card.locator('.card-action-panel');
   assert.equal(await grouped.locator('.reading-menu-header').count(),0);
   assert.equal(await grouped.locator('[data-menu-action=rename]').count(),0);
-  assert.equal(await grouped.locator('.card-menu-divider').count(),3);
-  assert.equal(await grouped.locator('.card-menu-status-group [data-reading-status]').count(),3);
-  assert.equal(await grouped.locator('.card-menu-status-group .selected').count(),1);
-  assert.equal(await grouped.locator('.card-menu-section-title').textContent(),'阅读状态');
+  assert.equal(await grouped.locator('.card-menu-status-group').count(),0);
+  assert.ok(await grouped.locator('[data-menu-action=copy]').isVisible());
+  assert.equal(await card.locator('.record-status-menu [data-reading-status]').count(),3);
   await card.locator('[data-menu-action=details]').click();
   const details=page.locator('#record-details-dialog');
   await details.waitFor();
   assert.match(await details.textContent(),/Paging article 21.*example\.invalid\/paging-21/s);
-  await details.locator('button').click();
+  await details.locator('.about-close').click();
   const pencil=card.locator('.title-edit-button');
   assert.equal(await pencil.isVisible(),true);
   await pencil.click();
@@ -566,13 +619,8 @@ try {
     await page.setViewportSize({width,height:720});
     await page.locator('[data-view="records"]').click();
     const records=await cardGeometry('#view-records');
-    await page.locator('[data-view="add"]').click();
-    const add=await cardGeometry('.library-add-panel');
-    for(const key of ['left','right','top'])assert.ok(Math.abs(add[key]-records[key])<=1,JSON.stringify({width,key,records,add}));
-    if(width>650){
-      assert.equal(records.navTop,records.top);
-      assert.equal(add.navTop,add.top);
-    }
+    assert.equal(await page.locator('#view-add').count(),0);
+    if(width>650)assert.equal(records.navTop,records.top);
   }
   await page.setViewportSize({width:1600,height:720});
   await assertCentered();
@@ -632,13 +680,18 @@ try {
     const content=document.querySelector('#view-records').getBoundingClientRect();
     const title=document.querySelector('.records-page-title').getBoundingClientRect();
     const filter=document.querySelector('#reading-views').getBoundingClientRect();
-    const tabs=[...document.querySelectorAll('.library-tabs .top-tab')].map(el=>el.getBoundingClientRect());
-    return {sidebar:nav.right<=content.left, vertical:tabs[0].bottom<=tabs[1].top, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
+    const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
+    return {sidebar:nav.right<=content.left, guestTab:tabs.length===1&&tabs[0].width>0&&tabs[0].height>0&&tabs[0].left>=nav.left&&tabs[0].right<=nav.right, titleHeight:title.height, topGap:title.top-content.top, filterGap:filter.top-title.bottom};
   });
   assert.equal(layout.sidebar,true);
-  assert.equal(layout.vertical,true);
+  assert.equal(layout.guestTab,true);
   assert.ok(layout.titleHeight>0 && layout.topGap>=0 && layout.topGap<32,JSON.stringify(layout));
   assert.ok(layout.filterGap>=0 && layout.filterGap<=16,JSON.stringify(layout));
+  // Guest has no Reading Activity entry; layout and record scrolling remain usable.
+  assert.equal(await page.locator('[data-view="activity"]').isVisible(),false);
+  assert.equal(await page.locator('#view-activity').isVisible(),false);
+  assert.deepEqual(await page.locator('.library-tabs .top-tab:visible').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records']);
+  assert.deepEqual(await headerRects(),headerBefore);
   const scrollBounds=await scroller.boundingBox();
   assert.ok(scrollBounds.height>180);
   await page.mouse.move(scrollBounds.x+scrollBounds.width/2,scrollBounds.y+60);
@@ -655,6 +708,7 @@ try {
   await last.locator('.record-more-menu summary').click();
   await last.locator('[data-move-category]').click();
   const rowMenu=last.locator('.category-popover');
+  await rowMenu.waitFor();
   const panel=await rowMenu.boundingBox();
   assert.ok(panel.y>=0 && panel.y+panel.height<=720);
   await rowMenu.getByRole('option').first().click();
@@ -748,122 +802,65 @@ try {
     if(!result.ok) throw new Error(result.error);
   },{tabId:tabAId,url:origin+'/plain-full-a',shelfId:category.category.id});
   await page.bringToFront();
-  await page.locator('.top-tab[data-view="add"]').click();
-  assert.equal(await page.locator('#view-add #add-category-picker').count(),0);
-  assert.equal(await page.locator('#add-link-fields').isVisible(),true);
-  assert.deepEqual(await page.locator('[data-add-method]').evaluateAll(els=>els.map(el=>el.dataset.addMethod)),['link','local']);
-  assert.equal(await page.locator('#opened-pdfs').count(),0);
-  // The category selector is independent of submission and keeps its value.
-  const linkTrigger=page.locator('#link-add-menu .category-trigger');
-  const linkChoices=page.locator('#link-add-menu [data-option-id]');
-  const linkInput=page.locator('#online-url');
-  const linkSubmit=page.locator('#link-submit');
-  const allCategoryIds=await page.evaluate(async()=> (await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('shelves')))).shelves.map(c=>c.id));
+  assert.equal(await page.locator('#view-add').count(),0);
+  const linkPopup=await context.newPage();
+  await linkPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await linkPopup.locator('#add-mode-toggle').click();
+  const linkTrigger=linkPopup.locator('#add-category-picker .category-trigger');
+  const linkInput=linkPopup.locator('#online-url');
+  const linkSubmit=linkPopup.locator('#add-current');
   await linkTrigger.click();
-  await page.locator('#link-add-menu .category-popover').waitFor({state:'visible'});
-  assert.deepEqual(await linkChoices.evaluateAll(els=>els.map(el=>el.dataset.optionId)),[...allCategoryIds,'__new_category__']);
-  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-online-link.png')});
-  const beforeEmpty=await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.map(b=>b.id));
-  await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
-  assert.match(await linkTrigger.textContent(),/AI/);
-  assert.equal(await page.locator('#add-status').count(),0);
-  assert.deepEqual(await page.evaluate(async()=> (await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.map(b=>b.id)),beforeEmpty);
+  await linkPopup.locator('#add-category-picker [data-option-id="'+category.category.id+'"]').click();
   assert.equal(await linkSubmit.isDisabled(),true);
-  await linkInput.fill("invalid");
-  await linkSubmit.click();
-  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/请输入有效的网页或 PDF 链接/);
-  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
-  await linkTrigger.click();
-  await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
-  await page.locator('#link-new-category').fill('Invalid empty link category');
-  await linkInput.clear();
+  await linkInput.fill('invalid');
   assert.equal(await linkSubmit.isDisabled(),true);
-  assert.deepEqual(await page.evaluate(async()=> (await (import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(storage=>storage.get('shelves')))).shelves.map(c=>c.id)),allCategoryIds);
-  await linkTrigger.click();
-  await page.locator('#link-add-menu [data-option-id="'+category.category.id+'"]').click();
-  await linkInput.fill(origin+'/full-link.PDF?token=1');
-  assert.equal(await page.locator('#link-kind').count(),0);
-  await linkSubmit.click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
-  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
-  assert.match(await linkTrigger.textContent(),/AI/);
-  const resultToast=page.locator('#add-toast');
-  assert.equal(await resultToast.isVisible(),true);
-  assert.equal(await resultToast.getAttribute('data-kind'),'success');
-  assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
-  const toastGeometry=await resultToast.evaluate(el=>{
-    const r=el.getBoundingClientRect();
-    return {fixed:getComputedStyle(el).position==='fixed',top:r.top,right:innerWidth-r.right};
-  });
-  assert.deepEqual(toastGeometry,{fixed:true,top:16,right:24});
-  // Success must not take focus, alter layout, or leave a permanent message.
-  await resultToast.waitFor({state:'hidden',timeout:3500});
-  assert.equal(await linkInput.evaluate(el=>document.activeElement===el),true);
-
-  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
-  // Duplicate input remains intact; Enter submits the next URL.
   await linkInput.fill(origin+'/full-link.PDF?token=1');
   await linkSubmit.click();
-  assert.match(await page.locator('#add-toast [data-toast-message]').textContent(),/已存在/);
+  await linkSubmit.filter({hasText:'已添加'}).waitFor();
+  assert.equal(await linkSubmit.isDisabled(),true);
   assert.equal(await linkInput.inputValue(),origin+'/full-link.PDF?token=1');
-  assert.equal(await resultToast.getAttribute('data-kind'),'error');
-  assert.equal(await resultToast.locator('[data-toast-error]').isVisible(),true);
-  await resultToast.locator('[data-toast-close]').click();
-  assert.equal(await resultToast.isVisible(),false);
+  await waitForAsync(page,async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='pdf'&&b.shelfId===shelfId),{url:origin+'/full-link.PDF?token=1',shelfId:category.category.id});
   await linkInput.fill(origin+'/plain-consecutive-link');
   await linkInput.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
-  assert.equal(await resultToast.getAttribute('data-kind'),'success');
-  assert.equal(await resultToast.locator('[data-toast-message]').textContent(),'添加成功');
-  assert.equal(await page.locator('#add-toast').count(),1);
-  await waitForAsync(page, async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
-  // New category is created atomically with the record, and becomes selected.
+  await linkSubmit.filter({hasText:'已添加'}).waitFor();
+  await waitForAsync(page,async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
   await linkTrigger.click();
-  await page.locator('#link-add-menu [data-option-id="__new_category__"]').click();
-  await page.locator('#link-new-category').fill('Link form category');
+  await linkPopup.locator('#add-category-picker [data-option-id="__new_category__"]').click();
+  await linkPopup.locator('#new-category-name').fill('Link form category');
   await linkInput.fill(origin+'/plain-new-link-category');
   await linkSubmit.click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
-  assert.match(await linkTrigger.textContent(),/Link form category/);
-  assert.equal(await page.locator('#link-new-category').isVisible(),false);
+  await linkSubmit.filter({hasText:'已添加'}).waitFor();
   await waitForAsync(page,async url=>{
     const {books,shelves}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves']));
     const c=shelves.find(c=>c.name==='Link form category');
     return c&&books.some(b=>b.url===url&&b.shelfId===c.id);
   },origin+'/plain-new-link-category');
-  console.log('PASS link form: independent category, button and Enter, clear/refocus, duplicates, atomic category and floating result toast');
-  // Browse the actual local directory using Chromium's native file listing,
-  // select a PDF, return to the library, and save only its durable file URL.
+  await linkPopup.close();
   const browseFile=join(temp,'Browse selected PDF.PDF');
   await writeFile(browseFile,normalPdf);
   const browseUrl=pathToFileURL(browseFile).href;
-  await page.locator('[data-add-method="local"]').click();
-  assert.equal(await page.locator('#link-url-field').isVisible(),false);
-  assert.equal(await page.locator('#local-pdf-empty').isVisible(),true);
-  assert.equal(await linkSubmit.isDisabled(),true);
-  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-local-pdf-empty.png')});
-  const browsePagePromise=context.waitForEvent('page');
-  await page.locator('#browse-local-pdf').click();
-  const browsePage=await browsePagePromise;
-  await browsePage.waitForURL(pathToFileURL(temp+'/').href);
+  const browsePage=await context.newPage();
+  await browsePage.goto(pathToFileURL(temp+'/').href);
   await browsePage.getByRole('link',{name:'Browse selected PDF.PDF',exact:true}).click({noWaitAfter:true});
-  await page.locator('#local-pdf-selection').waitFor({state:'visible'});
-  assert.equal(await page.locator('#local-pdf-name').textContent(),'Browse selected PDF.PDF');
-  assert.match(await page.locator('#local-pdf-path').textContent(),/Browse selected PDF.PDF$/);
-  if(shots) await page.locator('.library-add-panel').screenshot({path:join(shots,'add-local-pdf-selected.png')});
-  assert.equal(await page.locator('#add-link-fields').isVisible(),true);
-  assert.equal(await page.evaluate(async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url),browseUrl),false);
-  await page.locator('#link-add-menu .category-trigger').click();
-  await page.locator('#link-add-menu [data-option-id="reading"]').click();
-  await page.locator('#link-submit').click();
-  await page.locator('#local-pdf-empty').waitFor({state:'visible'});
-  assert.equal(await linkSubmit.isDisabled(),true);
+  await browsePage.waitForURL(browseUrl);
+  const localPopup=await context.newPage();
+  await localPopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await browsePage.bringToFront();
+  await localPopup.reload();
+  await localPopup.locator('#current-title').filter({hasText:/Browse selected PDF/i}).waitFor();
+  await localPopup.bringToFront();
+  await localPopup.locator('#add-category-picker .category-trigger').click();
+  await localPopup.locator('#add-category-picker [data-option-id="reading"]').click();
+  await localPopup.locator('#add-current').click();
   const browsed=await waitForAsync(page,async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),browseUrl);
   assert.equal(browsed.kind,'pdf');
   assert.equal(browsed.type,'local');
   await waitReady(browsed.id);
   await verifyCover(browsed.id);
-  console.log('PASS local PDF directory browse, selected file card, explicit category enrollment and real cover');
+  await localPopup.close();
+  await browsePage.close();
+  await page.bringToFront();
+  console.log('PASS popup URL and native local PDF enrollment, category, duplicates and cover');
   // The new title is saved on the original record and reflected in both UIs.
   await page.locator('.top-tab[data-view="records"]').click();
   await page.locator('#search').fill('Full add test A');
@@ -1065,10 +1062,10 @@ try {
     await page.waitForFunction(({theme,expected})=>{
       if(document.documentElement.dataset.theme!==theme)return false;
       const controls=[...document.querySelectorAll(
-        '#view-records .record-read,#view-records .record-status-menu summary,#view-records .record-more-menu summary,#category-filter .category-trigger,.library-about-entry > .outline'
+        '#category-filter .category-trigger,.library-about-entry > .outline'
       )].filter(el=>el.getClientRects().length>0 && (theme==='dark'||!el.closest('.library-about-entry')));
       const active=document.querySelector('.library-tabs .top-tab.active');
-      return controls.length>=(theme==='dark'?6:4) && active &&
+      return controls.length>=(theme==='dark'?3:1) && active &&
         getComputedStyle(active).backgroundColor===(theme==='dark'?expected.background:'rgb(233, 225, 244)') &&
         controls.every(el=>{
           const css=getComputedStyle(el);
@@ -1096,7 +1093,7 @@ try {
       const canvas=style('body').backgroundColor;
       const panel=style('#view-records');
       const control=style('.record-read');
-      const controls=['.record-read','.record-status-menu summary','.record-more-menu summary','#category-filter .category-trigger','.library-about-entry .outline'];
+      const controls=['#category-filter .category-trigger','.library-about-entry .outline'];
       const palette=controls.filter(selector=>theme==='dark'||!selector.startsWith('.library-about-entry')).map(selector=>style(selector));
       const row=style('.record-row'), group=style('.record-rows');
       const rows=[...document.querySelectorAll('.record-row')];
@@ -1107,19 +1104,19 @@ try {
         panel:panel.backgroundColor,
         panelBorder:panel.borderTopWidth==='1px' && panel.borderRadius==='12px',
         headerMatches:style('.records-header').backgroundColor===panel.backgroundColor,
-        branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color && s.borderTopColor===control.borderTopColor),
+        branded:palette.every(s=>s.backgroundColor===control.backgroundColor && s.color===control.color),
         active:style('.library-tabs .top-tab.active').backgroundColor===(theme==='dark'?control.backgroundColor:'rgb(233, 225, 244)'),
         control:control.backgroundColor,
         threeLayers:new Set([canvas,panel.backgroundColor,control.backgroundColor]).size===3,
         flat:row.backgroundColor==='rgba(0, 0, 0, 0)' && group.backgroundColor==='rgba(0, 0, 0, 0)' && row.borderTopWidth==='0px' && group.borderTopWidth==='0px' && row.borderRadius==='0px',
         divider:rows.length>1 && rows.every((row,i)=>getComputedStyle(row).borderBottomWidth===(i===rows.length-1?'0px':'1px')),
-        equalRecordButtons:buttons.every(([a,b])=>Math.abs(a.width-b.width)<1 && Math.abs(a.height-b.height)<1),
+        quietStatus:buttons.every(([a,b])=>a.width>0 && b.width>0) && style('.record-status-menu summary').backgroundColor==='rgba(0, 0, 0, 0)' && style('.record-more-menu summary').backgroundColor==='rgba(0, 0, 0, 0)',
         compact:style('.record-read').minWidth==='0px' && style('.record-status-menu summary').minWidth==='0px',
         equalButtons:headerButtons.length===2 && Math.abs(headerButtons[0].width-headerButtons[1].width)<1 && headerButtons[0].height===headerButtons[1].height,
         canvas
       };
     },theme);
-    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,equalRecordButtons:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(239, 237, 242)'});
+    assert.deepEqual(layout,{unified:true,panel:theme==='dark'?'rgb(38, 32, 51)':'rgb(255, 255, 255)',panelBorder:true,headerMatches:true,branded:true,active:true,control:theme==='dark'?'rgb(57, 41, 79)':'rgb(240, 234, 251)',threeLayers:true,flat:true,divider:true,quietStatus:true,compact:true,equalButtons:true,canvas:theme==='dark'?'rgb(23, 19, 33)':'rgb(239, 237, 242)'});
     const status=page.locator('.record-status-menu').first();
     await status.locator('summary').click();
     const menu=await status.locator('.reading-menu-panel').evaluate(el=>({
@@ -1140,7 +1137,7 @@ try {
     const actionPanel=menuCard.locator('.card-action-panel');
     const menuTheme=await actionPanel.evaluate(panel=>{
       const danger=panel.querySelector('.danger');
-      const selected=panel.querySelector('.selected');
+      const selected=panel.closest('.record-card').querySelector('.record-status-menu .selected');
       const expected=document.createElement('span');
       expected.style.color='var(--danger)';
       expected.style.backgroundColor='var(--accent-pale)';
@@ -1361,22 +1358,8 @@ try {
   assert.equal(await noAccess.locator('#cover-authorization-dialog').isVisible(),false);
   assert.equal(await noAccess.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
   await noAccess.close();
-  await page.locator('[data-view="add"]').click();
-  await page.locator('[data-add-method="link"]').click();
-  const ungrantedPdf='https://example.invalid/no-permission.pdf';
-  await page.locator('#online-url').fill(ungrantedPdf);
-  assert.equal(await page.locator('#link-kind').count(),0);
-  await page.locator('#link-add-menu .category-trigger').click();
-  await page.locator('#link-add-menu [data-option-id="reading"]').click();
-  await page.locator('#link-submit').click();
-  await page.waitForFunction(()=>document.querySelector('#online-url').value===''&&document.querySelector('#link-submit').disabled);
-  await waitForAsync(page, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['coverStatuses'])).then(s=>{
-    const b=s.books.find(b=>b.url===url);
-    return b&&s.coverStatuses?.[b.id]?.state==='permission-required';
-  }),ungrantedPdf);
-  assert.equal(await page.locator('#cover-authorization-dialog').isVisible(),false);
-  assert.equal(await page.evaluate(()=>chrome.permissions.contains({origins:['https://example.invalid/*']})),false);
-  console.log('PASS no permission prompts during ungranted popup and library enrollment');
+  assert.equal(await page.locator('#view-add').count(),0);
+  console.log('PASS no permission prompts during ungranted popup enrollment');
   const beforeLanguage=await page.evaluate(()=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])));
   await page.locator('#open-settings').click();
   await page.locator('#ui-language .category-trigger').click();

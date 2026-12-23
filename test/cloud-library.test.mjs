@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudLibrary,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {getReadingStatus,promoteReadingStatus,updateReadingStatus} from '../src/reading-status.mjs';
 const clone=structuredClone;
 const category={id:crypto.randomUUID(),name:'Books'};
 const book=(url,extra={})=>({id:crypto.randomUUID(),tracked:true,kind:'pdf',type:'online',url,title:'Book',shelfId:category.id,firstOpenedAt:1,lastOpenedAt:1,openCount:1,readSeconds:0,...extra});
@@ -155,6 +156,138 @@ test('remote reset while offline does not strand existing local PDFs behind an i
   assert.equal(a.data.books.length,2);
 });
 
+test('clear retaining consent and cursor retries only edited rows and settles absent deletes',async()=>{
+  const f=fixture(),books=Array.from({length:23},(_,i)=>book('https://example.test/clear-'+i+'.pdf',{shelfId:'reading'}));
+  const a=f.device({books,shelves:base().shelves});
+  await a.sync({consent:true});await a.sync();
+  const server=f.accounts.get('a'),cursor=a.data[LIBRARY_KEY].cursor;
+  await a.sync({mode:'off'});
+  server.rows.clear(); // Console clear keeps the monotonic sequence and consent.
+  for(const b of a.data.books.slice(0,21)){b.title='Edited';b.libraryFieldTimes={title:200};}
+  await a.remove(books[21].id,300);
+  const added=book('https://example.test/new.pdf',{shelfId:'reading'});
+  a.data.books.push(added);
+  f.calls.length=0;
+  await a.sync();
+  const batches=f.calls.filter(c=>c.op==='push').map(c=>c.body.changes);
+  assert.ok(batches.every(batch=>batch.length<=20));
+  const changes=batches.flat(),retries=changes.filter(c=>c.base_revision===0&&c.payload?.title==='Edited');
+  assert.equal(retries.length,21);
+  for(const retry of retries){
+    assert.notEqual(retry.mutation_id,changes.find(c=>c.key===retry.key&&c.base_revision===1).mutation_id);
+    assert.deepEqual(retry.field_times,{title:200});
+  }
+  assert.equal(changes.filter(c=>c.payload===null).length,1);
+  assert.equal(changes.filter(c=>c.payload?.url===added.url).length,1);
+  assert.equal(server.rows.size,22);
+  assert.ok(!changes.some(c=>c.payload?.url===books[22].url));
+  assert.equal(a.data[LIBRARY_KEY].cursor,cursor);
+  assert.deepEqual(a.data[LIBRARY_KEY].pending,{});
+  assert.deepEqual(a.data[LIBRARY_KEY].deletes,{});
+  f.calls.length=0;
+  await a.sync();
+  assert.equal(a.data.books.length,23);
+  assert.ok(!f.calls.some(c=>c.op==='push'));
+});
+
+test('a restarted peer consumes a recreated row even when its revision is lower or reused',async()=>{
+  for(const oldRevision of [1,2]){
+    const f=fixture(),books=['changed','unchanged'].map(name=>book('https://example.test/'+name+'.pdf',{shelfId:'reading'}));
+    const a=f.device({books,shelves:base().shelves}),b=f.device();
+    await a.sync({consent:true});
+    if(oldRevision===2){a.data.books[0].title='Before clear';await a.sync();}
+    await b.sync();
+    const server=f.accounts.get('a'),old=[...server.rows.values()][0];
+    const id=b.data.books.find(b=>b.url===old.payload.url).id;
+    assert.equal(old.revision,oldRevision);
+    server.rows.clear();
+    a.data.books[0].title='Recreated';
+    await assert.rejects(a.sync({request:(op,body)=>{
+      if(op==='push'&&body.changes[0].base_revision===0)f.lose();
+      return f.request('a',op,body);
+    }}),/response lost/);
+    const current=server.rows.get(old.key);
+    assert.equal(current.revision,1);assert.ok(current.sequence>old.sequence);
+    assert.notEqual(current.mutation_id,old.mutation_id);
+    const writer=f.device(a.data),peer=f.device(b.data);
+    f.calls.length=0;
+    await writer.sync();await peer.sync();await peer.sync();
+    assert.equal(peer.data.books.find(b=>b.id===id).title,'Recreated');
+    assert.equal(peer.data.books.length,2);
+    assert.deepEqual(writer.data[LIBRARY_KEY].pending,{});
+    assert.equal(peer.data[LIBRARY_KEY].known[old.key].mutation_id,current.mutation_id);
+    assert.ok(!f.calls.some(c=>c.op==='push'));assert.equal(server.rows.size,1);
+  }
+});
+
+test('a recreated row merges a newer offline field without overwriting independent changes',async()=>{
+  const f=fixture(),pdf=book('https://example.test/edit.pdf',{shelfId:'reading',libraryFieldTimes:{title:100,reading_status:100}});
+  const a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});a.data.books[0].title='Original';await a.sync();await b.sync();
+  f.accounts.get('a').rows.clear();
+  Object.assign(a.data.books[0],{title:'Remote',readingStatus:'finished',libraryFieldTimes:{title:200,reading_status:300}});
+  Object.assign(b.data.books[0],{title:'Local',libraryFieldTimes:{title:400,reading_status:100}});
+  await a.sync();
+  f.calls.length=0;
+  await b.sync();await a.sync();
+  assert.deepEqual(f.calls.filter(c=>c.op==='push').map(c=>c.body.changes[0].base_revision),[1]);
+  for(const device of [a,b]){
+    assert.equal(device.data.books[0].title,'Local');
+    assert.equal(device.data.books[0].readingStatus,'finished');
+    assert.deepEqual(device.data.books[0].libraryFieldTimes,{title:400,reading_status:300});
+  }
+});
+
+test('a stale pull cannot undo a newer acknowledged creation with a lower revision',async()=>{
+  const f=fixture(),a=f.device({books:[book('https://example.test/stale.pdf',{shelfId:'reading'})],shelves:base().shelves});
+  await a.sync({consent:true});a.data.books[0].title='Old';await a.sync();
+  const server=f.accounts.get('a'),old=[...server.rows.values()][0];
+  server.rows.clear();a.data.books[0].title='New';await a.sync();
+  assert.ok(old.sequence>a.data[LIBRARY_KEY].cursor);
+  f.calls.length=0;
+  await a.sync({request:(op,body)=>op==='list'?{records:[old],next_cursor:old.sequence,has_more:false}:f.request('a',op,body)});
+  assert.equal(a.data.books[0].title,'New');
+  assert.equal(a.data[LIBRARY_KEY].known[old.key].sequence,server.rows.get(old.key).sequence);
+  assert.ok(!f.calls.some(c=>c.op==='push'));
+});
+
+test('a real tombstone racing a post-clear retry wins over a stale edit',async()=>{
+  const f=fixture(),pdf=book('https://example.test/delete.pdf',{shelfId:'reading'});
+  const a=f.device({books:[pdf],shelves:base().shelves});
+  await a.sync({consent:true});await a.sync();
+  const server=f.accounts.get('a');
+  server.rows.clear();
+  a.data.books[0].title='Edited';
+  let pushes=0;
+  await a.sync({request:async(op,body)=>{
+    if(op==='push'&&++pushes===2){
+      const key=body.changes[0].key;
+      server.rows.set(key,{key,payload:null,deleted_at:300,revision:2,sequence:++server.seq,mutation_id:crypto.randomUUID(),updated_at:300});
+    }
+    return f.request('a',op,body);
+  }});
+  assert.equal(pushes,2);assert.equal(a.data.books.length,0);
+  assert.deepEqual(a.data[LIBRARY_KEY].pending,{});
+});
+
+test('absent conflicts cannot retry a create indefinitely or bypass account checks',async()=>{
+  for(const scenario of ['missing','invalid','switch']){
+    const f=fixture(),pdf=book('https://example.test/clear.pdf',{shelfId:'reading'});
+    const a=f.device({books:[pdf],shelves:base().shelves});
+    await a.sync({consent:true});await a.sync();
+    a.data.books[0].title='Edited';
+    let active=true,pushes=0;
+    await assert.rejects(a.sync({active:async()=>active,request:async(op,body)=>{
+      if(op!=='push')return f.request('a',op,body);
+      if(++pushes>2)throw Error('unbounded retry');
+      if(scenario==='switch')active=false;
+      return {results:[{key:body.changes[0].key,status:'conflict',...(scenario==='invalid'?{}:{record:null})}]};
+    }}),scenario==='switch'?/Account changed/:/Missing cloud library record/);
+    assert.equal(pushes,scenario==='missing'?2:1);
+    assert.equal(a.data.books[0].title,'Edited');
+  }
+});
+
 test('legacy cloud local record with null URL is backfilled without changing identity',async()=>{
   const f=fixture(),local=book('file:///private/legacy.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves});
   await a.sync({consent:true});await a.sync();
@@ -208,6 +341,18 @@ test('PDF metadata is restored on a fresh profile and advances independently of 
   assert.equal(b.data.books[0].cloudPdfMetadata.coverId,row.pdf_metadata.cover_id);
   assert.equal(server.rows.size,1);
   assert.equal(row.revision,1);
+});
+
+test('a metadata-only sequence advance cannot override an unsent title edit',async()=>{
+  const f=fixture(),pdf=book('https://example.test/metadata-rename.pdf',{shelfId:'reading',libraryFieldTimes:{title:100}});
+  const a=f.device({books:[pdf],shelves:base().shelves});
+  await a.sync({consent:true});await a.sync();
+  const server=f.accounts.get('a'),row=[...server.rows.values()][0];
+  row.pdf_metadata={page_count:100,cover_id:crypto.randomUUID()};row.sequence=++server.seq;
+  a.data.books[0].title='Local edit'; // The local timestamp ties the previous operation.
+  await a.sync();
+  assert.equal(a.data.books[0].cloudPdfMetadata.coverId,row.pdf_metadata.cover_id);
+  assert.equal(server.rows.get(row.key).payload.title,'Local edit');
 });
 
 test('newer same-field offline edits win, independent fields retain their own times',async()=>{
@@ -456,4 +601,21 @@ test('pause and resume preserve catalog identity and local records',async()=>{
   await a.sync();
   assert.deepEqual(a.data.books.map(b=>b.url),[local.url]);
   assert.equal(a.data[LIBRARY_KEY].cursor,before.cursor);
+});
+
+test('automatic reading syncs and a later manual unread reset survives old PDF progress on another device',async()=>{
+  const f=fixture(),pdf=book('https://example.test/status.pdf',{libraryFieldTimes:{reading_status:1}});
+  const a=f.device({books:[pdf],shelves:base().shelves}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  assert.equal(getReadingStatus(b.data.books[0]),'unread');
+  b.data.books[0]=promoteReadingStatus({...b.data.books[0],progress:{page:2,operationAt:100}},b.data.books[0],100);
+  await b.sync();await a.sync();
+  assert.equal(getReadingStatus(a.data.books[0]),'reading');
+  a.data.books=updateReadingStatus(a.data.books,a.data.books[0].id,'unread',200);
+  await a.sync();await b.sync();
+  assert.equal(getReadingStatus(b.data.books[0]),'unread');
+  assert.equal(b.data.books[0].progress.page,2);
+  assert.equal(getReadingStatus({...b.data.books[0],progress:{page:3,operationAt:201}}),'reading');
+  const fresh=f.device();await fresh.sync();
+  assert.equal(getReadingStatus({...fresh.data.books[0],progress:{page:2,operationAt:100}}),'unread');
 });

@@ -1,3 +1,4 @@
+import {promoteReadingStatus} from './reading-status.mjs';
 import {readerPolicyFromSettings} from './reader/policy.mjs';
 import {entitlementLimits} from './cloud-entitlements.mjs';
 import {createRecordStore,bookKey} from './record-store.mjs';
@@ -5,7 +6,8 @@ import {ACCOUNT_KEY,cloudCredential,sameCredential} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
 import {validPage,pageProgress,validOperationTime} from './pdf-progress.mjs';
 
-export const CLOUD_KEY='ornaCloudProgressV1';
+import {CLOUD_KEY,applyReadingReset,validatedReset,resetHeaders} from './reading-reset.mjs';
+export {CLOUD_KEY};
 const API='https://swordlab.dev/api/orna/v1/';
 const keyPattern=/^[A-Za-z0-9_-]{43}$/;
 export function cloudPdfUrl(book){
@@ -75,7 +77,7 @@ function createProgressIndex(){
 function validRemote(r){
   return r&&typeof r.key==='string'&&keyPattern.test(r.key)&&validPage(r.page)&&Number.isSafeInteger(r.revision)&&r.revision>=1&&(r.operation_at==null||validOperationTime(r.operation_at));
 }
-export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,onSettingsInvalidated=()=>{},authorizedFetch=(url,opts)=>fetcher(url,opts)}={}){
+export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pdfMetadata,cache,onSettingsInvalidated=()=>{},authorizedFetch=(url,opts)=>fetcher(url,opts)}={}){
   const storage=browser.storage.local;
   const records=createRecordStore(storage);
   const progressIndex=createProgressIndex();
@@ -83,9 +85,9 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     const c=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
     return cloudCredential(c);
   };
-  async function request(path,c,body,signal){
+  async function request(path,c,body,signal,version){
     signal?.throwIfAborted();
-    const res=await authorizedFetch(API+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+c.token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)},c);
+    const res=await authorizedFetch(API+path,{method:body===undefined?'GET':'POST',headers:{...resetHeaders(version),Authorization:'Bearer '+c.token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)},c);
     signal?.throwIfAborted();
     if(res.status===401)return null;
     if(res.status===400&&path==='library/list'){
@@ -118,7 +120,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(useCachedSettings&&!attach&&pdfStorage){
       const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
       const scope=await pdfStorage.sessionScope();
-      if(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
+      if(scope&&!cfg?.readingReset?.clearing&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
         signal?.throwIfAborted();
         const state=cfg.mode==='off'?'disabled':Object.hasOwn(providers,cfg.mode)?'enabled':'unsupported';
         return {state,mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
@@ -130,6 +132,19 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     const {user_id:userId,sync_mode:mode,updated_at:updatedAt}=remote;
     let cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
     if(cfg&&cfg.userId!==userId&&!attach)return {state:'account-changed',mode};
+    const reset=validatedReset(remote,c,cfg?.userId===userId?cfg.readingReset:null);
+    if(reset){
+      if(cfg&&cfg.userId!==userId)return {state:'account-changed',mode};
+      if(cfg?.readingReset?.version!==reset.version){
+        cfg={...fresh(userId,mode,updatedAt),readingReset:reset};
+        await applyReadingReset({browser,records,cache,pdfStorage,cfg,assertActive:async()=>{
+          if(!sameCredential(await credential(),c))throw Error('Account changed during reading reset');
+          signal?.throwIfAborted();
+        }});
+      }
+      if(reset.clearing)return {state:'unavailable',mode};
+      cfg={...cfg,readingReset:reset};
+    }
     if(attach&&mode!=='orna_cloud')return {state:mode==='off'?'disabled':'unsupported',mode};
     if(!cfg||cfg.userId!==userId){
       cfg=fresh(userId,mode,updatedAt);
@@ -161,7 +176,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
   const publicStatus=({state,mode,lastSyncAt})=>({state,mode,lastSyncAt:lastSyncAt||null});
   const active=async p=>{const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];return sameCredential(await credential(),p.c)&&cfg?.userId===p.userId;};
   const librarySync=(p,options)=>library.sync({userId:p.userId,mode:p.mode,settingsUpdatedAt:p.cfg.settingsUpdatedAt,active:()=>active(p),
-    request:(op,body)=>request('library/'+op,p.c,body,options.signal),...options});
+    request:(op,body)=>request('library/'+op,p.c,body,options.signal,p.cfg.readingReset?.version),...options});
   const status=async(signal,{refresh=false}={})=>{
     const p=await prepare({signal,useCachedSettings:!refresh});
     if(library&&p.userId&&p.state==='disabled')await librarySync(p,{signal});
@@ -249,7 +264,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const active=async()=>{const current=(await storage.get(CLOUD_KEY))[CLOUD_KEY];return sameCredential(await credential(),c)&&current?.userId===userId;};
     if(!await active())return {state:'signed-out'};
-    const pulled=await request('progress/pull',c,{keys:batch.map(e=>e.key)},signal);
+    const pulled=await request('progress/pull',c,{keys:batch.map(e=>e.key)},signal,cfg.readingReset?.version);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
     const remote=new Map(pulled.records.map(r=>[r.key,r])),known=Object.fromEntries(Object.entries(cfg.known||{}).filter(([key,value])=>{const entry=index.byKey.get(key);return entry&&entry.id===value?.bookId;}));
@@ -277,7 +292,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       if(differentPage||differentTime||guard){
         const next={...book,progress,...(guard?{nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}:{})};
         if(differentPage)delete next.nativeProgressSample;
-        replacements.set(book.id,next);
+        replacements.set(book.id,promoteReadingStatus(next,book));
       }
       acknowledge(entry,r);
     };
@@ -323,7 +338,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       const durablePending={...cfg.pending};
       for(const change of changes)durablePending[change.key]=pending[change.key];
       await storage.set({[CLOUD_KEY]:{...cfg,known:durableKnown,pending:durablePending}});
-      const pushed=await request('progress/push',c,{changes},signal);
+      const pushed=await request('progress/push',c,{changes},signal,cfg.readingReset?.version);
       if(!pushed)return {state:'signed-out'};
       if(!Array.isArray(pushed.results)||pushed.results.length!==changes.length||new Set(pushed.results.map(r=>r.key)).size!==changes.length)throw Error('Invalid cloud response');
       for(const result of pushed.results){

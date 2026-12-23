@@ -4,6 +4,8 @@ This workflow runs for Windows-relevant PR changes, explicit dispatch, and every
 for self-hosted Windows extensions outside Edge Add-ons:
 https://learn.microsoft.com/en-us/deployedge/microsoft-edge-manage-extensions-webstore
 
+The standalone workflow qualifies Edge and Chrome separately; release-gate calls require both browsers. Each browser gets a separate disposable signing identity and R2 namespace, native job and cleanup job.
+
 The experiment tests whether the normal install-source and allowlist policies
 are sufficient on an unmanaged Windows hosted runner. It does not join a domain,
 enroll MDM, disable extension verification, enable Developer mode, force-install,
@@ -59,8 +61,8 @@ The shared native acceptance now requires five immediate consecutive signed CRX 
 Dispatch the same Windows workflow with `windows11=true` to use GitHub's
 `windows-11-arm` hosted client-OS runner. The workflow checks the actual OS
 caption, workstation product type and runner architecture and retains
-`runner-identity.json` alongside the same real Edge acceptance evidence.
-The standard x64 Server 2025 release gate and scoped PR coverage are unchanged.
+`runner-identity.json` alongside the same real browser acceptance evidence, separately for Edge and Chrome.
+The standard x64 Server 2025 release gate requires both browsers; qualification also runs in scoped PRs and explicit dispatches. The Windows 11 ARM64 qualification passed in run 50433429537. It does not establish Windows 11 x64 client compatibility.
 This qualification covers Windows 11 ARM64, not a separate Windows 11 x64
 desktop; it must pass the native test and cleanup without exceptions.
 

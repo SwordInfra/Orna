@@ -16,12 +16,13 @@ export function parseDirectReader(raw,base){
     return /^[A-Za-z0-9_-]{1,128}$/.test(bookId)&&/^[A-Za-z0-9_-]{1,128}$/.test(accessId)?{bookId,accessId}:null;
   }catch{return null;}
 }
-export const readerPage=(raw,base)=>raw===base||Boolean(parseDirectReader(raw,base));
+export const readerPage=(raw,base)=>Boolean(parseDirectReader(raw,base));
 export function createCloudReaderHandoffs(now=Date.now){
   const pending=new Map();
   const prune=()=>{for(const [key,value] of pending)if(value.expires<=now())pending.delete(key);};
   const key=(id,access)=>JSON.stringify([id,access]);
   return {
+    clear(){pending.clear();},
     put(id,access,source){prune();if(pending.size>=32)pending.delete(pending.keys().next().value);pending.set(key(id,access),{source,expires:now()+30000});},
     take(id,access){prune();const k=key(id,access),value=pending.get(k);pending.delete(k);return value?.source??null;}
   };

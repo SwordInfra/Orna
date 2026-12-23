@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {periodsForDay} from '../src/reading-activity.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
-import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -17,18 +18,22 @@ import {tmpdir} from 'node:os';
 const root=await mkdtemp(join(tmpdir(),'orna-account-isolation-'));
 const extension=join(root,'extension'),profile=join(root,'profile');
 let context,commercial=null;
-let online=true,mode='orna_cloud';
+let online=true,mode='orna_cloud',reset;
 const requests=[];
 let cloudRows=[],releaseCovers,coverGate,failedCover=false,coverAttempts=0,cloudJpeg;
 const server=createServer(async(req,res)=>{
   const user=req.headers.authorization==='Bearer '+'a'.repeat(43)?'A':req.headers.authorization==='Bearer '+'b'.repeat(43)?'B':req.headers.authorization==='Bearer '+'c'.repeat(43)?'C':req.headers.authorization==='Bearer '+'d'.repeat(43)?'D':null;
   requests.push({path:req.url,user});
-  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
+  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type,x-orna-reset-version','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   if(req.method==='OPTIONS')return json({});
   if(commercial&&await commercial.handle(req,json,user))return;
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
-  if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1});
+  if(req.url==='/api/orna/v1/reading-activity/sync'){
+    let body='';for await(const part of req)body+=part;const input=JSON.parse(body);
+    return json({reset_version:user==='A'&&reset?reset.version:0,summaries:user==='A'&&!reset?periodsForDay(input.date).map(period=>({period,read_seconds:120,active_days:1})):[],...(input.mutation_id?{ack:input.mutation_id}:{})});
+  }
+  if(req.url==='/api/orna/v1/settings')return json({user_id:user,sync_mode:mode,updated_at:1,...(user==='A'&&reset?{reading_reset:reset}:{})});
   if(req.url==='/api/orna/v1/account/heartbeat')return json({enabled:true});
   if(req.url==='/api/orna/v1/account/me')return json({user:{id:user,name:user,email:user+'@test.invalid'}});
   if(user==='C'&&req.url==='/api/orna/v1/library/list'){
@@ -85,6 +90,7 @@ try{
   assert.equal((await books()).length,0);
   let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
   await firstLogin.locator('#category-filter .category-trigger').waitFor();
+  assert.equal(await firstLogin.locator('[data-view=activity]').isVisible(),false);
   firstLogin=await setFixtureCredential(firstLogin,{user:{id:'A',name:'A',email:'A@test.invalid'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:A',expiresAt:Date.now()+3600000});
   const status=await waitForAsync(firstLogin,async()=>{
     const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
@@ -107,6 +113,72 @@ try{
   const library=await context.newPage();await library.goto(origin+'/src/library.html');
   const second=await context.newPage();await second.goto(origin+'/src/library.html');
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
+  {
+    const page=library;
+    await page.setViewportSize({width:1280,height:720});
+    // Activity is a signed-in peer library page: the navigation remains on the left,
+    // the dashboard alone scrolls, and My Records retains its existing layout.
+    assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
+    assert.ok(await page.evaluate(()=>{
+      const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
+      return tabs.length===2&&tabs.every(tab=>tab.width>0&&tab.height>0)&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right;
+    }),'signed-in tabs are aligned vertically');
+    await page.locator('[data-view="activity"]').click();
+    await page.locator('#activity-metrics .activity-value').nth(3).filter({hasText:'2 min'}).waitFor({timeout:20000});
+    assert.ok(requests.some(r=>r.path==='/api/orna/v1/reading-activity/sync'&&r.user==='A'));
+    await page.locator('#activity-metrics .activity-metric').nth(3).waitFor();
+    assert.equal(await page.locator('#view-records').isVisible(),false);
+    assert.equal(await page.locator('[data-view="activity"]').getAttribute('aria-selected'),'true');
+    assert.equal(await page.locator('[data-view="records"]').getAttribute('aria-selected'),'false');
+    assert.equal(await page.locator('.activity-bar-column').count(),30);
+    assert.ok(await page.evaluate(()=>{
+      const grid=document.querySelector('#activity-calendar'),scroll=grid.parentElement;
+      const cells=[...grid.querySelectorAll('.activity-cell')],rects=cells.map(cell=>cell.getBoundingClientRect());
+      const gridRect=grid.getBoundingClientRect(),scrollRect=scroll.getBoundingClientRect();
+      return Math.abs(gridRect.right-(scrollRect.right-3))<3
+        && Math.abs(Math.max(...rects.map(rect=>rect.right))-gridRect.right)<2
+        && rects.every(rect=>Math.abs(rect.width-rect.height)<1);
+    }),'desktop calendar fills available width with square day cells');
+    await page.locator('.activity-cell[data-date]').last().hover();
+    await page.locator('.activity-tooltip').filter({hasText:'2 min'}).waitFor();
+    await page.locator('.activity-bar-column').last().hover();
+    await page.locator('.activity-tooltip').filter({hasText:'2 min'}).waitFor();
+    assert.deepEqual(await page.locator('.activity-axis-label').allTextContents(),['0 sec','30 sec','1 min','1 min 30 sec','2 min']);
+    if(process.env.ORNA_UI_SCREENSHOTS){
+      await mkdir(process.env.ORNA_UI_SCREENSHOTS,{recursive:true});
+      await page.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-activity-trend-hover.png')});
+      await page.locator('.activity-cell[data-date]').last().hover();
+      await page.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-activity-calendar-hover.png')});
+    }
+    await page.locator('[data-period=year]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-period=year]').getAttribute('aria-pressed')==='true');
+    assert.equal(await page.locator('.activity-bar-column').count(),30);
+    await page.setViewportSize({width:1280,height:540});
+    const activityBounds=()=>page.evaluate(()=>{
+      const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+      const view=document.querySelector('#view-activity'),rect=view.getBoundingClientRect();
+      return {sidebar:nav.right<=rect.left,navTop:nav.top,navBottom:nav.bottom,scrollable:view.scrollHeight>view.clientHeight};
+    });
+    const activityBefore=await activityBounds();
+    assert.equal(activityBefore.sidebar,true);
+    assert.equal(activityBefore.scrollable,true);
+    const activityPane=await page.locator('#view-activity').boundingBox();
+    await page.mouse.move(activityPane.x+activityPane.width/2,activityPane.y+activityPane.height/2);
+    await page.mouse.wheel(0,10000);
+    await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
+    assert.deepEqual(await activityBounds(),activityBefore);
+    assert.equal(await page.evaluate(()=>window.scrollY),0);
+    await page.setViewportSize({width:600,height:680});
+    assert.ok(await page.evaluate(()=>{
+      const nav=document.querySelector('.library-tabs').getBoundingClientRect();
+      const view=document.querySelector('#view-activity').getBoundingClientRect();
+      return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth;
+    }));
+    await page.setViewportSize({width:1280,height:720});
+    await page.locator('[data-view="records"]').click();
+    assert.equal(await page.locator('#view-activity').isVisible(),false);
+    console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
+  }
   // Token expiry alone must not clear the two open views.
   await control.evaluate(async()=>{
     const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
@@ -120,6 +192,7 @@ try{
     await page.getByText('A secret',{exact:true}).first().waitFor({state:'detached'});
     await page.locator('#category-filter .category-trigger').waitFor();
     assert.equal(await page.getByText('A secret',{exact:true}).count(),0);
+    assert.equal(await page.locator('[data-view=activity]').isVisible(),false);
   }
   assert.equal((await books()).length,0);
   assert.equal((await send('open-record',{bookId:created.book.id})).ok,false);
@@ -140,6 +213,28 @@ try{
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);
   assert.equal((await books()).length,1);
   console.log('PASS real browser: offline identity, logout across open tabs, guest/account isolation, stale command rejection, same-account restoration');
+  // A is offline at clear time. Both open pages should refresh on reconnect.
+  reset={version:1,cleared_at:created.book.firstOpenedAt,clearing:false};
+  const fresh=await send('enroll-link',{title:'Offline addition',url:'https://example.test/after-clear'});
+  assert.ok(fresh.ok&&fresh.book.firstOpenedAt>reset.cleared_at,JSON.stringify(fresh));
+  online=true;
+  await waitForAsync(control,async()=>{
+    const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const status=await send({namespace:'orna-cloud',type:'sync'});
+    return status.state==='disabled';
+  },undefined,{timeout:20000,polling:300});
+  for(const page of [library,second]){
+    await page.getByText('A secret',{exact:true}).first().waitFor({state:'detached',timeout:10000});
+    await page.getByText('Offline addition',{exact:true}).first().waitFor({timeout:10000});
+  }
+  assert.deepEqual((await books()).map(b=>b.id),[fresh.book.id]);
+  const guest=await control.evaluate(async()=>{
+    const {libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+    const key=libraryStorageKey('guest','bookIndex');
+    return (await chrome.storage.local.get(key))[key];
+  });
+  assert.equal(guest.length,1);
+  console.log('PASS account clear across two open views, with offline enrollment and guest isolation');
   await library.close();await second.close();
   // A fresh identity has no records or cache. Hold both cloud GETs to
   // inspect the initial UI, fail one download, then exercise its retry.

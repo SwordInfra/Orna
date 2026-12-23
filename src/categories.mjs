@@ -36,7 +36,7 @@ function installLibraryPopover(root, trigger, panel, close) {
 /* Custom category dropdown, used on add-record forms.
  * The create-inline flow never leaves the popup nor changes the current file.
  */
-export function createCategoryPicker(mount, { getCategories, createCategory, onSelect, inline = false } = {}) {
+export function createCategoryPicker(mount, { getCategories, createCategory, onSelect, inline = false, recordIcon } = {}) {
   let value = 'reading';
   let open = false;
   let categories = [];
@@ -52,6 +52,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   chevron.className = 'category-chevron';
   chevron.textContent = '⌄';
   trigger.append(label, chevron);
+  if(recordIcon){trigger.prepend(recordIcon);chevron.hidden=true;root.dataset.recordCategory='true';}
   const panel = document.createElement('div');
   panel.className = 'category-popover';
   panel.hidden = true;
@@ -79,6 +80,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
     const selected = categories.find(c => c.id === value);
     if (!selected && categories.length) value = categories[0].id;
     label.textContent = categoryDisplayName(categories.find(c => c.id === value)) || t('选择类别');
+    if(recordIcon){trigger.title=label.textContent;trigger.setAttribute('aria-label',t('移动到类别')+' · '+label.textContent);trigger.classList.toggle('uncategorized',value==='reading');}
     choices.replaceChildren();
     for (const category of categories) {
       const option = document.createElement('button');
@@ -98,10 +100,12 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
     placement.position();
   }
   function setOpen(next) {
+    const changed=open!==next;
     open = next;
     panel.hidden = !next;
     trigger.setAttribute('aria-expanded', String(next));
     if (next) { input.value = ''; placement.position(); }
+    if(changed&&recordIcon)root.dispatchEvent(new root.ownerDocument.defaultView.CustomEvent('record-category-toggle',{bubbles:true}));
   }
   trigger.addEventListener('click', () => setOpen(!open));
   root.addEventListener('keydown', event => {

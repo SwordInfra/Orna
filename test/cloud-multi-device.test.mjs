@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {readerProgress,trackedReaderBook} from '../src/reader/progress.mjs';
-import {readerInitialObservation} from '../src/reader/observations.mjs';
+import {readerProgress} from '../src/reader/progress.mjs';
+import {createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
 import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from '../src/native-progress.mjs';
 
 const PDF_URL='https://example.test/book.pdf?q=1';
@@ -295,7 +295,15 @@ test('direct Reader observations converge across two devices, including a later 
   A.fault.offline=true;A.observe(5,2000);
   await assert.rejects(A.client.sync(),/offline/);
   // Reader can coalesce a quick turn away and back into one observation.
-  B.observe(20,3000);await B.client.sync();
+  let stamp=2900;
+  const samples=[];
+  const observations=createReaderObservations({now:()=>stamp,send:sample=>{
+    samples.push(sample);B.observe(sample.page,sample.operationAt);return {ok:true};
+  }});
+  observations.capture(21);stamp=3000;observations.capture(20);
+  observations.close({flush:true});
+  assert.deepEqual(samples,[{page:20,operationAt:3000}]);
+  await B.client.sync();
   assert.equal((await s.latest()).operation_at,3000);
   A.restart();A.fault.offline=false;await A.client.sync();
   assert.equal(A.page,20,'older offline action must not win by arriving later');
@@ -312,7 +320,6 @@ test('Reader local PDFs share cloud identity across paths without syncing the pa
   const key=await recordKey('u',A.data.books[0]);
   assert.equal(key,await recordKey('u',B.data.books[0]));
   assert.notEqual(A.data.books[0].url,B.data.books[0].url);
-  assert.equal(trackedReaderBook(A.data.books,A.data.books[0].url),A.data.books[0]);
   A.observe(9,1000);await A.client.sync();
   assert.equal(s.rows.has('u:'+key),false,'local progress setting is off');
   s.enableLocal('u');await A.client.sync();await B.client.sync();

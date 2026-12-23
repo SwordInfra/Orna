@@ -15,6 +15,7 @@ import {recordKey} from '../src/cloud-progress.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
+import {createReadingActivityFixture} from './reading-activity-http-fixture.mjs';
 
 const executable=process.env.ORNA_EDGE_EXECUTABLE||'/usr/bin/microsoft-edge-stable';
 const homes=[process.env.ORNA_EDGE_HOME_A,process.env.ORNA_EDGE_HOME_B];
@@ -44,6 +45,7 @@ function pdf(){
   return Buffer.from(content);
 }
 const fixture=pdf(), rows=new Map(), mutations=[], errors=[], offline=new Set(), apiRequests=[];
+const activity=createReadingActivityFixture(),activityRequests=[];
 const tokens=new Map([['a'.repeat(43),'A'],['b'.repeat(43),'B']]);
 const refreshTokens=new Map([['r'.repeat(43),'A'],['s'.repeat(43),'B']]);
 const blocked=device=>offline.has((device==='A'?'a':'b').repeat(43));
@@ -80,6 +82,15 @@ const server=createServer(async(req,res)=>{
       return json({enabled:true});
     }
     if(req.url==='/api/orna/v1/settings')return json({user_id:'u',sync_mode:mode,updated_at:modeRevision,sync_local_pdfs:localEnabled,store_online_pdfs:false});
+    // Reading Activity has its own account-level contract: authenticate and
+    // enforce offline behavior above, but never gate it on PDF/catalog mode.
+    if(req.url==='/api/orna/v1/reading-activity/sync'){
+      assert.equal(req.method,'POST');
+      let raw='';for await(const chunk of req){raw+=chunk;assert.ok(raw.length<=8192,'bounded activity request');}
+      const result=activity.sync(JSON.parse(raw));
+      activityRequests.push({device,mode});
+      return json(result);
+    }
     if(mode!=='orna_cloud')return json({error:'sync_mode_inactive'},409);
     // PDF bytes/cover storage is outside this local contract fixture.
     if(req.url.startsWith('/api/orna/v1/pdf-metadata/')||req.url.startsWith('/api/orna/v1/pdf/'))return json({error:'unavailable'},503);
@@ -241,6 +252,20 @@ async function sync(d){
     return state.syncState!=='syncing'&&state;
   },'in-flight cloud batch');
 }
+// A manual sync can join an automatic batch already using the previous
+// settings revision. A 409 mode-changed is a legitimate transient outcome,
+// not the final disabled state. Require a successful subsequent observation
+// of the authoritative mode; never accept mode-changed as a passing result.
+async function syncMode(d,expectedMode){
+  const expectedState=expectedMode==='off'?'disabled':'enabled';
+  let last;
+  return wait(async()=>{
+    last=await sync(d);
+    return last.state===expectedState&&last.mode===expectedMode&&last.syncState!=='error'&&last;
+  },'authoritative cloud mode '+expectedMode,60000).catch(error=>{
+    throw Error(error.message+' last '+JSON.stringify(last));
+  });
+}
 const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>x.books.find(b=>b.url===url)),source);
 async function viewerPage(d){
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
@@ -357,8 +382,8 @@ try{
   assert.equal(rows.get(key).page,finalPage,'idle B cannot overwrite A');
   passed('API outage, later offline reading wins concurrent revision and idle stale snapshot guard',{page:finalPage,competing});
   mode='off';modeRevision++;
-  assert.equal((await sync(A)).state,'disabled');
-  assert.equal((await sync(B)).state,'disabled');
+  await syncMode(A,'off');
+  await syncMode(B,'off');
   assert.equal(rows.get(key).page,finalPage);
   const offStart=apiRequests.length;
   await wait(()=>apiRequests.slice(offStart).some(r=>r.path==='/api/orna/v1/account/heartbeat'&&r.authenticated&&r.device==='A'),'authenticated heartbeat while Cloud Sync is Off',90000);
@@ -366,6 +391,8 @@ try{
   passed('authenticated online lease heartbeat is independent of Cloud Sync');
   passed('disabled mode preserves remote record');
   mode='orna_cloud';modeRevision++;
+  await syncMode(A,'orna_cloud');
+  await syncMode(B,'orna_cloud');
   const local=join(temp,'local-only.pdf');
   await writeFile(local,fixture);
   const localUrl=pathToFileURL(local).href;
@@ -438,8 +465,8 @@ try{
   passed('eligible native local PDF forward/backward offline reading and automatic remote convergence',{page:localBack});
   // Off is a pause of the same consented account catalog, not a reset.
   mode='off';modeRevision++;
-  assert.equal((await sync(A)).state,'disabled');
-  assert.equal((await sync(B)).state,'disabled');
+  await syncMode(A,'off');
+  await syncMode(B,'off');
   const pausedCatalog=JSON.stringify([...catalog]);
   const pausedProgress=JSON.stringify([...rows]);
   const pausedUrl=origin+'/while-paused';
@@ -453,12 +480,16 @@ try{
   const pausedOperation=(await book(A)).progress.operationAt;
   await pausedReader.tab.close();
   assert.equal((await sync(A)).state,'disabled');
+  // The manual refresh schedules the independently authenticated activity
+  // endpoint even while ordinary catalog/progress synchronization is Off.
+  await wait(()=>activityRequests.some(request=>request.device==='A'&&request.mode==='off'),'Reading Activity sync while Cloud Sync is Off',45000);
+  passed('signed-in Reading Activity remains available with Cloud Sync Off');
   assert.equal(JSON.stringify([...catalog]),pausedCatalog);
   assert.equal(JSON.stringify([...rows]),pausedProgress);
   assert.equal(await book(A,cUrl),undefined);
   assert.ok(await book(B,cUrl));
   mode='orna_cloud';modeRevision++;
-  await sync(A);await sync(B);
+  await syncMode(A,'orna_cloud');await syncMode(B,'orna_cloud');
   await wait(async()=>{
     const [added,renamed,removed,read]=await Promise.all([book(B,pausedUrl),book(B,sharedUrl),book(B,cUrl),book(B)]);
     return added?.title==='Added while paused'&&renamed?.title==='Renamed while paused'&&!removed&&read?.progress?.page===pausedPage;

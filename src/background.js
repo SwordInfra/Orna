@@ -27,7 +27,7 @@ const ready=(async()=>{
   return version;
 })();
 const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready});
-installReaderRuntime(chrome,ready);
+installReaderRuntime(chrome,ready,accountClient);
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.namespace!=='orna-schema'||message.type!=='ready'||sender.id!==chrome.runtime.id||!sender.url?.startsWith(chrome.runtime.getURL('src/')))return false;
   ready.then(version=>reply({ok:true,version}),()=>reply({ok:false,error:'schema_unavailable'}));

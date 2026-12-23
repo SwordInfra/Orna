@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'test/upgrade-retention*'
       - 'test/production-cross-runner.mjs'
+      - 'test/edge-startup*.mjs'
       - 'test/linux-chrome-native.mjs'
       - 'test/chrome-acceptance-wait*.mjs'
       - 'test/native-pdf-fixture.mjs'

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitReaderScale,readerDocumentTitle} from '../src/reader/model.mjs';
+import {fitReaderScale,readerDocumentTitle,readerScale} from '../src/reader/model.mjs';
 import {createToolbarVisibility} from '../src/reader/toolbar.mjs';
 
 test('fit uses the available reading width, not the unscaled PDF point width',()=>{
@@ -24,4 +24,15 @@ test('toolbar hides after inactivity, reveals near the top, stays while interact
   held=false;bar.release();assert.ok(job);job();assert.equal(visible,false);
   bar.show();bar.close();assert.equal(job,undefined);
   assert.deepEqual(changes,[true,false,true,false,true]);
+});
+
+test('automatic reading size preserves margins and a document-relative maximum; width remains explicit',()=>{
+  assert.equal(readerScale('auto',612,792,1600,900),2);
+  assert.equal(readerScale('auto',612,792,1100,800),935/612);
+  assert.equal(readerScale('auto',612,792,390,800),350/612);
+  assert.equal(readerScale('auto',792,612,1600,900),Math.min(1560/792,856/612,2));
+  assert.equal(readerScale('width',612,792,1600,900),1560/612);
+  assert.equal(readerScale('page',612,792,1600,900),856/792);
+  assert.equal(readerScale('auto',300,500,1600,900),2);
+  assert.ok(readerScale('auto',612,792,1100,800)<readerScale('width',612,792,1100,800));
 });

@@ -1,55 +1,67 @@
-import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,cloudCredential,credentialScope} from '../account-client.mjs';
-import {openAccountLibrary} from '../account-library-storage.mjs';
+import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from '../account-client.mjs';
+import {openApplicationLibrary} from '../application-library.mjs';
 import {CLOUD_KEY} from '../cloud-progress.mjs';
 import {browserKind} from '../browser/identity.mjs';
 import {readerEnabled} from './policy.mjs';
-import {parseDirectReader,readerPage} from './route.mjs';
+import {parseDirectReader} from './route.mjs';
+import {DEEPSEEK_ORIGIN,TRANSLATION_CONFIG_URL,translationRequest} from './translation.mjs';
 
-export function mimeApi(browser){
-  return browser.mimeHandler??globalThis.browser?.mimeHandler;
-}
-export async function scopedReaderAllowed(storage,kind=browserKind()){
-  const {[ACCOUNT_KEY]:value,[CLOUD_KEY]:cfg}=await storage.get([ACCOUNT_KEY,CLOUD_KEY]);
+const validCredential=value=>{
   const c=cloudCredential(value);
-  return Boolean(c?.user?.id&&!c.activationRequired&&!c.onlineLeaseBlocked&&cfg?.userId===c.user.id&&
-    cfg.settingsScope===await credentialScope(c)&&readerEnabled(cfg.readerPolicy,kind));
+  return c?.user?.id&&!c.activationRequired&&!c.onlineLeaseBlocked?c:null;
+};
+export async function scopedReaderAllowed(storage,kind=browserKind()){
+  const c=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+  if(!c)return false; // guest/native opening must never load cloud settings
+  if(kind==='chrome')return true; // independent of billing, preference and settings availability
+  const scope=await credentialScope(c);
+  const {[CLOUD_KEY]:cfg}=await storage.get(CLOUD_KEY);
+  const current=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+  return Boolean(current?.user.id===c.user.id&&scope===await credentialScope(current)&&
+    cfg?.userId===c.user.id&&cfg.settingsScope===scope&&readerEnabled(cfg.readerPolicy,kind));
 }
-export async function readerAccess(browser,kind=browserKind()){
-  const api=mimeApi(browser);
-  if(!api?.getMimeHandlerOptions||!api?.setMimeHandlerOptions)return {allowed:false};
+export async function readerAccess(browser,kind=browserKind(),{openLibrary=openApplicationLibrary}={}){
   const raw=browser.storage.local;
-  const lease=await openAccountLibrary(raw);
-  const storage={async get(keys){const scoped=await lease.get(CLOUD_KEY);const account=await raw.get(ACCOUNT_KEY);await lease.assertActive();return {...scoped,...account};}};
-  if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
-  await lease.assertActive();
-  return {allowed:true,accessId:lease.accessId};
+  if(!validCredential((await raw.get(ACCOUNT_KEY))[ACCOUNT_KEY]))return {allowed:false};
+  const lease=await openLibrary(raw);
+  const storage={async get(key){
+    await lease.assertActive();
+    const value=key===ACCOUNT_KEY?await raw.get(key):await lease.get(key);
+    await lease.assertActive();return value;
+  }};
+  try{
+    if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
+    await lease.assertActive();
+    return {allowed:true,accessId:lease.accessId};
+  }finally{lease.dispose?.();}
 }
-export function installReaderRuntime(browser,ready){
-  const api=mimeApi(browser);
-  let queue=Promise.resolve();
+export function installReaderRuntime(browser,ready,accountClient){
   const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser)).catch(()=>({allowed:false}));
-  function reconcile(){
-    queue=queue.catch(()=>{}).then(async()=>{
-      if(!api?.setMimeHandlerOptions||!api?.getMimeHandlerOptions)return;
-      const allowed=(await access()).allowed;
-      const options=await api.getMimeHandlerOptions('application/pdf');
-      if(options?.enabled!==allowed)await api.setMimeHandlerOptions('application/pdf',{enabled:allowed});
-    }).catch(()=>{});
-    return queue;
-  }
-  browser.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&Object.keys(changes).some(key=>key===ACCOUNT_KEY||key===ACCOUNT_EPOCH_KEY||key.endsWith(':'+CLOUD_KEY)))void reconcile();
-  });
-  browser.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='orna-cloud-settings')void reconcile();});
-  browser.runtime.onInstalled?.addListener(()=>{void reconcile();});
-  browser.runtime.onStartup?.addListener(()=>{void reconcile();});
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
-    if(message?.namespace!=='orna-reader'||message.type!=='authorize')return false;
-    const base=browser.runtime.getURL('src/reader/reader.html');
-    if(sender.id!==browser.runtime.id||!readerPage(sender.url,base))return false;
-    const direct=parseDirectReader(sender.url,base);
-    access().then(value=>reply({ok:true,...(direct&&(sender.frameId!==0||value.accessId!==direct.accessId)?{allowed:false}:value)}),()=>reply({ok:false,allowed:false}));
+    if(message?.namespace!=='orna-reader'||!['authorize','translate'].includes(message.type))return false;
+    const direct=parseDirectReader(sender.url,browser.runtime.getURL('src/reader/reader.html'));
+    if(sender.id!==browser.runtime.id||sender.frameId!==0||!direct)return false;
+    if(message.type==='translate'){
+      if(!accountClient)return false;
+      void (async()=>{
+        await ready;
+        const expected=validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+        const assertActive=async()=>{
+          const grant=await access(),current=validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
+          if(!grant.allowed||grant.accessId!==direct.accessId||!sameCredential(current,expected))throw Error('translation_unavailable');
+        };
+        if(!await browser.permissions.contains({origins:[DEEPSEEK_ORIGIN]}))throw Error('translation_permission');
+        const credential=async()=>{
+          const response=await accountClient.authorizedFetch(TRANSLATION_CONFIG_URL,{method:'GET',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)},expected);
+          if(!response.ok)throw Error('translation_unavailable');
+          return response.json();
+        };
+        const text=await translationRequest(message,{credential,assertActive});
+        reply({ok:true,text});
+      })().catch(error=>reply({ok:false,error:/^translation_[a-z_]+$/.test(error?.message)?error.message:'translation_unavailable'}));
+      return true;
+    }
+    access().then(value=>reply({ok:true,...(value.accessId===direct.accessId?value:{allowed:false})}),()=>reply({ok:false,allowed:false}));
     return true;
   });
-  void reconcile();
 }

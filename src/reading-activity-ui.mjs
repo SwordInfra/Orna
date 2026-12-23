@@ -1,0 +1,152 @@
+import {getLocale,t} from './i18n.mjs';
+
+const dates=(day,options)=>new Intl.DateTimeFormat(getLocale(),options).format(new Date(day+'T12:00:00'));
+const formatNumber=value=>new Intl.NumberFormat(getLocale()).format(value);
+function duration(seconds){
+  if(seconds<60)return t('{0} 秒',formatNumber(seconds));
+  const minutes=Math.floor(seconds/60);
+  if(minutes<60)return t('{0} 分钟',formatNumber(minutes));
+  return t('{0} 小时 {1} 分钟',formatNumber(Math.floor(minutes/60)),formatNumber(minutes%60));
+}
+export function activityTrendScale(values){
+  const peak=Math.max(60,...values),target=peak/4;
+  const steps=[15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400];
+  const step=steps.find(value=>value>=target)??Math.ceil(target/86400)*86400;
+  const max=Math.ceil(peak/step)*step;
+  return {max,ticks:Array.from({length:max/step+1},(_,i)=>i*step)};
+}
+const preciseDuration=seconds=>seconds>=60&&seconds%60?duration(seconds)+' '+duration(seconds%60):duration(seconds);
+const level=seconds=>seconds<=0?0:seconds<300?1:seconds<1800?2:seconds<3600?3:4;
+
+export function configureReadingActivityTab(tab,signedIn){
+  tab.hidden=!signedIn;return !!signedIn;
+}
+export function installReadingActivity(root,{loadSummary}={}){
+  const doc=root.ownerDocument;
+  const el=(tag,className,content)=>{const node=doc.createElement(tag);if(className)node.className=className;if(content!==undefined)node.textContent=content;return node;};
+  const q=id=>root.querySelector('#'+id);
+  const periods=[['week','本周'],['month','本月'],['year','今年']];
+  let period='week',selectedDay=null,generation=0;
+  const tooltip=el('div','activity-tooltip');tooltip.setAttribute('role','tooltip');tooltip.hidden=true;
+  root.append(tooltip);
+  let activeAnchor=null;
+  function hideTooltip(anchor){
+    if(anchor&&activeAnchor!==anchor)return;
+    tooltip.hidden=true;activeAnchor=null;
+  }
+  function positionTooltip(){
+    if(!activeAnchor)return;
+    if(!activeAnchor.isConnected){hideTooltip();return;}
+    const rect=activeAnchor.getBoundingClientRect(),view=doc.defaultView,tip=tooltip.getBoundingClientRect();
+    if(rect.width&&rect.height&&(rect.bottom<=0||rect.top>=view.innerHeight||rect.right<=0||rect.left>=view.innerWidth)){hideTooltip();return;}
+    const left=Math.max(8,Math.min(rect.left+(rect.width-tip.width)/2,view.innerWidth-tip.width-8));
+    const top=rect.top-tip.height-8>=8?rect.top-tip.height-8:rect.bottom+8;
+    tooltip.style.left=left+'px';tooltip.style.top=top+'px';
+  }
+  function showTooltip(anchor,label){
+    activeAnchor=anchor;tooltip.textContent=label;tooltip.hidden=false;positionTooltip();
+  }
+  function bindTooltip(node,label){
+    node.setAttribute('aria-label',label);
+    node.addEventListener('mouseenter',()=>showTooltip(node,label));
+    node.addEventListener('mouseleave',()=>hideTooltip(node));
+    node.addEventListener('focus',()=>showTooltip(node,label));
+    node.addEventListener('blur',()=>hideTooltip(node));
+    node.addEventListener('keydown',event=>{if(event.key==='Escape')hideTooltip(node);});
+  }
+  doc.defaultView.addEventListener('scroll',positionTooltip,true);
+  doc.defaultView.addEventListener('resize',positionTooltip);
+
+  const controls=periods.map(([value,label])=>{
+    const button=el('button','activity-period',t(label));button.type='button';button.dataset.period=value;
+    button.onclick=()=>{period=value;void render();};q('activity-periods').append(button);return button;
+  });
+  async function render(){
+    const version=++generation,now=Date.now(),requested=period;
+    root.setAttribute('aria-busy','true');
+    let summary;
+    try{summary=await loadSummary(requested,now);}
+    catch(error){
+      if(version===generation){root.removeAttribute('aria-busy');q('activity-range').textContent=t('操作失败');}
+      console.warn(error);return;
+    }
+    if(version!==generation)return;
+    root.removeAttribute('aria-busy');hideTooltip();
+    for(const button of controls)button.setAttribute('aria-pressed',String(button.dataset.period===period));
+    q('activity-range').textContent=dates(summary.first,{month:'short',day:'numeric'})+' – '+dates(summary.last,{month:'short',day:'numeric',year:'numeric'});
+    q('activity-disclosure').textContent=t(summary.cloud==='synced'?'包含已同步及本机待同步的阅读足迹，时长为前台活动估算。':'正在等待云同步，目前显示本机阅读足迹。');
+    const metrics=[
+      ['阅读时长',duration(summary.seconds)],['活跃天数',formatNumber(summary.activeDays)],
+      ['日均阅读时长',duration(summary.activeDays?Math.round(summary.seconds/summary.activeDays):0)],['累计阅读时长',duration(summary.totalSeconds)]
+    ];
+    q('activity-metrics').replaceChildren(...metrics.map(([label,value])=>{
+      const metric=el('div','activity-metric');metric.append(el('span','activity-label',t(label)),el('strong','activity-value',value));return metric;
+    }));
+    const annual=summary;
+    q('activity-calendar-year').textContent=String(new Date(now).getFullYear());
+    const dayMap=new Map(annual.days.map(day=>[day.date,day.seconds]));
+    if(!dayMap.has(selectedDay))selectedDay=annual.last;
+    const calendar=q('activity-calendar'),start=new Date(annual.days[0].date+'T12:00:00'),offset=(start.getDay()+6)%7;
+    const fullDays=[...annual.days];
+    for(const date=new Date(annual.last+'T12:00:00');;){
+      date.setDate(date.getDate()+1);
+      if(date.getFullYear()!==start.getFullYear())break;
+      const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+      fullDays.push({date:day,future:true});
+    }
+    const weeks=Math.ceil((fullDays.length+offset)/7);
+    calendar.style.setProperty('--activity-weeks',weeks);
+    const cells=fullDays.map((day,i)=>{
+      const cell=el(day.future?'span':'button','activity-cell');
+      cell.style.gridColumn=String(Math.floor((i+offset)/7)+1);cell.style.gridRow=String((i+offset)%7+2);
+      if(day.future){cell.classList.add('activity-cell-future');cell.setAttribute('aria-hidden','true');return cell;}
+      cell.type='button';cell.dataset.date=day.date;cell.dataset.level=String(level(day.seconds));
+      bindTooltip(cell,dates(day.date,{month:'long',day:'numeric',weekday:'short'})+' · '+preciseDuration(day.seconds));
+      return cell;
+    });
+    const realCells=cells.filter(cell=>cell.dataset.date);
+    // A single keyboard entry point; arrows navigate adjacent days/weeks.
+    calendar.onkeydown=event=>{
+      const index=realCells.indexOf(event.target);
+      const step={ArrowLeft:-7,ArrowRight:7,ArrowUp:-1,ArrowDown:1}[event.key];
+      if(index<0||!step)return;
+      event.preventDefault();const next=realCells[Math.max(0,Math.min(realCells.length-1,index+step))];
+      next.focus();
+    };
+    for(const cell of realCells){
+      cell.tabIndex=cell.dataset.date===selectedDay?0:-1;
+      cell.addEventListener('focus',()=>{selectedDay=cell.dataset.date;for(const other of realCells)other.tabIndex=other===cell?0:-1;});
+    }
+    const months=fullDays.flatMap((day,i)=>{
+      if(!day.date.endsWith('-01'))return [];
+      const label=el('span','activity-month',dates(day.date,{month:'short'}));
+      label.style.gridColumn=String(Math.floor((i+offset)/7)+1);label.style.gridRow='1';return [label];
+    });
+    calendar.replaceChildren(...months,...cells);
+    const {max,ticks}=activityTrendScale(summary.trend.map(day=>day.seconds));
+    const axis=el('div','activity-axis'),plot=el('div','activity-plot');
+    axis.setAttribute('aria-hidden','true');
+    const grid=el('div','activity-gridlines');grid.setAttribute('aria-hidden','true');
+    for(const tick of ticks){
+      const label=el('span','activity-axis-label',preciseDuration(tick)),line=el('span','activity-gridline');
+      label.style.bottom=line.style.bottom=(tick/max*100)+'%';axis.append(label,el('span','activity-axis-spacer',preciseDuration(tick)));grid.append(line);
+    }
+    const bars=summary.trend.map((day,i)=>{
+      const column=el('div','activity-bar-column'),track=el('div','activity-bar-track'),bar=el('div','activity-bar');
+      const label=dates(day.date,{month:'numeric',day:'numeric'});
+      bindTooltip(column,dates(day.date,{month:'long',day:'numeric'})+' · '+preciseDuration(day.seconds));
+      column.tabIndex=i===summary.trend.length-1?0:-1;column.setAttribute('role','img');
+      bar.style.height=(day.seconds/max*100)+'%';if(day.seconds)bar.dataset.nonzero='true';track.append(bar);
+      column.append(track,el('span','activity-bar-label',i%5===0||i===summary.trend.length-1?label:''));return column;
+    });
+    for(const column of bars)column.addEventListener('focus',()=>{for(const other of bars)other.tabIndex=other===column?0:-1;});
+    plot.onkeydown=event=>{
+      const index=bars.indexOf(event.target),step={ArrowLeft:-1,ArrowRight:1}[event.key];
+      if(index<0||!step)return;
+      event.preventDefault();bars[Math.max(0,Math.min(bars.length-1,index+step))].focus();
+    };
+    plot.append(grid,...bars);q('activity-trend').replaceChildren(axis,plot);
+
+  }
+  return {refresh:render};
+}

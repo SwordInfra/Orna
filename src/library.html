@@ -17,8 +17,8 @@
   </header>
   <main class="library-main">
     <nav class="top-tabs library-tabs" aria-label="功能">
-      <button class="top-tab" type="button" data-view="add" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8m-4-4h8"/></svg>添加记录</button>
       <button class="top-tab active" type="button" data-view="records" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m16 5 3-1 4 15-3 1z"/></svg>我的记录</button>
+      <button class="top-tab" type="button" data-view="activity" hidden aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M5 15l4-5 4 3 6-8M16 5h3v3"/></svg>阅读足迹</button>
     </nav>
     <nav id="settings-nav" class="settings-nav" aria-label="设置分类" hidden>
       <div class="settings-nav-heading">设置</div>
@@ -28,45 +28,6 @@
       <button type="button" class="settings-nav-item" data-settings-section="cloud" aria-controls="settings-cloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19h11a4 4 0 0 0 0-8h-1A6 6 0 0 0 5 10a4.5 4.5 0 0 0 2 9z"/></svg><span>Cloud Sync</span></button>
       <button type="button" class="settings-nav-item" data-settings-section="about" aria-controls="settings-about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span>关于</span></button>
     </nav>
-    <section id="view-add" class="tab-view" hidden>
-      <div class="panel library-add-panel">
-        <h2 class="add-page-title">添加记录</h2>
-        <p class="add-page-description">将想阅读的内容添加到 Orna</p>
-        <nav class="add-methods" aria-label="添加方式">
-          <button type="button" class="add-method active" data-add-method="link" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l2-2"/></svg><span>在线链接</span></button>
-          <button type="button" class="add-method" data-add-method="local" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></svg><span>本地 PDF</span></button>
-        </nav>
-        <form id="add-link-fields" novalidate>
-          <div id="link-url-field">
-            <label for="online-url" class="field-label">网页 / PDF 链接</label>
-            <input id="online-url" type="url" placeholder="https://..." aria-label="网页或 PDF 链接">
-            <p class="add-field-hint">支持网页链接和在线 PDF</p>
-          </div>
-          <div id="local-pdf-field" hidden>
-            <div id="local-pdf-empty" class="local-pdf-empty">
-              <div class="local-pdf-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></svg></div>
-              <strong>选择本地 PDF 文件</strong>
-              <p>从电脑中选择你想阅读的 PDF</p>
-              <button id="browse-local-pdf" type="button" class="outline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3H7l-4 9zM3 20h16l3-9H7"/></svg><span>浏览文件</span></button>
-            </div>
-            <div id="local-pdf-selection" class="local-pdf-selection" hidden>
-              <div class="local-pdf-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6"/></svg><span>PDF</span></div>
-              <div class="local-pdf-info"><strong id="local-pdf-name"></strong><small id="local-pdf-path"></small></div>
-              <button id="replace-local-pdf" type="button" class="outline">更换</button>
-              <button id="remove-local-pdf" type="button" class="icon-button" aria-label="移除文件" title="移除文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-            </div>
-          </div>
-          <div class="link-add-actions">
-            <div id="link-category-field">
-              <span id="link-category-label" class="field-label">添加到类别</span>
-              <div id="link-add-menu"></div>
-              <input id="link-new-category" type="text" maxlength="40" placeholder="输入新类别名称" aria-label="新类别名称" hidden disabled>
-            </div>
-            <button id="link-submit" type="submit" class="primary" disabled>＋ 添加</button>
-          </div>
-        </form>
-      </div>
-    </section>
     <section id="view-records" class="tab-view">
       <div id="records-header" class="records-header">
         <h2 class="records-page-title">我的记录</h2>
@@ -91,6 +52,18 @@
         <nav id="pagination" class="record-pagination" aria-label="记录分页" hidden></nav>
         <p id="records-status" class="status" role="status" aria-live="polite"></p>
       </div>
+    </section>
+    <section id="view-activity" class="tab-view activity-view" aria-labelledby="activity-title" hidden>
+      <div class="activity-header"><h2 id="activity-title">阅读足迹</h2><div id="activity-periods" class="activity-periods" role="group" aria-label="统计范围"></div></div>
+      <p id="activity-range" class="activity-range"></p>
+      <div id="activity-metrics" class="activity-metrics"></div>
+      <div class="activity-panel">
+        <div class="activity-panel-heading"><h3>阅读日历</h3><span id="activity-calendar-year" class="activity-label"></span></div>
+        <div class="activity-calendar-scroll"><div id="activity-calendar" class="activity-calendar" role="group" aria-label="阅读日历"></div></div>
+        <div class="activity-calendar-footer"><div class="activity-legend"><span>少</span><i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i><span>多</span></div></div>
+      </div>
+      <div class="activity-panel"><div class="activity-panel-heading"><h3>阅读时长趋势</h3><span class="activity-label">最近 30 天</span></div><div id="activity-trend" class="activity-trend" role="group" aria-label="阅读时长趋势"></div></div>
+      <p id="activity-disclosure" class="activity-disclosure">正在等待云同步，目前显示本机阅读足迹。</p>
     </section>
     <section id="view-settings" class="tab-view" role="region" aria-labelledby="settings-title" tabindex="0" hidden>
       <div id="settings-mount"></div>

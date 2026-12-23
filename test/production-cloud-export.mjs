@@ -9,7 +9,7 @@ const time=v=>Number.isSafeInteger(v)&&v>=0;
 const string=v=>typeof v==='string';
 const nullableString=v=>v===null||string(v);
 export function validateExport(data){
- if(!keys(data,['format','schema_version','exported_at','catalog','progress'])||data.format!=='orna-cloud-metadata'||data.schema_version!==1||!string(data.exported_at)||!Number.isFinite(Date.parse(data.exported_at))||!Array.isArray(data.catalog)||!Array.isArray(data.progress))invalid();
+ if(!keys(data,['format','schema_version','exported_at','catalog','progress','reading_activity'])||data.format!=='orna-cloud-metadata'||data.schema_version!==1||!string(data.exported_at)||!Number.isFinite(Date.parse(data.exported_at))||!Array.isArray(data.catalog)||!Array.isArray(data.progress)||!Array.isArray(data.reading_activity))invalid();
  const seen=new Set(),progressKeys=new Set();let records=0,categories=0;
  for(const row of data.catalog){
   if(!keys(row,['key','payload','updated_at'],['progress_key'])||!key(row.key)||seen.has(row.key)||!time(row.updated_at))invalid();seen.add(row.key);
@@ -24,7 +24,12 @@ export function validateExport(data){
  for(const row of data.progress){
   if(!keys(row,['key','page','updated_at','operation_at'])||!key(row.key)||progressKeys.has(row.key)||!Number.isSafeInteger(row.page)||row.page<1||row.page>10000000||!time(row.updated_at)||!(row.operation_at===null||time(row.operation_at)))invalid();progressKeys.add(row.key);
  }
- return {records,categories,progress:progressKeys.size};
+ const activityDates=new Set();
+ for(const row of data.reading_activity){
+  if(!keys(row,['date','read_seconds'])||typeof row.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(Date.parse(row.date))||new Date(row.date).toISOString().slice(0,10)!==row.date||activityDates.has(row.date)||!time(row.read_seconds)||row.read_seconds===0)invalid();
+  activityDates.add(row.date);
+ }
+ return {records,categories,progress:progressKeys.size,activityDays:activityDates.size};
 }
 
 export async function verifyProductionExport({email,password}){

@@ -1,11 +1,5 @@
-import {findTrackedRecord,recordKind,cloudReaderPath} from '../core.mjs';
+import {recordKind} from '../core.mjs';
 import {pageProgress,validPage,validOperationTime} from '../pdf-progress.mjs';
-export function trackedReaderBook(books,source,scope){
-  const book=findTrackedRecord(books,source);
-  if(!book||recordKind(book)!=='pdf')return null;
-  if(cloudReaderPath(source)&&(!scope||book.cloudReader?.scope!==scope))return null;
-  return book;
-}
 export function readerProgress(book,page,operationAt,now=Date.now()){
   if(!book?.tracked||recordKind(book)!=='pdf'||!validPage(page)||!validOperationTime(operationAt)||
      operationAt>now+1000||operationAt<=(book.progress?.operationAt??0))return book;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Orna",
-  "version": "1.0.92",
+  "version": "1.0.102",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -46,12 +46,5 @@
     "48": "src/assets/icon-48.png",
     "128": "src/assets/icon-128.png"
   },
-  "default_locale": "en",
-  "mime_types_handler": {
-    "application/pdf": {
-      "handler_url": "src/reader/reader.html",
-      "can_embed": false,
-      "enabled": false
-    }
-  }
+  "default_locale": "en"
 }

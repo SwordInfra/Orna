@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {releaseDecision} from './release-version.mjs';
+import {NOTE_MAX_BYTES,normalizeNote} from '../src/release-notes.mjs';
 
 export const CRX_BASE='https://assets.swordlab.dev/orna/crx/';
 const BUCKET='swordlab-downloads',POINTER='orna/crx/update.xml';
@@ -12,7 +13,7 @@ const downloadCache='no-store';
 const validVersion=v=>typeof v==='string'&&/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(v)&&v.split('.').every(x=>Number(x)<=65535);
 const validID=id=>typeof id==='string'&&/^[a-p]{32}$/.test(id);
 const validHash=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
-export const PROFILE_NAMES=['edge'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
+export const PROFILE_NAMES=['edge','chrome'].map(browser=>({browser,key:'orna/crx/profiles/Orna-'+browser+'.mobileconfig'}));
 export function releaseMetadata({id,version,sha256,size}){
  if(!validID(id)||!validVersion(version)||!validHash(sha256)||!Number.isSafeInteger(size)||size<=0||size>MAX)throw Error('Invalid CRX release metadata');
  const key='orna/crx/releases/'+sha256+'/Orna-'+version+'.crx';
@@ -37,16 +38,34 @@ function checkCurrent(release,current){
  if(decision==='skip'&&current.sha256!==release.sha256)throw Error('Refusing to replace an immutable version');
  return decision;
 }
-export async function publishCRX({release,archive,profiles,feed,current,put,verifyPublic}){
+const noteKey=version=>'orna/crx/notes/'+version+'.json';
+const isNoteKey=key=>/^orna\/crx\/notes\/[0-9.]+\.json$/.test(key);
+export function buildReleaseNote(source,version,previousVersion,publishedAt){
+ const note=normalizeNote({version:source?.version,locales:source?.locales,previousVersion,publishedAt},version);
+ if(!note)throw Error('Invalid or missing release notes for '+version);
+ return note;
+}
+async function loadReleaseNote(version,previousVersion){
+ let source;
+ try{source=JSON.parse(await readFile(new URL('../release-notes/'+version+'.json',import.meta.url),'utf8'));}
+ catch{throw Error('Missing or invalid release notes for '+version);}
+ return buildReleaseNote(source,version,previousVersion,new Date().toISOString().slice(0,10));
+}
+export async function publishCRX({release,archive,profiles,notes,previousVersion=null,feed,current,put,verifyPublic}){
  const r=releaseMetadata(release),previous=await current();
  const decision=checkCurrent(r,previous);
  if(decision==='skip')return decision;
+ if(PROFILE_NAMES.some(p=>!profiles?.[p.browser]))throw Error('Missing production browser profile');
+ if(!notes)throw Error('Missing production release notes');
+ if((previous?.version??null)!==previousVersion)throw Error('Release predecessor changed');
  const artifact={key:r.key,file:archive,contentType:'application/x-chrome-extension',cacheControl:downloadCache,contentDisposition:'attachment; filename=Orna-'+r.version+'.crx'};
  await put(artifact);await verifyPublic(artifact);
  for(const p of PROFILE_NAMES){
   const item={key:p.key,file:profiles[p.browser],contentType:'application/x-apple-aspen-config',cacheControl:'no-store',contentDisposition:'attachment; filename=Orna-'+p.browser+'.mobileconfig'};
   await put(item);await verifyPublic(item);
  }
+ const note={key:noteKey(r.version),file:notes,contentType:'application/json',cacheControl:'no-store',contentDisposition:'attachment; filename=Orna-'+r.version+'-notes.json'};
+ await put(note);await verifyPublic(note);
  const beforePointer=await current();
  if(JSON.stringify(beforePointer)!==JSON.stringify(previous))throw Error('CRX update pointer changed during publication');
  const pointer={key:POINTER,file:feed,contentType:'text/xml',cacheControl:'no-store',contentDisposition:'attachment; filename=Orna-'+r.version+'.xml'};
@@ -73,16 +92,16 @@ export async function requestPublic(key,{account=process.env.CLOUDFLARE_ACCOUNT_
  if(!/^[a-f0-9]{32}$/.test(account||'')||dest.origin!=='https://'+account+'.r2.cloudflarestorage.com'||dest.username||dest.password||dest.hash||dest.pathname!=='/'+BUCKET+'/'+key||params.get('X-Amz-Expires')!=='600'||params.get('X-Amz-Algorithm')!=='AWS4-HMAC-SHA256'||!params.get('X-Amz-Credential')||!params.get('X-Amz-Date')||params.get('X-Amz-SignedHeaders')!=='host'||!validHash(params.get('X-Amz-Signature')))throw Error('Invalid R2 redirect');
  try{return await fetcher(dest.href,{...opts,redirect:'error'});}catch{throw Error('Signed R2 download failed');}
 }
-// Installation profiles are admission-gated; the unauthenticated asset route
+// Installation profiles and versioned notes are private; the asset route
 // deliberately returns 403. Read the exact fixed profile key using the existing
 // release token's R2 object access. Do not weaken the public access boundary or
 // send release credentials to the public origin.
 export async function requestReleaseObject(key,{account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN,fetcher=fetch}={}){
- if(!PROFILE_NAMES.some(p=>p.key===key))return requestPublic(key,{account,fetcher});
- if(!/^[a-f0-9]{32}$/.test(account||'')||!token)throw Error('Missing private CRX profile credentials');
+ if(!PROFILE_NAMES.some(p=>p.key===key)&&!isNoteKey(key))return requestPublic(key,{account,fetcher});
+ if(!/^[a-f0-9]{32}$/.test(account||'')||!token)throw Error('Missing private CRX metadata credentials');
  const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/r2/buckets/'+BUCKET+'/objects/'+key;
  try{return await fetcher(url,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});}
- catch{throw Error('Private CRX profile request failed');}
+ catch{throw Error('Private CRX metadata request failed');}
 }
 async function bounded(response,max){
  if(!response.ok)throw Error('Public CRX endpoint HTTP '+response.status);
@@ -122,6 +141,7 @@ async function main(){
  if(decision==='stale')throw Error('Refusing CRX downgrade');
  const [command,dir]=process.argv.slice(2);
  if(command==='--check'){
+  if(decision==='publish')await loadReleaseNote(version,previous?.version??null);
   if(process.env.GITHUB_OUTPUT)await appendFile(process.env.GITHUB_OUTPUT,'publish='+String(decision==='publish')+'\n');
   console.log('CRX release:',previous?.version??'none','candidate:',version,'decision:',decision);
   return;
@@ -131,13 +151,17 @@ async function main(){
  execFileSync('python3',['scripts/crx_package.py','verify',archive,version],{stdio:'inherit'});
  execFileSync('python3',['scripts/crx_package.py','verify-profiles',dir],{stdio:'inherit'});
  const bytes=await readFile(archive),release=releaseMetadata({id,version,sha256:sha(bytes),size:bytes.length});
+ if(checkCurrent(release,previous)==='skip')return;
+ const note=await loadReleaseNote(version,previous?.version??null);
  const feed=join(dir,'update.xml');
  await writeFile(feed,updateXML(release));
+ const notes=join(dir,'release-notes.json');
+ await writeFile(notes,JSON.stringify(note));
  const profiles=Object.fromEntries(PROFILE_NAMES.map(p=>[p.browser,join(dir,'Orna-'+p.browser+'.mobileconfig')]));
  const verifyPublic=async item=>{
   const expected=await readFile(item.file),response=await requestReleaseObject(item.key);
   if(!response.ok)throw Error('CRX artifact endpoint HTTP '+response.status+': '+item.key);
-  if(!PROFILE_NAMES.some(p=>p.key===item.key)&&response.headers.get('content-type')?.split(';')[0]!==item.contentType)throw Error('Invalid public CRX artifact MIME: '+item.key);
+  if(!PROFILE_NAMES.some(p=>p.key===item.key)&&!isNoteKey(item.key)&&response.headers.get('content-type')?.split(';')[0]!==item.contentType)throw Error('Invalid public CRX artifact MIME: '+item.key);
   if(!expected.equals(await bounded(response,expected.length)))throw Error('Public CRX artifact content mismatch: '+item.key);
  };
  const put=async object=>{
@@ -148,14 +172,18 @@ async function main(){
    if(existing.status!==404){
     const expected=await readFile(object.file);
     if(!existing.ok)throw Error('CRX artifact inspection HTTP '+existing.status+': '+object.key);
-    if(!expected.equals(await bounded(existing,expected.length)))throw Error('Immutable CRX artifact conflict: '+object.key);
-    return;
+    // A failed release may have staged notes before committing update.xml.
+    // Only that unpublished candidate may replace its staged note (e.g. a
+    // retry on a later UTC day). Published versions remain immutable.
+    const actual=await bounded(existing,isNoteKey(object.key)?NOTE_MAX_BYTES:expected.length);
+    if(expected.equals(actual))return;
+    if(!isNoteKey(object.key)||JSON.stringify(await current())!==JSON.stringify(previous))throw Error('Immutable CRX artifact conflict: '+object.key);
    }
   }
   execFileSync('npx',['--yes','wrangler@4.169.1','r2','object','put',BUCKET+'/'+object.key,'--remote','--file',object.file,
    '--content-type',object.contentType,'--cache-control',object.cacheControl,'--content-disposition',object.contentDisposition],{stdio:'inherit'});
  };
- const result=await publishCRX({release,archive,profiles,feed,current,put,verifyPublic});
+ const result=await publishCRX({release,archive,profiles,notes,previousVersion:previous?.version??null,feed,current,put,verifyPublic});
  if((await current())?.version!==version)throw Error('CRX update pointer did not commit');
  console.log('CRX release:',version,id,result);
 }
