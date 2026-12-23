@@ -54,21 +54,30 @@ export function chooseAction(lines,title,mode,state={}){
  }
  return null;
 }
+export function chooseProfileAction(lines,title,state,readDialog){
+ const action=chooseAction(lines,title,'profile',state);
+ const text=lines.map(l=>l.text).join(' ');
+ // An explicit named confirmation on the desktop must never be overruled.
+ if(/are you sure you want to install\s+profile\s+/i.test(text))return action;
+ const warning=/the author of this profile is unknown/i.test(text);
+ if(!warning&&(action||!/are you sure you want to install this profile/i.test(text)))return action;
+ const detail=readDialog();
+ const named=/are you sure you want to install\s+profile\s+/i.test(detail.map(l=>l.text).join(' '));
+ if(warning&&!named)return action;
+ // Match the title and button together in the same crop, never across views.
+ return chooseAction(detail,title,'profile',state);
+}
 export function screenAction({app,mode,title,evidence,recognizer,state={}}){
  command('osascript',['-e',`tell application "${app}" to activate`]);
  const screen=join(evidence,mode+'-latest.png');
  command('screencapture',['-x',screen]);
  const lines=JSON.parse(command(recognizer,[screen]));
- let action=chooseAction(lines,title,mode,state);
- if(mode==='profile'&&lines.some(l=>l.text.includes('The author of this profile is unknown'))){
-  // The modal is small relative to the desktop; separately recognize its
-  // central region at greater scale. An explicit different title vetoes.
-  const modal=JSON.parse(command(recognizer,[screen,'modal']));
-  console.log('profile modal:',JSON.stringify(modal.map(l=>l.text)));
-  const modalText=modal.map(l=>l.text).join(' ');
-  const named=/are you sure you want to install\s+profile\s+/i.test(modalText);
-  if(named)action=chooseAction(modal,title,mode,state);
- }
+ const readDialog=()=>{
+  const detail=JSON.parse(command(recognizer,[screen,'modal']));
+  console.log('profile modal:',JSON.stringify(detail.map(l=>l.text)));
+  return detail;
+ };
+ const action=mode==='profile'?chooseProfileAction(lines,title,state,readDialog):chooseAction(lines,title,mode,state);
  console.log(mode+' screen:',JSON.stringify(lines.map(l=>l.text)));
  if(!action)return 'no matching screen action';
  command('cliclick',[`${action.type}:${action.x},${action.y}`]);

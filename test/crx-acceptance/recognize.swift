@@ -2,6 +2,7 @@ import Foundation
 import Vision
 import AppKit
 import CoreGraphics
+import CoreImage
 
 // Read the actual screen, not simulated preferences. Coordinates are in
 // macOS desktop points (Vision uses normalized bottom-left coordinates).
@@ -11,12 +12,23 @@ request.recognitionLevel = .accurate
 request.recognitionLanguages = ["en-US"]
 // Include small System Settings hints and browser buttons on 1080p runners.
 request.minimumTextHeight = 0.005
-// The small modal title may be missed during a full-screen request.
+// The review panel and unsigned-profile warning are centered on the desktop.
+// Magnify the actual pixels before OCR, then map the recognized text back
+// to desktop points. A Vision region of interest alone can miss small buttons.
+var screen = CGDisplayBounds(CGMainDisplayID())
 if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "modal" {
-    request.regionOfInterest = CGRect(x: 0.33, y: 0.29, width: 0.34, height: 0.45)
+    guard let source = CIImage(contentsOf: imageURL) else { exit(1) }
+    let scale = source.extent.width / screen.width
+    screen = screen.insetBy(dx: max(0, (screen.width - 720) / 2),
+                            dy: max(0, (screen.height - 700) / 2))
+    let crop = screen.applying(CGAffineTransform(scaleX: scale, y: scale))
+    let zoom = source.cropped(to: crop)
+        .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+        .transformed(by: CGAffineTransform(scaleX: 2, y: 2))
+    try VNImageRequestHandler(ciImage: zoom, options: [:]).perform([request])
+} else {
+    try VNImageRequestHandler(url: imageURL).perform([request])
 }
-try VNImageRequestHandler(url: imageURL).perform([request])
-let screen = CGDisplayBounds(CGMainDisplayID())
 let lines: [[String: Any]] = (request.results ?? []).compactMap { observation in
     guard let candidate = observation.topCandidates(1).first else { return nil }
     let box = observation.boundingBox

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chooseAction} from './profile-ui.mjs';
+import {chooseAction,chooseProfileAction} from './profile-ui.mjs';
 const lines=(...texts)=>texts.map((text,i)=>({text,x:100,y:i*30+100}));
 const title='Orna CRX Test edge';
 test('review downloaded test profile by double click',()=>{
@@ -60,4 +60,19 @@ test('only the exact CI fixture HTTPS origin can trigger the install click',()=>
  const state={expectedHost:origin,expectedPath:path};
  assert.equal(chooseAction(lines(origin+path,'Install test extension'),title,'install-link',state)?.text,'Install test extension');
  for(const wrong of ['example.com'+path,origin+'/products/orna/download/ci/'+'b'.repeat(32)+'/',origin+'.evil.example'+path])assert.equal(chooseAction(lines(wrong,'Install test extension'),title,'install-link',state),null);
+});
+
+test('zoomed review reads the Install button omitted from desktop OCR and checks the profile again',()=>{
+ const review=lines('System Settings','Device Management','Are you sure you want to install this profile?',title,'Cance');
+ const dialog=lines('Are you sure you want to install this profile?',title,'Install…','Ignore','Cancel');
+ const lookup=(full,detail)=>chooseProfileAction(full,title,{},()=>detail);
+ assert.deepEqual(lookup(review,dialog),{type:'c',...dialog[2]});
+ assert.equal(lookup(review,lines('Other Profile','Install…')),null);
+ assert.equal(lookup(review,lines(title,'Ignore','Cancel')),null);
+ assert.equal(lookup(lines('Are you sure you want to install profile “Other”?',title,'Install'),dialog),null);
+});
+test('foreground profile confirmation vetoes a matching background row',()=>{
+ const full=lines('System Settings',title,'The author of this profile is unknown.','Install');
+ const other=lines('Are you sure you want to install profile “Different”?','Install','Cancel');
+ assert.equal(chooseProfileAction(full,title,{reviewedTitle:title},()=>other),null);
 });
