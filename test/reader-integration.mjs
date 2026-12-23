@@ -412,6 +412,37 @@ try{
   await wait(()=>read("document.querySelector('#translation-result').textContent==='Fixture: zh-TW'"),'use updated plugin language');
   await read("document.querySelector('#translation-close').click();document.querySelector('button[data-palette=green]').click()");
   await wait(()=>read('('+selectedWord+')()'),'restore Reader page after palette change');
+  // Exercise the actual extension UI with a disposable model port. The first
+  // turn and PDF context must never appear in the chat log.
+  await read(`(()=>{
+    const connect=chrome.runtime.connect.bind(chrome.runtime);
+    window.chatCalls=[];
+    chrome.runtime.connect=options=>{
+      if(options?.name!=='orna-reader-chat')return connect(options);
+      let receive;
+      return {onMessage:{addListener:fn=>{receive=fn;}},onDisconnect:{addListener(){}},disconnect(){},
+        postMessage({messages}){
+          window.chatCalls.push(messages);
+          receive({delta:window.chatCalls.length===1?'Private reading note':'Fixture answer'});
+          receive({done:true});
+        }};
+    };
+  })()`);
+  await wait(()=>read('('+selectedWord+')(true)'),'select quote for chat');
+  await wait(()=>read("!!document.querySelector('#selection-chat').getClientRects().length"),'chat action visible');
+  await clickAt(target.targetId,await targetBox('#selection-chat'));
+  await wait(()=>read("window.chatCalls.length===1&&document.querySelector('#chat-feedback').hidden"),'silent initialization');
+  assert.equal(await read("document.querySelector('#chat-quote-text').textContent"),'Reader');
+  assert.ok(await read("window.chatCalls[0][0].content.includes('Orna Reader page 3')"));
+  assert.doesNotMatch(await read("document.querySelector('#chat-panel').textContent"),/Private reading note|Orna Reader page 3/);
+  await read("document.querySelector('#chat-input').value='Explain this';document.querySelector('#chat-compose').requestSubmit()");
+  await wait(()=>read("document.querySelector('#chat-log').textContent.includes('Fixture answer')"),'chat answer');
+  assert.ok(await read("window.chatCalls[1].at(-1).content.includes('Quoted PDF text (pages 3–3)')"));
+  await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-pin').click()");
+  assert.equal(await read("document.querySelector('#chat-panel').dataset.pinned"),'true');
+  await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-close').click()");
+  assert.equal(await read('window.chatCalls.length'),2);
+  await wait(()=>read("!!document.querySelector('.pdf-page[data-page=\"3\"][data-rendered=true] .textLayer span')"),'restore text layer after chat');
   const word=await read('('+selectedWord+')(true)');
   assert.ok(word.width>0&&word.top>0&&word.bottom<await read('innerHeight'));
   await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection actions for title text');

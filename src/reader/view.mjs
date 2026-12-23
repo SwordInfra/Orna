@@ -6,14 +6,20 @@ import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
 import {installSelectionUI} from './selection-ui.mjs';
+import {installChatUI} from './chat-ui.mjs';
 import {installHighlightUI} from './highlight-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights,chat}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
-  const {hide:hideSelection,setTargetLanguage}=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
+  const assistant=chat&&installChatUI({...chat,document,pdf,signal:controller.signal,getPage:()=>current,
+    getLanguage:()=>targetLanguage,isActive:n=>active.has(n),openSettings:openTranslationSettings,
+    beforeOpen(){toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}});
+  const selection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage,quoteSelection:assistant?.quoteSelection});
+  const hideSelection=selection.hide;
+  function setTargetLanguage(language){targetLanguage=language;selection.setTargetLanguage(language);}
   const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
