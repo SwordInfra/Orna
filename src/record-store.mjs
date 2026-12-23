@@ -52,7 +52,10 @@ export function createRecordStore(storage){
     // cannot make a deleted record accessible by ID or resurrect it.
     for(const key of removed)patch[key]=null;
     if(Object.keys(patch).length)await storage.set(patch);
-    if(removed.length)await storage.remove(removed).catch(()=>{});
+    if(removed.length){
+      await storage.remove(removed).catch(()=>{});
+      await storage.removeAnnotations?.(removed.map(key=>key.slice(BOOK_PREFIX.length))).catch(()=>{});
+    }
   }
   return {get,getMany,list,readIndex,identities,update,replace};
 }

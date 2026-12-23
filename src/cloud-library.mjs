@@ -59,7 +59,7 @@ export async function libraryKey(user,p){
   const hash=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(['orna-library-v1',user,type,id])));
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 }
-function payload(book){
+export function payload(book){
   if(!book.tracked)return null;
   const source=recordKind(book)==='web'?'web':book.type==='local'?'local_pdf':'online_pdf';
   const url=source==='local_pdf'?localSource(book.cloudSourceUrl)||localSource(book.url):source==='web'?normalizeWebUrl(book.url):normalizePdfUrl(book.url,{allowSuffixlessOnline:true});

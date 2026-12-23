@@ -28,6 +28,7 @@ const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:tru
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
 let preference=edge,eligible=false,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
+let annotationRequests=0;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
@@ -39,6 +40,7 @@ const server=createServer((req,res)=>{
     finishCloudDownload=()=>res.end(pdf.subarray(half));return;
   }
   if(req.url.startsWith('/book.pdf')){res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url.startsWith('/api/orna/v1/annotations/'))annotationRequests++;
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
     settingsRequests++;
@@ -353,11 +355,66 @@ try{
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
   await wait(()=>savedPage(3),'backward page persisted');
+  // Use an actual substring of the PDF.js text layer. This Free account has
+  // a local book and no cloud catalog record. Highlighting must work offline.
+  await read("document.querySelector('#search-clear').click();document.querySelector('#search-close').click()");
+  function selectedWord(select=false){
+    const line=[...document.querySelectorAll('.pdf-page[data-page="3"] .textLayer span')].find(s=>s.textContent.includes('Reader'));
+    const offset=line.textContent.indexOf('Reader'),range=document.createRange();
+    range.setStart(line.firstChild,offset);range.setEnd(line.firstChild,offset+6);
+    if(select){const selection=getSelection();selection.removeAllRanges();selection.addRange(range);}
+    return range.getBoundingClientRect().toJSON();
+  }
+  const word=await read('('+selectedWord+')(true)');
+  assert.ok(word.width>0&&word.top>0&&word.bottom<await read('innerHeight'));
+  await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection actions for title text');
+  assert.deepEqual(await read(`['copy','translate','highlight'].map(action=>!!document.querySelector('#selection-'+action)?.getClientRects().length)`),[true,true,true]);
+  await clickAt(target.targetId,await read("document.querySelector('#selection-highlight').getBoundingClientRect().toJSON()"));
+  const markSelector='.pdf-page[data-page="3"][data-rendered=true] .highlight-layer .highlight-rect';
+  async function markGeometry(evaluate,color){
+    const mark=await wait(()=>evaluate(`(()=>{
+      const nodes=document.querySelectorAll('${markSelector}'),node=nodes[0];
+      if(nodes.length!==1||node.dataset.color!=='${color}')return false;
+      const style=getComputedStyle(node);
+      if(style.visibility!=='visible'||+style.opacity<=0||style.backgroundColor==='rgba(0, 0, 0, 0)')return false;
+      return {id:node.dataset.id,fill:style.backgroundColor,box:node.getBoundingClientRect().toJSON(),word:(${selectedWord})()};
+    })()`),'one highlight on page 3 with color '+color);
+    assert.ok(mark.id);
+    for(const edge of ['left','right','top','bottom']){
+      assert.ok(Math.abs(mark.box[edge]-mark.word[edge])<3,'highlight follows selected text '+edge+' '+JSON.stringify(mark));
+    }
+    return mark;
+  }
+  async function clickAt(targetId,box){
+    const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+    try{
+      for(const type of ['mousePressed','mouseReleased']){
+        await send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:box.x+box.width/2,y:box.y+box.height/2},sessionId);
+      }
+    }finally{await send('Target.detachFromTarget',{sessionId});}
+  }
+  async function editMark(targetId,evaluate,{box},action){
+    // A real pointer must reach the text layer through the transparent overlay.
+    await clickAt(targetId,box);
+    await wait(()=>evaluate("!document.querySelector('#highlight-toolbar').hidden"),'click highlight to edit');
+    await clickAt(targetId,await evaluate('document.querySelector('+JSON.stringify('#highlight-toolbar '+action)+').getBoundingClientRect().toJSON()'));
+  }
+  const added=await markGeometry(read,0);
+  await read("document.querySelector('#zoom-in').click()");
+  const zoomed=await markGeometry(read,0);
+  assert.equal(zoomed.id,added.id);
+  assert.ok(zoomed.box.width>added.box.width*1.1,'highlight scales with the rerendered PDF');
+  await editMark(target.targetId,read,zoomed,'[data-color="2"]');
+  const recolored=await markGeometry(read,2);
+  assert.equal(recolored.id,added.id);
+  assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
   assert.equal(await read("location.hash"),'','opening page consumed after paint');
   const beforeReload=await read("performance.timeOrigin");
   await ctl("chrome.tabs.reload("+originalTab.id+")");
   await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
   await wait(()=>savedPage(3),'reload did not restore the old opening page');
+  const reloadedMark=await markGeometry(read,2);
+  assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;
   await ctl("chrome.tabs.remove("+originalTab.id+")");
@@ -370,6 +427,12 @@ try{
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   const resumed=await attach(restored.targetId);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
+  const persisted=await markGeometry(resumed,2);
+  assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
+  assert.equal(persisted.fill,recolored.fill);
+  await editMark(restored.targetId,resumed,persisted,'#highlight-remove');
+  await wait(()=>resumed("!document.querySelector('.highlight-rect')"),'remove highlight');
+  assert.equal(annotationRequests,0,'local-only book must not read or write cloud annotations');
   // A view bound to a removed record must not write to a newly enrolled
   // record for the same URL.
   const remove=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'remove-book',bookId:"+JSON.stringify(enroll.book.id)+"}))");
@@ -447,7 +510,8 @@ try{
   // Real credential loss must disable interception and invalidate open Reader.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(async()=>!(await allowed()),'logout revokes Reader access');
-  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search and logout');
+  assert.equal(annotationRequests,0,'enabling sync without a known catalog record cannot sync annotations');
+  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search, local highlights and logout');
 }finally{
   if(send)await send('Browser.close').catch(()=>{});
   if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([once(proc,'exit'),sleep(2000)]);}

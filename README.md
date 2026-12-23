@@ -121,6 +121,8 @@ npx playwright install --with-deps --no-shell chromium
 npm run test:browser
 ```
 
+In Orna Reader, select text to [highlight it](docs/orna-reader.md#pdf-highlights), change its color or remove it. Highlights save locally and sync only for PDFs already in your cloud bookshelf. The original PDF stays unchanged.
+
 See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [Orna Reader development](docs/orna-reader.md). GUI verification in real Edge/Chrome is still necessary before publishing.
 
 ### Language

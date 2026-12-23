@@ -6,13 +6,15 @@ import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
 import {installSelectionUI} from './selection-ui.mjs';
+import {installHighlightUI} from './highlight-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
   const hideSelection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
+  const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
   let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer;
@@ -104,6 +106,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       state.capped=outputScale<raster.dpr;
       state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){painted=true;onFirstPaint();}
+      marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
       // Selection/search overlay follows the identical rounded canvas mapping.
       state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+')';

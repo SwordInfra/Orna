@@ -1,6 +1,7 @@
 import {openReaderDocument} from './document.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
+import {createAnnotationBridge} from './annotation-bridge.mjs';
 import {installReaderView} from './view.mjs';
 import {parseDirectReader} from './route.mjs';
 import {readerFetchOptions} from './source.mjs';
@@ -99,12 +100,14 @@ try{
   const {getDocument,GlobalWorkerOptions,TextLayer}=await import('../../vendor/pdf.mjs');
   GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
   const source=location.href;
+  const byteLength=bytes.byteLength; // PDF.js transfers the buffer to its worker.
   session=await openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
   recordId=record?.recordId;
   openingAnchor=createOpeningAnchor(source,session.pdf.numPages,record?.page);
-  view=installReaderView({pdf:session.pdf,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
+  const highlights=createAnnotationBridge({pdf:session.pdf,byteLength,recordId,createdAt:record.createdAt,accessId,command,signal:abort.signal});
+  view=installReaderView({pdf:session.pdf,highlights,source,title:title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
     targetLanguage:getLocale(),translate:async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
       if(!await chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]}))return {ok:false,error:'translation_permission'};
