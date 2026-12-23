@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRecordStore,identity} from '../src/record-store.mjs';
+import * as popup from '../src/popup-add.mjs';
+
+function library(books) {
+  const reads=[];
+  const data={bookIndex:books.map(identity),shelves:[{id:'reading'}]};
+  for(const book of books)data['book:'+book.id]=book;
+  const store=createRecordStore({get:async keys=>{
+    keys=[keys].flat();
+    reads.push(...keys);
+    return Object.fromEntries(keys.map(k=>[k,data[k]]));
+  }});
+  return {store,reads};
+}
+const pdf={id:'pdf',url:'https://example.org/book.pdf',tracked:true,kind:'pdf',title:'Book',shelfId:'s'};
+const web={...pdf,id:'web',url:'https://example.org/article#part',kind:'web'};
+
+test('opening Add for a new PDF reads no full book or cover metadata even at 10k',async()=>{
+  const {store,reads}=library(Array.from({length:10000},(_,i)=>({...pdf,id:String(i),url:pdf.url+'?n='+i})));
+  const state=await popup.readAddTarget(store,{url:pdf.url});
+  assert.equal(state.existing,undefined);
+  assert.deepEqual(state.shelves,[{id:'reading'}]);
+  assert.deepEqual(reads.sort(),['bookIndex','shelves']);
+});
+
+test('Add reads only the matched record, preserving PDF anchors, web fragments and Reader identity',async()=>{
+  const hidden={...pdf,id:'not-enrolled',tracked:false};
+  for(const [target,expected] of [
+    [{url:pdf.url+'#page=16'},pdf],[{url:web.url},web],[{url:web.url+'2'},undefined],
+    [{reader:true,bookId:pdf.id},pdf],[{reader:true,bookId:hidden.id},undefined],
+    [{reader:true,url:pdf.url},undefined]
+  ]){
+    const {store,reads}=library([hidden,web,pdf]);
+    const state=await popup.readAddTarget(store,target);
+    assert.deepEqual(state.existing,expected);
+    assert.deepEqual(reads.filter(k=>k.startsWith('book:')),expected?['book:'+expected.id]:[]);
+  }
+});
+
+test('an indexed record removed or replaced during lookup cannot mark the wrong page saved',async()=>{
+  for(const book of [undefined,{...pdf,tracked:false},{...pdf,url:'https://example.org/new.pdf'}]){
+    const {store}=library([pdf]);
+    store.get=async()=>book;
+    assert.equal((await popup.readAddTarget(store,{url:pdf.url})).existing,undefined);
+  }
+});

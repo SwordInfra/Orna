@@ -1,11 +1,12 @@
 import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
-import {createRecordStore,recordChanges} from './record-store.mjs';
+import {coalesceRefresh,mountPopupRecords} from './popup-records.mjs';
+import {BOOK_INDEX,bookKey,createLibrarySnapshotReader,createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
-let pdfStorageStatuses={},loaded=false;
+let pdfStorageStatuses={};
 import {initTheme} from './theme.mjs';
 import {createAddQuotaFeedback,installPopupAddFeedback} from './add-quota-feedback.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
@@ -23,16 +24,14 @@ import {parseDirectReader} from './reader/route.mjs';
 import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
 const isReaderTab=url=>Boolean(cloudReaderPath(url)||parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
 import { createOptionPicker } from './categories.mjs';
-import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
+import { readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 
 const $ = selector => document.querySelector(selector);
-const pageLibrary=await createPageLibrary();
+const [pageLibrary, theme, language] = await Promise.all([createPageLibrary(), initTheme(), initLocale()]);
 const libraryApi=pageLibrary.api;
 const retryScopedPdfStorage=id=>retryPdfStorage(id,libraryApi);
-const theme = await initTheme();
-const language = await initLocale();
 installAccountEntry();
 installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.storage.onChanged,theme});
 installAbout(document, chrome.runtime.getManifest());
@@ -49,7 +48,7 @@ const categoryTrigger = $('#add-category-picker .category-trigger');
 categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
-let activeTab,cloudReader=null;
+let activeTab,refreshAfterAdd=false;
 let mode = 'current';
 let fileAllowed = false;
 let busy = false;
@@ -71,8 +70,7 @@ function renderAdd() {
   const current = mode === 'current';
   const target = targetDescriptor();
   const alias=current&&isReaderTab(activeTab?.url);
-  const aliasBook=alias&&cloudReader?.url===activeTab?.url?records.find(b=>b.id===cloudReader.bookId):null;
-  const existing = aliasBook||(target && findTrackedRecord(records,target.url));
+  const existing = current ? currentBook : target && findTrackedRecord(addIndex,target.url);
   const display = existing || target;
   const creating = picker.value === NEW_CATEGORY;
   const fileBlocked = Boolean(target?.url.startsWith('file:') && !fileAllowed);
@@ -90,7 +88,7 @@ function renderAdd() {
   $('#add-category-picker .category-trigger').disabled = busy;
   const button = $('#add-current');
   button.classList.toggle('is-saved',Boolean(existing && !creating));
-  button.disabled = busy || Boolean(alias) || fileBlocked || (!target && !(current && creating)) ||
+  button.disabled = busy || $('#view-add').ariaBusy === 'true' || Boolean(alias) || fileBlocked || (!target && !(current && creating)) ||
     (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
   button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
     creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
@@ -116,9 +114,9 @@ function renderAdd() {
   if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = undefined; }
   cover.textContent = display ? recordKind(display) === 'pdf' ? 'PDF' : 'WEB' : '—';
   if (display && recordKind(display) === 'web') renderWebFallback({...display,title},cover);
-  if (existing) coverObjectUrl(existing,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(existing.id)}).then(url=>{
+  if (existing && current && !$('#view-add').hidden) coverObjectUrl(existing,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(existing.id)}).then(url=>{
     if (!url) return;
-    if (version !== previewVersion || mode !== 'current') { URL.revokeObjectURL(url); return; }
+    if (version !== previewVersion || mode !== 'current' || $('#view-add').hidden) { URL.revokeObjectURL(url); return; }
     previewUrl = url;
     const image = document.createElement('img');
     image.alt = '';
@@ -129,7 +127,9 @@ function renderAdd() {
 let records = [];
 let readingView = 'all';
 let coverStatuses = {},cloudMode;
-const usedCoverUrls = new Set();
+const coverUrls = new Map();
+const mountedBooks = new WeakMap();
+let disposeRows;
 const coverAttempts = new Set();
 function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
 function message(value) { $('#add-status').textContent = value; }
@@ -148,6 +148,7 @@ $('#expand').addEventListener('click', () => openLibrary());
 $('#open-all').addEventListener('click', () => openLibrary());
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => {
   const view = button.dataset.view;
+  if (button.getAttribute('aria-selected') === 'true') return;
   document.querySelectorAll('.top-tab').forEach(tab => {
     const selected = tab.dataset.view === view;
     tab.classList.toggle('active', selected);
@@ -155,44 +156,115 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
   });
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
-  if (view === 'records') {clearAddFeedback();message('');showRecords();}
+  if (view === 'records') {
+    clearAddFeedback();
+    addIndex = [];
+    message('');
+  } else {
+    disposeRows?.();
+    disposeRows = undefined;
+    recordsLoaded = false;
+    snapshots = createLibrarySnapshotReader(store);
+    records = [];
+    coverStatuses = {};
+    pdfStorageStatuses = {};
+    $('#reading-views').replaceChildren();
+    $('#record-count').textContent = '';
+    $('#recent-records').replaceChildren();
+    $('#reading-status-error').hidden = true;
+    $('#view-add').ariaBusy = 'true';
+    $('#add-current').disabled = true;
+  }
+  load().catch(reportLoadError);
 }));
 
-async function load() {
-  const version = ++loadVersion;
-  const [tabs,data,allowed,pdfStatuses] = await Promise.all([
-    chrome.tabs.query({active:true,currentWindow:true}),
-    createRecordStore(libraryApi.storage.local).list(['shelves','coverStatuses','ornaCloudProgressV1']),
-    hasFileSchemeAccess(chrome),readPdfStorageStatuses(libraryApi)
+const store = createRecordStore(libraryApi.storage.local);
+let snapshots = createLibrarySnapshotReader(store);
+let currentBook, addIndex = [], recordsLoaded = false, refreshedProgress = false;
+
+async function loadAdd(version) {
+  const [[tab], allowed] = await Promise.all([
+    chrome.tabs.query({active:true,currentWindow:true}), hasFileSchemeAccess(chrome)
+  ]);
+  if (version !== loadVersion) return;
+  const reader = isReaderTab(tab?.url);
+  let bookId;
+  if (reader) {
+    try { bookId = (await command('resolve-pdf-reader', {tabId:tab.id,expectedUrl:tab.url})).reader?.bookId; }
+    catch { /* Unresolved Reader pages must not be offered for enrollment. */ }
+  }
+  const {index,shelves,existing} = await readAddTarget(store, {url:tab?.url,reader,bookId});
+  await pageLibrary.assertActive();
+  if (version !== loadVersion) return;
+  activeTab = tab;
+  fileAllowed = allowed;
+  addIndex = index;
+  currentBook = existing;
+  picker.refresh(categoryOptions(shelves));
+  if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
+  existingIdentity = existing?.id;
+  $('#view-add').ariaBusy = 'false';
+  renderAdd();
+}
+
+async function loadRecords(version) {
+  if (!refreshedProgress) {
+    refreshedProgress = true;
+    command('refresh-native-progress').catch(()=>{});
+  }
+  const [data, statuses] = await Promise.all([
+    snapshots.read(['coverStatuses','ornaCloudProgressV1'], {full:!recordsLoaded}),
+    readPdfStorageStatuses(libraryApi)
   ]);
   await pageLibrary.assertActive();
   if (version !== loadVersion) return;
-  const [tab] = tabs;
-  let reader=null;
-  if(isReaderTab(tab?.url)){
-    try{reader=(await command('resolve-pdf-reader',{tabId:tab.id,expectedUrl:tab.url})).reader;}catch{}
+  const nextPdf = statuses || {};
+  const previousPdf = pdfStorageStatuses;
+  const previousCovers = coverStatuses;
+  const previousMode = cloudMode;
+  const nextCovers = data.coverStatuses || {};
+  const sameRecords = recordsLoaded && records.length === data.books.length &&
+    records.every((book,i) => book === data.books[i]);
+  recordsLoaded = true;
+  coverStatuses = nextCovers;
+  cloudMode = data.ornaCloudProgressV1?.mode;
+  pdfStorageStatuses = nextPdf;
+  records = data.books;
+  if (!sameRecords) return showRecords();
+
+  // Background thumbnail updates must not replace focused controls or
+  // rebuild all the other rows. Offscreen groups read the latest state.
+  const rows = [...document.querySelectorAll('.compact-record')];
+  for (const row of rows) {
+    const book = mountedBooks.get(row);
+    const id = book.id;
+    if (previousMode === cloudMode &&
+        cloudStoredLocal(book,nextPdf[id]) === cloudStoredLocal(book,previousPdf[id]) &&
+        !recordListDataChanged({oldValue:previousCovers[id],newValue:nextCovers[id]})) continue;
+    releaseCover(row);
+    row.querySelector('.cover-mini').replaceWith(createCover(book));
+    row.querySelector('.compact-body small').firstChild.textContent = detailLabel(book);
   }
-  if(version!==loadVersion)return;
-  cloudReader=reader?{...reader,url:tab.url}:null;
-  const nextRecords=(data.books||[]).filter(b=>b.tracked===true),nextPdf=pdfStatuses||{},previousPdf=pdfStorageStatuses;
-  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
-  const iconsOnly=loaded&&same(records,nextRecords)&&same(coverStatuses,data.coverStatuses||{})&&cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
-  loaded=true;
-  activeTab = tab;
-  fileAllowed = allowed;
-  coverStatuses = data.coverStatuses || {};
-  cloudMode=data.ornaCloudProgressV1?.mode;
-  pdfStorageStatuses=pdfStatuses||{};
-  records = (data.books || []).filter(book=>book.tracked === true);
-  picker.refresh(categoryOptions(data.shelves || []));
-  const existing = isReaderTab(tab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,tab?.url);
-  if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
-  existingIdentity = existing?.id;
-  renderAdd();
-  if(iconsOnly)updatePdfCloudIcons(document,records,nextPdf,previousPdf,t,retryScopedPdfStorage);
-  else showRecords();
+  updatePdfCloudIcons(document,rows.map(row=>mountedBooks.get(row)),nextPdf,previousPdf,t,retryScopedPdfStorage);
 }
+
+const refreshRecords = coalesceRefresh(async () => {
+  if (!$('#view-records').hidden) await loadRecords(++loadVersion);
+});
+
+function load() {
+  return $('#view-records').hidden ? loadAdd(++loadVersion) : refreshRecords();
+}
+
+function reportLoadError(error) {
+  if ($('#view-records').hidden) message(translateError(error));
+  else {
+    const node = $('#reading-status-error');
+    node.hidden = false;
+    node.textContent = translateError(error);
+  }
+}
+
 function coverFor(book, target) {
   const cloudCover=cloudCoverPresentation(book,coverStatuses[book.id],cloudMode);
   if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id])&&!cloudCover)return;
@@ -210,7 +282,7 @@ function coverFor(book, target) {
       coverAttempts.add(book.id);
       command('recover-cover',{bookId:book.id,missing:false}).catch(console.warn);
     }
-    usedCoverUrls.add(url);
+    coverUrls.set(target,url);
     const img = document.createElement('img');
     img.alt = '';
     img.src = url;
@@ -219,15 +291,17 @@ function coverFor(book, target) {
 }
 const showRecords = createMenuSafeRender(document, renderRecords);
 function renderRecords() {
+  if ($('#view-records').hidden) return;
   renderReadingViews($('#reading-views'), records, readingView, view => {
     readingView = view;
+    $('main').scrollTop = 0;
     showRecords();
     $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
   });
   const books = filterReadingRecords(records, {readingView}).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
   $('#record-count').textContent = t('{0} 条',books.length);
-  usedCoverUrls.forEach(url => URL.revokeObjectURL(url));
-  usedCoverUrls.clear();
+  disposeRows?.();
+  disposeRows = undefined;
   const list = $('#recent-records');
   list.replaceChildren();
   if (!books.length) {
@@ -237,67 +311,87 @@ function renderRecords() {
     list.append(empty);
     return;
   }
-  for (const book of books) {
-    const row = document.createElement('div');
-    row.className = 'compact-row';
-    const cover = document.createElement('span');
-    cover.className = 'cover-mini';
-    cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
-    const body = document.createElement('span');
-    body.className = 'compact-body';
-    const title=createEditableTitle(document,book,{
-      onSave:async title=>{
-        await command('rename-record',{bookId:book.id,title});
-        await load();
-      },
-      onError:error=>{
-        const node=$('#reading-status-error');
-        node.hidden=false;
-        node.textContent=translateError(error);
-      }
-    });
-    const detail = document.createElement('small');
-    const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
-    const cloudCover=cloudCoverPresentation(book,coverStatus,cloudMode);
-    const coverLabel = cloudCover ? (coverStatus?.state==='ready'?'':cloudCover==='download-error'?t(' · 封面下载失败'):t(' · 封面下载中'))
-      : coverStatus?.state === 'rendering' ? t(' · 封面生成中')
-      : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
-      : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
-    detail.textContent = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+pdfPageLabel(book,coverStatus):''}${coverLabel}`;
-    if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))detail.textContent+=' · '+t('本地源路径不可用');
-    const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryScopedPdfStorage);
-    if(cloudIcon)detail.append(' ',cloudIcon);
-    body.append(title, detail);
-    const {coverLink,button:arrow,open}=createRecordReadActions(document,book,cover,async()=>{
-      try {await command('open-record',{bookId:book.id});}
-      catch(error){const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);}
-    },{compact:true});
-    row.append(coverLink,body,arrow);
-    // Preserve the existing compact row shortcut without opening a record
-    // when interacting with its title editor or cloud retry control.
-    row.addEventListener('click',event=>{
-      if(event.target.closest('button,input,.inline-title-editor,.pdf-cloud-icon'))return;
-      open();
-    });
-    if (recordKind(book) === 'web') renderWebFallback(book, cover);
-    coverFor(book, cover);
-    const wrapper = document.createElement('div');
-    wrapper.className = 'compact-record';
-    wrapper.dataset.recordId=book.id;
-    const menu = createReadingStatusMenu(document, book, {
-      onStatus: async status => {
-        await command('set-reading-status', {bookId:book.id, status});
-        await load();
-      },
-      onError: error => {
-        const node = $('#reading-status-error');
-        node.hidden = false;
-        node.textContent = translateError(error);
-      }
-    });
-    wrapper.append(row, menu);
-    list.append(wrapper);
-  }
+  disposeRows = mountPopupRecords(list, books, createRecordRow, releaseCover);
+}
+
+function releaseCover(row) {
+  const cover = row.querySelector('.cover-mini');
+  const url = coverUrls.get(cover);
+  if (url) URL.revokeObjectURL(url);
+  coverUrls.delete(cover);
+}
+
+function createCover(book) {
+  const cover = document.createElement('span');
+  cover.className = 'cover-mini';
+  cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
+  if (recordKind(book) === 'web') renderWebFallback(book, cover);
+  coverFor(book, cover);
+  return cover;
+}
+
+function detailLabel(book) {
+  const coverStatus = recordKind(book) === 'pdf' ? coverStatuses[book.id] : undefined;
+  const cloudCover=cloudCoverPresentation(book,coverStatus,cloudMode);
+  const coverLabel = cloudCover ? (coverStatus?.state==='ready'?'':cloudCover==='download-error'?t(' · 封面下载失败'):t(' · 封面下载中'))
+    : coverStatus?.state === 'rendering' ? t(' · 封面生成中')
+    : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
+    : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
+  let label = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+pdfPageLabel(book,coverStatus):''}${coverLabel}`;
+  if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))label+=' · '+t('本地源路径不可用');
+  return label;
+}
+
+function createRecordRow(book) {
+  const row = document.createElement('div');
+  row.className = 'compact-row';
+  const cover = createCover(book);
+  const body = document.createElement('span');
+  body.className = 'compact-body';
+  const title=createEditableTitle(document,book,{
+    onSave:async title=>{
+      await command('rename-record',{bookId:book.id,title});
+      await load();
+    },
+    onError:error=>{
+      const node=$('#reading-status-error');
+      node.hidden=false;
+      node.textContent=translateError(error);
+    }
+  });
+  const detail = document.createElement('small');
+  detail.textContent = detailLabel(book);
+  const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryScopedPdfStorage);
+  if(cloudIcon)detail.append(' ',cloudIcon);
+  body.append(title, detail);
+  const {coverLink,button:arrow,open}=createRecordReadActions(document,book,cover,async()=>{
+    try {await command('open-record',{bookId:book.id});}
+    catch(error){const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);}
+  },{compact:true});
+  row.append(coverLink,body,arrow);
+  // Preserve the existing compact row shortcut without opening a record
+  // when interacting with its title editor or cloud retry control.
+  row.addEventListener('click',event=>{
+    if(event.target.closest('button,input,.inline-title-editor,.pdf-cloud-icon'))return;
+    open();
+  });
+  const wrapper = document.createElement('div');
+  wrapper.className = 'compact-record';
+  wrapper.dataset.recordId=book.id;
+  mountedBooks.set(wrapper,book);
+  const menu = createReadingStatusMenu(document, book, {
+    onStatus: async status => {
+      await command('set-reading-status', {bookId:book.id, status});
+      await load();
+    },
+    onError: error => {
+      const node = $('#reading-status-error');
+      node.hidden = false;
+      node.textContent = translateError(error);
+    }
+  });
+  wrapper.append(row, menu);
+  return wrapper;
 }
 
 async function add() {
@@ -312,11 +406,20 @@ async function add() {
   clearAddFeedback();
   const startedAt=Date.now();
   busy = true;
+  refreshAfterAdd = false;
+  ++loadVersion;
   message('');
   renderAdd();
   // Enrollment never requests website access. Cover generation is background-only.
   try {
     const result = await command(action.type,action.params);
+    // Use only the background's committed result. Membership events may
+    // arrive before the reply, and must not delay the success feedback.
+    refreshAfterAdd = true;
+    if (result.book && findTrackedRecord([result.book],target?.url)) {
+      if (mode === 'current') currentBook = result.book;
+      if (!findTrackedRecord(addIndex,target.url)) addIndex.push(result.book);
+    }
     if (result.category) {
       const {shelves=[]} = await libraryApi.storage.local.get('shelves');
       picker.refresh(categoryOptions(shelves));
@@ -324,17 +427,20 @@ async function add() {
       $('#new-category-name').value = '';
     }
     message(result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
-    await load();
     if(result.added&&result.book&&!$('#view-add').hidden){addQuotaBook=result.book.id;addQuota.track(result.book.id,startedAt);}
   } catch (error) { message('');popupFeedback.error(translateError(error)); }
-  finally { busy = false; renderAdd(); }
+  finally {
+    busy = false;
+    renderAdd();
+    if (refreshAfterAdd) load().catch(reportLoadError);
+  }
 }
 $('#add-mode-toggle').addEventListener('click',()=>{
   clearAddFeedback();
   mode = mode === 'current' ? 'link' : 'current';
   message('');
   if (mode === 'current') {
-    const existing = isReaderTab(activeTab?.url)?records.find(b=>b.id===cloudReader?.bookId):findTrackedRecord(records,activeTab?.url);
+    const existing = currentBook;
     if (existing && picker.value !== NEW_CATEGORY) picker.select(existing.shelfId);
   }
   renderAdd();
@@ -347,8 +453,26 @@ $('#add-form').addEventListener('submit',event=>{
   add().catch(error=>{message('');popupFeedback.error(translateError(error));});
 });
 libraryApi.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.libraryReset || recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))) load().catch(console.error);
+  if (area !== 'local') return;
+  if ($('#view-records').hidden) {
+    // Cover and transfer activity for other books must not restart Add.
+    // The local command has its own completion refresh.
+    if (busy) { refreshAfterAdd = true; return; }
+    if (changes.libraryReset || changes[BOOK_INDEX] || changes.shelves ||
+        (currentBook && (changes[bookKey(currentBook.id)] || recordListDataChanged({
+          oldValue:changes.coverStatuses?.oldValue?.[currentBook.id],newValue:changes.coverStatuses?.newValue?.[currentBook.id]
+        }))))
+      load().catch(reportLoadError);
+    return;
+  }
+  if (changes.libraryReset) {
+    ++loadVersion;
+    recordsLoaded = false;
+  }
+  snapshots.invalidate(changes);
+  if (changes.libraryReset || recordChanges(changes) || changes.coverStatuses ||
+      (changes.ornaCloudProgressV1 && changes.ornaCloudProgressV1.oldValue?.mode !== changes.ornaCloudProgressV1.newValue?.mode) ||
+      pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))
+    load().catch(reportLoadError);
 });
-load().catch(error => { message(translateError(error)); });
-
-command('refresh-native-progress').catch(()=>{});
+load().catch(reportLoadError);

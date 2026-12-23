@@ -749,19 +749,9 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         if (message.expectedUrl !== undefined && descriptor.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
         input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };
       }
-      const { shelves = [], books = [] } = await records.list(['shelves']);
-      assertCategoryUnique(shelves, name);
       const category = stampCategoryName({ id: crypto.randomUUID(), name });
-      const result = enrollBook(books, input, Date.now(), category.id);
-      // Reorganizing a previously enrolled PDF must still put it into
-      // the new category without inserting a duplicate record.
-      const nextBooks = result.added ? result.books
-        : result.books.map(book => book.id === result.book.id
-          ? { ...book, shelfId: category.id }
-          : book);
-      await records.replace(stampRecordChanges(nextBooks,books),{shelves:[...shelves,category]},books);
-      const book=nextBooks.find(book=>book.id===result.book.id);
-      return {category,book,added:result.added,readerOpened:await openEnrolledReader(currentTab,book)};
+      const result = await addBook(input,null,category);
+      return {category,...result,readerOpened:await openEnrolledReader(currentTab,result.book)};
     }
     default:
       throw new Error('未知操作。');
@@ -773,16 +763,29 @@ async function openEnrolledReader(tab,book){
   catch(error){reportError(error);return false;} // enrollment already committed
 }
 
-async function addBook(input, shelfId) {
-  const { books = [], shelves = [] } = await records.list(['shelves']);
-  const targetShelf = shelves.some(s => s.id === shelfId) ? shelfId : DEFAULT_SHELF;
-  const result = enrollBook(books, input, Date.now(), targetShelf);
-  if (result.added || result.books.length !== books.length) {
-    const next=stampRecordChanges(result.books,books);
-    await records.replace(next,{},books);
-    result.book=next.find(b=>b.id===result.book.id);
+async function addBook(input,shelfId,category) {
+  const {index,shelves=[]}=await records.readIndex(['shelves']);
+  if(category)assertCategoryUnique(shelves,category.name);
+  const targetShelf=category?.id??(shelves.some(s=>s.id===shelfId)?shelfId:DEFAULT_SHELF);
+  // Identity entries contain every field needed for URL matching. Only a
+  // duplicate needs the actual record (e.g. to preserve title and progress).
+  const {added,book:match,books}=enrollBook(index,input,Date.now(),targetShelf);
+  let book;
+  if(added)book=stampRecordFields(match);
+  else{
+    book=await records.get(match.id);
+    if(!book?.tracked||book.id!==match.id||book.url!==match.url||recordKind(book)!==recordKind(match))
+      throw Error('记录不存在。');
+    if(category)book=stampRecordFields({...book,shelfId:category.id},book);
   }
-  return { added: result.added, book: result.book };
+  if(added||category||books.length!==index.length){
+    // Unchanged entries retain the same references on both sides of the
+    // diff. Commit the one changed book and any new category atomically,
+    // preserving replace()'s cleanup of legacy untracked entries.
+    const next=added||category?books.map(entry=>entry===match?book:entry):books;
+    await records.replace(next,category?{shelves:[...shelves,category]}:{},index);
+  }
+  return {added,book};
 }
 
 listen(chrome.runtime.onInstalled,details => {
@@ -790,7 +793,8 @@ listen(chrome.runtime.onInstalled,details => {
   if(details.reason==='install'||details.reason==='update'){scheduleSettingsRefresh({onlyMissing:true});syncCloudFallback().catch(()=>{});}
 });
 
-const libraryMutations=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll','create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book']);
+const enrollmentActions=new Set(['enroll-current','enroll-link','enroll-online','create-category-and-enroll']);
+const libraryMutations=new Set([...enrollmentActions,'create-category','rename-category','delete-category','rename-record','set-reading-status','move-book','remove-book']);
 let libraryTimer=null;
 async function scheduleLibrarySync(){
   await ready;
@@ -804,7 +808,9 @@ listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if(['reader-state','reader-progress','reader-annotations'].includes(message.type)&&!readerPage(_sender.url,readerBase))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
-  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground:message.type==='open-record'||message.type==='reader-annotations'&&message.action!=='read',background:message.type==='refresh-native-progress'})
+  const foreground=enrollmentActions.has(message.type)||message.type==='open-record'||
+    message.type==='reader-annotations'&&message.action!=='read';
+  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground,background:message.type==='refresh-native-progress'})
     .then(async result => {
       await assertActive();
       sendResponse({ ok: true, ...result });

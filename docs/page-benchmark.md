@@ -52,3 +52,31 @@ node --test test/schema-startup.test.mjs test/data-schema.test.mjs test/account-
 ```
 
 This is logical startup work, not a measured elapsed-time or physical disk-I/O claim. The subsequent active-account library page still reads its tracked book payloads; page-sized hydration and compact searchable metadata indexes remain #246 follow-up work. Do not replace the identity index with a large frequently rewritten sort/progress index.
+
+## Popup PDF enrollment
+
+[Orna #280](https://github.com/SwordInfra/Orna/issues/280) covers popup startup. To isolate the time a user waits for **Add current record**, run the following from the repository root after installing dependencies and Chromium as above.
+
+```sh
+BENCH_RECORDS=1000 BENCH_SAMPLES=5 BENCH_CACHE=warm,cold BENCH_TIMEOUT_MS=60000 \
+  BENCH_OUTPUT=/tmp/orna-popup.json node scripts/benchmark-popup.mjs
+```
+
+Set `BENCH_CHROMIUM` to use a particular Chromium executable. To measure an older revision, copy only the benchmark script into that revision's scripts directory and use a separate output path. The harness builds the packaged MV3 extension with the test identity and starts a disposable guest profile. It prepares the library before restarting the browser. Warm samples discard a priming run. Cold samples reopen the prepared profile for each run. The browser uses a loopback PDF and blocks external DNS. In the popup document, the active-tab query points at the actual PDF tab. The background command resolves the real tab and writes the record to the guest library.
+
+Times start at popup navigation or the corresponding click. Ready means the current PDF title and enabled button are present. The reply measures the enrollment command. Saved means the popup shows the committed state. The list measurement ends when that record has a visible row. Browser startup, profile preparation, opening the source PDF, subsequent cover painting and cloud transfer are outside these timings. This measures the popup document as an extension page. The native toolbar popup has separate coverage in `test/browser-covers.mjs`.
+
+### Local comparison with 1,000 existing PDFs
+
+Linux, Node 22.22.1, Chromium 141.0.7390.37 and a separate Playwright 1.56.1 installation matching the available browser for both revisions. Project dependencies are unchanged. Five samples per case, milliseconds **P50 / P95**. With this small sample P95 is the slowest observation. Treat the timings as a local comparison only.
+
+| Action | Warm 6057242 | Warm #280 | Cold 6057242 | Cold #280 |
+| --- | ---: | ---: | ---: | ---: |
+| Open to enabled Add | 901 / 1,060 | 516 / 559 | 1,180 / 1,254 | 551 / 591 |
+| Click to background reply | 403 / 476 | 100 / 112 | 361 / 454 | 75 / 121 |
+| Click to saved confirmation | 1,082 / 1,130 | 107 / 116 | 1,020 / 1,266 | 79 / 127 |
+| Switch to first visible records | 871 / 1,158 | 157 / 183 | 940 / 1,095 | 209 / 261 |
+
+On Add, hidden rows and cover lookups each fell from 1,000 to zero. Opening Records after saving built 10 rows initially, down from 1,001. Cover lookups measure calls to the cache helper. They do not count HTTP requests.
+
+Single cold smoke runs with 5,000 and 10,000 existing PDFs confirmed zero hidden rows and cover lookups, with 10 initial list rows. The membership index still scales with library size. Records still reads the tracked library for sorting and filtering. On this runner popup readiness exceeded the proposed 200 ms P50 and 400 ms P95 goals. Keep signed-in plan comparisons, account startup, and larger-scale storage work tracked in #280, #245 and #246.
