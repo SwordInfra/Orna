@@ -254,3 +254,11 @@ are not visible in the browser's native viewer or a downloaded copy.
   outstanding edits, including those made before the entry reached the cloud.
 - The API requires the [server change](https://github.com/SwordInfra/swordlab-website/pull/316)
   and its database migration. Older servers leave local edits pending.
+
+## Translation language
+
+Each new selection starts with the language chosen in Orna settings. Automatic
+mode resolves the browser UI language using the same rules as the rest of the
+extension. Picking a language in the translation panel affects only that
+selection. Changing the target clears the old result without sending another
+request. Click **Translate** to translate the current selection again.

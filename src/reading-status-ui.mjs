@@ -40,7 +40,6 @@ export function createReadingStatusMenu(doc, book, {onStatus, onRemove, category
     trigger.append(createReadingStatusLabel(doc,book));
     const chevron=doc.createElement('span');
     chevron.className='status-chevron';
-    chevron.textContent='⌄';
     chevron.setAttribute('aria-hidden','true');
     trigger.append(chevron);
     trigger.setAttribute('aria-label',t('阅读状态')+' · '+book.title+' · '+statusLabel(getReadingStatus(book)));
