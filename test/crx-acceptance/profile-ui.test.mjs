@@ -92,3 +92,11 @@ test('read the browser dialog around the test title when Vision merges the butto
   assert.equal(chooseBrowserAction(lines('Other Extension','Add Extension'),name,()=>dialog),null);
  }
 });
+test('a misread Chrome heading can locate the crop but cannot authorize a click',()=>{
+ const title='OrnaCI-C';
+ const desktop=lines('Add "OrnaC-C"?','Cancel','Add extension');
+ const detail=lines('Add "OrnaCI-C"?','Cancel','Add extension');
+ assert.deepEqual(chooseBrowserAction(desktop,title,()=>detail),{type:'c',...detail[2]});
+ assert.equal(chooseBrowserAction(desktop,title,()=>desktop),null);
+ assert.equal(chooseBrowserAction(desktop,title,()=>lines('Add "Other"?','Add extension')),null);
+});

@@ -72,7 +72,8 @@ export function chooseBrowserAction(lines,title,readDialog){
  if(action)return action;
  // Browser dialogs follow their window, not the center of the desktop.
  // The heading only locates the crop. Recheck both title and button in it.
- const heading=lines.find(l=>l.text.toLowerCase().includes(title.toLowerCase()));
+ const heading=lines.find(l=>l.text.toLowerCase().includes(title.toLowerCase()))||
+  lines.find(l=>/^add\s+["“]/i.test(l.text.trim()));
  return heading?chooseAction(readDialog(heading),title,'browser'):null;
 }
 export function screenAction({app,mode,title,evidence,recognizer,state={}}){
