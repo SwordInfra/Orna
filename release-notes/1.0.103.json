@@ -1,0 +1,57 @@
+{
+  "version": "1.0.103",
+  "locales": {
+    "en": {
+      "features": [
+        "Select text in Orna Reader to highlight it in one of four colors. Click a highlight to change its color or remove it.",
+        "Highlights are saved locally and sync only for PDFs already in your cloud library. Highlighting leaves the original PDF unchanged."
+      ],
+      "improvements": [
+        "When the server rejects a PDF upload, the next PDF can take its place right away. Temporary failures keep their place while Orna retries, up to six failed attempts."
+      ],
+      "fixes": [
+        "Reloading a Reader tab now resumes at your last saved page, even if the original link specified a different page.",
+        "When you quickly turn away from a page and back, Orna now remembers when you returned. Older offline progress from another device can no longer override that position."
+      ]
+    },
+    "zh-CN": {
+      "features": [
+        "在 Orna 阅读器中选中文字，即可用四种颜色之一标记高亮。点击高亮可更换颜色或移除标记。",
+        "高亮保存在本地，仅当 PDF 已在云端书架中时才会同步。高亮不会修改原始 PDF。"
+      ],
+      "improvements": [
+        "服务器明确拒绝上传时，下一份 PDF 可以立即补位。遇到临时错误时，Orna 会保留名额并重试，连续失败 6 次后让出名额。"
+      ],
+      "fixes": [
+        "刷新阅读器标签页时，即使原链接指定了其他页码，也会从上次保存的位置继续阅读。",
+        "快速翻页又返回原页时，Orna 会记住返回的时间，避免另一台设备上较早的离线进度覆盖当前位置。"
+      ]
+    },
+    "zh-TW": {
+      "features": [
+        "在 Orna 閱讀器中選取文字，即可用四種顏色之一加上螢光標示。點選標示可變更顏色或移除標示。",
+        "螢光標示會儲存在本機，只有已加入雲端書架的 PDF 才會同步標示。原始 PDF 不會被修改。"
+      ],
+      "improvements": [
+        "伺服器明確拒絕上傳時，下一份 PDF 可立即遞補。發生暫時性錯誤時，Orna 會保留名額並重試，連續失敗 6 次後讓出名額。"
+      ],
+      "fixes": [
+        "重新載入閱讀器分頁時，即使原始連結指定了其他頁碼，也會從上次儲存的位置繼續閱讀。",
+        "快速翻頁又回到原頁時，Orna 會記住返回的時間，避免另一部裝置上較早的離線進度覆蓋目前的位置。"
+      ]
+    },
+    "ja": {
+      "features": [
+        "Orna リーダーでテキストを選択すると、4 色から選んでハイライトを付けられます。ハイライトをクリックすると、色の変更や削除ができます。",
+        "ハイライトは端末に保存され、クラウドの本棚に登録済みの PDF でのみ同期されます。元の PDF は変更されません。"
+      ],
+      "improvements": [
+        "サーバーがアップロードを拒否した場合は、すぐに次の PDF に進みます。一時的なエラーの場合は順番を保って再試行し、6 回連続で失敗すると次の PDF に順番を譲ります。"
+      ],
+      "fixes": [
+        "リーダーのタブを再読み込みすると、元のリンクで別のページが指定されていても、最後に保存したページから読書を再開できます。",
+        "ページをめくってすぐに元のページに戻った場合も、戻った時刻を記録します。別の端末でオフライン中に保存した古い進捗で現在の位置が上書きされる問題を修正しました。"
+      ]
+    }
+  }
+}
