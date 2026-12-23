@@ -162,6 +162,7 @@ try{
  result.browserStartedBeforeAuthorization=true;
  if(!win){
  enterStage('ordinary-profile');
+ // Allow for cold System Settings launch and three separate Vision-assisted dialogs on Intel.
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
  command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
@@ -170,7 +171,7 @@ try{
   if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
   try{console.log('profile UI:',screenUI('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
   return false;
- },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
+ },150000,'ordinary .mobileconfig was not installed through normal System Settings consent');
  result.profileInstalled=true;
  const afterEnrollment=command('profiles',['status','-type','enrollment']);
  await writeFile(join(evidence,'enrollment-after.txt'),afterEnrollment);

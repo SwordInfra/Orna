@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chooseAction,chooseProfileAction} from './profile-ui.mjs';
+import {chooseAction,chooseProfileAction,chooseBrowserAction} from './profile-ui.mjs';
 const lines=(...texts)=>texts.map((text,i)=>({text,x:100,y:i*30+100}));
 const title='Orna CRX Test edge';
 test('review downloaded test profile by double click',()=>{
@@ -75,4 +75,20 @@ test('foreground profile confirmation vetoes a matching background row',()=>{
  const full=lines('System Settings',title,'The author of this profile is unknown.','Install');
  const other=lines('Are you sure you want to install profile “Different”?','Install','Cancel');
  assert.equal(chooseProfileAction(full,title,{reviewedTitle:title},()=>other),null);
+});
+
+test('read the browser dialog around the test title when Vision merges the button labels',()=>{
+ for(const name of ['OrnaCI-E','OrnaCI-C']){
+  const header='Add "'+name+'"?';
+  const desktop=lines('Downloads',header,'cancel Aaa cxiension');
+  const dialog=lines(header,'Cancel','Add Extension');
+  const click=chooseBrowserAction(desktop,name,anchor=>{
+   assert.deepEqual(anchor,desktop[1]);
+   return dialog;
+  });
+  assert.deepEqual(click,{type:'c',...dialog[2]});
+  assert.equal(chooseBrowserAction(desktop,name,()=>lines('Other Extension','Add Extension')),null);
+  assert.equal(chooseBrowserAction(desktop,name,()=>lines(header,'Cancel Add Extension')),null);
+  assert.equal(chooseBrowserAction(lines('Other Extension','Add Extension'),name,()=>dialog),null);
+ }
 });

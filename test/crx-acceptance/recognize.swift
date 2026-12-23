@@ -12,16 +12,25 @@ request.recognitionLevel = .accurate
 request.recognitionLanguages = ["en-US"]
 // Include small System Settings hints and browser buttons on 1080p runners.
 request.minimumTextHeight = 0.005
-// The review panel and unsigned-profile warning are centered on the desktop.
-// Magnify the actual pixels before OCR, then map the recognized text back
-// to desktop points. A Vision region of interest alone can miss small buttons.
-var screen = CGDisplayBounds(CGMainDisplayID())
-if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "modal" {
+// Magnify the screenshot itself. The system panel is centered on the display,
+// while browser confirmation follows the title detected in the first pass.
+let desktop = CGDisplayBounds(CGMainDisplayID())
+var screen = desktop
+if CommandLine.arguments.count > 2 {
     guard let source = CIImage(contentsOf: imageURL) else { exit(1) }
-    let scale = source.extent.width / screen.width
-    screen = screen.insetBy(dx: max(0, (screen.width - 720) / 2),
-                            dy: max(0, (screen.height - 700) / 2))
-    let crop = screen.applying(CGAffineTransform(scaleX: scale, y: scale))
+    if CommandLine.arguments[2] == "browser" {
+        guard CommandLine.arguments.count == 5,
+              let x = Int(CommandLine.arguments[3]), let y = Int(CommandLine.arguments[4]) else { exit(1) }
+        screen = CGRect(x: x - 360, y: y - 70, width: 720, height: 460).intersection(desktop)
+    } else {
+        screen = desktop.insetBy(dx: max(0, (desktop.width - 720) / 2),
+                                 dy: max(0, (desktop.height - 700) / 2))
+    }
+    // Desktop points start at the top left. Core Image pixels start at the bottom left.
+    let scale = source.extent.width / desktop.width
+    let crop = CGRect(x: screen.minX, y: desktop.maxY - screen.maxY,
+                      width: screen.width, height: screen.height)
+        .applying(CGAffineTransform(scaleX: scale, y: scale))
     let zoom = source.cropped(to: crop)
         .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
         .transformed(by: CGAffineTransform(scaleX: 2, y: 2))

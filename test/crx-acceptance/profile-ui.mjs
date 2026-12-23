@@ -67,17 +67,27 @@ export function chooseProfileAction(lines,title,state,readDialog){
  // Match the title and button together in the same crop, never across views.
  return chooseAction(detail,title,'profile',state);
 }
+export function chooseBrowserAction(lines,title,readDialog){
+ const action=chooseAction(lines,title,'browser');
+ if(action)return action;
+ // Browser dialogs follow their window, not the center of the desktop.
+ // The heading only locates the crop. Recheck both title and button in it.
+ const heading=lines.find(l=>l.text.toLowerCase().includes(title.toLowerCase()));
+ return heading?chooseAction(readDialog(heading),title,'browser'):null;
+}
 export function screenAction({app,mode,title,evidence,recognizer,state={}}){
  command('osascript',['-e',`tell application "${app}" to activate`]);
  const screen=join(evidence,mode+'-latest.png');
  command('screencapture',['-x',screen]);
  const lines=JSON.parse(command(recognizer,[screen]));
- const readDialog=()=>{
-  const detail=JSON.parse(command(recognizer,[screen,'modal']));
-  console.log('profile modal:',JSON.stringify(detail.map(l=>l.text)));
+ const readDialog=anchor=>{
+  const args=anchor?['browser',String(anchor.x),String(anchor.y)]:['modal'];
+  const detail=JSON.parse(command(recognizer,[screen,...args]));
+  console.log(mode+' modal:',JSON.stringify(detail.map(l=>l.text)));
   return detail;
  };
- const action=mode==='profile'?chooseProfileAction(lines,title,state,readDialog):chooseAction(lines,title,mode,state);
+ const action=mode==='profile'?chooseProfileAction(lines,title,state,readDialog):
+  mode==='browser'?chooseBrowserAction(lines,title,readDialog):chooseAction(lines,title,mode,state);
  console.log(mode+' screen:',JSON.stringify(lines.map(l=>l.text)));
  if(!action)return 'no matching screen action';
  command('cliclick',[`${action.type}:${action.x},${action.y}`]);
