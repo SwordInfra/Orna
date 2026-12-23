@@ -16,7 +16,7 @@ const anyEnabled=cfg=>cfg?.enabled||cfg?.localEnabled;
 const fail=code=>Object.assign(Error(code),{code});
 // A known, currently inaccessible historical locator is not a missing
 // upload slot. Keep transient failures distinct from definitive read errors.
-const unavailableLocator=new Set(['pdf_provider_authorization_required','pdf_provider_unavailable','pdf_storage_not_entitled',
+const unavailableLocator=new Set(['pdf_provider_authorization_required','pdf_provider_unavailable',
   'pdf_missing','drive_object_changed','drive_object_mismatch','drive_integrity_mismatch']);
 // Only legacy settings without a provider field default to Orna Cloud.
 // An explicit unsupported/malformed selection must never initiate an R2 upload.
@@ -25,6 +25,39 @@ const selectedProvider=remote=>Object.hasOwn(remote,'pdf_storage_provider')
   :'orna_cloud';
 const restoreConfig=state=>({scope:state.scope,userId:state.userId,resetVersion:state.resetVersion,enabled:state.enabled,
   localEnabled:Boolean(state.localEnabled),preference:state.preference,provider:state.provider??'orna_cloud'});
+const AUTO_SLOTS=5, MAX_ATTEMPTS=6, MAX_BACKOFF=30*60*1000;
+const refusals=new Set(['storage_quota_exceeded','pdf_record_required','pdf_storage_not_entitled',...unavailableLocator]);
+const permanentFailures=new Set(['invalid_pdf','too_large','not_found']);
+
+// Only the current rejected addition is excluded. A newer edit, another local
+// PDF at the same path, or a lost acknowledgement is not evidence of refusal.
+function automaticQueue(books,catalog,cfg,records){
+  const rejected=new Map();
+  for(const [key,row] of Object.entries(catalog.quotaRejected||{})){
+    const pending=catalog.pending?.[key];
+    if(row?.mutationId&&pending?.mutation_id===row.mutationId&&pending.payload?.kind==='record'){
+      rejected.set(row.bookId,pending.payload);
+    }
+  }
+  const now=Date.now(),list=[];
+  for(const book of books){
+    const d=descriptor(book);
+    if(!d||!enabledFor(cfg,book))continue;
+    const p=rejected.get(book.id);
+    if(p?.source===d.source&&(localPdf(book)?p.local_id===d.local_id:p.url===d.url))continue;
+    const entry=records[book.id],failed=entry?.status==='error'||(entry?.status==='stored'&&entry.retryAt!=null);
+    const refused=failed&&refusals.has(entry.reason);
+    // Older clients could exhaust the upload budget on a quota refusal.
+    // Recheck after the normal maximum delay even if the limit is unchanged.
+    const retryAt=refused?Math.min(entry.retryAt,(entry.checkedAt??now)+MAX_BACKOFF):entry?.retryAt;
+    const waiting=failed&&retryAt>now;
+    if(waiting&&(refused||retryAt===Number.MAX_SAFE_INTEGER))continue;
+    const reserved=entry?.status==='uploading'||(failed&&!refused);
+    list.push({book,reserved,waiting,checkedAt:entry&&entry.title===book.title?entry.checkedAt:0});
+  }
+  return list.sort((a,b)=>Number(b.reserved)-Number(a.reserved)||a.checkedAt-b.checkedAt);
+}
+
 function r2Url(raw,user,key){
   const u=new URL(raw);
   if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash||!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname)||
@@ -87,7 +120,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     for(const [id,entry] of Object.entries(records)){
       const active=activeBook?.id===id&&activeBook.scope===state.scope;
       const pending=pendingRetries.get(id)===state.scope;
-      if((pending||active&&activeBook.force&&activeBook.phase==='checking')&&entry.status!=='stored')records[id]={...entry,status:'uploading'};
+      if((pending||active&&activeBook.force&&activeBook.phase==='checking')&&(entry.status!=='stored'||entry.reason==='pdf_storage_not_entitled'))records[id]={...entry,status:'uploading'};
       else if(entry.status==='uploading'&&!active)records[id]={...entry,status:'error',reason:'transfer_interrupted'};
     }
     // Old upload diagnostics may outlive a deleted local record.
@@ -121,7 +154,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         Object.entries(state.records).filter(([,entry])=>entry.source==='local_pdf'?next.localEnabled:next.enabled)):{};
       const providerChanged=sameAccount&&(state.provider??'orna_cloud')!==next.provider;
       if(capacityExpanded||providerChanged)for(const [id,entry] of Object.entries(records)){
-        if(entry.status==='error'&&(capacityExpanded&&entry.reason==='storage_quota_exceeded'||providerChanged&&entry.reason==='pdf_provider_unavailable'))
+        if(entry.status!=='uploading'&&(capacityExpanded&&entry.reason==='storage_quota_exceeded'||providerChanged&&entry.reason==='pdf_provider_unavailable'))
           records[id]={...entry,attempts:0,retryAt:0};
       }
       // Do not write status for legacy servers that do not advertise PDF storage.
@@ -139,24 +172,41 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!response.ok){
       const code=await response.json().then(v=>v?.error).catch(()=>null);
       if(code==='reading_reset_required'||code==='clear_in_progress')onSettingsInvalidated();
-      throw fail(unavailableLocator.has(code)||['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','direct_upload_unconfigured','storage_quota_exceeded'].includes(code)?code:'storage_unavailable');
+      if([400,403,404,409].includes(response.status)&&(refusals.has(code)||code==='invalid_pdf'))throw fail(code);
+      throw fail(['pdf_retry','upload_expired','pdf_storage_inactive','sync_mode_inactive','direct_upload_unconfigured'].includes(code)?code:'storage_unavailable');
     }
     return response.json();
   }
-  async function setRecord(c,cfg,book,status,reason,preserve=false){
-    await serial(async()=>{
+  async function setRecord(c,cfg,book,status,reason){
+    return serial(async()=>{
       if(!await active(c,cfg))return;
       const state=await rawSnapshot();
       const previous=state.records[book.id],now=Date.now();
-      const attempts=status==='error'?(['error','uploading'].includes(previous?.status)?previous.attempts||0:0)+1:0;
-      const permanent=['too_large','invalid_pdf','not_found'].includes(reason);
-      const records={...state.records,[book.id]:preserve?{...previous,status,checkedAt:now}:status==='uploading'?{...previous,status,title:book.title,checkedAt:now}:{status,title:book.title,checkedAt:now,...(status==='missing'&&reason?{reason}:{}),...(status==='error'?{reason:reason||'transfer_failed',attempts,retryAt:permanent||attempts>=6?Number.MAX_SAFE_INTEGER:now+Math.min(1800000,120000*2**(attempts-1))}:{})}};
+      let record={status,title:book.title,checkedAt:now,source:descriptor(book).source};
+      if(status==='uploading')record={...previous,...record};
+      if(status==='missing'&&reason)record.reason=reason;
+      if(status==='error'){
+        const refused=refusals.has(reason);
+        const sameKind=refused===refusals.has(previous?.reason);
+        const attempts=(sameKind?previous?.attempts||0:0)+1;
+        // A failed status check does not undo a previously confirmed upload.
+        // Keep the retry information so it cannot block the queue indefinitely.
+        if(previous?.status==='stored'&&!unavailableLocator.has(reason)&&!['pdf_storage_inactive','sync_mode_inactive'].includes(reason)){
+          record.status='stored';
+        }
+        // Space can be freed without a plan change. Quota probes back off
+        // without consuming the retry budget for transient failures.
+        const exhausted=permanentFailures.has(reason)||(!refused&&attempts>=MAX_ATTEMPTS);
+        const retryAt=exhausted?Number.MAX_SAFE_INTEGER:now+Math.min(MAX_BACKOFF,120000*2**(attempts-1));
+        Object.assign(record,{reason:reason||'transfer_failed',attempts,retryAt});
+      }
+      const records={...state.records,[book.id]:record};
       if(activeBook?.id===book.id&&activeBook.scope===cfg.scope){
         activeBook.phase=status==='uploading'?'uploading':'settled';
         if(status==='uploading'||status==='stored')pendingRetries.delete(book.id);
       }
-      records[book.id].source=descriptor(book).source;
       await storage.set({[PDF_STORAGE_KEY]:{...cfg,...(state.storageLimit!==undefined?{storageLimit:state.storageLimit}:{}),records}});
+      return record;
     });
   }
   async function eligible(c,cfg,book,key){
@@ -167,18 +217,16 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     return enabledFor(cfg,book)&&catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired&&p?.source===d?.source&&
       (localPdf(book)?p.local_id===book.cloudLocalId&&saved?.cloudLocalId===book.cloudLocalId&&saved.url===book.url: p.url===book.url&&cloudPdfUrl(saved)===book.url);
   }
-  async function process(c,cfg,book,key,force=false){
+  async function process(c,cfg,book,key){
     let session,controller;
     try{
       if(!await eligible(c,cfg,book,key))return;
       const result=await request(key,c,cfg,'GET',undefined,'');
       if(result.status==='stored'){await setRecord(c,cfg,book,'stored');return;}
       if(result.status!=='missing')throw fail('storage_unavailable');
-      const previous=(await rawSnapshot()).records[book.id];
-      if(!force&&previous?.status==='error'&&previous.retryAt>Date.now()){await setRecord(c,cfg,book,'error',previous.reason,true);return;}
       // The historical locator is checked first; until external upload ships,
       // never transfer a missing PDF to a different backend.
-      if(cfg.provider!=='orna_cloud'){await setRecord(c,cfg,book,'error','pdf_provider_unavailable');return;}
+      if(cfg.provider!=='orna_cloud')throw fail('pdf_provider_unavailable');
       if(localPdf(book)&&!book.url){await setRecord(c,cfg,book,'missing','local_file_unlinked');return;}
       const source=new URL(book.url),origins=[source.protocol+'//'+source.hostname+'/*'];
       const permitted=()=>localPdf(book)?normalizePdfUrl(book.url)?.startsWith('file:')&&hasFileSchemeAccess(browser):browser.permissions.contains({origins});
@@ -219,10 +267,9 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       session=null;
       await setRecord(c,cfg,book,'stored');
     }catch(error){
-      const previous=(await rawSnapshot()).records[book.id];
-      if(previous?.status==='stored'&&!session&&!unavailableLocator.has(error.code)&&!['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))return;
       if(['pdf_storage_inactive','sync_mode_inactive'].includes(error.code))onSettingsInvalidated();
-      await setRecord(c,cfg,book,'error',error.code==='cancelled'?'transfer_interrupted':error.code);
+      const record=await setRecord(c,cfg,book,'error',error.code==='cancelled'?'transfer_interrupted':error.code);
+      if(refusals.has(record?.reason)||record?.retryAt===Number.MAX_SAFE_INTEGER)return 'released';
     }
     finally{
       controller?.abort();
@@ -234,10 +281,10 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(force)pendingRetries.delete(book.id);
     try{
       const key=await libraryKey(cfg.userId,descriptor(book));
-      await process(c,cfg,book,key,force);
+      return await process(c,cfg,book,key);
     }finally{activeBook=null;}
   }
-  async function drainRetries(){
+  async function drainRetries(retried){
     while(pendingRetries.size){
       const [id,scope]=pendingRetries.entries().next().value;
       // Keep the reservation while asynchronously loading the current record.
@@ -246,7 +293,7 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         if(!anyEnabled(cfg)||scope!==cfg.scope||!c||!await active(c,cfg))continue;
         const book=await recordStore.get(id);
         if(!book||!descriptor(book)||!enabledFor(cfg,book))continue;
-        pendingRetries.delete(id);await runBook(c,cfg,book,true);
+        pendingRetries.delete(id);retried?.add(id);await runBook(c,cfg,book,true);
       }finally{if(pendingRetries.get(id)===scope)pendingRetries.delete(id);}
     }
   }
@@ -258,16 +305,17 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
         if(anyEnabled(cfg)&&c&&await active(c,cfg)){
           const {books=[],[LIBRARY_KEY]:catalog}=await recordStore.list([LIBRARY_KEY]);
           if(catalog?.userId===cfg.userId&&catalog.mode==='orna_cloud'&&!catalog.consentRequired){
-            const state=await rawSnapshot();
-            const list=books.filter(b=>descriptor(b)&&enabledFor(cfg,b)).sort((a,b)=>{
-              const at=state.records[a.id],bt=state.records[b.id];
-              return (at?.title===a.title?at.checkedAt:0)-(bt?.title===b.title?bt.checkedAt:0);
-            });
-            for(const book of list.slice(0,5)){
-              if(!await active(c,cfg))break;
-              if(pendingRetries.has(book.id))continue;
-              await runBook(c,cfg,book);
-              await drainRetries();
+            const {records}=await rawSnapshot();
+            const retried=new Set();
+            let used=0;
+            for(const {book,waiting} of automaticQueue(books,catalog,cfg,records)){
+              if(used>=AUTO_SLOTS||!await active(c,cfg))break;
+              if(pendingRetries.has(book.id)||retried.has(book.id))continue;
+              // A transient failure owns its slot even before the next GET is due.
+              if(waiting){used++;continue;}
+              const outcome=await runBook(c,cfg,book);
+              if(outcome!=='released')used++;
+              await drainRetries(retried);
             }
           }
         }
@@ -287,7 +335,9 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   async function retry(id){
     if(typeof id!=='string')return {accepted:false};
     const c=await credential(),state=await snapshot();
-    if(!c||!anyEnabled(state)||state.records[id]?.status!=='error'||pendingRetries.has(id)||(activeBook?.id===id&&(activeBook.force||activeBook.phase!=='checking')))return {accepted:false};
+    const entry=state.records[id];
+    const retryable=entry?.status==='error'||(entry?.status==='stored'&&entry.reason==='pdf_storage_not_entitled');
+    if(!c||!anyEnabled(state)||!retryable||pendingRetries.has(id)||(activeBook?.id===id&&(activeBook.force||activeBook.phase!=='checking')))return {accepted:false};
     // A suspended MV3 service worker may have lost the in-memory config.
     // The authenticated status/start endpoints recheck server consent before
     // any source download, even when restoring this scoped local snapshot.

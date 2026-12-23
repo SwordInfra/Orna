@@ -21,8 +21,10 @@ function cloudStatusSvg(doc){
   node('circle',{cx:'13',cy:'16',r:'.8',fill:'#fff'},error);
   return svg;
 }
+// Losing access does not prove a confirmed copy was removed.
+const visibleStatus=entry=>entry.status==='stored'&&entry.reason==='pdf_storage_not_entitled'?'error':entry.status;
 function displayStatus(book,entry){
-  return entry&&(cloudStoredLocal(book,entry)||entry.title===book.title)&&['stored','error','uploading'].includes(entry.status)?entry.status:'missing';
+  return entry&&(cloudStoredLocal(book,entry)||entry.title===book.title)&&['stored','error','uploading'].includes(entry.status)?visibleStatus(entry):'missing';
 }
 // Only values actually represented by the UI may invalidate a cloud icon.
 // The last check time, retry time and internal counters are scheduling data.
@@ -37,7 +39,7 @@ const errorLabels={
   drive_integrity_mismatch:'云端 PDF 已丢失或发生变化，请检查存储服务后重试'
 };
 const errorLabel=reason=>Object.hasOwn(errorLabels,reason)?errorLabels[reason]:'PDF 云存储失败，点击重试';
-const presentation=entry=>entry?JSON.stringify([entry.status,entry.title,entry.status==='missing'?entry.reason:entry.status==='error'?errorLabel(entry.reason):undefined]):null;
+const presentation=entry=>entry?JSON.stringify([visibleStatus(entry),entry.title,entry.status==='missing'?entry.reason:visibleStatus(entry)==='error'?errorLabel(entry.reason):undefined]):null;
 export function recordListDataChanged(change){
   return Boolean(change&&JSON.stringify(change.oldValue)!==JSON.stringify(change.newValue));
 }

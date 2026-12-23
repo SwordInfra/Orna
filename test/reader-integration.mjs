@@ -353,6 +353,11 @@ try{
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
   await wait(()=>savedPage(3),'backward page persisted');
+  assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  const beforeReload=await read("performance.timeOrigin");
+  await ctl("chrome.tabs.reload("+originalTab.id+")");
+  await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
+  await wait(()=>savedPage(3),'reload did not restore the old opening page');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;
   await ctl("chrome.tabs.remove("+originalTab.id+")");
