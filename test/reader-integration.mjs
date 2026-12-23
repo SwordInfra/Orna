@@ -409,6 +409,9 @@ try{
   assert.equal(recolored.id,added.id);
   assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
   assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  const savedOperation=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.find(b=>b.url==="+JSON.stringify(url)+")?.progress?.operationAt)");
+  const readingTime=await savedOperation();
+  assert.ok(Number.isSafeInteger(readingTime)&&readingTime>0);
   const beforeReload=await read("performance.timeOrigin");
   await ctl("chrome.tabs.reload("+originalTab.id+")");
   await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
@@ -430,6 +433,7 @@ try{
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
   assert.equal(persisted.fill,recolored.fill);
+  assert.equal(await savedOperation(),readingTime,'reload and ordinary reopen must preserve the observation timestamp');
   await editMark(restored.targetId,resumed,persisted,'#highlight-remove');
   await wait(()=>resumed("!document.querySelector('.highlight-rect')"),'remove highlight');
   assert.equal(annotationRequests,0,'local-only book must not read or write cloud annotations');

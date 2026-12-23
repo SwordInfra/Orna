@@ -7,10 +7,12 @@ export const validOperationTime=n=>Number.isSafeInteger(n)&&n>0;
 const nonNegative=n=>Number.isSafeInteger(n)&&n>=0;
 const assert=(condition,message)=>{if(!condition)throw Error(message);};
 
-export function pageProgress(previous,page,now=Date.now()){
+export function pageProgress(previous,page,now=Date.now(),{observed=false}={}){
   assert(validPage(page),'阅读进度页码超出范围');
   assert(nonNegative(now),'进度时间无效');
-  if(previous?.page===page)return previous;
+  // Reconciliation/restoration is not a new reading event. A caller with a
+  // genuine later observation may retain its time even at the same page.
+  if(previous?.page===page&&!observed)return previous;
   const before=nonNegative(previous?.updatedAt)?previous.updatedAt:0;
   return {version:2,page,updatedAt:Math.max(now,Math.min(Number.MAX_SAFE_INTEGER,before+1)),...(validOperationTime(now)?{operationAt:now}:{})};
 }

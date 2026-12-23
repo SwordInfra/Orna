@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {readerProgress} from '../src/reader/progress.mjs';
+import {createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
 import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from '../src/native-progress.mjs';
 
 const PDF_URL='https://example.test/book.pdf?q=1';
@@ -16,6 +18,7 @@ function setup(){
   const tokens=new Map([['a'.repeat(43),'u'],['b'.repeat(43),'u'],['c'.repeat(43),'v']]);
   const modes=new Map([['u',{sync_mode:'orna_cloud',updated_at:1}],['v',{sync_mode:'orna_cloud',updated_at:1}]]);
   const rows=new Map(), mutations=[], requests=[];
+  const localId='12345678-1234-4234-8234-123456789abc';
   const setMode=(user,sync_mode)=>modes.set(user,{sync_mode,updated_at:modes.get(user).updated_at+1});
   const server=async(path,opts)=>{
     const user=tokens.get(opts.headers.Authorization.slice(7));
@@ -38,8 +41,9 @@ function setup(){
       return {key,status:applied?'applied':'conflict',record};
     })});
   };
-  function device(name,token,n){
+  function device(name,token,n,{localPdf=false}={}){
     const book={id:name,tracked:true,kind:'pdf',type:'online',url:PDF_URL+(name==='B'?'#page=2':''),...(n===undefined?{}:{progress:page(n)})};
+    if(localPdf)Object.assign(book,{type:'local',url:'file:///'+name+'/book.pdf',cloudLocalId:localId});
     const data={books:[book],[ACCOUNT_KEY]:credential(token.repeat(43))};
     const local=fixtureStorage(data);
     const fault={offline:false,before:null,after:null};
@@ -52,10 +56,10 @@ function setup(){
     });
     const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]),stamp*1000);};
     const open=()=>{const b=data.books[0];data.books=[armRestore(b)];return readingUrl(b);};
-    return {data,client:createClient(),restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:(n,time)=>{data.books[0].progress=page(n,time);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
+    return {data,client:createClient(),observe(n,time){const b=data.books[0];data.books=[readerProgress(b,n,time,time)];},restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:(n,time)=>{data.books[0].progress=page(n,time);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
   }
   const A=device('A','a',10), B=device('B','b');
-  return {A,B,rows,mutations,requests,setMode,tokens,device,latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
+  return {A,B,rows,mutations,requests,setMode,tokens,device,enableLocal(user){modes.set(user,{...modes.get(user),local_pdf_progress_sync:true});},latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
 }
 test('two devices resume, reverse and never upload stale native restore samples',async()=>{
   const s=setup(),{A,B}=s;
@@ -280,4 +284,49 @@ test('paused reading survives lost acknowledgement and later backward navigation
   A.setPage(5,3000);await A.client.sync();assert.equal(s.mutations.length,count);
   A.restart();s.setMode('u','orna_cloud');await A.client.sync();await B.client.sync();
   assert.equal(B.page,5);assert.equal((await s.latest()).operation_at,3000);
+});
+
+
+test('direct Reader observations converge across two devices, including a later return to the same page',async()=>{
+  const s=setup(),{A,B}=s;
+  A.observe(20,1000);await A.client.sync();await B.client.sync();
+  assert.equal(B.page,20);
+  assert.deepEqual(readerInitialObservation(PDF_URL,100,B.page),{page:20,observe:false});
+  A.fault.offline=true;A.observe(5,2000);
+  await assert.rejects(A.client.sync(),/offline/);
+  // Reader can coalesce a quick turn away and back into one observation.
+  let stamp=2900;
+  const samples=[];
+  const observations=createReaderObservations({now:()=>stamp,send:sample=>{
+    samples.push(sample);B.observe(sample.page,sample.operationAt);return {ok:true};
+  }});
+  observations.capture(21);stamp=3000;observations.capture(20);
+  observations.close({flush:true});
+  assert.deepEqual(samples,[{page:20,operationAt:3000}]);
+  await B.client.sync();
+  assert.equal((await s.latest()).operation_at,3000);
+  A.restart();A.fault.offline=false;await A.client.sync();
+  assert.equal(A.page,20,'older offline action must not win by arriving later');
+  B.observe(8,4000);await B.client.sync();await A.client.sync();
+  assert.equal(A.page,8);
+  const before=s.mutations.length;
+  A.observe(8,4000);await A.client.sync();
+  assert.equal(s.mutations.length,before,'retrying the same observation is idempotent');
+  assert.deepEqual(s.mutations.map(r=>r.page),[20,20,8]);
+});
+
+test('Reader local PDFs share cloud identity across paths without syncing the path or bypassing consent',async()=>{
+  const s=setup(),A=s.device('LocalA','a',undefined,{localPdf:true}),B=s.device('LocalB','b',undefined,{localPdf:true});
+  const key=await recordKey('u',A.data.books[0]);
+  assert.equal(key,await recordKey('u',B.data.books[0]));
+  assert.notEqual(A.data.books[0].url,B.data.books[0].url);
+  A.observe(9,1000);await A.client.sync();
+  assert.equal(s.rows.has('u:'+key),false,'local progress setting is off');
+  s.enableLocal('u');await A.client.sync();await B.client.sync();
+  assert.equal(B.page,9);assert.equal(B.data.books[0].progress.operationAt,1000);
+  B.observe(3,2000);await B.client.sync();await A.client.sync();
+  assert.equal(A.page,3);
+  assert.ok(!JSON.stringify(s.requests).includes('file:///'));
+  s.setMode('u','off');B.observe(4,3000);await B.client.sync();
+  assert.equal(s.rows.get('u:'+key).page,3,'disabled Cloud Sync does not publish');
 });
