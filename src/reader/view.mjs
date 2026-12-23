@@ -13,7 +13,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
-  const hideSelection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
+  const {hide:hideSelection,setTargetLanguage}=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage});
   const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
@@ -283,5 +283,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
-  return {ready,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,setTargetLanguage,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

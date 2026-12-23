@@ -33,10 +33,35 @@ function installLibraryPopover(root, trigger, panel, close) {
   win.addEventListener('resize',position);
   return {position, destroy(){doc.removeEventListener('scroll',position,true);win.removeEventListener('resize',position);}};
 }
+// Both the editable category picker and fixed option lists use real buttons.
+// Keep arrow navigation inside the list, leaving the create form and footer
+// in the normal tab order.
+function installPickerKeys(root,trigger,panel,setOpen){
+  root.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!panel.hidden){
+      event.preventDefault();event.stopPropagation();setOpen(false);trigger.focus();return;
+    }
+    if(event.target!==trigger&&!event.target.matches('[role="option"]'))return;
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    if(panel.hidden)setOpen(true);
+    const choices=Array.from(panel.querySelectorAll('[role="option"]'));
+    if(!choices.length)return;
+    const index=choices.indexOf(event.target);
+    let next;
+    if(event.key==='Home')next=choices[0];
+    else if(event.key==='End')next=choices.at(-1);
+    else if(index<0)next=choices.find(item=>item.getAttribute('aria-selected')==='true')??choices[0];
+    else next=choices[(index+choices.length+(event.key==='ArrowDown'?1:-1))%choices.length];
+    next.focus();
+  });
+}
+
 /* Custom category dropdown, used on add-record forms.
  * The create-inline flow never leaves the popup nor changes the current file.
  */
 export function createCategoryPicker(mount, { getCategories, createCategory, onSelect, inline = false, recordIcon } = {}) {
+  const document=mount.ownerDocument;
   let value = 'reading';
   let open = false;
   let categories = [];
@@ -50,7 +75,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
   const label = document.createElement('span');
   const chevron = document.createElement('span');
   chevron.className = 'category-chevron';
-  chevron.textContent = '⌄';
+  chevron.setAttribute('aria-hidden', 'true');
   trigger.append(label, chevron);
   if(recordIcon){trigger.prepend(recordIcon);chevron.hidden=true;root.dataset.recordCategory='true';}
   const panel = document.createElement('div');
@@ -93,6 +118,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
         value = category.id;
         setOpen(false);
         update();
+        trigger.focus({preventScroll:true});
         onSelect?.(value);
       });
       choices.append(option);
@@ -108,9 +134,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
     if(changed&&recordIcon)root.dispatchEvent(new root.ownerDocument.defaultView.CustomEvent('record-category-toggle',{bubbles:true}));
   }
   trigger.addEventListener('click', () => setOpen(!open));
-  root.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false); trigger.focus(); }
-  });
+  installPickerKeys(root,trigger,panel,setOpen);
   const onOutsideClick = event => {
     if (root.isConnected && !root.contains(event.target)) setOpen(false);
   };
@@ -161,7 +185,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
   const label = document.createElement('span');
   const chevron = document.createElement('span');
   chevron.className = 'category-chevron';
-  chevron.textContent = '⌄';
+  chevron.setAttribute('aria-hidden', 'true');
   trigger.append(label, chevron);
   const panel = document.createElement('div');
   panel.className = 'category-popover';
@@ -228,9 +252,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
     placement.position();
   }
   trigger.addEventListener('click', () => setOpen(panel.hidden));
-  root.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.focus(); }
-  });
+  installPickerKeys(root,trigger,panel,setOpen);
   const outside = event => {
     if (root.isConnected && !root.contains(event.target)) setOpen(false);
   };

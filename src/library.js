@@ -316,6 +316,15 @@ function recordRow(book,grid=false) {
       group.append(text('span','record-detail-label',t(label)),value);details.append(group);
     };
     const categories=document.createElement('select');
+    categories.className='orna-select';
+    // Keep long category names from pushing the arrow out of a narrow dialog.
+    // The full label remains available in the open menu.
+    if('HTMLSelectedContentElement' in window){
+      const button=document.createElement('button');
+      button.type='button';
+      button.append(document.createElement('selectedcontent'));
+      categories.append(button);
+    }
     categories.setAttribute('aria-label',t('移动到类别'));
     for(const category of state.categories){
       const option=text('option','',categoryDisplayName(category));option.value=category.id;categories.append(option);

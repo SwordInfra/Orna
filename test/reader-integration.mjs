@@ -125,7 +125,7 @@ try{
   const nativeTab=async source=>wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==="+JSON.stringify(source)+"&&t.status==='complete'))"),'native PDF tab');
   assert.equal(await ctl("Object.hasOwn(chrome.runtime.getManifest(),'mime_types_handler')"),false);
   assert.equal(await allowed(),false,'guest not entitled');
-  await ctl("chrome.storage.local.set({swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
+  await ctl("chrome.storage.local.set({uiLanguage:'ja',swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
   await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
   if(edge)assert.ok(settingsRequests>0,'Edge must obtain its preference through the normal route');
   await send('Target.createTarget',{url:url+'#page=7'});
@@ -365,6 +365,53 @@ try{
     if(select){const selection=getSelection();selection.removeAllRanges();selection.addRange(range);}
     return range.getBoundingClientRect().toJSON();
   }
+  // Exercise the actual toolbar, language preference and option picker. Keep
+  // provider permission and translation RPCs inside this disposable Reader.
+  await read(`(()=>{
+    const sendMessage=chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.permissions.request=async({origins})=>origins?.[0]==='https://api.deepseek.com/*';
+    chrome.runtime.sendMessage=message=>message.namespace==='orna-reader'&&message.type==='translate'
+      ?Promise.resolve({ok:true,text:'Fixture: '+message.target}):sendMessage(message);
+  })()`);
+  const targetBox=selector=>read('document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect().toJSON()');
+  const translateWord=async()=>{
+    await wait(()=>read('('+selectedWord+')(true)'),'select Reader text');
+    await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'translation action visible');
+    await clickAt(target.targetId,await targetBox('#selection-translate'));
+    await wait(()=>read("document.querySelector('#translation-result').textContent==='Fixture: ja'"),'translation starts in plugin language');
+  };
+  for(const palette of ['green','night']){
+    await read("document.querySelector('button[data-palette="+palette+"]').click()");
+    await translateWord();
+    const style=await read(`(async()=>{
+      const select=document.querySelector('#translation-target');
+      select.focus({preventScroll:true});
+      await Promise.all(select.getAnimations().map(animation=>animation.finished));
+      const style=getComputedStyle(select);
+      return {target:select.value,appearance:style.appearance,outline:style.outlineStyle,
+        border:style.borderTopColor,ring:style.boxShadow,accent:getComputedStyle(document.querySelector('#translation-copy')).color};
+    })()`);
+    assert.equal(style.target,'ja');
+    assert.equal(style.appearance,'base-select');
+    assert.equal(style.outline,'none');
+    assert.notEqual(style.ring,'none');
+    assert.equal(style.border,style.accent);
+    await clickAt(target.targetId,await targetBox('#translation-target'));
+    await wait(()=>read("document.querySelector('#translation-target').matches(':open')"),'branded language menu opened');
+    assert.equal(await read("getComputedStyle(document.querySelector('#translation-target option:checked')).color"),style.accent);
+    await clickAt(target.targetId,await targetBox('#translation-target option[value=en]'));
+    await wait(()=>read("document.querySelector('#translation-target').value==='en'"),'choose another target language');
+    await read("document.querySelector('#translation-run').click()");
+    await wait(()=>read("document.querySelector('#translation-result').textContent==='Fixture: en'"),'manual translation language');
+    await read("document.querySelector('#translation-close').click()");
+  }
+  await translateWord();
+  await ctl("chrome.storage.local.set({uiLanguage:'zh-TW'})");
+  await wait(()=>read("document.querySelector('#translation-target').value==='zh-TW'&&!document.querySelector('#translation-result').textContent"),'live plugin language update');
+  await read("document.querySelector('#translation-run').click()");
+  await wait(()=>read("document.querySelector('#translation-result').textContent==='Fixture: zh-TW'"),'use updated plugin language');
+  await read("document.querySelector('#translation-close').click();document.querySelector('button[data-palette=green]').click()");
+  await wait(()=>read('('+selectedWord+')()'),'restore Reader page after palette change');
   const word=await read('('+selectedWord+')(true)');
   assert.ok(word.width>0&&word.top>0&&word.bottom<await read('innerHeight'));
   await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'selection actions for title text');
@@ -515,7 +562,7 @@ try{
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(async()=>!(await allowed()),'logout revokes Reader access');
   assert.equal(annotationRequests,0,'enabling sync without a known catalog record cannot sync annotations');
-  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search, local highlights and logout');
+  console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search, translation language, local highlights and logout');
 }finally{
   if(send)await send('Browser.close').catch(()=>{});
   if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([once(proc,'exit'),sleep(2000)]);}

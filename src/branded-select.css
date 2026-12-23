@@ -1,0 +1,78 @@
+/* The Reader follows its paper palette, the library follows the UI theme.
+   Keep native semantics, type-ahead and keyboard navigation in both views. */
+select.orna-select {
+  --choice-bg:var(--panel,var(--card));
+  --choice-text:var(--panel-text,var(--ink));
+  --choice-border:var(--panel-border,var(--line));
+  --choice-accent:var(--panel-accent,var(--accent-dark));
+  --choice-tint:var(--panel-hover,var(--accent-pale));
+  --choice-shadow:var(--panel-shadow,var(--menu-shadow));
+  box-sizing:border-box;
+  min-width:0;
+  min-height:34px;
+  padding:6px 30px 6px 11px;
+  appearance:none;
+  border-radius:9px;
+  border:1px solid var(--choice-border);
+  background:var(--choice-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23856ac2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 9px center no-repeat;
+  color:var(--choice-text);
+  font:inherit;
+  font-size:13px;
+  line-height:1.45;
+  text-overflow:ellipsis;
+  cursor:pointer;
+  transition:border-color .14s,box-shadow .14s;
+}
+select.orna-select:disabled { opacity:.58;cursor:not-allowed; }
+select.orna-select:enabled:hover { border-color:var(--choice-accent); }
+select.orna-select:is(:focus,:open) {
+  outline:none;
+  border-color:var(--choice-accent);
+  box-shadow:0 0 0 3px var(--choice-tint);
+}
+select.orna-select option { background:var(--choice-bg);color:var(--choice-text); }
+@supports (appearance:base-select) and selector(select::picker(select)) {
+  select.orna-select,select.orna-select::picker(select) { appearance:base-select; }
+  select.orna-select { padding-right:12px;background-image:none;align-items:center;gap:10px; }
+  select.orna-select selectedcontent {
+    display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  select.orna-select::picker-icon {
+    content:"";flex:none;width:7px;height:7px;
+    border:solid var(--choice-accent);border-width:0 1.6px 1.6px 0;
+    margin:-3px 1px 0 auto;transform:rotate(45deg);
+  }
+  select.orna-select:open::picker-icon { margin-top:3px;transform:rotate(225deg); }
+  select.orna-select::picker(select) {
+    box-sizing:border-box;
+    width:anchor-size(width);
+    max-width:calc(100vw - 16px);
+    max-height:min(320px,50dvh - 30px);
+    overflow:auto;overscroll-behavior:contain;
+    padding:5px;margin-block:5px;
+    color:var(--choice-text);background:var(--choice-bg);
+    border:1px solid var(--choice-border);border-radius:11px;
+    box-shadow:var(--choice-shadow);
+    font:inherit;
+  }
+  select.orna-select option {
+    display:flex;align-items:center;gap:8px;
+    padding:7px 9px;min-height:34px;border-radius:6px;
+    white-space:normal;overflow-wrap:anywhere;cursor:pointer;
+  }
+  select.orna-select option:checked {
+    color:var(--choice-accent);background:var(--choice-tint);font-weight:600;
+  }
+  select.orna-select option::checkmark {
+    content:"";order:1;flex:none;margin-left:auto;margin-right:3px;
+    width:6px;height:11px;border:solid currentColor;
+    border-width:0 1.7px 1.7px 0;transform:rotate(45deg);
+  }
+  select.orna-select option:not(:checked):hover { background:var(--choice-tint); }
+  select.orna-select option:focus-visible { outline:2px solid var(--choice-accent);outline-offset:-2px; }
+  select.orna-select option:disabled { cursor:not-allowed;opacity:.55; }
+}
+@media (forced-colors:active) {
+  select.orna-select:focus-visible,select.orna-select option:focus-visible { outline:2px solid Highlight; }
+  select.orna-select::picker-icon { border-color:ButtonText; }
+}

@@ -1,5 +1,5 @@
 import {selectionPosition} from './translation.mjs';
-import {t} from '../i18n.mjs';
+import {getLocale,t} from '../i18n.mjs';
 const errors={
  translation_not_configured:'请先配置 DeepSeek API Key。',
  translation_invalid_key:'DeepSeek API Key 无效，请检查配置。',
@@ -10,16 +10,29 @@ const errors={
  translation_permission:'请允许访问 DeepSeek 后重试。',
  translation_unavailable:'翻译暂不可用，请重试。'
 };
-export function installSelectionUI({document,scroller,signal,translate,openTranslationSettings,targetLanguage='zh-CN'}){
+export function installSelectionUI({document,scroller,signal,translate,openTranslationSettings,targetLanguage=getLocale()}){
  const $=id=>document.getElementById(id),win=document.defaultView;
  const bar=$('selection-toolbar'),panel=$('translation-panel'),target=$('translation-target'),run=$('translation-run'),result=$('translation-result'),copy=$('translation-copy'),settings=$('translation-settings');
- if(!bar||!panel)return ()=>{};
+ if(!bar||!panel)return {hide(){},setTargetLanguage(){}};
  const copyLabel=$('selection-copy-label'),translateButton=$('selection-translate');
  if(!translate){translateButton.hidden=true;bar.querySelector('.selection-divider').hidden=true;}
- if([...target.options].some(option=>option.value===targetLanguage))target.value=targetLanguage;
  let selection=null,rect=null,version=0,dragging=false,copyTimer;
+ function clearTranslation(){
+  version++;result.textContent='';run.disabled=false;copy.hidden=settings.hidden=true;
+ }
+ function setTargetLanguage(language){
+  // A manual choice belongs to the open selection, never to future translations.
+  const follow=panel.hidden||target.value===targetLanguage;
+  targetLanguage=language;
+  if(follow&&target.value!==language){
+   target.value=language;clearTranslation();
+   if(!panel.hidden)place(panel);
+  }
+ }
+ setTargetLanguage(targetLanguage);
+ target.addEventListener('change',()=>{clearTranslation();place(panel);},{signal});
  function hide(){
-  version++;selection=null;rect=null;bar.hidden=panel.hidden=true;result.textContent='';run.disabled=false;copy.hidden=settings.hidden=true;
+  selection=null;rect=null;bar.hidden=panel.hidden=true;clearTranslation();
   clearTimeout(copyTimer);copyLabel.textContent=t('复制');
  }
  function place(node){
@@ -47,7 +60,11 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
  document.addEventListener('pointercancel',()=>{dragging=false;},{signal});
  document.addEventListener('selectionchange',()=>{if(!dragging&&panel.hidden)win.requestAnimationFrame(capture);},{signal});
  document.addEventListener('keyup',event=>{if(!own(event.target)&&event.key!=='Escape')win.requestAnimationFrame(capture);},{signal});
- document.addEventListener('keydown',event=>{if(event.key==='Escape')hide();},{signal});
+ document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.defaultPrevented)return;
+  if(!panel.hidden&&win.CSS?.supports?.('selector(:open)')&&target.matches(':open'))return;
+  hide();
+ },{signal});
  bar.addEventListener('pointerdown',event=>event.preventDefault(),{signal});
  scroller.addEventListener('scroll',hide,{passive:true,signal});win.addEventListener('resize',hide,{signal});
  $('selection-copy').onclick=async()=>{
@@ -68,9 +85,10 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
   else{result.textContent=t(errors[reply?.error]||errors.translation_unavailable);settings.hidden=!['translation_not_configured','translation_invalid_key','translation_model_error'].includes(reply?.error);}
   place(panel);
  }
- translateButton.onclick=translateSelection;run.onclick=translateSelection;
+ translateButton.onclick=()=>{target.value=targetLanguage;return translateSelection();};
+ run.onclick=translateSelection;
  $('translation-close').onclick=hide;
  settings.onclick=()=>openTranslationSettings?.();
  copy.onclick=async()=>{try{await win.navigator.clipboard.writeText(result.textContent);copy.textContent=t('已复制');}catch{copy.textContent=t('复制失败');}};
- signal.addEventListener('abort',hide,{once:true});return hide;
+ signal.addEventListener('abort',hide,{once:true});return {hide,setTargetLanguage};
 }
