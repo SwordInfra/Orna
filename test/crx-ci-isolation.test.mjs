@@ -11,7 +11,7 @@ test('native CRX acceptance runs for scoped PR changes, manual dispatch or relea
  assert.match(workflow,/node scripts\/crx-macos-trigger\.mjs/);
  assert.match(workflow,/needs\.scope\.outputs\.macos == 'true'/);
  assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
- assert.match(workflow,/runs-on: macos-15/);
+ assert.match(workflow,/^    runs-on: macos-15-intel$/m);
  assert.match(workflow,/browser: \[edge, chrome\]/);
  assert.doesNotMatch(workflow,/continue-on-error:\s*true/);
  assert.match(workflow,/run\.mjs/);
