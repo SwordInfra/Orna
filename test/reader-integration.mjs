@@ -34,7 +34,7 @@ const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return json({});
   if(req.url==='/cloud-fixture.pdf'){
-    cloudDownloads++;assert.equal(req.headers.authorization,undefined);
+    cloudDownloads++;assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined);
     res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});
     const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
     finishCloudDownload=()=>res.end(pdf.subarray(half));return;
@@ -44,7 +44,7 @@ const server=createServer((req,res)=>{
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
     settingsRequests++;
-    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',reader_enabled:preference,reader_entitled_until:eligible?Date.now()+3600000:null});
+    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',pdf_storage_provider:'orna_cloud',reader_enabled:preference,reader_entitled_until:eligible?Date.now()+3600000:null});
   }
   if(req.url.endsWith('/open-direct')&&cloudEnabled)return json({url:signedUrl});
   if(req.url.endsWith('/progress/pull'))return json({records:[]});
@@ -61,15 +61,16 @@ try{
   await configureCloudFixtureOrigin(payload,origin);
   const key=await libraryKey(user.id,{kind:'record',source:'online_pdf',url});
   signedUrl='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user.id+'/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/'+encodeURIComponent(cloudName)+'.pdf?X-Amz-Signature='+'b'.repeat(64);
-  // Only the disposable payload uses the local contract server for R2.
-  // Preserve production signing URL validation, authorization and tab routing.
+  const externalTicket='https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln';
+  // Only the disposable payload uses the local contract server for PDF bytes.
+  // Preserve production URL validation, authorization and tab routing.
   const pdfModule=join(payload,'src/cloud-pdf-storage.mjs');
   const pdfSource=await readFile(pdfModule,'utf8');
   assert.ok(pdfSource.includes('https://swordlab.dev/api/orna/v1/pdf/'));
   await writeFile(pdfModule,pdfSource.replace('https://swordlab.dev/api/orna/v1/pdf/',origin+'/api/orna/v1/pdf/'));
   const readerEntry=join(payload,'src/reader/entry.mjs');
   const originalEntry=await readFile(readerEntry,'utf8');
-  await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>fixtureFetch(url==='+JSON.stringify(signedUrl)+'?'+JSON.stringify(origin+'/cloud-fixture.pdf')+':url,options);\n'+originalEntry);
+  await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>{if('+JSON.stringify([signedUrl,externalTicket])+'.includes(url)){if(options.credentials!==\"omit\"||options.redirect!==\"error\")throw Error(\"Unsafe cloud read\");return fixtureFetch('+JSON.stringify(origin+'/cloud-fixture.pdf')+',options);}return fixtureFetch(url,options);};\n'+originalEntry);
   // Observe the actual unmodified getImageData strips in the disposable
   // payload, before the production mapper writes them back. Independent
   // PDF.js/canvas renders can differ (e.g. browser font rasterization), even
@@ -407,6 +408,13 @@ try{
   const recolored=await markGeometry(read,2);
   assert.equal(recolored.id,added.id);
   assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
+  assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  const beforeReload=await read("performance.timeOrigin");
+  await ctl("chrome.tabs.reload("+originalTab.id+")");
+  await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
+  await wait(()=>savedPage(3),'reload did not restore the old opening page');
+  const reloadedMark=await markGeometry(read,2);
+  assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
   const oldTarget=target.targetId;
   await ctl("chrome.tabs.remove("+originalTab.id+")");
@@ -482,6 +490,23 @@ try{
   const reopened=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
   assert.equal(reopened.timings?.reusedTab,true,'reuse actual cloud reader tab');
   assert.equal(cloudDownloads,1);
+  // Changing the default is not required for a historical external PDF.
+  // The same real Reader path must consume a fresh SwordLab ticket, not a
+  // provider credential or the original source. Only fixture I/O is mocked.
+  await ctl("chrome.tabs.remove("+browserTab.id+")");
+  await wait(async()=>!(await readerTabs()).length,'R2 reader closed');
+  signedUrl=externalTicket;
+  const externalOpen=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(externalOpen.ok,true,JSON.stringify(externalOpen));
+  const externalTop=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+reenroll.book.id)),'external Reader top-level page');
+  assert.ok(!externalTop.url.includes('ticket='));
+  const externalRead=await attach(externalTop.targetId);
+  await wait(()=>cloudDownloads===2,'external ticket download');
+  finishCloudDownload();
+  await wait(()=>externalRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready' && !!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'external PDF rendered');
+  assert.equal(await externalRead('document.title'),cloudName);
+  assert.equal((await action('open-record',{bookId:reenroll.book.id})).timings?.reusedTab,true);
+  assert.equal(cloudDownloads,2);
   // Real credential loss must disable interception and invalidate open Reader.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(async()=>!(await allowed()),'logout revokes Reader access');

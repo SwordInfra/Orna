@@ -1,5 +1,10 @@
 // English translations keyed by canonical Simplified Chinese messages.
 export const EN = Object.freeze({
+  "PDF 存储授权失效，请在控制台重新授权后重试": "PDF storage authorization expired. Reauthorize in Console and retry.",
+  "PDF 存储服务暂不可用，请检查控制台设置后重试": "PDF storage provider is unavailable. Check Console settings and retry.",
+  "PDF 云存储权益不足，请检查套餐后重试": "Your plan does not include this PDF storage. Check your subscription and retry.",
+  "云端 PDF 已丢失或发生变化，请检查存储服务后重试": "The cloud PDF is missing or changed. Check your storage provider and retry.",
+
   "文档搜索": "Search document",
   "清空搜索": "Clear search",
   "匹配页面": "matching pages",

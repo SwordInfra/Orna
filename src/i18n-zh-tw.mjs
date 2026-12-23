@@ -1,5 +1,10 @@
 // Localized strings keyed by canonical Simplified Chinese messages.
 export const ZH_TW = Object.freeze({
+  "PDF 存储授权失效，请在控制台重新授权后重试": "PDF 儲存授權失效，請在控制台重新授權後重試",
+  "PDF 存储服务暂不可用，请检查控制台设置后重试": "PDF 儲存服務暫時無法使用，請檢查控制台設定後重試",
+  "PDF 云存储权益不足，请检查套餐后重试": "PDF 雲端儲存權益不足，請檢查方案後重試",
+  "云端 PDF 已丢失或发生变化，请检查存储服务后重试": "雲端 PDF 已遺失或發生變更，請檢查儲存服務後重試",
+
   "文档搜索": "文件搜尋",
   "清空搜索": "清除搜尋",
   "匹配页面": "相符頁面",
