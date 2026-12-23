@@ -72,10 +72,10 @@ Linux, Node 22.22.1, Chromium 141.0.7390.37 and a separate Playwright 1.56.1 ins
 
 | Action | Warm 6057242 | Warm #280 | Cold 6057242 | Cold #280 |
 | --- | ---: | ---: | ---: | ---: |
-| Open to enabled Add | 901 / 1,060 | 516 / 559 | 1,180 / 1,254 | 551 / 591 |
-| Click to background reply | 403 / 476 | 100 / 112 | 361 / 454 | 75 / 121 |
-| Click to saved confirmation | 1,082 / 1,130 | 107 / 116 | 1,020 / 1,266 | 79 / 127 |
-| Switch to first visible records | 871 / 1,158 | 157 / 183 | 940 / 1,095 | 209 / 261 |
+| Open to enabled Add | 901 / 1,060 | 543 / 585 | 1,180 / 1,254 | 553 / 568 |
+| Click to background reply | 403 / 476 | 71 / 90 | 361 / 454 | 72 / 96 |
+| Click to saved confirmation | 1,082 / 1,130 | 73 / 96 | 1,020 / 1,266 | 74 / 98 |
+| Switch to first visible records | 871 / 1,158 | 136 / 174 | 940 / 1,095 | 144 / 170 |
 
 On Add, hidden rows and cover lookups each fell from 1,000 to zero. Opening Records after saving built 10 rows initially, down from 1,001. Cover lookups measure calls to the cache helper. They do not count HTTP requests.
 

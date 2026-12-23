@@ -45,6 +45,9 @@ export function mountPopupRecords(list, books, buildRow, releaseRow) {
   }
   const observer = new IntersectionObserver(entries => {
     if (disposed) return;
+    // A jump to the end may expose taller rows for the first time.
+    // Preserve the user's bottom position across those measurements.
+    const atBottom = main.scrollTop > 0 && main.scrollHeight - main.scrollTop - main.clientHeight <= 2;
     for (const {target, isIntersecting} of entries) {
       if (isIntersecting) {
         visible.add(target);
@@ -54,6 +57,7 @@ export function mountPopupRecords(list, books, buildRow, releaseRow) {
         unmount(target);
       }
     }
+    if (atBottom) main.scrollTop = main.scrollHeight;
   }, {root:main, rootMargin:'160px 0px'});
 
   // Tab and Shift+Tab can cross a group boundary before the next observer

@@ -1425,11 +1425,17 @@ try {
   await largePopup.locator('[data-view="records"]').click();
   const firstArticle=largePopup.locator('[data-record-id="scroll-0"]');
   const lastArticle=largePopup.locator('[data-record-id="scroll-149"]');
+  // Simulate wrapped status/locale text expanding the estimated row height.
+  await largePopup.evaluate(()=>{
+    const sheet=document.styleSheets[0];
+    sheet.insertRule('.compact-record { min-height:106px }',sheet.cssRules.length);
+  });
   await firstArticle.waitFor();
   assert.ok(await largePopup.locator('.compact-record').count()<40);
   await largePopup.locator('main').evaluate(el=>el.scrollTop=el.scrollHeight);
   await lastArticle.waitFor();
   await firstArticle.waitFor({state:'detached'});
+  assert.ok(await largePopup.locator('main').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<=2));
   await largePopup.locator('main').evaluate(el=>el.scrollTop=0);
   await firstArticle.waitFor();
   await firstArticle.locator('.cover-read').focus();
