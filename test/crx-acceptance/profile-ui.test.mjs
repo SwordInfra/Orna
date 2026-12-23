@@ -100,3 +100,14 @@ test('a misread Chrome heading can locate the crop but cannot authorize a click'
  assert.equal(chooseBrowserAction(desktop,title,()=>desktop),null);
  assert.equal(chooseBrowserAction(desktop,title,()=>lines('Add "Other"?','Add extension')),null);
 });
+
+test('recognize truncated review ellipses without matching other actions or profiles',()=>{
+ const review=lines('Are you sure you want to install this profile?',title,'Cancel');
+ for(const label of ['Install…','Install...','Install..','Install.','Install …']){
+  const detail=lines(title,label,'Ignore','Cancel');
+  assert.deepEqual(chooseProfileAction(review,title,{},()=>detail),{type:'c',...detail[1]});
+  assert.equal(chooseAction(lines('Another profile',label),title,'profile'),null);
+ }
+ for(const label of ['Uninstall..','Install now','Install.. Cancel','Ignore','Cancel'])
+  assert.equal(chooseAction(lines(title,label),title,'profile'),null);
+});

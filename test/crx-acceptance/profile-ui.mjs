@@ -3,10 +3,13 @@ import {join} from 'node:path';
 
 const command=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:15000}).trim();
 
+// Vision sometimes drops dots from the Install… review button. Use the
+// same label for matching and for tracking the separate consent step.
+const normal=s=>s.trim().toLowerCase().replace(/^install\s*(?:…|\.{1,3})$/,'install...');
+
 // CI-only normal GUI interaction. Only click text on the real screen when
 // the disposable test profile/extension title is also visible.
 export function chooseAction(lines,title,mode,state={}){
- const normal=s=>s.trim().replace(/…/g,'...').toLowerCase();
  const allText=normal(lines.map(l=>l.text).join(' '));
  const has=s=>allText.includes(normal(s));
  const titleLine=lines.find(l=>normal(l.text)===normal(title))||
@@ -92,8 +95,8 @@ export function screenAction({app,mode,title,evidence,recognizer,state={}}){
  console.log(mode+' screen:',JSON.stringify(lines.map(l=>l.text)));
  if(!action)return 'no matching screen action';
  command('cliclick',[`${action.type}:${action.x},${action.y}`]);
- if(mode==='profile'&&action.text.replace(/…/g,'...').toLowerCase()==='install...')
+ if(mode==='profile'&&normal(action.text)==='install...')
   state.reviewedTitle=title;
- if(mode==='profile'&&action.text.toLowerCase()==='install')delete state.reviewedTitle;
+ if(mode==='profile'&&normal(action.text)==='install')delete state.reviewedTitle;
  return 'clicked '+action.type+' '+action.text;
 }
