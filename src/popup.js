@@ -2,7 +2,7 @@ import {createPageLibrary} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {coalesceRefresh,mountPopupRecords} from './popup-records.mjs';
-import {BOOK_INDEX,bookKey,createLibrarySnapshotReader,createRecordStore,recordChanges} from './record-store.mjs';
+import {identity,createLibrarySnapshotReader,createRecordStore,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
 import {createPdfCloudIcon,readPdfStorageStatuses,retryPdfStorage,pdfStorageUiChanged,recordListDataChanged,updatePdfCloudIcons} from './pdf-storage-ui.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
@@ -24,7 +24,7 @@ import {parseDirectReader} from './reader/route.mjs';
 import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
 const isReaderTab=url=>Boolean(cloudReaderPath(url)||parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
 import { createOptionPicker } from './categories.mjs';
-import { readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
+import { addNeedsRefresh, readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
 import { shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 
@@ -48,7 +48,7 @@ const categoryTrigger = $('#add-category-picker .category-trigger');
 categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
-let activeTab,refreshAfterAdd=false;
+let activeTab, pendingChanges;
 let mode = 'current';
 let fileAllowed = false;
 let busy = false;
@@ -180,7 +180,7 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
 
 const store = createRecordStore(libraryApi.storage.local);
 let snapshots = createLibrarySnapshotReader(store);
-let currentBook, addIndex = [], recordsLoaded = false, refreshedProgress = false;
+let currentBook, addIndex = [], addShelves = [], recordsLoaded = false, refreshedProgress = false;
 
 async function loadAdd(version) {
   const [[tab], allowed] = await Promise.all([
@@ -199,6 +199,7 @@ async function loadAdd(version) {
   activeTab = tab;
   fileAllowed = allowed;
   addIndex = index;
+  addShelves = shelves;
   currentBook = existing;
   picker.refresh(categoryOptions(shelves));
   if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
@@ -406,7 +407,7 @@ async function add() {
   clearAddFeedback();
   const startedAt=Date.now();
   busy = true;
-  refreshAfterAdd = false;
+  pendingChanges = {};
   ++loadVersion;
   message('');
   renderAdd();
@@ -415,24 +416,24 @@ async function add() {
     const result = await command(action.type,action.params);
     // Use only the background's committed result. Membership events may
     // arrive before the reply, and must not delay the success feedback.
-    refreshAfterAdd = true;
-    if (result.book && findTrackedRecord([result.book],target?.url)) {
-      if (mode === 'current') currentBook = result.book;
-      if (!findTrackedRecord(addIndex,target.url)) addIndex.push(result.book);
+    if (result.book) {
+      if (mode === 'current' || (!isReaderTab(activeTab?.url) && findTrackedRecord([result.book],activeTab?.url))) currentBook = result.book;
+      if (result.added || !findTrackedRecord(addIndex,target.url)) addIndex.push(identity(result.book));
     }
     if (result.category) {
-      const {shelves=[]} = await libraryApi.storage.local.get('shelves');
-      picker.refresh(categoryOptions(shelves));
+      addShelves.push(result.category);
+      picker.refresh(categoryOptions(addShelves));
       picker.select(result.category.id);
       $('#new-category-name').value = '';
     }
     message(result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
-    if(result.added&&result.book&&!$('#view-add').hidden){addQuotaBook=result.book.id;addQuota.track(result.book.id,startedAt);}
+    if(pageLibrary.signedIn&&result.added&&result.book&&!$('#view-add').hidden){addQuotaBook=result.book.id;addQuota.track(result.book.id,startedAt);}
   } catch (error) { message('');popupFeedback.error(translateError(error)); }
   finally {
     busy = false;
     renderAdd();
-    if (refreshAfterAdd) load().catch(reportLoadError);
+    if (!$('#view-add').hidden) refreshAdd(pendingChanges);
+    pendingChanges = undefined;
   }
 }
 $('#add-mode-toggle').addEventListener('click',()=>{
@@ -452,17 +453,21 @@ $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
   add().catch(error=>{message('');popupFeedback.error(translateError(error));});
 });
+function refreshAdd(changes) {
+  if (addNeedsRefresh(changes, {index:addIndex, shelves:addShelves, existing:currentBook})) {
+    load().catch(reportLoadError);
+  } else if (currentBook && changes.coverStatuses) {
+    const {oldValue,newValue} = changes.coverStatuses;
+    if (recordListDataChanged({oldValue:oldValue?.[currentBook.id],newValue:newValue?.[currentBook.id]}))
+      renderAdd();
+  }
+}
+
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if ($('#view-records').hidden) {
-    // Cover and transfer activity for other books must not restart Add.
-    // The local command has its own completion refresh.
-    if (busy) { refreshAfterAdd = true; return; }
-    if (changes.libraryReset || changes[BOOK_INDEX] || changes.shelves ||
-        (currentBook && (changes[bookKey(currentBook.id)] || recordListDataChanged({
-          oldValue:changes.coverStatuses?.oldValue?.[currentBook.id],newValue:changes.coverStatuses?.newValue?.[currentBook.id]
-        }))))
-      load().catch(reportLoadError);
+    if (busy) Object.assign(pendingChanges, changes);
+    else refreshAdd(changes);
     return;
   }
   if (changes.libraryReset) {

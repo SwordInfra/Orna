@@ -46,3 +46,19 @@ test('an indexed record removed or replaced during lookup cannot mark the wrong 
     assert.equal((await popup.readAddTarget(store,{url:pdf.url})).existing,undefined);
   }
 });
+
+test('local save notifications reuse the committed result and external changes still refresh Add', ()=>{
+  const index=[identity(pdf)],shelves=[{id:'s'}];
+  const model={index,shelves,existing:pdf};
+  const own={bookIndex:{newValue:structuredClone(index)},shelves:{newValue:structuredClone(shelves)},
+    'book:pdf':{newValue:structuredClone(pdf)}};
+  assert.equal(popup.addNeedsRefresh(own,model),false);
+  const reordered = {kind:'pdf',tracked:true,url:pdf.url,id:pdf.id};
+  assert.equal(popup.addNeedsRefresh({bookIndex:{newValue:[reordered]}}, model),false);
+  assert.equal(popup.addNeedsRefresh({'book:web':{newValue:web}},model),false);
+  assert.equal(popup.addNeedsRefresh({coverStatuses:{newValue:{web:{state:'ready'}}}},model),false);
+  assert.equal(popup.addNeedsRefresh({'book:pdf':{newValue:{...pdf,progress:{page:2}}}},model),false);
+  for(const changes of [{libraryReset:true},{bookIndex:{newValue:[]}},{shelves:{newValue:[]}},
+    {'book:pdf':{newValue:{...pdf,title:'Edited'}}},{'book:pdf':{oldValue:pdf}}])
+    assert.equal(popup.addNeedsRefresh(changes,model),true);
+});

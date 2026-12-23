@@ -1,4 +1,5 @@
 import { describeRecordUrl, findTrackedRecord } from './core.mjs';
+import { BOOK_INDEX, bookKey } from './record-store.mjs';
 
 // The sentinel is not a persisted category ID.
 export const NEW_CATEGORY = '__new_category__';
@@ -34,4 +35,25 @@ export async function readAddTarget(store, {url, reader = false, bookId}) {
   const existing = book?.tracked === true && book.id === match.id &&
     (reader || findTrackedRecord([book], url)) ? book : undefined;
   return {index, shelves, existing};
+}
+
+// An enrollment may notify the popup before or after its reply. Use changes
+// only as invalidations; the command reply and scoped reads own the data.
+export function addNeedsRefresh(changes, {index, shelves, existing}) {
+  if (changes.libraryReset) return true;
+  if (changes[BOOK_INDEX]) {
+    const next = changes[BOOK_INDEX].newValue;
+    if (next?.length !== index.length || index.some((book,i) => {
+      const entry = next[i];
+      return book.id !== entry.id || book.url !== entry.url || book.tracked !== entry.tracked ||
+        book.kind !== entry.kind || book.cloudReader?.path !== entry.cloudReader?.path;
+    })) return true;
+  }
+  if (changes.shelves) {
+    const next = changes.shelves.newValue;
+    if (next?.length !== shelves.length || shelves.some((s,i) => s.id !== next[i].id || s.name !== next[i].name)) return true;
+  }
+  const change = existing && changes[bookKey(existing.id)];
+  if (!change) return false;
+  return ['id','url','kind','tracked','title','shelfId'].some(key => change.newValue?.[key] !== existing[key]);
 }

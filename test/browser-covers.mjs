@@ -895,6 +895,15 @@ try {
   await waitPopupReady(renamePopup);
   await renamePopup.locator('[data-view="records"]').click();
   await renamePopup.locator('#view-records').waitFor({state:'visible'});
+  // Older entries only mount when scrolled into range. Find the original
+  // ID and still assert the saved title and edit the actual row below.
+  await renamePopup.waitForFunction(id=>{
+    const main=document.querySelector('main');
+    const row=document.querySelector('[data-record-id="'+CSS.escape(id)+'"]');
+    if(row){row.scrollIntoView({block:'center'});return true;}
+    main.scrollBy(0,main.clientHeight*0.75);
+    return false;
+  },before.id,{polling:100});
   const compact=renamePopup.locator('.compact-record').filter({hasText:'Renamed Full Article'});
   await compact.waitFor();
   const tabCount=await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length);
