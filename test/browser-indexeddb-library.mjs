@@ -11,6 +11,7 @@ const extension=join(root,'extension');
 let context;
 try{
   await cp('src',join(extension,'src'),{recursive:true});
+  await cp('test/browser-library-access.mjs',join(extension,'src/_test-library-access.mjs'));
   // This is a disposable fixture public key, not the product signing key.
   // No worker startup event is needed to discover the fixture extension ID.
   const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -24,6 +25,12 @@ try{
     ignoreDefaultArgs:['--disable-extensions']});
   const page=await context.newPage();
   await page.goto('chrome-extension://'+id+'/index.html');
+  // The same fixture must read the old shared payload, a scoped legacy
+  // library, and its authoritative post-upgrade contents without a reload.
+  assert.equal(await page.evaluate(async()=>{
+    const {storage}=await import('/src/_test-library-access.mjs');
+    return await storage()===chrome.storage.local;
+  }),true);
   const result=await page.evaluate(async()=>{
     const {openLibraryDatabase,createIndexedLibrary}=await import('/src/indexeddb-library.mjs');
     const {initializeAccountLibraries,openAccountLibrary,libraryStorageKey}=await import('/src/account-library-storage.mjs');
@@ -73,6 +80,9 @@ try{
     const scoped=key=>libraryStorageKey(lease.owner,key);
     await lease.set({[BOOK_INDEX]:legacy.map(identity),...Object.fromEntries(legacy.map(b=>[bookKey(b.id),b])),
       shelves:[{id:'reading',name:'Reading'}],ornaCloudProgressV1:{pending:{'0':3}}});
+    const {records}=await import('/src/_test-library-access.mjs');
+    globalThis.beforeCutover=await records();
+    if((await globalThis.beforeCutover.get('0'))?.title!==legacy[0].title)throw Error('Missing legacy record');
     const raw={
       getKeys:()=>chrome.storage.local.getKeys(),
       get:keys=>chrome.storage.local.get(keys),
@@ -98,6 +108,7 @@ try{
     counts:{all:1000,unread:495,reading:495,finished:10},rollback:true,title:'Record 999',
     rejected:true,other:1,restored:'Private account A',
     migratedResult:{interrupted:true,phase:'complete',count:700,title:'Updated after cutover',pending:3,remaining:0}});
+  assert.equal(await page.evaluate(async()=>(await globalThis.beforeCutover.get('0'))?.title),'Updated after cutover');
   // Independent extension documents, independent IDB connections, one
   // native Web Locks namespace. A queued write must route after cutover.
   const second=await context.newPage();
@@ -149,6 +160,11 @@ try{
   });
   assert.deepEqual(routed,{title:'Queued after cutover',remaining:0});
   await second.evaluate(()=>globalThis.routingMigration.db.close());
+  assert.equal(await page.evaluate(async()=>{
+    const {records}=await import('/src/_test-library-access.mjs');
+    return (await (await records()).get('shared'))?.title;
+  }),'Queued after cutover');
+  await assert.rejects(page.evaluate(()=>globalThis.beforeCutover.get('0')),/scope changed/);
 
   // Exercise the actual application-facing service and page adapters,
   // including Reader policy and committed change delivery, not only the core.

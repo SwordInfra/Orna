@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
 import {openLibraryDatabase,createIndexedLibrary} from '../src/indexeddb-library.mjs';
 import {filterReadingRecords,readingStatusCounts} from '../src/reading-status.mjs';
+import {findTrackedRecord} from '../src/core.mjs';
 import {paginateRecords} from '../src/record-pagination.mjs';
 
 const book=(id,extra={})=>({id,title:'Record '+id,url:'https://example.invalid/'+id+'.pdf',
@@ -122,7 +123,11 @@ test('a failure after record write rolls back record, counts, metadata and revis
     };
     await assert.rejects(library.mutate({puts:[{...a,readingStatus:'finished'}],metadata:{shelves:[{id:'new'}]}}),{name:'QuotaExceededError'});
     assert.equal(injected,true);
+    injected=false;
+    await assert.rejects(library.enroll(book('b').url,()=>({book:book('b'),shelves:[{id:'new'}]})),{name:'QuotaExceededError'});
+    assert.equal(injected,true);
     db.transaction=transaction;
+    assert.equal(await library.get('b'),undefined);
     assert.deepEqual(await library.get('a'),a);
     assert.deepEqual(await library.getMetadata(['shelves']),{shelves:[]});
     assert.equal(await library.revision(),1);
@@ -154,5 +159,142 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
     await library.mutate({puts:[{...a,progress:{page:5},readSeconds:30}]});
     assert.deepEqual(writes,[['records',undefined],['state',['guest','revision']]]);
     assert.deepEqual((await library.query()).readingCounts,{all:1,unread:0,reading:1,finished:0});
+  }finally{db.close();}
+});
+
+test('v1 records gain searchable URLs and reader paths without rewriting accounts or revisions',async()=>{
+  const factory=new IDBFactory();
+  const path='/api/orna/v1/pdf/'+'a'.repeat(43)+'/content';
+  const old=book('legacy',{cloudReader:{path}});
+  delete old.kind;
+  // Existing v1 row layout, before either address index existed.
+  await new Promise((resolve,reject)=>{
+    const r=factory.open('orna-library',1);
+    r.onupgradeneeded=()=>{
+      const db=r.result,records=db.createObjectStore('records',{keyPath:['owner','id']});
+      records.createIndex('membership',['owner','ordinal']);
+      const state=db.createObjectStore('state');
+      db.createObjectStore('metadata',{keyPath:['owner','key']});
+      for(const owner of ['guest','account:A']){
+        records.add({owner,id:old.id,ordinal:0,trackedKey:1,source:'online',status:'unread',
+          category:'reading',recent:-1,first:-1,book:{...old,title:owner}});
+        state.put(7,[owner,'revision']);
+      }
+    };
+    r.onerror=()=>reject(r.error);
+    r.onsuccess=()=>{r.result.close();resolve();};
+  });
+  const db=await openLibraryDatabase({factory});
+  try{
+    assert.equal(db.version,2);
+    for(const owner of ['guest','account:A']){
+      const library=createIndexedLibrary(db,{owner,assertActive:async()=>{}},{keyRange:IDBKeyRange});
+      const expected={...old,title:owner};
+      assert.deepEqual(await library.findTracked(old.url+'#page=9'),expected);
+      assert.deepEqual(await library.findTracked('https://swordlab.dev'+path+'?ticket=test'),expected);
+      assert.equal(await library.revision(),7);
+      assert.deepEqual(await library.list(),[expected]);
+    }
+  }finally{db.close();}
+});
+
+test('indexed address lookup follows tracked URL matching, web precedence and membership order',async()=>{
+  const {db,library,switchTo}=await fixture();try{
+    const url='https://example.test/report',local='file:///tmp/local.pdf';
+    const books=[book('ignored',{url,tracked:false}),book('z',{url}),book('a',{url}),
+      book('web',{kind:'web',url:url+'#section'}),book('l',{url:local,type:'local'})];
+    await library.mutate({puts:books});
+    for(const raw of [url,url+'#page=2',url+'#section',local+'#page=1','chrome://settings',null])
+      assert.deepEqual(await library.findTracked(raw),findTrackedRecord(books,raw));
+    await library.mutate({orderIds:books.map(b=>b.id).reverse()});
+    assert.equal((await library.findTracked(url)).id,'a');
+    await library.mutate({puts:[{...books[2],url:local,type:'local'}],deletes:['z']});
+    assert.equal(await library.findTracked(url),undefined);
+    const other=switchTo('account:B');
+    assert.equal(await other.findTracked(local),undefined);
+    await assert.rejects(library.findTracked(local),/scope/);
+    await assert.rejects(library.enroll(local,()=>assert.fail()),/scope/);
+  }finally{db.close();}
+});
+
+test('concurrent enrollment commits one record, and category moves preserve order and summary counts',async()=>{
+  const {db,library}=await fixture();try{
+    const first=book('first'),a=book('a',{progress:{page:12}});
+    const shelves=[{id:'reading',name:'Reading'}];
+    await library.mutate({puts:[first],metadata:{shelves}});
+    const [insert,duplicate]=await Promise.all([a,book('b',{url:a.url})].map(candidate=>
+      library.enroll(a.url,(previous,current)=>{
+        assert.deepEqual(current,shelves);
+        return {book:previous??candidate};
+      })));
+    assert.deepEqual(insert,{changed:true,revision:2,previous:undefined,book:a});
+    assert.deepEqual(duplicate,{changed:false,revision:2,previous:a,book:a});
+    const moved={...a,shelfId:'work'},next=[...shelves,{id:'work',name:'Work'}];
+    const result=await library.enroll(a.url,()=>({book:moved,shelves:next}));
+    assert.deepEqual(result,{changed:true,revision:3,previous:a,book:moved,previousShelves:shelves,shelves:next});
+    assert.deepEqual(await library.getMetadata(['shelves']),{shelves:next});
+    assert.deepEqual(await library.list(),[first,moved]);
+    const page=await library.query({categories:['reading','work']});
+    assert.deepEqual(page.categoryCounts,{reading:1,work:1});
+    assert.equal(page.total,2);
+    await library.mutate({puts:[book('last')]});
+    assert.deepEqual(await library.list(),[first,moved,book('last')]);
+  }finally{db.close();}
+});
+
+test('enrollment rejects unrelated identities, duplicate primary keys and asynchronous preparation',async()=>{
+  const {db,library}=await fixture();try{
+    const a=book('a'),b=book('b');
+    await library.mutate({puts:[a]});
+    await assert.rejects(library.enroll(a.url,previous=>({book:{...previous,id:'other'}})));
+    await assert.rejects(library.enroll(a.url,previous=>({book:{...previous,kind:'web'}})));
+    await assert.rejects(library.enroll(b.url,()=>({book:{...b,id:a.id}})));
+    await assert.rejects(library.enroll(b.url,()=>({book:a})));
+    await assert.rejects(library.enroll(b.url,async()=>({book:b})));
+    assert.deepEqual(await library.list(),[a]);
+    assert.equal(await library.revision(),1);
+  }finally{db.close();}
+});
+
+test('lookup and enrollment use bounded address probes and a single write transaction, no membership scan',async()=>{
+  const {db,library}=await fixture();try{
+    const books=Array.from({length:200},(_,i)=>book('record-'+i));
+    await library.mutate({puts:books});
+    const transaction=db.transaction.bind(db),transactions=[],hits=[];
+    let probes=0,writes=0;
+    db.transaction=(names,mode)=>{
+      transactions.push(mode);
+      const tx=transaction(names,mode),objectStore=tx.objectStore.bind(tx);
+      tx.objectStore=name=>{
+        const store=objectStore(name);
+        if(name!=='records')return store;
+        const index=store.index.bind(store);
+        store.index=key=>{
+          assert.notEqual(key,'membership');
+          const idx=index(key),get=idx.get.bind(idx);
+          idx.get=range=>{
+            probes++;
+            const request=get(range);
+            request.addEventListener('success',()=>{if(request.result)hits.push(request.result.id);});
+            return request;
+          };
+          idx.openCursor=idx.getAll=()=>assert.fail('full index read');
+          return idx;
+        };
+        store.get=store.getAll=store.openCursor=()=>assert.fail('unexpected record read');
+        for(const method of ['put','add']){
+          const write=store[method].bind(store);
+          store[method]=value=>{writes++;return write(value);};
+        }
+        return store;
+      };
+      return tx;
+    };
+    const next=book('next');
+    assert.deepEqual(await library.findTracked(books[150].url),books[150]);
+    await library.enroll(next.url,()=>({book:next,shelves:[{id:'reading'}]}));
+    assert.deepEqual(transactions,['readonly','readwrite']);
+    assert.deepEqual(hits,[books[150].id]);
+    assert.ok(probes<=6);assert.equal(writes,1);
   }finally{db.close();}
 });

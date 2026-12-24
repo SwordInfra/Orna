@@ -103,7 +103,15 @@ return page;
 let page=await openLibrary(ctx);
 const command=(namespace,type,params={})=>page.evaluate(({namespace,type,params})=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace,type,...params})),{namespace,type,params});
 page=await setFixtureCredential(page,{token,expiresAt:now+3600000,user:{id:user,name:user,email:user+'@example.test'}});
-await page.evaluate(async()=>{const {openAccountLibrary,libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));const lease=await openAccountLibrary(chrome.storage.local),key=libraryStorageKey(lease.owner,'ornaPdfStorageV1');window.pdfStates=[];chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes[key])window.pdfStates.push(Object.values(changes[key].newValue?.records||{}).map(x=>({status:x.status,reason:x.reason})));});});
+await page.evaluate(async()=>{
+  const {storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+  const access=await storage();
+  window.pdfStates=[];
+  access.onChanged.addListener(changes=>{
+    const change=changes.ornaPdfStorageV1;
+    if(change)window.pdfStates.push(Object.values(change.newValue?.records||{}).map(({status,reason})=>({status,reason})));
+  });
+});
 const added=await command('weblibrary','enroll-link',{url:fileUrl,title:'本地测试文档'});console.log('enroll',added.ok,added.book?.id,added.error);
 assert.ok(added.ok&&added.book?.type==='local');
 

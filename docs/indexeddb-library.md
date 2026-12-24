@@ -1,11 +1,39 @@
 # Account-scoped IndexedDB library (#244, #246)
 
+## Active storage and PDF enrollment
+
+The worker activates the existing migration protocol for the current account
+or guest. An inactive account stays untouched until it becomes active.
+The popup and library wait for the worker to verify that cutover. The account
+page remains available for recovery if one owner's data cannot be opened.
+
+IndexedDB schema 2 adds two native compound indexes to the records store.
+The upgrade transaction indexes existing rows automatically. Each key starts
+with the owner, tracked flag and source. Next comes the stored address or
+the temporary Reader alias path, then the original membership ordinal.
+A direct Reader route uses its scoped record ID. Web links keep exact
+fragments. PDFs use the normalized address without a page fragment.
+Local paths use file URLs. The first enrolled match wins in the same order
+as before. A stale lease cannot read or write through a different owner.
+
+The popup looks up just the active address or pasted link. The worker
+rechecks the address and categories in one read/write transaction. It can
+insert the book, update the counts, ordinal and revision, and create a
+category atomically. Repeated Add keeps the existing record and progress.
+With a new category the existing record can move. The committed event
+contains the affected book and any category change. Neither the popup nor
+the writer requests or broadcasts the complete membership array for an
+ordinary enrollment. Insertion uses a bounded number of index lookups.
+Database maintenance and category metadata still have a cost.
+
+Bulk callers such as cover recovery and the Records view can read the
+rows and metadata together. This avoids fetching every row again by ID.
+Opening Records, full search, sorting and independent background jobs can
+still process the entire library. See the [popup measurements](page-benchmark.md#popup-pdf-enrollment).
+
 ## Stage 1: transactional storage core
 
-`src/indexeddb-library.mjs` defines the new library database and the
-account-bound access layer. It is not activated by the production worker
-or pages yet. No user data is copied or removed in this stage; the existing
-`chrome.storage.local` library remains authoritative until cutover.
+`src/indexeddb-library.mjs` defines the database and the account-bound access layer.
 
 - One record per stable owner and record ID. Native compound indexes cover
   reading status, category, source, and newest-first order. The membership
@@ -54,8 +82,7 @@ rewrite aggregate counts.
 
 ## Stage 2: restart-safe legacy migration
 
-`src/indexeddb-migration.mjs` implements per-owner migration, but is not
-called by the production worker yet. The integration must hold a genuine
+`src/indexeddb-migration.mjs` implements per-owner migration. The worker holds an
 exclusive writer/lifecycle barrier before entering migration and until
 the durable cutover has been observed. A callback assertion is required;
 it does not itself acquire a cross-context lock. The active account lease
@@ -111,7 +138,7 @@ migration, interrupted cleanup and resumption after reopening.
 
 `src/indexeddb-routing.mjs` implements the account-bound storage facade
 with existing `get/set/remove` semantics. The production application now
-uses the facade (see stage 4); the automatic migration is not yet enabled.
+uses the facade and the worker prepares each active owner before serving requests.
 
 - Each owner has one Web Locks name. Reads take a shared lock, mutations
   and migration take an exclusive lock. Each operation rechecks the
@@ -155,8 +182,7 @@ after cutover.
 The worker's account services, cloud sync, reading-library pages, Popup,
 and Reader use `openApplicationLibrary`. No production consumer opens
 the raw legacy handle directly. The legacy storage remains authoritative
-for owners without a migration marker; automatic migration is not invoked
-by this stage. For a committed owner, all application reads and writes
+until the worker verifies and commits the migration. All subsequent reads and writes
 route to IndexedDB.
 
 - The account-epoch Web Lock is acquired in shared mode before each owner
@@ -192,18 +218,26 @@ notifications, Reader policy changes and logout invalidation. Unit tests
 also exercise dropped notifications, revision gaps, failed writes, no-ops
 and credential transitions waiting for an in-flight write.
 
-## Remaining stages
+## Activation and recovery
 
-1. Enable automatic per-owner migration at the worker's account-library
-   initialization boundary. Update actual browser/upgrade fixtures to
-   use the routed data store, prove recovery after interrupted cutover
-   and qualify the release on real Chrome and Edge. Existing legacy
-   fixture access must not bypass the lock once migration is enabled.
-2. Integrate query-based library and Popup UI with global filtering,
-   exact ordering and page-sized materialization. Validate search and
-   deep pages. Run #245's real browser capacity and performance matrix
-   before production release.
+`src/worker-library.mjs` shares migration preparation within one authentication
+epoch. A failed copy or source mismatch leaves the legacy records intact and
+blocks enrollment until recovery. A committed owner continues on IndexedDB
+if cleanup is interrupted. A later worker startup retries verified cleanup.
+The two optional null states left by a reading reset are preserved during
+verification and import. The original quarantine partition stays locked.
 
-No manifest version or extension permissions have changed. This stage
-wires the production storage facade but does not automatically migrate
-existing user libraries or publish a new version.
+To test the worker gate, account transitions, address lookup, concurrent
+adds, category rollback, and the absence of full membership reads, run
+
+```sh
+node --test test/schema-startup.test.mjs test/indexeddb-*.test.mjs test/record-enrollment.test.mjs test/popup-target.test.mjs test/account-library-controller.test.mjs
+```
+
+The native Windows and macOS retention harness reads through the application
+lease and requires a committed database revision. Upgrade acceptance also
+checks the historical pre-isolation quarantine. The current change does not
+alter manifest permissions or publish a new extension version.
+
+Follow-up work under #245, #246 and #280 includes page-sized library queries,
+signed-in performance and capacity tests on real Chrome and Edge.

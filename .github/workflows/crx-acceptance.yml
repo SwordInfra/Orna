@@ -86,7 +86,8 @@ jobs:
     name: HTTPS full payload / ${{ matrix.browser }}
     needs: [scope, payload]
     if: needs.scope.outputs.macos == 'true' && (inputs.release_gate || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: macos-15
+    # Keep native macOS 15 coverage on the Intel pool while arm64 jobs expire in the queue.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     strategy:
       fail-fast: false

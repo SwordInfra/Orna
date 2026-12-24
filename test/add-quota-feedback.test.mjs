@@ -8,7 +8,7 @@ import {PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 import {BOOK_INDEX} from '../src/record-store.mjs';
 const flush=()=>new Promise(r=>setTimeout(r,0));
 function fixture(){
- const data={[LIBRARY_KEY]:{mode:'orna_cloud',pending:{key:{mutation_id:'m',payload:{kind:'record'}}},quotaRejected:{}},[PDF_STORAGE_KEY]:{enabled:true,records:{}},[BOOK_INDEX]:[{id:'new'},{id:'old'}]};
+ const data={'book:new':{id:'new',tracked:true},[LIBRARY_KEY]:{mode:'orna_cloud',pending:{key:{mutation_id:'m',payload:{kind:'record'}}},quotaRejected:{}},[PDF_STORAGE_KEY]:{enabled:true,records:{}},[BOOK_INDEX]:[{id:'new'},{id:'old'}]};
  const listeners=[];const api={storage:{local:{get:async keys=>Object.fromEntries(keys.map(k=>[k,structuredClone(data[k])]))},onChanged:{addListener:fn=>listeners.push(fn)}}};
  const update=(key,value)=>{data[key]=value;listeners.forEach(fn=>fn({[key]:{}},'local'));};
  const quota=(id,at)=>update(LIBRARY_KEY,{...data[LIBRARY_KEY],quotaRejected:{key:{bookId:id,mutationId:'m',at}}});
@@ -42,4 +42,20 @@ test('popup yellow state, local success, true error and normal state remain dist
  ui.clear();assert.equal(doc.querySelector('#add-current').classList.contains('is-local-only'),false);
  ui.error('添加失败');assert.equal(doc.querySelector('#add-quota-feedback').dataset.kind,'error');
  assert.equal(doc.querySelector('#add-quota-feedback a').hidden,true);
+});
+
+test('feedback reads only the added book alongside quota state and clears it on deletion',async()=>{
+ const f=fixture(),events=[],reads=[];
+ const get=f.api.storage.local.get;
+ f.api.storage.local.get=keys=>{reads.push(...keys);return get(keys);};
+ const watch=createAddQuotaFeedback(f.api,{onChange:(...args)=>events.push(args)});
+ f.quota('new',150);
+ watch.track('new',100);
+ await flush();
+ assert.deepEqual(events,[['new','records']]);
+ assert.ok(!reads.includes(BOOK_INDEX));
+ assert.ok(reads.includes('book:new'));
+ f.update('book:new',undefined);
+ await flush();
+ assert.deepEqual(events.at(-1),['new',null]);
 });

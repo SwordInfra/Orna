@@ -60,7 +60,13 @@ export function migrateAccountLibrary(db,raw,lease,{keyRange=globalThis.IDBKeyRa
     if(marker?.phase==='complete')return marker;
     if(!marker){
       const snapshot=await readSource();
-      validateV1(snapshot);
+      // applyReadingReset explicitly clears these two account-level states.
+      // Only omit their null markers from V1's object validation. Copy and
+      // verify the original values, even if only one is still null.
+      const cleared=['ornaPdfStorageV1','ornaCloudSyncStatusV1'].filter(key=>snapshot[key]===null);
+      const validation=cleared.length?{...snapshot}:snapshot;
+      for(const key of cleared)delete validation[key];
+      validateV1(validation);
       const books=(snapshot[BOOK_INDEX]||[]).map(entry=>snapshot[bookKey(entry.id)]);
       const metadata=Object.fromEntries(Object.entries(snapshot).filter(([key])=>key!==BOOK_INDEX&&!key.startsWith(BOOK_PREFIX)));
       const manifest=await manifestOf(snapshot);

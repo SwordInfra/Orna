@@ -1,9 +1,24 @@
 // Test-only projection of mutable book fixtures onto the real persistent keys.
 // Tests retain direct fixture access, but application reads/writes are checked.
+import {findTrackedRecord} from '../src/core.mjs';
 import assert from 'node:assert/strict';
 import {BOOK_INDEX,BOOK_PREFIX,bookKey,identity} from '../src/record-store.mjs';
 export function fixtureStorage(data,{onRead=()=>{},onWrite=()=>{}}={}){
   return {
+    async findTracked(url){
+      const match=findTrackedRecord(data.books||[],url);
+      if(!match)return;
+      const key=bookKey(match.id);
+      const book=(await this.get(key))[key];
+      assert.equal(book.id,match.id);
+      return book;
+    },
+    async enroll(url,prepare){
+      const existing=await this.findTracked(url);
+      const {book,shelves}=prepare(existing,structuredClone(data.shelves||[]));
+      if(!existing||shelves)await this.set({[bookKey(book.id)]:book,...(shelves?{shelves}:{})});
+      return {book,added:!existing};
+    },
     get:async keys=>{
       if(keys===null){
         const {books=[],...rest}=data;

@@ -114,3 +114,73 @@ test('reading activity persists across IndexedDB cutover and stays account-isola
     assert.deepEqual(await other.activityDays(),{});
   }finally{f.db.close();}
 });
+
+test('routed Add commits one book and category without reading, writing or broadcasting the membership list',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const events=[];
+  const lease=await openRoutedAccountLibrary(f.raw,{db:f.db,locks:f.locks,keyRange:IDBKeyRange,onCommitted:e=>events.push(e)});
+  const store=createRecordStore(lease);
+  const original=book('a',{progress:{page:73}});
+  await store.replace([original],{shelves:[{id:'reading',name:'Reading'}]});
+  await assert.rejects(lease.enroll(original.url,()=>assert.fail('no legacy write')),/migration/i);
+  await lease.migrate();
+  const revision=await lease.revision();
+  events.length=0;
+  const {IDBIndex,IDBObjectStore}=await import('fake-indexeddb');
+  for(const type of [IDBIndex,IDBObjectStore])for(const name of ['getAll','getAllKeys']){
+    t.mock.method(type.prototype,name,()=>assert.fail('full-library scan during Add'));
+  }
+  const writes=[];
+  for(const method of ['add','put']){
+    const write=IDBObjectStore.prototype[method];
+    t.mock.method(IDBObjectStore.prototype,method,function(row,...rest){
+      if(this.name==='records')writes.push(row.id);
+      return write.call(this,row,...rest);
+    });
+  }
+  const existing=await store.findTracked(original.url+'#page=3');
+  assert.deepEqual(existing,original);
+  const newBook=book('b',{shelfId:'new'});
+  assert.equal(await store.findTracked(newBook.url),undefined);
+  const create=()=>lease.enroll(newBook.url,(previous,shelves)=>previous?{book:previous}:
+    {book:newBook,shelves:[...shelves,{id:'new',name:'New'}]});
+  const [one,two]=await Promise.all([create(),create()]);
+  assert.deepEqual(one,{book:newBook,added:true});
+  assert.deepEqual(two,{book:newBook,added:false});
+  assert.deepEqual(writes,['b']);
+  assert.equal(events.length,1);
+  assert.deepEqual(Object.keys(events[0].changes).sort(),['book:b','shelves']);
+  assert.equal(events[0].revision,revision+1);
+  assert.deepEqual(await store.get('a'),original);
+  assert.equal((await lease.get('shelves')).shelves.length,2);
+  await assert.rejects(lease.enroll(original.url,()=>{throw Error('duplicate category');}),/duplicate category/);
+  assert.equal(await lease.revision(),revision+1);
+  f.data[ACCOUNT_EPOCH_KEY]='next';
+  await assert.rejects(lease.findTracked(newBook.url),/scope/i);
+  await assert.rejects(create(),/scope/i);
+});
+
+test('background recovery and the Records view reuse full rows from a single IDB snapshot',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const books=[book('saved'),book('hidden',{tracked:false})],shelves=[{id:'s',name:'Shelf'}];
+  await store.replace(books,{shelves});
+  await lease.migrate();
+  const {IDBObjectStore}=await import('fake-indexeddb');
+  const get=IDBObjectStore.prototype.get;
+  let individual=0;
+  t.mock.method(IDBObjectStore.prototype,'get',function(...args){
+    if(this.name==='records')individual++;
+    return get.apply(this,args);
+  });
+  assert.deepEqual(await store.list(['shelves']),{books,shelves});
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const reader=createLibrarySnapshotReader(store);
+  const first=await reader.read(['shelves']);
+  assert.deepEqual(first,{books:books.slice(0,1),shelves});
+  assert.equal(individual,0);
+  const second=await reader.read([],{full:false});
+  assert.equal(second.books[0],first.books[0]);
+});

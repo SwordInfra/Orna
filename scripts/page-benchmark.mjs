@@ -34,11 +34,15 @@ async function close(){const current=context;context=null;page=null;await curren
 async function seed(n){
   await page.evaluate(async n=>{
     await chrome.storage.local.set({welcomeIntroduced:true,welcomeAuthorizationPending:false,uiLanguage:'en',uiTheme:'light'});
-    const {openAccountLibrary}=await import('./account-library-storage.mjs');
+    const {openApplicationLibrary}=await import('./application-library.mjs');
     const {createRecordStore}=await import('./record-store.mjs');
-    const lease=await openAccountLibrary(chrome.storage.local);
     const books=Array.from({length:n},(_,i)=>({id:'bench-'+i,url:'https://example.invalid/doc-'+i+(i%3===0?'.pdf':''),kind:i%3===0?'pdf':'web',type:'online',tracked:true,title:'Benchmark document '+i,shelfId:'reading',lastOpenedAt:i+1,firstOpenedAt:i+1,openCount:1,readSeconds:60,...(i%3===0?{progress:{page:5,pageCount:100}}:{})}));
-    await createRecordStore(lease).replace(books,{shelves:[{id:'reading',name:'Uncategorized'}]});
+    const lease=await openApplicationLibrary(chrome.storage.local);
+    try{
+      const store=createRecordStore(lease);
+      await store.replace(books,{shelves:[{id:'reading',name:'Uncategorized'}]});
+      if((await store.identities()).length!==n)throw Error('Seed membership mismatch');
+    }finally{lease.dispose();}
   },n);
   return page.evaluate(()=>chrome.storage.local.getBytesInUse(null));
 }
@@ -76,7 +80,7 @@ async function measure(name,n,storageBytes){
 try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',extension,'--upgrade-fixture'],{stdio:'inherit'});
   await writeFile(join(extension,'src/benchmark-control.html'),'<!doctype html><title>Benchmark control</title>');
-  report.metadata=metadata(null,{samples,timeout,mode:'packaged MV3; local guest; external DNS blocked',region:env.BENCH_REGION||'unspecified',cache:'warm repeated same profile/worker after prime; cold browser restart with same seeded profile; schema setup excluded',lcp:'last observed candidate at capture'});
+  report.metadata=metadata(null,{samples,timeout,mode:'packaged MV3; local guest; external DNS blocked',region:env.BENCH_REGION||'unspecified',storageBytes:'chrome.storage.local only, excludes IndexedDB',cache:'warm repeated same profile/worker after prime; cold browser restart with same seeded profile; schema setup excluded',lcp:'last observed candidate at capture'});
   for(const n of counts){
     const profile=join(dir,'profile-'+n);
     let storageBytes,seedError;

@@ -125,9 +125,11 @@ async function readingData(write=false){
  try{
   return await bounded(()=>p.evaluate(async({write,token})=>{
    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-   const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
+   const {openApplicationLibrary}=await import(chrome.runtime.getURL('src/application-library.mjs'));
    const {createScopedCoverCache}=await import(chrome.runtime.getURL('src/scoped-cover-cache.mjs'));
-   const lease=await openAccountLibrary(chrome.storage.local);
+   const lease=await openApplicationLibrary(chrome.storage.local);
+   // Do not let the harness pass by writing and then reading retired keys.
+   if(!Number.isSafeInteger(await lease.revision()))throw Error('Guest migration not committed');
    if(lease.owner!=='guest')throw Error('Disposable CRX profile must use the guest library');
    const {putCover,getCoverBlob}=createScopedCoverCache(lease);
    const store=createRecordStore(lease),id='crx-series-'+token;
@@ -162,6 +164,7 @@ try{
  result.browserStartedBeforeAuthorization=true;
  if(!win){
  enterStage('ordinary-profile');
+ // Allow for cold System Settings launch and three separate Vision-assisted dialogs on Intel.
  command('open',[join(root,'test.mobileconfig')]);
  await sleep(2500);
  command('open',['x-apple.systempreferences:com.apple.Profiles-Settings.extension']);
@@ -170,7 +173,7 @@ try{
   if(profiles.includes(meta.profile)){await writeFile(join(evidence,'profiles.txt'),profiles);return true;}
   try{console.log('profile UI:',screenUI('System Settings','profile'));}catch(e){console.log('profile UI unavailable:',e.message);}
   return false;
- },65000,'ordinary .mobileconfig was not installed through normal System Settings consent');
+ },150000,'ordinary .mobileconfig was not installed through normal System Settings consent');
  result.profileInstalled=true;
  const afterEnrollment=command('profiles',['status','-type','enrollment']);
  await writeFile(join(evidence,'enrollment-after.txt'),afterEnrollment);
