@@ -40,7 +40,7 @@ jobs:
   simulator:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
     needs: reader
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

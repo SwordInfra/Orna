@@ -45,6 +45,7 @@ for runtime in sorted(devices, reverse=True):
 sys.exit("Install an available simulator for " + sys.argv[1])
 ' "$family")
   read -r kind runtime <<< "$spec"
+  echo "Testing $kind on $runtime"
   device=$(xcrun simctl create "Orna test $family" "$kind" "$runtime")
   xcrun simctl bootstatus "$device" -b
   xcrun simctl install "$device" "$app"
