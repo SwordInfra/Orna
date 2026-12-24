@@ -1,7 +1,7 @@
 {
   "name": "orna",
   "private": true,
-  "version": "1.0.103",
+  "version": "1.0.104",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
