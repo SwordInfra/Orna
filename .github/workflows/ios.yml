@@ -1,0 +1,58 @@
+name: Orna iOS
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '!ios/**/*.md'
+      - 'src/reader/**'
+      - 'src/pdf-progress.mjs'
+      - 'src/i18n*.mjs'
+      - 'src/assets/icon-32.png'
+      - 'src/assets/icon-128.png'
+      - 'package-lock.json'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
+      - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
+
+  simulator:
+    # Only Xcode can validate the iOS SDK, resource copy and native launches.
+    needs: reader
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build and verify the packaged app in the iPhone and iPad simulators
+        run: |
+          xcodebuild -version
+          npm ci
+          command -v xcodegen || brew install xcodegen
+          bash ios/verify.sh

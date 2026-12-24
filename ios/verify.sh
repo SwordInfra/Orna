@@ -15,12 +15,22 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-build=(-project ios/Orna.xcodeproj -scheme Orna -configuration Debug -derivedDataPath "$work" CODE_SIGNING_ALLOWED=NO)
-xcodebuild "${build[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
+build=(-project ios/Orna.xcodeproj -scheme Orna -derivedDataPath "$work" CODE_SIGNING_ALLOWED=NO)
+check_bundle() {
+  local file
+  test -s "$1/Orna"
+  for file in index.html reader.js mobile.css reader/view.css vendor/pdf.worker.mjs \
+              vendor/cmaps/Adobe-GB1-UCS2.bcmap vendor/standard_fonts/FoxitSerif.pfb vendor/LICENSE; do
+    test -s "$1/OrnaReader/$file" || { echo "Missing $1/OrnaReader/$file" >&2; return 1; }
+  done
+}
+
+xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
+check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+
+xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
 app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
-for file in index.html reader.js reader/view.css vendor/pdf.worker.mjs; do
-  test -s "$app/OrnaReader/$file"
-done
+check_bundle "$app"
 for family in iPhone iPad; do
   spec=$(xcrun simctl list devices available --json | python3 -c '
 import json, sys
@@ -45,7 +55,7 @@ sys.exit("Install an available simulator for " + sys.argv[1])
   sleep 6
   kill -0 "$pid"
   xcrun simctl terminate "$device" dev.swordlab.orna
-  xcodebuild "${build[@]}" -destination "platform=iOS Simulator,id=$device" \
+  xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO test-without-building
   xcrun simctl shutdown "$device"
   xcrun simctl delete "$device"

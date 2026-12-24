@@ -33,6 +33,8 @@ ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
 ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
 ```
 
-On macOS, run `bash ios/verify.sh` to generate the project and test it in temporary iPhone and iPad simulators, or run the Orna scheme tests in Xcode on both device families. They exercise the packaged WKWebView bridge with a generated PDF, including restore, metadata, navigation and close. No account or production data is used by tests.
+On macOS, run `bash ios/verify.sh` to generate the project, compile an unsigned Release build for the device SDK and check the bundled Reader resources in both builds. The script launches the Debug app on temporary iPhone and iPad simulators and runs the Orna scheme tests on each. These exercise the packaged WKWebView bridge with a generated PDF, including restore, metadata, navigation and close. No account or production data is used by tests.
+
+The [Orna iOS workflow](../.github/workflows/ios.yml) runs the Chromium and WebKit checks on Linux before allocating a Mac for Xcode. It runs on relevant pull requests and can be started manually. It does not sign, upload or distribute the app.
 
 For internal acceptance, start at page 42 on desktop, continue to 57 on iPad, reopen on iPhone and turn back to 36. Verify page 36 on desktop. Repeat after network interruption, device revocation, Pro to Plus downgrade, cloud reset and switching users. Check split view, rotation, large PDFs and CJK text on real hardware before distribution.
