@@ -1,12 +1,11 @@
-// Transactional account-owned storage core. Not wired into the worker until
-// the migration and invalidation protocols are implemented and accepted.
+// Transactional account-owned storage core.
 import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
-import {recordSource} from './core.mjs';
+import {recordSource,cloudReaderPath,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './core.mjs';
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
 
-const DATABASE='orna-library',VERSION=1;
+const DATABASE='orna-library',VERSION=2;
 const RECORDS='records',STATE='state',META='metadata';
 const metadataKeys=new Set(['shelves','coverStatuses','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1']);
 const indexes={
@@ -23,13 +22,21 @@ export function openLibraryDatabase({factory=globalThis.indexedDB}={}){
   return new Promise((resolve,reject)=>{
     const r=factory.open(DATABASE,VERSION);
     let blocked=false;
-    r.onupgradeneeded=()=>{
-      const db=r.result,records=db.createObjectStore(RECORDS,{keyPath:['owner','id']});
-      for(const [name,dimensions] of Object.entries(indexes))
-        records.createIndex(name,['owner','trackedKey',...dimensions,...order]);
-      records.createIndex('membership',['owner','ordinal']);
-      db.createObjectStore(STATE);
-      db.createObjectStore(META,{keyPath:['owner','key']});
+    r.onupgradeneeded=event=>{
+      const db=r.result;
+      if(event.oldVersion===0){
+        const records=db.createObjectStore(RECORDS,{keyPath:['owner','id']});
+        for(const [name,dimensions] of Object.entries(indexes))
+          records.createIndex(name,['owner','trackedKey',...dimensions,...order]);
+        records.createIndex('membership',['owner','ordinal']);
+        db.createObjectStore(STATE);
+        db.createObjectStore(META,{keyPath:['owner','key']});
+      }
+      // Both key paths use existing v1 fields. IndexedDB backfills all owners
+      // inside the upgrade transaction without rewriting books or revisions.
+      const records=r.transaction.objectStore(RECORDS);
+      records.createIndex('address',['owner','trackedKey','source','book.url','ordinal']);
+      records.createIndex('readerAddress',['owner','trackedKey','source','book.cloudReader.path','ordinal']);
     };
     r.onerror=()=>reject(r.error);
     r.onblocked=()=>{blocked=true;reject(Error('Library database upgrade blocked'));};
@@ -159,7 +166,103 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
   };
   const stateKey=key=>[owner,key];
   const readRevision=async state=>(await request(state.get(stateKey('revision'))))??0;
+  async function trackedRow(records,raw){
+    const alias=cloudReaderPath(raw);
+    const index=records.index(alias?'readerAddress':'address');
+    const first=(source,address)=>request(index.get(range([owner,1,source,address])));
+    // Keep findTrackedRecord precedence, including exact Web fragments and
+    // suffixless PDF routes. Membership order breaks ties across PDF sources.
+    const web=!alias&&normalizeWebUrl(raw);
+    if(web){
+      const exact=await first('web',web);
+      if(exact)return exact;
+    }
+    const pdf=alias||normalizePdfUrl(raw,{allowSuffixlessOnline:true});
+    if(!pdf)return;
+    const [online,local]=await Promise.all([first('online',pdf),first('local',pdf)]);
+    return !online||local&&local.ordinal<online.ordinal?local:online;
+  }
+  function write(plan){
+    return guarded('readwrite',async(records,state,meta)=>{
+      const migration=await request(state.get(stateKey('migration')));
+      if(migration?.phase==='copied')throw Error('Library migration awaiting cutover');
+      const revision=await readRevision(state);
+      const {puts,deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds,
+        loaded,loadedMeta,result}=await plan(records,meta);
+      const metaKeys=[...Object.keys(metadata),...removeMetadata];
+      if(expectedRevision!==undefined&&expectedRevision!==revision)throw Error('Library revision changed');
+      const ids=[...puts.map(b=>b.id),...deletes];
+      const previous=loaded??await Promise.all(ids.map(id=>request(records.get([owner,id]))));
+      let counts,ordinal,countsChanged=false,ordinalChanged=false,changed=false;
+      async function adjust(old,next){
+        if(JSON.stringify(buckets(old))===JSON.stringify(buckets(next)))return;
+        counts??=(await request(state.get(stateKey('counts'))))??{};
+        countsChanged=adjustCounts(counts,old,next)||countsChanged;
+      }
+      for(let i=0;i<puts.length;i++){
+        const book=puts[i],old=previous[i];
+        if(old&&equal(old.book,book))continue;
+        let position=old?.ordinal;
+        if(position===undefined){
+          ordinal??=(await request(state.get(stateKey('ordinal'))))??0;
+          position=ordinal++;ordinalChanged=true;
+        }
+        const next=recordRow(owner,book,position);
+        await adjust(old,next);
+        // An insert must not overwrite an unrelated record with the same ID.
+        await request(old?records.put(next):records.add(next));changed=true;
+      }
+      for(let i=0;i<deletes.length;i++){
+        const old=previous[puts.length+i];
+        if(!old)continue;
+        await adjust(old,null);
+        await request(records.delete([owner,deletes[i]]));changed=true;
+      }
+      if(orderIds!==undefined){
+        const rows=await request(records.index('membership').getAll(range([owner])));
+        const byId=new Map(rows.map(row=>[row.id,row]));
+        if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
+        if(rows.some((row,i)=>row.id!==orderIds[i])){
+          for(let i=0;i<orderIds.length;i++){
+            const row=byId.get(orderIds[i]);
+            if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
+          }
+          ordinal=orderIds.length;ordinalChanged=true;changed=true;
+        }
+      }
+      for(const key of metaKeys){
+        const old=loadedMeta&&Object.hasOwn(loadedMeta,key)?loadedMeta[key]:await request(meta.get([owner,key]));
+        if(Object.hasOwn(metadata,key)){
+          if(old&&equal(old.value,metadata[key]))continue;
+          await request(meta.put({owner,key,value:metadata[key]}));changed=true;
+        }else if(old){await request(meta.delete([owner,key]));changed=true;}
+      }
+      if(countsChanged)await request(state.put(counts,stateKey('counts')));
+      if(ordinalChanged)await request(state.put(ordinal,stateKey('ordinal')));
+      if(changed)await request(state.put(revision+1,stateKey('revision')));
+      return {revision:revision+(changed?1:0),changed,...result};
+    });
+  }
   return {
+    findTracked:raw=>guarded('readonly',async records=>(await trackedRow(records,raw))?.book),
+    enroll(raw,prepare){
+      return write(async(records,meta)=>{
+        const [row,shelfRow]=await Promise.all([trackedRow(records,raw),request(meta.get([owner,'shelves']))]);
+        const previous=row?.book,previousShelves=shelfRow?.value??[];
+        // Keep the previous snapshot immutable for identity checks and notifications.
+        const prepared=prepare(structuredClone(previous),structuredClone(previousShelves));
+        if(!prepared?.book||prepared.then)throw Error('Synchronous enrollment required');
+        const {book,shelves}=structuredClone(prepared);
+        validateBook(book);
+        if(!findTrackedRecord([book],raw)||(!previous&&cloudReaderPath(raw))||
+          previous&&(!equal(identity(previous),identity(book))||recordSource(previous)!==recordSource(book)))
+          throw Error('Enrollment identity mismatch');
+        if(shelves!==undefined&&!Array.isArray(shelves))throw Error('Invalid shelves');
+        const result={previous,book};
+        if(shelves!==undefined)Object.assign(result,{previousShelves,shelves});
+        return {puts:[book],loaded:[row],metadata:shelves?{shelves}:{},loadedMeta:{shelves:shelfRow},result};
+      });
+    },
     revision:()=>guarded('readonly',(_records,state)=>readRevision(state)),
     async get(id){
       validateId(id);
@@ -180,7 +283,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async(_records,_state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>request(meta.get([owner,key]))))).filter(Boolean).map(r=>[r.key,r.value])));
     },
     // One revision-consistent read for the storage-compatible facade.
-    async readKeys(keys){
+    async readKeys(keys,{includeBooks=false}={}){
       const ids=keys.filter(key=>key.startsWith(BOOK_PREFIX)).map(key=>key.slice(BOOK_PREFIX.length));
       ids.forEach(validateId);
       const names=keys.filter(key=>key!==BOOK_INDEX&&!key.startsWith(BOOK_PREFIX));
@@ -189,10 +292,11 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         const [revision,books,values,indexRows]=await Promise.all([
           readRevision(state),Promise.all(ids.map(id=>request(records.get([owner,id])))),
           Promise.all(names.map(key=>request(meta.get([owner,key])))),
-          keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null]);
+          includeBooks||keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null]);
         const data=Object.fromEntries([...books.filter(Boolean).map(r=>[BOOK_PREFIX+r.id,r.book]),
           ...values.filter(Boolean).map(r=>[r.key,r.value])]);
-        if(indexRows)data[BOOK_INDEX]=indexRows.map(r=>identity(r.book));
+        if(includeBooks)data.books=indexRows.map(r=>r.book);
+        else if(indexRows)data[BOOK_INDEX]=indexRows.map(r=>identity(r.book));
         return {revision,data};
       });
     },
@@ -206,61 +310,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       unique([...puts.map(b=>b.id),...deletes]);
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       metaKeys.forEach(validateMetadata);unique(metaKeys);
-      return guarded('readwrite',async(records,state,meta)=>{
-        const migration=await request(state.get(stateKey('migration')));
-        if(migration?.phase==='copied')throw Error('Library migration awaiting cutover');
-        const revision=await readRevision(state);
-        if(expectedRevision!==undefined&&expectedRevision!==revision)throw Error('Library revision changed');
-        const ids=[...puts.map(b=>b.id),...deletes];
-        const previous=await Promise.all(ids.map(id=>request(records.get([owner,id]))));
-        let counts,ordinal,countsChanged=false,ordinalChanged=false,changed=false;
-        async function adjust(old,next){
-          if(JSON.stringify(buckets(old))===JSON.stringify(buckets(next)))return;
-          counts??=(await request(state.get(stateKey('counts'))))??{};
-          countsChanged=adjustCounts(counts,old,next)||countsChanged;
-        }
-        for(let i=0;i<puts.length;i++){
-          const book=puts[i],old=previous[i];
-          if(old&&equal(old.book,book))continue;
-          let position=old?.ordinal;
-          if(position===undefined){
-            ordinal??=(await request(state.get(stateKey('ordinal'))))??0;
-            position=ordinal++;ordinalChanged=true;
-          }
-          const next=recordRow(owner,book,position);
-          await adjust(old,next);
-          await request(records.put(next));changed=true;
-        }
-        for(let i=0;i<deletes.length;i++){
-          const old=previous[puts.length+i];
-          if(!old)continue;
-          await adjust(old,null);
-          await request(records.delete([owner,deletes[i]]));changed=true;
-        }
-        if(orderIds!==undefined){
-          const rows=await request(records.index('membership').getAll(range([owner])));
-          const byId=new Map(rows.map(row=>[row.id,row]));
-          if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
-          if(rows.some((row,i)=>row.id!==orderIds[i])){
-            for(let i=0;i<orderIds.length;i++){
-              const row=byId.get(orderIds[i]);
-              if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
-            }
-            ordinal=orderIds.length;ordinalChanged=true;changed=true;
-          }
-        }
-        for(const key of metaKeys){
-          const old=await request(meta.get([owner,key]));
-          if(Object.hasOwn(metadata,key)){
-            if(old&&equal(old.value,metadata[key]))continue;
-            await request(meta.put({owner,key,value:metadata[key]}));changed=true;
-          }else if(old){await request(meta.delete([owner,key]));changed=true;}
-        }
-        if(countsChanged)await request(state.put(counts,stateKey('counts')));
-        if(ordinalChanged)await request(state.put(ordinal,stateKey('ordinal')));
-        if(changed)await request(state.put(revision+1,stateKey('revision')));
-        return {revision:revision+(changed?1:0),changed};
-      });
+      return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds}));
     },
     async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={}){
       if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid page size');

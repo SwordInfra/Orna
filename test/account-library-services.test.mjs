@@ -28,6 +28,29 @@ function fixture(){
   return {raw,data,login,browser,client,open,covers,calls,network:fn=>network=fn};
 }
 const book=(title)=>({id:'same',title,url:'https://example.test/same.pdf',kind:'pdf',type:'online',tracked:true,shelfId:'reading',progress:{page:5,updatedAt:1}});
+test('indexed lookup and enrollment forward only through a live account lease',async()=>{
+  for(const method of ['findTracked','enroll']){
+    const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+    const plain=await f.open();
+    assert.equal(plain.storage[method],undefined);
+    plain.dispose();
+    const lease=await openAccountLibrary(f.raw);
+    const args=['https://example.test/doc.pdf',()=>book('new')];
+    let called=0;
+    lease[method]=async(...received)=>{
+      assert.deepEqual(received,args);
+      if(++called===2)await f.login('B','b1');
+      return 123;
+    };
+    const service=await createAccountLibraryServices(f.browser,f.client,{openLibrary:async()=>lease});
+    try{
+      assert.equal(await service.storage[method](...args),123);
+      await assert.rejects(service.storage[method](...args),/scope/i);
+      await assert.rejects(service.storage[method](...args),/scope/i);
+      assert.equal(called,2);
+    }finally{service.dispose();}
+  }
+});
 test('real cloud, record and cover services are bound to account libraries; offline logout never reveals them to guest or B',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
   const a=await f.open();

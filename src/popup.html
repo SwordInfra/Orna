@@ -17,7 +17,7 @@
     <button type="button" class="top-tab" data-view="records" aria-selected="false">我的记录</button>
   </nav>
   <main>
-    <section id="view-add" class="tab-view">
+    <section id="view-add" class="tab-view" aria-busy="true">
       <form id="add-form" class="compact-add-form">
         <div id="current-file" class="current-file">
           <div class="current-file-icon" aria-hidden="true">PDF</div>
@@ -45,7 +45,7 @@
           <button type="button" aria-label="关闭">×</button>
         </div>
         <p id="add-status" class="status" role="status" aria-live="polite"></p>
-        <button id="add-mode-toggle" class="add-mode-toggle" type="button">添加其他链接</button>
+        <button id="add-mode-toggle" disabled class="add-mode-toggle" type="button">添加其他链接</button>
       </form>
     </section>
     <section id="view-records" class="tab-view" hidden>

@@ -25,3 +25,29 @@ test('popup viewport is bounded and only its main content scrolls without visibl
   const list=rules('.compact-records');
   assert.doesNotMatch(list,/overflow-y:\s*auto|max-height:/);
 });
+
+test('a burst of cover changes during first load only requests one follow-up snapshot', async()=>{
+  const {coalesceRefresh} = await import('../src/popup-records.mjs');
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  const refresh = coalesceRefresh(async()=>{
+    calls++;
+    if (calls === 1) await gate.promise;
+  });
+  const requests = Array.from({length:100},()=>refresh());
+  assert.equal(calls,1);
+  gate.resolve();
+  await Promise.all(requests);
+  assert.equal(calls,2);
+  await refresh();
+  assert.equal(calls,3);
+});
+
+test('a failed list read does not block later refreshes', async()=>{
+  const {coalesceRefresh} = await import('../src/popup-records.mjs');
+  let calls = 0;
+  const refresh = coalesceRefresh(async()=>{if(++calls === 1) throw Error('read failed');});
+  await assert.rejects(refresh(),/read failed/);
+  await refresh();
+  assert.equal(calls,2);
+});

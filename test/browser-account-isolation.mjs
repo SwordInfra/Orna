@@ -78,15 +78,20 @@ try{
     ornaAccountAccessEpoch:epoch
   }),{id,epoch});
   const send=async(type,fields={})=>control.evaluate(async({type,fields})=>{
-    const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
-    const lease=await openAccountLibrary(chrome.storage.local);
+    const {storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const lease=await storage();
     return chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId:lease.accessId,...fields});
   },{type,fields});
   const books=()=>control.evaluate(async()=>{
-    const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
-    const {createRecordStore}=await import(chrome.runtime.getURL('src/record-store.mjs'));
-    return (await createRecordStore(await openAccountLibrary(chrome.storage.local)).list()).books;
+    const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    return (await (await records()).list()).books;
   });
+  const backend=()=>control.evaluate(async()=>{
+    const {storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const access=await storage();
+    return {owner:access.owner,indexed:Number.isSafeInteger(await access.revision())};
+  });
+  assert.deepEqual(await backend(),{owner:'guest',indexed:true});
   assert.equal((await books()).length,0);
   let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
   await firstLogin.locator('#category-filter .category-trigger').waitFor();
@@ -102,13 +107,14 @@ try{
   });
   assert.equal(status.state,'enabled',JSON.stringify({status,requests}));
   assert.ok(requests.some(r=>r.path==='/api/orna/v1/settings'&&r.user==='A'));
+  assert.deepEqual(await backend(),{owner:'account:A',indexed:true});
   await firstLogin.close();
   mode='off';
   const created=await send('create-category-and-enroll',{name:'A private category',title:'A secret',url:'https://example.test/private-a'});
   assert.equal(created.ok,true);
   const stale=await control.evaluate(async()=>{
-    const {openAccountLibrary}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
-    return (await openAccountLibrary(chrome.storage.local)).accessId;
+    const {storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    return (await storage()).accessId;
   });
   const library=await context.newPage();await library.goto(origin+'/src/library.html');
   const second=await context.newPage();await second.goto(origin+'/src/library.html');
@@ -204,6 +210,7 @@ try{
   let probe=await context.newPage();await probe.goto(origin+'/src/library.html');
   await probe.locator('#category-filter .category-trigger').waitFor();
   probe=await setFixtureCredential(probe,{user:{id:'B',name:'B',email:'B@test.invalid'},token:'b'.repeat(43),refreshToken:'s'.repeat(43),scope:'device:B',expiresAt:Date.now()+3600000});
+  assert.deepEqual(await backend(),{owner:'account:B',indexed:true});
   await probe.close();
   await library.getByText('Guest record',{exact:true}).first().waitFor({state:'detached'});
   assert.equal((await books()).length,0);
@@ -228,14 +235,16 @@ try{
     await page.getByText('Offline addition',{exact:true}).first().waitFor({timeout:10000});
   }
   assert.deepEqual((await books()).map(b=>b.id),[fresh.book.id]);
-  const guest=await control.evaluate(async()=>{
-    const {libraryStorageKey}=await import(chrome.runtime.getURL('src/account-library-storage.mjs'));
-    const key=libraryStorageKey('guest','bookIndex');
-    return (await chrome.storage.local.get(key))[key];
-  });
-  assert.equal(guest.length,1);
-  console.log('PASS account clear across two open views, with offline enrollment and guest isolation');
   await library.close();await second.close();
+  // Check through the original guest's active lease, never through raw
+  // account keys that were removed after migration.
+  const signedOut=await control.evaluate(()=>chrome.runtime.sendMessage({namespace:'swordlab-account',type:'logout'}));
+  assert.equal(signedOut.state,'signed-out');
+  assert.deepEqual(await backend(),{owner:'guest',indexed:true});
+  const guest=await books();
+  assert.equal(guest.length,1);
+  assert.equal(guest[0].title,'Guest record');
+  console.log('PASS account clear across two open views, with offline enrollment and guest isolation');
   // A fresh identity has no records or cache. Hold both cloud GETs to
   // inspect the initial UI, fail one download, then exercise its retry.
   online=true;mode='orna_cloud';

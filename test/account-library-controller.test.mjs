@@ -2,17 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient} from '../src/account-client.mjs';
 import {initializeAccountLibraries,openAccountLibrary} from '../src/account-library-storage.mjs';
+import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
+import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
+import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
+import {createWorkerLibrary} from '../src/worker-library.mjs';
 import {createScopedLibraryController} from '../src/library-controller.mjs';
 import {createAccountLibraryRouter} from '../src/account-library-router.mjs';
 import {createPageLibrary} from '../src/page-library.mjs';
 import {validateCoverJob} from '../src/cover-job-access.mjs';
 import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
-async function coverJobAccess(raw,message,{cache}={}){const lease=await openAccountLibrary(raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
+async function coverJobAccess(f,message,{cache}={}){const lease=await f.openLibrary(f.raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
 import {directReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
-function fixture(){
+function lockManager(){
+  const tails=new Map();
+  return {request(name,options,fn){
+    const work=(tails.get(name)||Promise.resolve()).then(()=>fn({name,mode:options.mode}));
+    tails.set(name,work.catch(()=>{}));return work;
+  }};
+}
+function fixture(t){
+  const db=openLibraryDatabase({factory:new IDBFactory()}),locks=lockManager();
+  t.after(async()=>(await db).close());
+  const openLibrary=createWorkerLibrary(async raw=>openRoutedAccountLibrary(raw,{db:await db,locks,keyRange:IDBKeyRange}));
   const data={},opened=[],covers=new Map(),changed=event(),session={};
   const storage=values=>({
     get:async keys=>structuredClone(keys===null?values:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(values,k)).map(k=>[k,values[k]]))),
@@ -29,14 +43,14 @@ function fixture(){
   const cache={getCoverBlob:async k=>covers.get(k),putCover:async(k,v)=>covers.set(k,v),removeCover:async k=>covers.delete(k)};
   const fetcher=async()=>{throw Error('offline');};
   const client=createAccountClient(browser,fetcher);
-  const open=async()=>{const controller=await createScopedLibraryController(browser,client,{fetcher,cache,openLibrary:openAccountLibrary});await controller.ready;return controller;};
+  const open=async()=>{const controller=await createScopedLibraryController(browser,client,{fetcher,cache,openLibrary});await controller.ready;return controller;};
   const send=(controller,type,fields={},sender={id:'test',url:'chrome-extension://test/src/library.html'})=>new Promise(resolve=>browser.runtime.onMessage.emit({namespace:'weblibrary',accessId:controller.accessId,type,...fields},sender,resolve));
-  return {data,raw,browser,login,client,open,send,opened,cache};
+  return {data,raw,browser,login,client,open,openLibrary,send,opened,cache};
 }
 
-test('scoped worker commands and record storage isolate accounts and reject stale page commands',async()=>{
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
-  const read=async()=>createRecordStore(await openAccountLibrary(f.raw)).list(['shelves']);
+test('scoped worker commands and record storage isolate accounts and reject stale page commands',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const read=async()=>createRecordStore(await f.openLibrary(f.raw)).list(['shelves']);
   const a=await f.open();
   const created=await f.send(a,'create-category-and-enroll',{url:'file:///tmp/private-a.pdf',title:'A secret',name:'A private category'});
   assert.equal(created.ok,true);
@@ -67,43 +81,43 @@ test('scoped worker commands and record storage isolate accounts and reject stal
   restored.dispose();
 });
 
-test('offscreen jobs require the original session access ID and existing record, including equal IDs in different accounts',async()=>{
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
-  const a=await openAccountLibrary(f.raw);
+test('offscreen jobs require the original session access ID and existing record, including equal IDs in different accounts',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.openLibrary(f.raw);
   const book={id:'same',tracked:true,kind:'web',url:'https://example.test/a',title:'A'};
   await createRecordStore(a).replace([book]);
   const job={type:'render-cover',accessId:a.accessId,book};
-  const access=await coverJobAccess(f.raw,job,{cache:f.cache});
+  const access=await coverJobAccess(f,job,{cache:f.cache});
   await access.cache.putCover(book.id,new Blob(['A']));
   await f.client.signOut();
-  await assert.rejects(coverJobAccess(f.raw,job,{cache:f.cache}),/scope/i);
+  await assert.rejects(coverJobAccess(f,job,{cache:f.cache}),/scope/i);
   await assert.rejects(access.cache.putCover(book.id,new Blob(['late'])),/scope/i);
-  await f.login('B','b1');const b=await openAccountLibrary(f.raw);
+  await f.login('B','b1');const b=await f.openLibrary(f.raw);
   const bbook={...book,url:'https://example.test/b',title:'B'};
   await createRecordStore(b).replace([bbook]);
-  await assert.rejects(coverJobAccess(f.raw,{...job,accessId:b.accessId},{cache:f.cache}),/record/i);
-  await assert.rejects(coverJobAccess(f.raw,{type:'render-cover',book:bbook},{cache:f.cache}),/scope/i);
-  const baccess=await coverJobAccess(f.raw,{type:'render-cover',book:bbook,accessId:b.accessId},{cache:f.cache});
+  await assert.rejects(coverJobAccess(f,{...job,accessId:b.accessId},{cache:f.cache}),/record/i);
+  await assert.rejects(coverJobAccess(f,{type:'render-cover',book:bbook},{cache:f.cache}),/scope/i);
+  const baccess=await coverJobAccess(f,{type:'render-cover',book:bbook,accessId:b.accessId},{cache:f.cache});
   assert.equal(await baccess.cache.getCoverBlob('same'),undefined);
   await baccess.cache.putCover('same',new Blob(['B']));
-  await f.login('A','a2');const again=await openAccountLibrary(f.raw);
-  const restored=await coverJobAccess(f.raw,{...job,accessId:again.accessId},{cache:f.cache});
+  await f.login('A','a2');const again=await f.openLibrary(f.raw);
+  const restored=await coverJobAccess(f,{...job,accessId:again.accessId},{cache:f.cache});
   assert.equal(await (await restored.cache.getCoverBlob('same')).text(),'A');
 });
 
 
-test('worker event router replaces the entire controller; open pages invalidate before old messages can be reused',async()=>{
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
-  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:openAccountLibrary});
+test('worker event router replaces the entire controller; open pages invalidate before old messages can be reused',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:f.openLibrary});
   f.browser.runtime.sendMessage=message=>new Promise(resolve=>f.browser.runtime.onMessage.emit(message,{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
   let cleared=0;
-  const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,cache:f.cache,openLibrary:openAccountLibrary});
+  const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,cache:f.cache,openLibrary:f.openLibrary});
   assert.equal(page.signedIn,true);
   const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:'https://example.test/a',title:'A secret'});
   assert.equal(created.ok,true);
   const id=created.book.id;
   assert.equal((await createRecordStore(page.api.storage.local).get(id)).title,'A secret');
-  const scope=await openAccountLibrary(f.raw);
+  const scope=await f.openLibrary(f.raw);
   const old={namespace:'weblibrary',type:'rename-record',bookId:id,title:'A secret',accessId:scope.accessId};
   const stale=await f.browser.runtime.sendMessage(old);
   assert.equal(stale.ok,true);
@@ -112,14 +126,14 @@ test('worker event router replaces the entire controller; open pages invalidate 
   assert.equal(cleared,1,'remove old views synchronously on account transition event');
   await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'}),/scope/i);
   assert.equal((await f.browser.runtime.sendMessage(old)).ok,false);
-  const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
+  const guest=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:f.openLibrary});
   assert.equal(guest.signedIn,false);
   assert.equal((await createRecordStore(guest.api.storage.local).list()).books.length,0);
   await f.login('B','b1');
-  const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
+  const b=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:f.openLibrary});
   assert.equal((await b.send({namespace:'weblibrary',type:'open-record',bookId:id})).ok,false);
   await f.login('A','a2');
-  const again=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary});
+  const again=await createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:f.openLibrary});
   assert.equal((await createRecordStore(again.api.storage.local).get(id)).title,'A secret');
   const access=await f.browser.runtime.sendMessage({...old,namespace:'orna-cover-access',type:'check'});
   assert.equal(access.ok,false);
@@ -127,24 +141,24 @@ test('worker event router replaces the entire controller; open pages invalidate 
   router.dispose();
 });
 
-test('page discards an in-flight response when logout occurs after dispatch',async()=>{
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+test('page discards an in-flight response when logout occurs after dispatch',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
   let release,entered;const gate=new Promise(r=>release=r),started=new Promise(r=>entered=r);
   f.browser.runtime.sendMessage=async()=>{entered();await gate;return {ok:true,book:{title:'Secret'}};};
-  let cleared=0;const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,openLibrary:openAccountLibrary});
+  let cleared=0;const page=await createPageLibrary(f.browser,{invalidate:()=>cleared++,openLibrary:f.openLibrary});
   const result=page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'});
   const rejected=assert.rejects(result,/scope/i);
   await started;await f.client.signOut();release();await rejected;
   assert.equal(cleared,1);page.dispose();
 });
 
-test('page access fails closed before account layout initialization',async()=>{
-  const f=fixture();
-  await assert.rejects(createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:openAccountLibrary}),/layout not initialized/i);
+test('page access fails closed before account layout initialization',async t=>{
+  const f=fixture(t);
+  await assert.rejects(createPageLibrary(f.browser,{invalidate:()=>{},cache:f.cache,openLibrary:f.openLibrary}),/layout not initialized/i);
 });
 
-test('the new baseline never replays cached legacy cloud rows, even for the same account',async()=>{
-  const f=fixture();await f.login('A','a1');
+test('the new baseline never replays cached legacy cloud rows, even for the same account',async t=>{
+  const f=fixture(t);await f.login('A','a1');
   const {libraryKey,LIBRARY_KEY}=await import('../src/cloud-library.mjs');
   const {libraryStorageKey}=await import('../src/account-library-storage.mjs');
   const payload={kind:'record',source:'web',url:'https://example.test/old',local_id:null,content_hash:null,title:'Old cloud record',category_id:null,reading_status:'unread',created_at:1};
@@ -152,16 +166,16 @@ test('the new baseline never replays cached legacy cloud rows, even for the same
   const catalog={userId:'A',mode:'orna_cloud',cursor:1,known:{[key]:{key,payload,revision:1,sequence:1,mutation_id:'11111111-1111-4111-8111-111111111111',updated_at:1}},pending:{},deletes:{}};
   await f.raw.set({[LIBRARY_KEY]:catalog});
   await initializeAccountLibraries(f.raw);
-  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:openAccountLibrary});
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:f.openLibrary});
   try{
-    const lease=await openAccountLibrary(f.raw);
+    const lease=await f.openLibrary(f.raw);
     assert.deepEqual((await createRecordStore(lease).list()).books,[]);
     assert.deepEqual(f.data[libraryStorageKey('quarantine',LIBRARY_KEY)],catalog);
   }finally{router.dispose();}
 });
 
-test('cloud covers download independently, retry without reading the original PDF, and reuse cached JPEGs',async()=>{
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+test('cloud covers download independently, retry without reading the original PDF, and reuse cached JPEGs',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
   const c=await f.open(),{services:s}=c;
   const books=['first','second'].map(id=>({id,tracked:true,kind:'pdf',type:'online',url:'https://example.test/'+id+'.pdf',title:id,
     cloudPdfMetadata:{userId:'A',coverId:crypto.randomUUID(),pageCount:12},pdfMetadata:{url:'https://example.test/'+id+'.pdf',pageCount:12}}));
@@ -192,16 +206,14 @@ test('cloud covers download independently, retry without reading the original PD
   }finally{release();c.dispose();}
 });
 
-test('actual worker router and page adapters keep one authoritative library after cutover',async()=>{
-  const {IDBFactory,IDBKeyRange}=await import('fake-indexeddb');
-  const {openLibraryDatabase}=await import('../src/indexeddb-library.mjs');
+test('actual worker router and page adapters keep one authoritative library after cutover',async t=>{
   const {openApplicationLibrary}=await import('../src/application-library.mjs');
-  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
   const db=await openLibraryDatabase({factory:new IDBFactory()});
-  const tails=new Map(),locks={request(name,options,fn){
-    const work=(tails.get(name)||Promise.resolve()).then(()=>fn({name,mode:options.mode}));
-    tails.set(name,work.catch(()=>{}));return work;
-  }};
+  const locks=lockManager();
+  const id='legacy';
+  const original={id,tracked:true,kind:'web',url:'https://example.test/cutover',title:'Before'};
+  await createRecordStore(await openAccountLibrary(f.raw)).replace([original]);
   const channels=new Map();
   function channelFactory(name){
     const peers=channels.get(name)||new Set();channels.set(name,peers);
@@ -209,15 +221,18 @@ test('actual worker router and page adapters keep one authoritative library afte
     peers.add(channel);return channel;
   }
   const openLibrary=raw=>openApplicationLibrary(raw,{db,locks,keyRange:IDBKeyRange,channelFactory});
-  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary});
+  const router=createAccountLibraryRouter(f.browser,f.client,{schemaReadyPromise:Promise.resolve(1),fetcher:async()=>{throw Error('offline');},cache:f.cache,openLibrary:createWorkerLibrary(openLibrary)});
   f.browser.runtime.sendMessage=message=>new Promise(resolve=>f.browser.runtime.onMessage.emit(message,{id:'test',url:'chrome-extension://test/src/library.html'},resolve));
   const page=await createPageLibrary(f.browser,{cache:f.cache,openLibrary,invalidate:()=>{}});
   try{
-    const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:'https://example.test/cutover',title:'Before'});
-    assert.equal(created.ok,true);
-    const lease=page.api.storage.local,id=created.book.id,events=[];
+    const lease=page.api.storage.local,events=[];
+    assert.equal(await lease.revision(),null);
     page.api.storage.onChanged.addListener(changes=>events.push(changes));
-    await lease.migrate();
+    const created=await page.send({namespace:'weblibrary',type:'enroll-link',url:original.url,title:'Duplicate'});
+    assert.equal(created.ok,true);
+    assert.equal(created.added,false);
+    assert.equal(created.book.id,id);
+    assert.ok(await lease.revision()>0);
     const renamed=await page.send({namespace:'weblibrary',type:'rename-record',bookId:id,title:'After'});
     assert.equal(renamed.ok,true);
     await lease.reconcile();

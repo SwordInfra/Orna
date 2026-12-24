@@ -99,19 +99,25 @@ export function enrollBook(books, input, now, shelfId) {
   const tracked = books.filter(book => book.tracked === true);
   const existing = findTrackedRecord(tracked, url);
   if (existing) return { books: tracked, book: existing, added: false };
-  const book = {
+  const book = createEnrolledBook({...input,url,kind},now,shelfId);
+  return { books: [...tracked, book], book, added: true };
+}
+
+// Input has already passed describeRecordUrl or normalizePdfUrl.
+export function createEnrolledBook(input, now, shelfId) {
+  const {url,kind='pdf'}=input;
+  return {
     id: crypto.randomUUID(),
     url,
     type: classifyPdfUrl(url),
     kind,
-    title: (input.title || '').trim() || deriveRecordTitle(null, descriptor),
+    title: (input.title || '').trim() || deriveRecordTitle(null, {url,kind}),
     tracked: true,
     shelfId,
     firstOpenedAt: now,
     lastOpenedAt: now,
     readSeconds: 0
   };
-  return { books: [...tracked, book], book, added: true };
 }
 
 export function touchTrackedBook(books, raw, now) {

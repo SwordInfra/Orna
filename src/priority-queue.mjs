@@ -1,4 +1,4 @@
-// Keep storage/CAS mutations serialized, but never make interactive opens
+// Keep storage/CAS mutations serialized, but never make foreground actions
 // wait for cancellable background network I/O or an entire queued sync.
 export function createPriorityQueue(){
   const normal=[],background=[];
@@ -17,7 +17,7 @@ export function createPriorityQueue(){
     return new Promise((resolve,reject)=>{
       (low?background:normal).push({fn,low,resolve,reject});
       if(foreground&&active?.task.low)
-        active.controller.abort(new DOMException('Yield to Continue reading','AbortError'));
+        active.controller.abort(new DOMException('Yield to foreground action','AbortError'));
       drain();
     });
   }

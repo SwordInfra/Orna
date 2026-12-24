@@ -67,9 +67,9 @@ let context;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // record-entry imports popup.js asynchronously after the schema gate. The
 // initial static HTML is visible before its handlers and data are ready.
-// Reading filters are created by renderRecords, after handlers are installed.
+// Add is usable without ever visiting or building the records panel.
 async function waitPopupReady(popup) {
-  await popup.locator('#reading-views .reading-view').first().waitFor({state:'attached'});
+  await popup.locator('#view-add[aria-busy="false"]').waitFor({state:'attached'});
 }
 
 try {
@@ -895,6 +895,15 @@ try {
   await waitPopupReady(renamePopup);
   await renamePopup.locator('[data-view="records"]').click();
   await renamePopup.locator('#view-records').waitFor({state:'visible'});
+  // Older entries only mount when scrolled into range. Find the original
+  // ID and still assert the saved title and edit the actual row below.
+  await renamePopup.waitForFunction(id=>{
+    const main=document.querySelector('main');
+    const row=document.querySelector('[data-record-id="'+CSS.escape(id)+'"]');
+    if(row){row.scrollIntoView({block:'center'});return true;}
+    main.scrollBy(0,main.clientHeight*0.75);
+    return false;
+  },before.id,{polling:100});
   const compact=renamePopup.locator('.compact-record').filter({hasText:'Renamed Full Article'});
   await compact.waitFor();
   const tabCount=await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length);
@@ -1219,9 +1228,9 @@ try {
   await scrollPopup.setViewportSize({width:420,height:550});
   await scrollPopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(scrollPopup);
-  // Wait for sufficient records before measuring overflow.
-  await scrollPopup.waitForFunction(()=>document.querySelectorAll('.compact-record').length>=5);
+  assert.equal(await scrollPopup.locator('.compact-record').count(),0);
   await scrollPopup.locator('[data-view="records"]').click();
+  await scrollPopup.waitForFunction(()=>document.querySelectorAll('.compact-record').length>=5);
   await scrollPopup.locator('#view-records').waitFor({state:'visible'});
   assert.equal(await scrollPopup.locator('[data-view="records"]').getAttribute('aria-selected'),'true');
   assert.equal(await scrollPopup.locator('#view-add').isVisible(),false);
@@ -1396,15 +1405,61 @@ try {
   console.log('PASS English dynamic categories, validation, pagination, record labels and data preservation');
   await assertPdfUrlLayout(page);
   console.log('PASS cloud icon remains fixed before short and truncated PDF URLs in narrow and wide rows');
-
-
-
-
-
-
-
-
-
+  // Exercise large jumps, recycled rows, filtering and keyboard navigation on
+  // the real scroll container. This disposable profile is discarded below.
+  await page.evaluate(async()=>{
+    const m=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const store=await m.records();
+    const books=Array.from({length:150},(_,i)=>({
+      id:'scroll-'+i,kind:'web',title:'Article '+i,url:'https://example.invalid/'+i,
+      tracked:true,firstOpenedAt:1,lastOpenedAt:150-i,shelfId:'reading',readingStatus:i===149?'finished':'unread'
+    }));
+    const coverStatuses=Object.fromEntries(books.map(book=>[book.id,{state:'web-fallback'}]));
+    await store.replace(books,{coverStatuses});
+  });
+  const largePopup=await context.newPage();
+  await largePopup.setViewportSize({width:420,height:550});
+  await largePopup.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(largePopup);
+  assert.equal(await largePopup.locator('.compact-record').count(),0);
+  await largePopup.locator('[data-view="records"]').click();
+  const firstArticle=largePopup.locator('[data-record-id="scroll-0"]');
+  const lastArticle=largePopup.locator('[data-record-id="scroll-149"]');
+  // Simulate wrapped status/locale text expanding the estimated row height.
+  await largePopup.evaluate(()=>{
+    const sheet=document.styleSheets[0];
+    sheet.insertRule('.compact-record { min-height:106px }',sheet.cssRules.length);
+  });
+  await firstArticle.waitFor();
+  assert.ok(await largePopup.locator('.compact-record').count()<40);
+  await largePopup.locator('main').evaluate(el=>el.scrollTop=el.scrollHeight);
+  await lastArticle.waitFor();
+  await firstArticle.waitFor({state:'detached'});
+  assert.ok(await largePopup.locator('main').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<=2));
+  await largePopup.locator('main').evaluate(el=>el.scrollTop=0);
+  await firstArticle.waitFor();
+  await firstArticle.locator('.cover-read').focus();
+  await largePopup.evaluate(async()=>{
+    const m=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const storage=await m.storage();
+    const {coverStatuses}=await storage.get('coverStatuses');
+    coverStatuses['scroll-0']={state:'permission-required'};
+    await storage.set({coverStatuses});
+  });
+  for(let i=0;i<65&&!await largePopup.locator('[data-record-id="scroll-12"] :focus').count();i++)await largePopup.keyboard.press('Tab');
+  assert.ok(await largePopup.locator('[data-record-id="scroll-12"] :focus').count());
+  await largePopup.locator('[data-reading-view="finished"]').click();
+  await lastArticle.waitFor();
+  assert.equal(await largePopup.locator('.compact-record').count(),1);
+  await largePopup.locator('[data-view="add"]').click();
+  assert.equal(await largePopup.locator('.compact-record').count(),0);
+  assert.equal(await largePopup.locator('#reading-views button').count(),0);
+  await waitPopupReady(largePopup);
+  await largePopup.locator('[data-view="records"]').click();
+  await lastArticle.waitFor();
+  assert.equal(await largePopup.locator('.compact-record').count(),1);
+  await largePopup.close();
+  console.log('PASS lazy popup rows, large scroll jumps, keyboard traversal and filter');
 
 } finally {
   await context?.close();

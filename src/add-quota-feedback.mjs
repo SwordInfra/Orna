@@ -1,6 +1,6 @@
 import {LIBRARY_KEY} from './cloud-library.mjs';
 import {PDF_STORAGE_KEY} from './cloud-pdf-storage.mjs';
-import {BOOK_INDEX} from './record-store.mjs';
+import {bookKey} from './record-store.mjs';
 import {t} from './i18n.mjs';
 
 export const SUBSCRIPTION_URL='https://swordlab.dev/console/orna/subscription/';
@@ -20,9 +20,9 @@ export function createAddQuotaFeedback(api,{onChange=()=>{},isActive=()=>true}={
   if(!current||!isActive())return;
   const op=current,version=generation,id=++request;
   try{
-   const data=await api.storage.local.get([LIBRARY_KEY,PDF_STORAGE_KEY,BOOK_INDEX]);
+   const data=await api.storage.local.get([LIBRARY_KEY,PDF_STORAGE_KEY,bookKey(op.id)]);
    if(version!==generation||id!==request||!isActive())return;
-   if(!(data[BOOK_INDEX]||[]).some(book=>book.id===op.id)){if(last)onChange(op.id,null);clear();return;}
+   if(!data[bookKey(op.id)]?.tracked){if(last)onChange(op.id,null);clear();return;}
    const catalog=data[LIBRARY_KEY],pdf=data[PDF_STORAGE_KEY],entry=pdf?.records?.[op.id];
    const records=catalog?.mode==='orna_cloud'&&!catalog.consentRequired&&Object.entries(catalog.quotaRejected||{}).some(([key,r])=>r.bookId===op.id&&r.at>=op.since&&catalog.pending?.[key]?.mutation_id===r.mutationId);
    const storage=(pdf?.enabled||pdf?.localEnabled)&&['error','uploading'].includes(entry?.status)&&entry.reason==='storage_quota_exceeded'&&entry.checkedAt>=op.since;
@@ -31,7 +31,7 @@ export function createAddQuotaFeedback(api,{onChange=()=>{},isActive=()=>true}={
   }catch{/* account changed or transient storage read; never guess quota */}
  }
  api.storage.onChanged.addListener((changes,area)=>{
-  if(area==='local'&&(changes.libraryReset||changes[LIBRARY_KEY]||changes[PDF_STORAGE_KEY]||changes[BOOK_INDEX]))void refresh();
+  if(area==='local'&&current&&(changes.libraryReset||changes[LIBRARY_KEY]||changes[PDF_STORAGE_KEY]||changes[bookKey(current.id)]))void refresh();
  });
  return {track(id,since=Date.now()){clear();current={id,since};void refresh();},clear,refresh};
 }

@@ -93,7 +93,34 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
     // recovery can decide whether the original snapshot is still valid.
     throw Error('Library migration awaiting recovery');
   };
+  // Enrollment is only available after verified cutover. A stale page must
+  // never read from or write to the old membership array.
+  const indexed=(mode,fn)=>locked(mode,async()=>{
+    if(await route()!=='indexeddb')throw Error('Library migration required');
+    return fn();
+  });
   return {
+    readSnapshot(extras){
+      const list=keysFor(extras);
+      if(list.includes(BOOK_INDEX)||list.some(recordKey))throw Error('Expected metadata keys');
+      return locked('shared',async()=>await route()==='indexeddb'
+        ?(await library.readKeys(list,{includeBooks:true})).data:undefined);
+    },
+    findTracked:raw=>indexed('shared',()=>library.findTracked(raw)),
+    enroll(raw,prepare){
+      return indexed('exclusive',async()=>{
+        const {book,previous,shelves,previousShelves,changed,revision}=await library.enroll(raw,prepare);
+        if(changed){
+          const changes={};
+          if(!same(previous,book))changes[BOOK_PREFIX+book.id]={
+            ...(previous?{oldValue:previous}:{}),newValue:book
+          };
+          if(shelves&&!same(previousShelves,shelves))changes.shelves={oldValue:previousShelves,newValue:shelves};
+          notify({revision,changes});
+        }
+        return {book,added:!previous};
+      });
+    },
     owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,
     revision(){
       return locked('shared',async()=>{

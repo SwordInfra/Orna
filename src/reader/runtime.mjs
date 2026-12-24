@@ -35,8 +35,8 @@ export async function readerAccess(browser,kind=browserKind(),{openLibrary=openA
     return {allowed:true,accessId:lease.accessId};
   }finally{lease.dispose?.();}
 }
-export function installReaderRuntime(browser,ready,accountClient){
-  const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser)).catch(()=>({allowed:false}));
+export function installReaderRuntime(browser,ready,accountClient,{openLibrary}={}){
+  const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser,browserKind(),{openLibrary})).catch(()=>({allowed:false}));
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='orna-reader'||!['authorize','translate'].includes(message.type))return false;
     const direct=parseDirectReader(sender.url,browser.runtime.getURL('src/reader/reader.html'));
