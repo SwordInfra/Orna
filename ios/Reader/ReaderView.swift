@@ -1,0 +1,198 @@
+import SwiftUI
+import WebKit
+
+/// The app owns authorization and download. WebKit only sees an opaque, local
+/// resource for the already authorized file and this build's Orna Reader assets.
+struct ReaderView: UIViewRepresentable {
+    let file: URL
+    let title: String
+    let page: Int
+    let onPage: (Int) -> Void
+    let onClose: () -> Void
+    var onMetadata: (String?, Int) -> Void = { _, _ in }
+
+    var onChapter: (String, Int) -> Void = { _, _ in }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        makeWebView(coordinator: context.coordinator)
+    }
+
+    @MainActor
+    func makeWebView(coordinator: Coordinator) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(coordinator, forURLScheme: "orna")
+        config.userContentController.addScriptMessageHandler(
+            coordinator, contentWorld: .page, name: "reader"
+        )
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = coordinator
+        web.allowsLinkPreview = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.bounces = false
+        coordinator.host = web
+        web.load(URLRequest(url: Coordinator.startURL))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {
+        // Reconstruct the reader, including the private scheme handler, when
+        // changing documents. SwiftUI updates for progress must never reload it.
+        if file != context.coordinator.reader.file {
+            context.coordinator.close()
+        }
+    }
+
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.invalidate()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "reader", contentWorld: .page)
+        web.navigationDelegate = nil
+        web.stopLoading()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+        static let startURL = URL(string: "orna://reader/index.html")!
+        private static let paletteKey = "orna.reader.paper"
+        private let folder = Bundle.main.resourceURL?.appendingPathComponent("OrnaReader", isDirectory: true)
+        let reader: ReaderView
+        weak var host: WKWebView?
+        private var closed = false
+        private var total = 0
+        private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
+
+        init(_ reader: ReaderView) { self.reader = reader }
+
+        func invalidate() {
+            closed = true
+            deliveries.values.forEach { $0.cancel() }
+            deliveries.removeAll()
+        }
+
+        func close() {
+            guard !closed else { return }
+            invalidate()
+            reader.onClose()
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard !closed, action.targetFrame?.isMainFrame == true,
+                  action.request.url == Self.startURL else { return .cancel }
+            return .allow
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { close() }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) { close() }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                     withError error: Error) { close() }
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) async -> (Any?, String?) {
+            guard !closed, message.webView === host, message.frameInfo.isMainFrame,
+                  message.frameInfo.request.url == Self.startURL,
+                  let body = message.body as? [String: Any] else { return (nil, "inactive") }
+            switch body["type"] as? String {
+            case "open":
+                let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
+                return (["title": reader.title, "page": reader.page, "palette": palette], nil)
+            case "document":
+                guard let count = body["pages"] as? Int, (1...20_000).contains(count),
+                      total == 0 else { return (nil, "invalid document") }
+                total = count
+                reader.onMetadata((body["author"] as? String).map { String($0.prefix(200)) }, count)
+            case "page":
+                guard let page = body["page"] as? Int, page > 0, page <= total else {
+                    return (nil, "invalid page")
+                }
+                reader.onPage(page)
+            case "palette":
+                guard let value = body["palette"] as? String,
+                      ["original", "warm", "green", "night"].contains(value) else {
+                    return (nil, "invalid palette")
+                }
+                UserDefaults.standard.set(value, forKey: Self.paletteKey)
+            case "close":
+                if let chapter = body["chapter"] as? String, !chapter.isEmpty,
+                   let page = body["page"] as? Int, page > 0, page <= total {
+                    reader.onChapter(String(chapter.prefix(160)), page)
+                }
+                close()
+            default: return (nil, "unsupported request")
+            }
+            return (true, nil)
+        }
+
+        private func resource(_ url: URL) -> (URL, String)? {
+            guard url.scheme == "orna", url.host == "reader", url.user == nil,
+                  url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
+                  let folder else { return nil }
+            if url.path == "/document.pdf" {
+                return reader.file.isFileURL ? (reader.file, "application/pdf") : nil
+            }
+            let file = folder.appendingPathComponent(url.path).standardizedFileURL
+            guard file.path.hasPrefix(folder.standardizedFileURL.path + "/") else { return nil }
+            let mime: String
+            switch url.path {
+            case "/index.html": mime = "text/html"
+            case "/reader.js": mime = "text/javascript"
+            case "/reader/view.css", "/mobile.css": mime = "text/css"
+            case "/assets/icon-128.png", "/assets/icon-32.png": mime = "image/png"
+            default:
+                guard url.path.hasPrefix("/vendor/") else { return nil }
+                switch file.pathExtension {
+                case "js", "mjs": mime = "text/javascript"
+                case "wasm": mime = "application/wasm"
+                default: mime = "application/octet-stream"
+                }
+            }
+            return (file, mime)
+        }
+
+        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            guard !closed, task.request.httpMethod == "GET", let url = task.request.url,
+                  let (file, mime) = resource(url) else {
+                task.didFailWithError(URLError(.unsupportedURL))
+                return
+            }
+            // Do not deliver any callbacks after stop(), even when a queued read
+            // races WebKit tearing down the view. Never base64-encode the PDF.
+            let id = ObjectIdentifier(task)
+            deliveries[id] = Task { @MainActor [weak self] in
+                defer { self?.deliveries.removeValue(forKey: id) }
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                        guard let size, size > 0, size <= 128 * 1024 * 1024 else {
+                            throw URLError(.dataLengthExceedsMaximum)
+                        }
+                        return try Data(contentsOf: file, options: .mappedIfSafe)
+                    }.value
+                    guard !Task.isCancelled, self?.closed == false else { return }
+                    let headers = ["Content-Type": mime, "Cache-Control": "no-store",
+                                   "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*"]
+                    guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                         headerFields: headers) else {
+                        throw URLError(.badServerResponse)
+                    }
+                    task.didReceive(response)
+                    let chunk = 512 * 1024
+                    for offset in stride(from: 0, to: data.count, by: chunk) {
+                        guard !Task.isCancelled else { return }
+                        task.didReceive(data.subdata(in: offset..<min(offset + chunk, data.count)))
+                        await Task.yield()
+                    }
+                    if !Task.isCancelled { task.didFinish() }
+                } catch {
+                    if !Task.isCancelled { task.didFailWithError(error) }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+            deliveries.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+        }
+    }
+}

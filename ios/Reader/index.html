@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-palette="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' orna: blob: 'wasm-unsafe-eval'; worker-src blob:; img-src 'self' orna: blob: data:; style-src 'self' orna: 'unsafe-inline'; font-src 'self' orna: blob: data:; connect-src 'self' orna: blob:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Orna Reader</title>
+  <link rel="stylesheet" href="reader/view.css">
+  <link rel="stylesheet" href="mobile.css">
+</head>
+<body>
+<div id="toolbar-reveal" hidden></div>
+<header id="toolbar" aria-label="阅读工具栏">
+  <div id="toolbar-left" class="toolbar-section">
+    <button id="back" aria-label="返回"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span id="back-label">书架</span></button>
+    <button id="outline-toggle" aria-label="目录" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16M5 8h1m-1 3h1"/></svg></button>
+  </div>
+  <h1 id="reader-title"></h1>
+  <div id="toolbar-right" class="toolbar-section">
+    <button id="search-toggle" aria-label="搜索" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg></button>
+    <button id="palette-toggle" aria-label="阅读配色" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button>
+  </div>
+</header>
+<main id="workspace" aria-busy="true">
+  <aside id="outline" aria-label="文档目录" hidden>
+    <div class="outline-header"><h2>目录</h2><button id="outline-close" aria-label="关闭目录">×</button></div>
+    <div id="outline-book">
+      <canvas id="outline-cover" hidden aria-hidden="true"></canvas>
+      <div><div id="outline-title"></div><div id="outline-credit"></div></div>
+    </div>
+    <nav class="outline-scroll" aria-label="文档目录"><ul id="outline-items"></ul></nav>
+  </aside>
+  <div id="scroller" tabindex="0" aria-label="PDF 阅读区域"><div id="pages"></div></div>
+  <div id="status" role="status" aria-live="polite" data-stage="opening">
+    <img id="loading-logo" src="assets/icon-128.png" width="64" height="64" alt="Orna">
+    <div id="loading-label">正在打开 PDF…</div><div id="loading-detail"></div>
+  </div>
+</main>
+<footer id="navigation" hidden>
+  <button id="previous" aria-label="上一页" disabled><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+  <input id="slider" aria-label="页码" type="range" min="1" value="1">
+  <label><input id="page-number" readonly role="button" aria-label="页码" inputmode="numeric" enterkeyhint="go" value="1" disabled> <span id="total">/ –</span></label>
+  <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+</footer>
+<button id="veil" aria-label="关闭"></button>
+<div id="palette-panel" class="reader-panel" role="dialog" aria-label="阅读配色" hidden>
+  <div class="panel-heading"><strong>阅读配色</strong><button id="palette-close" class="panel-close" aria-label="关闭">×</button></div>
+  <div id="palette-grid"></div>
+  <div id="zoom">
+    <button id="zoom-out" aria-label="缩小" disabled>−</button>
+    <span id="zoom-label">–</span>
+    <button id="zoom-in" aria-label="放大" disabled>+</button>
+    <button id="fit" aria-label="适应宽度" disabled>适应宽度</button>
+  </div>
+</div>
+<form id="search-panel" class="reader-panel" role="search" hidden>
+  <div class="panel-heading"><strong>文档搜索</strong><button id="search-close" class="panel-close" type="button" aria-label="关闭">×</button></div>
+  <div class="search-field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><input id="search-input" aria-label="搜索文档" placeholder="搜索文档" autocomplete="off" enterkeyhint="search"><button id="search-clear" type="button" aria-label="清空搜索" hidden>×</button></div>
+  <div class="search-footer"><span><span id="search-count" aria-live="polite"></span><span id="search-caption" hidden>匹配页面</span></span>
+    <div class="search-navigation">
+      <button id="search-prev" type="button" aria-label="上一处" disabled><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+      <button id="search-next" type="submit" aria-label="下一处" disabled><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
+  </div>
+  <div id="hits"></div>
+</form>
+<dialog id="jump" aria-labelledby="jump-title">
+  <form id="jump-form">
+    <div class="panel-heading"><strong id="jump-title"></strong><button type="button" id="cancel-jump" class="panel-close" aria-label="关闭">×</button></div>
+    <p id="page-count"></p>
+    <input id="target-page" type="number" inputmode="numeric" min="1" required step="1" autocomplete="off">
+    <button id="go-page" type="submit"></button>
+  </form>
+</dialog>
+<dialog id="password">
+  <form method="dialog">
+    <label id="password-hint" for="secret">请输入 PDF 密码。</label>
+    <input id="secret" type="password" autocomplete="off" autofocus>
+    <button value="cancel" type="button" id="cancel">取消</button><button value="ok">确定</button>
+  </form>
+</dialog>
+<script src="reader.js"></script>
+</body>
+</html>

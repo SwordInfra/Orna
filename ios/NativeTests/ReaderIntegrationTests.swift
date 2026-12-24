@@ -1,0 +1,88 @@
+import XCTest
+import UIKit
+import WebKit
+@testable import Orna
+
+/// Runs in the simulator host app. Never signs in or changes the app's auth flow.
+final class ReaderIntegrationTests: XCTestCase {
+    @MainActor
+    func testBundledReaderRestoresAndReportsANewPage() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [kCGPDFContextAuthor as String: "Orna QA"]
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 830), format: format)
+        try pdf.writePDF(to: file) { context in
+            for number in 1...3 {
+                context.beginPage()
+                let text = "Page \(number)" as NSString
+                text.draw(at: CGPoint(x: 40, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            }
+        }
+
+        @MainActor
+        func keyWindow() -> UIWindow? {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }.first { $0.isKeyWindow }
+        }
+        for _ in 0..<100 where keyWindow() == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        let window = try XCTUnwrap(keyWindow())
+        var pages: [Int] = []
+        var pageCount = 0
+        var author: String?
+        var closed = false
+        let title = "<b>Reader fixture</b>"
+        let reader = ReaderView(file: file, title: title, page: 2,
+                                onPage: { pages.append($0) }, onClose: { closed = true },
+                                onMetadata: { author = $0; pageCount = $1 })
+        let coordinator = reader.makeCoordinator()
+        let web = reader.makeWebView(coordinator: coordinator)
+        web.frame = window.bounds
+        window.addSubview(web)
+        defer {
+            ReaderView.dismantleUIView(web, coordinator: coordinator)
+            web.removeFromSuperview()
+        }
+
+        // Observe the actual PDF.js canvas and messages. Do not invoke the
+        // native handler directly or install a replacement JavaScript bridge.
+        @MainActor
+        func waitForPage(_ page: Int) async throws {
+            let deadline = Date().addingTimeInterval(35)
+            var state = "loading"
+            while !closed && Date() < deadline {
+                if !web.isLoading, web.url == ReaderView.Coordinator.startURL {
+                    let result = try await web.evaluateJavaScript("""
+                        (() => {
+                          const stage = document.getElementById('status')?.dataset.stage;
+                          if (stage !== 'ready') return stage || 'opening';
+                          const canvas = document.querySelector('.pdf-page[data-page="\(page)"][data-rendered=true] canvas');
+                          return canvas?.width && document.getElementById('page-number').value === '\(page)'
+                            ? 'painted' : 'pending';
+                        })()
+                        """)
+                    state = result as? String ?? "missing status"
+                    if state == "painted" { return }
+                    if state == "error" { break }
+                }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            XCTFail("Reader failed on page \(page), stage \(state), closed \(closed)")
+            throw URLError(.cannotDecodeContentData)
+        }
+
+        try await waitForPage(2)
+        XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
+        XCTAssertEqual(pageCount, 3)
+        XCTAssertEqual(author, "Orna QA")
+        let renderedTitle = try await web.evaluateJavaScript("document.getElementById('reader-title').textContent")
+        XCTAssertEqual(renderedTitle as? String, title)
+        _ = try await web.evaluateJavaScript("document.getElementById('next').click(); true")
+        try await waitForPage(3)
+        for _ in 0..<50 where pages.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(pages, [3])
+        _ = try await web.evaluateJavaScript("document.getElementById('back').click(); true")
+        for _ in 0..<50 where !closed { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(closed)
+    }
+}

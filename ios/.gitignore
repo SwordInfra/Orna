@@ -1,0 +1,8 @@
+/.build/
+/.swiftpm/
+/Generated/
+/Reader/.verify/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+/Orna.xcodeproj/
