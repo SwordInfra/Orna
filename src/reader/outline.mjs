@@ -26,7 +26,7 @@ export function createReaderOutline(root,items,{jump,translate=x=>x}){
       }
       const label=doc.createElement(item.page?'button':'span');
       label.className=item.page?'outline-link':'outline-heading';label.textContent=item.title;
-      if(item.page){label.type='button';label.setAttribute('data-page',String(item.page));label.onclick=()=>jump(item.page);sections.push({page:item.page,label,ancestors,depth});}
+      if(item.page){label.type='button';label.setAttribute('data-destination',String(item.page));label.onclick=()=>jump(item.page);sections.push({page:item.page,label,ancestors,depth});}
       row.append(label);parent.append(li);
       if(disclosure)append(item.children,disclosure.group,[...ancestors,disclosure],depth+1);
     }

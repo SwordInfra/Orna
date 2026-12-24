@@ -13,6 +13,8 @@ test('outline separates navigation from expansion and reveals active ancestors w
   const tree=createReaderOutline(root,items,{jump:n=>jumps.push(n),translate:x=>x});
   tree.select(2);
   const rows=root.querySelectorAll('.outline-link'),toggles=root.querySelectorAll('.outline-expand');
+  assert.equal(root.querySelector('[data-page]'),null,'the page selector must only match rendered PDF slots');
+  assert.equal(rows[2].dataset.destination,'7');
   assert.equal(rows[1].getAttribute('aria-current'),'location');
   assert.equal(toggles[0].getAttribute('aria-expanded'),'true');
   assert.equal(toggles[1].getAttribute('aria-expanded'),'false');

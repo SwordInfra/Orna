@@ -234,7 +234,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   },{signal:controller.signal});
   function showMatch(delta){
     if(!matches.length)return;
-    matchIndex=(matchIndex+delta+matches.length)%matches.length;
+    matchIndex=matchIndex<0&&delta<0?matches.length-1:(matchIndex+delta+matches.length)%matches.length;
     el('search-count').textContent=(matchIndex+1)+' / '+matches.length;
     el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
     jump(matches[matchIndex]);markText();
@@ -259,7 +259,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
         if(!active.has(n))page.cleanup();
       }
       if(version!==searchEpoch||closed)return;
-      if(matches.length)showMatch(1);else {el('search-count').textContent=t('未找到匹配项');el('search-caption').hidden=true;}
+      if(!matches.length){
+        el('search-count').textContent=t('未找到匹配项');el('search-caption').hidden=true;
+      }else if(onSearchHit){
+        // Touch clients show excerpts first. Typing must never move the
+        // current page or replace saved progress before selecting a result.
+        el('search-count').textContent=String(matches.length);
+        el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
+      }else showMatch(1);
     }catch(error){if(!closed&&version===searchEpoch)el('search-count').textContent=t('搜索失败，请重试。');}
   }
   el('search-panel').onsubmit=event=>{

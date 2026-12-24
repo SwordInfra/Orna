@@ -108,8 +108,8 @@ function installTouchControls(total,initial){
       start=null;
     },{passive:true});
   }
-  el('search-input').addEventListener('input',intent);
-  el('search-input').addEventListener('keydown',intent);
+  el('search-input').addEventListener('input',idle);
+  el('search-input').addEventListener('keydown',event=>{if(event.key==='Enter')intent();});
   // Keep the shared desktop fit-mode state machine, exposing just Fit Width.
   const fit=el('fit'),cycle=fit.onclick;
   const fitWidth=()=>{
@@ -131,6 +131,9 @@ async function open(){
   el('reader-title').textContent=el('outline-title').textContent=title;
   el('back-label').textContent=({'zh-CN':'书架','zh-TW':'書架',ja:'本棚',en:'Library'})[getLocale()];
   const appearance=({'zh-CN':'阅读外观','zh-TW':'閱讀外觀',ja:'表示設定',en:'Appearance'})[getLocale()];
+  const search=({'zh-CN':'文内搜索','zh-TW':'文內搜尋',ja:'文書内検索',en:'Search in document'})[getLocale()];
+  el('search-panel').querySelector('strong').textContent=search;
+  el('search-panel').setAttribute('aria-label',search);
   el('palette-panel').querySelector('strong').textContent=appearance;
   for(const id of ['palette-panel','palette-toggle'])el(id).setAttribute('aria-label',appearance);
   el('password').querySelector('[value=ok]').textContent=({'zh-CN':'确定','zh-TW':'確定',ja:'決定',en:'OK'})[getLocale()];

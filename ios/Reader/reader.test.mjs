@@ -107,7 +107,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   assert.equal((await messages('palette')).at(-1).palette,'night');
   await page.tap('#outline-toggle');
   await page.waitForSelector('#outline-cover:not([hidden])');
-  assert.equal(await page.getAttribute('.outline-link','data-page'),'1');
+  assert.equal(await page.getAttribute('.outline-link','data-destination'),'1');
   await page.tap('.outline-link');
   assert.equal(await page.inputValue('#page-number'),'1');
   assert.equal(await page.locator('#outline').isHidden(),true);
@@ -115,12 +115,16 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await page.tap('#outline-toggle');
   await page.tap('.outline-link');
   assert.equal(await page.locator('#outline').isVisible(),true);
+  const searchBase=await messages('page');
   await page.tap('#search-toggle');
+  const box=await page.locator('#search-panel').boundingBox();
+  assert.ok(Math.abs(box.x+box.width/2-597)<2 && Math.abs(box.y+box.height/2-417)<2);
   await page.fill('#search-input','River');
-  await page.waitForFunction(()=>document.getElementById('page-number').value==='2');
   await page.waitForSelector('#hits button');
   assert.equal(await page.textContent('#hits mark'),'River');
+  assert.deepEqual(await messages('page'),searchBase);
   await page.tap('#hits button');
+  await page.waitForFunction(()=>document.getElementById('page-number').value==='2');
   assert.ok(await page.isHidden('#search-panel'));
   await page.tap('#back');
   assert.equal((await messages('close')).length,1);
