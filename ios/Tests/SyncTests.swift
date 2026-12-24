@@ -121,3 +121,21 @@ extension SyncTests {
         XCTAssertNil(replaced.pageCount)
     }
 }
+
+extension SyncTests {
+    func testOnlineProgressSurvivesProToPlusWhileLocalPDFIsLocked() throws {
+        var row = try sample().row
+        row.source = "online_pdf"
+        row.url = "https://example.org/book.pdf"
+        let before = Book(row, plan: "pro", syncLocal: true, cloudFirst: true)
+        var queue = PendingPages()
+        queue.capture(before, page: 29, at: 120)
+        let after = Book(row, plan: "plus", syncLocal: false, cloudFirst: true)
+        XCTAssertTrue(after.canResume(before))
+        queue.reconcile([after])
+        XCTAssertEqual(queue.overlay(after).page, 29)
+        row.createdAt += 1
+        XCTAssertFalse(Book(row, plan: "plus", syncLocal: false, cloudFirst: true).canResume(before))
+        XCTAssertFalse(try sample().canResume(before))
+    }
+}

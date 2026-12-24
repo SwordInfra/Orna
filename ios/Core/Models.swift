@@ -94,6 +94,10 @@ struct Book: Identifiable, Hashable {
         }
         return list
     }
+    func canResume(_ previous: Book) -> Bool {
+        id == previous.id && createdAt == previous.createdAt && row.source == previous.row.source && !sources.isEmpty
+    }
+
     // The shared catalog has no author. Preserve only what this login read
     // from this generation of the PDF, and never send it in a progress write.
     func retainingDetails(from previous: Book?) -> Book {

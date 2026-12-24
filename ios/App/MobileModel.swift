@@ -32,6 +32,7 @@ final class MobileModel: ObservableObject {
     private var foreground = true
     private var started = false
     private var checking = false
+    private var signingIn = false
     private var expiry: Task<Void, Never>?
     private var covers = NSCache<NSString, UIImage>()
     private var activeID: String? { session?.credential.deviceId }
@@ -54,8 +55,13 @@ final class MobileModel: ObservableObject {
     }
 
     func signIn(email: String, password: String) async {
-        guard !busy, user == nil else { return }
-        if session != nil { await signOut() }
+        // An interrupted cold start can leave a saved session without a shelf.
+        // Reserve the login before awaiting revocation of that device.
+        guard !busy, !signingIn, user == nil else { return }
+        signingIn = true
+        defer { signingIn = false }
+        let interrupted = session
+        if interrupted != nil { await signOut() }
         busy = true
         errorMessage = nil
         accessDenied = false
@@ -65,7 +71,11 @@ final class MobileModel: ObservableObject {
                         "platform":UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"]
             let credential: Credential = try await service.call("session", body: Wire.encode(body))
             guard generation == epoch else { return }
-            let saved = SavedSession(credential: credential)
+            var saved = SavedSession(credential: credential)
+            if let interrupted, interrupted.credential.user.id == credential.user.id,
+               interrupted.credential.resetVersion == credential.resetVersion {
+                saved.pending = interrupted.pending
+            }
             session = saved
             try Vault.store(saved)
             busy = false
@@ -409,11 +419,14 @@ final class MobileModel: ObservableObject {
                     shielded = false
                     return
                 }
-                if page.plan != plan || !page.books.contains(where: {
-                    $0.id == active.book.id && $0.createdAt == active.book.createdAt && !$0.sources.isEmpty
-                }) {
+                let readable = page.books.contains { $0.canResume(active.book) }
+                if !readable {
                     session?.pending.discard(active.book.id)
                     try persist()
+                }
+                if !readable || page.plan != plan {
+                    // Re-evaluate sources on a tier change, but preserve a
+                    // pending online page that is still allowed on Plus.
                     closeDocument()
                     await refresh()
                     return
