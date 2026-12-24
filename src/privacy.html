@@ -3,9 +3,10 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orna · 隐私政策 / Privacy Policy</title><link rel="stylesheet" href="styles.css"><link rel="icon" href="assets/icon-32.png"><script type="module" src="theme-page.mjs"></script></head>
 <body><main class="info-document">
-<header><div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt=""><div><strong>Orna</strong><small>SWORDLAB</small></div></div><h1>隐私政策</h1><p>Privacy Policy · 2026-11-27</p></header>
+<header><div class="brand"><img class="brand-icon" src="assets/icon-128.png" alt=""><div><strong>Orna</strong><small>SWORDLAB</small></div></div><h1>隐私政策</h1><p>Privacy Policy · 2026-12-23</p></header>
 <section>
 <h2>数据处理</h2>
+<p>划词翻译和 AI Chat 共用你在控制台配置的模型和 API Key。翻译时，扩展将选中文本和目标语言直接发送给模型服务商。首次打开 AI Chat 时，扩展会发送带页码的部分 PDF 正文、总页数和可用的在线来源链接（去除查询参数和片段）。提问时还会发送问题、主动引用的选区、相关页文字和必要的对话历史。扩展不会向模型发送 PDF 原件、本地路径或云端临时下载链接。会话只在阅读器标签页内保留，不同步至 SwordLab。服务商按其政策处理请求并可能收取费用。</p>
 <p>Orna 由 SwordLab 开发，用于管理用户主动添加的网页和 PDF 阅读记录。插件在本地浏览器中访问标签页的 URL、标题以及活动状态，用于展示可添加的页面、匹配已收藏的记录和估算前台阅读时长。只有用户主动添加的记录才会被保存和跟踪。</p>
 <p>保存的信息包括链接或本地文件路径、标题、类别、阅读状态、首次添加及最近阅读时间、用于判定阅读状态的计时信息等，以及封面缩略图和生成状态。临时计时样本存储于浏览器会话中。阅读足迹仅在登录后采集，按本地日期汇总已收藏记录的前台阅读时长，不包含文档或设备标识；所有已登录账号均自动同步每日阅读时长增量，不受套餐或独立的云同步设置影响。离线时未同步的足迹保存在本地，删除单条阅读记录不会改变已经累计的阅读足迹。</p>
 <p>在 Edge 中，授予本地文件访问权限后，插件会自动定位当前浏览器配置目录，在系统常规配置目录及本扩展自己的本地存储日志中查找随机验证标记，确认后只读 Pdf/pdfSQLite。仅保留已收藏 PDF 的页码及本地采集时间；配置路径、验证标记、原始数据库和其他记录不会导出或上传。撤销本地文件访问权限可停止采集；已记录页码仍保留在当前阅读库中。</p>
@@ -22,6 +23,7 @@
 <h1 lang="en">Privacy Policy</h1>
 <section lang="en">
 <h2>Data processing</h2>
+<p>Translation and AI Chat share the model and API key configured in Console. Translation sends selected text and the target language directly to the model provider. Opening AI Chat sends page-numbered excerpts, the page count and an available online source link stripped of its query and fragment. Follow-ups include your question, explicit quotation, relevant excerpts and recent conversation. Orna does not send the PDF file, local path or temporary cloud download link to the model. Chat stays in the Reader tab and is not synced to SwordLab. The provider’s data policies and charges apply.</p>
 <p>Orna, developed by SwordLab, organizes webpages and PDFs that users explicitly save. It accesses browser tab URLs, titles and activity locally to list eligible pages, match saved records and estimate foreground reading time. Only explicitly saved records are stored and tracked.</p>
 <p>Stored data includes URLs or local file paths, titles, categories, reading status, enrollment and last-read times, timing evidence for reading status, thumbnails and cover status. Temporary reading samples are stored in browser session storage. Reading Activity is collected only while signed in and aggregates foreground reading time for saved records by local date. It contains no document or device identifiers and is unaffected by individual record deletion. All signed-in accounts automatically synchronize daily reading-time increments, regardless of plan or the separate Cloud Sync setting. Unsent activity is retained locally while offline.</p>
 <p>In Edge, after local file access is granted, Orna automatically identifies the current browser profile by looking for a random verification marker in this extension's own local storage journals under conventional configuration directories. Only after verification does it read Pdf/pdfSQLite, retaining page numbers and local observation times for saved PDFs. The profile path, marker, original database and other entries are not exported or uploaded. Revoking local file access stops capture; recorded pages remain in the local reading library.</p>

@@ -8,7 +8,7 @@ test('reader toolbar has three independent groups and no duplicate document titl
  const ids=id=>Array.from(doc.querySelectorAll('#'+id+' button,#'+id+' input,#'+id+' img'),n=>n.id);
  assert.deepEqual(ids('toolbar-left'),['brand-icon','outline-toggle']);
  assert.deepEqual(ids('toolbar-center'),['previous','page-number','next','zoom-out','zoom-in','fit']);
- assert.deepEqual(ids('toolbar-right'),['search-toggle','palette-toggle']);
+ assert.deepEqual(ids('toolbar-right'),['search-toggle','palette-toggle','chat-toggle']);
  for(const file of ['entry.mjs','view.mjs'])assert.doesNotMatch(readFileSync(new URL('../src/reader/'+file,import.meta.url),'utf8'),/document-title/);
 });
 

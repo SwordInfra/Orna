@@ -1,6 +1,6 @@
 import {selectionPosition} from './translation.mjs';
 import {getLocale,t} from '../i18n.mjs';
-const errors={
+export const modelErrors={
  translation_not_configured:'请先配置 DeepSeek API Key。',
  translation_invalid_key:'DeepSeek API Key 无效，请检查配置。',
  translation_balance:'DeepSeek 余额不足。',
@@ -10,13 +10,13 @@ const errors={
  translation_permission:'请允许访问 DeepSeek 后重试。',
  translation_unavailable:'翻译暂不可用，请重试。'
 };
-export function installSelectionUI({document,scroller,signal,translate,openTranslationSettings,targetLanguage=getLocale()}){
+export function installSelectionUI({document,scroller,signal,translate,openTranslationSettings,quoteSelection,targetLanguage=getLocale()}){
  const $=id=>document.getElementById(id),win=document.defaultView;
  const bar=$('selection-toolbar'),panel=$('translation-panel'),target=$('translation-target'),run=$('translation-run'),result=$('translation-result'),copy=$('translation-copy'),settings=$('translation-settings');
  if(!bar||!panel)return {hide(){},setTargetLanguage(){}};
  const copyLabel=$('selection-copy-label'),translateButton=$('selection-translate');
  if(!translate){translateButton.hidden=true;bar.querySelector('.selection-divider').hidden=true;}
- let selection=null,rect=null,version=0,dragging=false,copyTimer;
+ let selection=null,rect=null,reference=null,version=0,dragging=false,copyTimer;
  function clearTranslation(){
   version++;result.textContent='';run.disabled=false;copy.hidden=settings.hidden=true;
  }
@@ -32,7 +32,7 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
  setTargetLanguage(targetLanguage);
  target.addEventListener('change',()=>{clearTranslation();place(panel);},{signal});
  function hide(){
-  selection=null;rect=null;bar.hidden=panel.hidden=true;clearTranslation();
+  selection=null;reference=null;rect=null;bar.hidden=panel.hidden=true;clearTranslation();
   clearTimeout(copyTimer);copyLabel.textContent=t('复制');
  }
  function place(node){
@@ -49,6 +49,8 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
   if(!inText(range.startContainer)||!inText(range.endContainer)){hide();return;}
   const value=selected.toString();if(!value.trim()){hide();return;}
   rect=range.getBoundingClientRect();if(!rect.width||!rect.height){hide();return;}
+  const pageOf=node=>Number((node.nodeType===1?node:node.parentElement)?.closest('.pdf-page')?.dataset.page);
+  reference={text:value,page:pageOf(range.startContainer),endPage:pageOf(range.endContainer)};
   selection=value;bar.hidden=false;place(bar);
  }
  function own(node){return bar.contains(node)||panel.contains(node);}
@@ -72,6 +74,16 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
   try{await win.navigator.clipboard.writeText(selection);copyLabel.textContent=t('已复制');clearTimeout(copyTimer);copyTimer=setTimeout(hide,700);}
   catch{copyLabel.textContent=t('复制失败');place(bar);}
  };
+ if(quoteSelection){
+  const button=$('selection-chat');
+  button.hidden=false;
+  button.onclick=()=>{
+   if(!reference)return;
+   const quote=reference;
+   hide();win.getSelection()?.removeAllRanges();
+   quoteSelection(quote);
+  };
+ }
  async function translateSelection(){
   if(!selection||!translate||run.disabled)return;
   clearTimeout(copyTimer);
@@ -82,7 +94,7 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
   if(nonce!==version||signal.aborted)return;
   run.disabled=false;
   if(reply?.ok&&typeof reply.text==='string'&&reply.text.trim()){result.textContent=reply.text;copy.hidden=false;}
-  else{result.textContent=t(errors[reply?.error]||errors.translation_unavailable);settings.hidden=!['translation_not_configured','translation_invalid_key','translation_model_error'].includes(reply?.error);}
+  else{result.textContent=t(modelErrors[reply?.error]||modelErrors.translation_unavailable);settings.hidden=!['translation_not_configured','translation_invalid_key','translation_model_error'].includes(reply?.error);}
   place(panel);
  }
  translateButton.onclick=()=>{target.value=targetLanguage;return translateSelection();};
