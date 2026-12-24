@@ -40,7 +40,8 @@ jobs:
   simulator:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
     needs: reader
-    runs-on: macos-26
+    # Use the Intel pool as in CRX acceptance. The device build still targets arm64.
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
