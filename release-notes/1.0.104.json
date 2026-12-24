@@ -1,0 +1,53 @@
+{
+  "version": "1.0.104",
+  "locales": {
+    "en": {
+      "features": [
+        "Open AI Chat in Orna Reader to ask about your PDF. Opening the panel sends limited excerpts with page numbers to your configured model. AI Chat and translation share the same model and API key.",
+        "Select text and choose AI Chat to quote it with a page reference. You can remove the quote before sending your question.",
+        "Pop out the chat panel, drag it within the Reader, pin it while scrolling or dock it again on the right."
+      ],
+      "improvements": [
+        "Adding a PDF from the popup no longer requires loading your entire library. Orna reads records as needed.",
+        "Each new translation starts in your Orna display language. Changing the target language applies only to the current selection."
+      ],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [
+        "在 Orna 阅读器中打开 AI Chat，即可针对当前 PDF 提问。打开面板时，Orna 会将带页码的部分文档摘录发送给你配置的模型。AI Chat 与翻译共用模型和 API 密钥。",
+        "选中文字后点击 AI Chat，即可引用原文并附上页码。发送问题前可以移除引用。",
+        "将聊天面板切换为浮窗后，可以在阅读器内拖动、固定位置，也可以让面板重新停靠在右侧。"
+      ],
+      "improvements": [
+        "从弹窗添加 PDF 时，Orna 按需读取书架记录，无需加载整个书架。",
+        "每次划词翻译默认使用 Orna 的界面语言。更改目标语言只影响当前选区。"
+      ],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [
+        "在 Orna 閱讀器中開啟 AI Chat，即可針對目前的 PDF 提問。開啟面板時，Orna 會將附有頁碼的部分文件摘錄傳送給你設定的模型。AI Chat 與翻譯共用模型和 API 金鑰。",
+        "選取文字後點選 AI Chat，即可引用原文並附上頁碼。送出問題前可以移除引用。",
+        "將聊天面板切換為浮動視窗後，可以在閱讀器內拖曳、固定位置，也可以讓面板重新停駐在右側。"
+      ],
+      "improvements": [
+        "從彈出視窗新增 PDF 時，Orna 會按需讀取書架記錄，無須載入整個書架。",
+        "每次選取文字翻譯時，預設使用 Orna 的介面語言。變更目標語言只會影響目前選取的文字。"
+      ],
+      "fixes": []
+    },
+    "ja": {
+      "features": [
+        "Orna リーダーで AI Chat を開くと、表示中の PDF について質問できます。パネルを開くと、ページ番号付きの抜粋が設定済みのモデルに送信されます。AI Chat と翻訳は同じモデルと API キーを使います。",
+        "テキストを選択して AI Chat を選ぶと、ページ番号付きで引用できます。質問を送信する前に引用を削除することもできます。",
+        "チャットパネルをフローティング表示にすると、リーダー内でドラッグして移動したり、位置を固定したりできます。右側に戻すこともできます。"
+      ],
+      "improvements": [
+        "ポップアップから PDF を追加するときは、本棚全体を読み込まず、必要な記録だけを読み込むようになりました。",
+        "新しく選択したテキストの翻訳先は、Orna の表示言語が初期設定です。翻訳先の変更は現在の選択範囲にのみ適用されます。"
+      ],
+      "fixes": []
+    }
+  }
+}
