@@ -77,7 +77,18 @@ export function chooseBrowserAction(lines,title,readDialog){
  // The heading only locates the crop. Recheck both title and button in it.
  const heading=lines.find(l=>l.text.toLowerCase().includes(title.toLowerCase()))||
   lines.find(l=>/^add\s+["“]/i.test(l.text.trim()));
- return heading?chooseAction(readDialog(heading),title,'browser'):null;
+ if(heading)return chooseAction(readDialog(heading),title,'browser');
+ // Chrome 159: Vision clipped the leading A and confused CI-C with C-e.
+ // Use this hint only to position the existing magnified screenshot crop.
+ if(title!=='OrnaCI-C')return null;
+ const clipped=lines.find(l=>/^dd\s+["“]OrnaCI?-[ce]["”]\?$/i.test(l.text.trim()));
+ if(!clipped)return null;
+ const detail=readDialog(clipped);
+ const prompts=detail.filter(l=>/^add\s+["“]/i.test(l.text.trim()));
+ const buttons=detail.filter(l=>normal(l.text)==='add extension');
+ if(prompts.length!==1||!/^Add ["“]OrnaCI-C["”]\?$/.test(prompts[0].text.trim())||
+    !detail.some(l=>normal(l.text)==='cancel')||buttons.length!==1)return null;
+ return {type:'c',...buttons[0]};
 }
 export function screenAction({app,mode,title,evidence,recognizer,state={}}){
  command('osascript',['-e',`tell application "${app}" to activate`]);
