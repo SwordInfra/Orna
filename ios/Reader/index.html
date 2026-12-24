@@ -24,7 +24,10 @@
 <main id="workspace" aria-busy="true">
   <aside id="outline" aria-label="文档目录" hidden>
     <div class="outline-header"><h2>目录</h2><button id="outline-close" aria-label="关闭目录">×</button></div>
-    <div id="outline-title"></div>
+    <div id="outline-book">
+      <canvas id="outline-cover" hidden aria-hidden="true"></canvas>
+      <div><div id="outline-title"></div><div id="outline-credit"></div></div>
+    </div>
     <nav class="outline-scroll" aria-label="文档目录"><ul id="outline-items"></ul></nav>
   </aside>
   <div id="scroller" tabindex="0" aria-label="PDF 阅读区域"><div id="pages"></div></div>

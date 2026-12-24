@@ -1,0 +1,53 @@
+#!/bin/bash
+# Run on a Mac with both simulator families installed. Never install on a device
+# or sign a distribution build. Use temporary simulators, leaving user ones alone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift test --package-path ios
+bash ios/prepare.sh
+work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
+device=''
+cleanup() {
+  if [[ -n "$device" ]]; then
+    xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+    xcrun simctl delete "$device" || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+build=(-project ios/Orna.xcodeproj -scheme Orna -configuration Debug -derivedDataPath "$work" CODE_SIGNING_ALLOWED=NO)
+xcodebuild "${build[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
+app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
+for file in index.html reader.js reader/view.css vendor/pdf.worker.mjs; do
+  test -s "$app/OrnaReader/$file"
+done
+for family in iPhone iPad; do
+  spec=$(xcrun simctl list devices available --json | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+for runtime in sorted(devices, reverse=True):
+    if ".iOS-" not in runtime:
+        continue
+    for item in devices[runtime]:
+        if item["name"].startswith(sys.argv[1]) and item["isAvailable"]:
+            print(item["deviceTypeIdentifier"], runtime)
+            sys.exit(0)
+sys.exit("Install an available simulator for " + sys.argv[1])
+' "$family")
+  read -r kind runtime <<< "$spec"
+  device=$(xcrun simctl create "Orna test $family" "$kind" "$runtime")
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl install "$device" "$app"
+  launch=$(xcrun simctl launch "$device" dev.swordlab.orna)
+  echo "$family $launch"
+  pid=${launch##*: }
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  sleep 6
+  kill -0 "$pid"
+  xcrun simctl terminate "$device" dev.swordlab.orna
+  xcodebuild "${build[@]}" -destination "platform=iOS Simulator,id=$device" \
+    -parallel-testing-enabled NO test-without-building
+  xcrun simctl shutdown "$device"
+  xcrun simctl delete "$device"
+  device=''
+done

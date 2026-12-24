@@ -152,12 +152,9 @@ struct ResumeCard: View {
                             }
                             title(hasImage: image != nil)
                             HStack(spacing: 10) {
-                                if !wide, let author = book.shelfAuthor {
-                                    Text(author)
-                                        .lineLimit(1)
-                                        .layoutPriority(-1)
-                                }
-                                Text(book.pageDescription)
+                                Text(book.chapter ?? book.pageDescription)
+                                    .lineLimit(1)
+                                    .layoutPriority(-1)
                                 if let percent = book.percentageText {
                                     Rectangle().fill(.white.opacity(0.5)).frame(width: 1, height: 12)
                                     Text(percent)

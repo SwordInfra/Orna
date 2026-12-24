@@ -11,6 +11,8 @@ struct ReaderView: UIViewRepresentable {
     let onClose: () -> Void
     var onMetadata: (String?, Int) -> Void = { _, _ in }
 
+    var onChapter: (String, Int) -> Void = { _, _ in }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -112,7 +114,12 @@ struct ReaderView: UIViewRepresentable {
                     return (nil, "invalid palette")
                 }
                 UserDefaults.standard.set(value, forKey: Self.paletteKey)
-            case "close": close()
+            case "close":
+                if let chapter = body["chapter"] as? String, !chapter.isEmpty,
+                   let page = body["page"] as? Int, page > 0, page <= total {
+                    reader.onChapter(String(chapter.prefix(160)), page)
+                }
+                close()
             default: return (nil, "unsupported request")
             }
             return (true, nil)

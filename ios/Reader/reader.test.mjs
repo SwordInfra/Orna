@@ -106,6 +106,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await page.locator('button[data-palette=night]').tap();
   assert.equal((await messages('palette')).at(-1).palette,'night');
   await page.tap('#outline-toggle');
+  await page.waitForSelector('#outline-cover:not([hidden])');
+  assert.equal(await page.getAttribute('.outline-link','data-page'),'1');
   await page.tap('.outline-link');
   assert.equal(await page.inputValue('#page-number'),'1');
   assert.equal(await page.locator('#outline').isHidden(),true);
@@ -122,5 +124,6 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   assert.ok(await page.isHidden('#search-panel'));
   await page.tap('#back');
   assert.equal((await messages('close')).length,1);
+  assert.equal((await messages('close'))[0].chapter,'Chapter one');
   assert.deepEqual(errors,[]);
 });

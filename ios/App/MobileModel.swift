@@ -288,6 +288,13 @@ final class MobileModel: ObservableObject {
         books[i].row.pageCount = pages
     }
 
+    func chapter(_ title: String, page: Int, file: URL) {
+        guard let document, file == document.file,
+              let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }),
+              (books[i].page ?? 1) == page else { return }
+        books[i].chapter = title
+    }
+
     func observe(_ page: Int, file: URL) {
         guard foreground, !shielded, let document, document.file == file,
               let index = books.firstIndex(where: {
@@ -338,6 +345,7 @@ final class MobileModel: ObservableObject {
                     saved.pending.merge(change.key, remote: remote)
                     session = saved
                     var updated = books[i]
+                    if updated.page != remote.page { updated.chapter = nil }
                     updated.row.page = remote.page
                     updated.row.revision = remote.revision
                     updated.row.operationAt = remote.operationAt

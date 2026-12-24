@@ -54,6 +54,7 @@ struct LibraryRow: Decodable, Hashable {
 
 struct Book: Identifiable, Hashable {
     enum Source: Equatable { case cloud, origin(URL) }
+    var chapter: String?
     var author: String?
     var sourceFailure: String?
     var row: LibraryRow
@@ -98,6 +99,7 @@ struct Book: Identifiable, Hashable {
     func retainingDetails(from previous: Book?) -> Book {
         guard let previous, id == previous.id, createdAt == previous.createdAt else { return self }
         var copy = self
+        if previous.page == page { copy.chapter = previous.chapter }
         copy.author = previous.author
         if copy.row.pageCount == nil { copy.row.pageCount = previous.pageCount }
         return copy
@@ -161,6 +163,7 @@ struct PendingPages: Codable {
     func overlay(_ book: Book) -> Book {
         var copy = book
         if let c = entries[book.id], c.createdAt == book.createdAt {
+            if c.page != book.page { copy.chapter = nil }
             copy.row.page = c.page
             copy.row.operationAt = c.operationAt
         }

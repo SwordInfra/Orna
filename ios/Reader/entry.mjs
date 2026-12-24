@@ -23,7 +23,12 @@ function stop(){
   void session?.close().catch(()=>{});
   if(worker)URL.revokeObjectURL(worker);
 }
-el('back').onclick=()=>{stop();notify('close');};
+el('back').onclick=()=>{
+  const chapter=el('outline-items').querySelector('[aria-current=location]')?.textContent||'';
+  const page=Number(el('page-number').value);
+  stop();
+  notify('close',{chapter:chapter.slice(0,160),page});
+};
 window.addEventListener('pagehide',stop,{once:true});
 
 function password(reason){
@@ -145,7 +150,22 @@ async function open(){
   const pdf=session.pdf;
   const initial=Number.isInteger(page)&&page>=1&&page<=pdf.numPages?page:1;
   const author=await pdf.getMetadata().then(data=>data.info?.Author).catch(()=>null);
-  await send('document',{pages:pdf.numPages,author:typeof author==='string'?author.trim().slice(0,200):''});
+  const name=typeof author==='string'?author.trim().slice(0,200):'';
+  await send('document',{pages:pdf.numPages,author:name});
+  const count=pdf.numPages;
+  const pages=({'zh-CN':'共 '+count+' 页','zh-TW':'共 '+count+' 頁',ja:'全 '+count+' ページ',en:count+' pages'})[getLocale()];
+  el('outline-credit').textContent=[name,pages].filter(Boolean).join('　·　');
+  el('outline-toggle').addEventListener('click',async()=>{
+    try{
+      const page=await pdf.getPage(1),size=page.getViewport({scale:1});
+      const viewport=page.getViewport({scale:Math.min(160/size.width,240/size.height)});
+      const canvas=el('outline-cover');
+      canvas.width=Math.ceil(viewport.width);
+      canvas.height=Math.ceil(viewport.height);
+      await page.render({canvas,viewport}).promise;
+      if(!closed)canvas.hidden=false;
+    }catch{/* A thumbnail is optional. Keep the table of contents usable. */}
+  },{once:true});
   if(closed)return;
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     onSearchHit:searchHit,

@@ -26,7 +26,8 @@ struct OrnaApp: App {
                                        page: document.book.page ?? 1,
                                        onPage: { model.observe($0, file: document.file) },
                                        onClose: { if document.file == model.document?.file { model.closeDocument() } },
-                                       onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) })
+                                       onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
+                                       onChapter: { model.chapter($0, page: $1, file: document.file) })
                                 .id(document.file)
                         }
                     }
