@@ -10,7 +10,7 @@ import {installChatUI} from './chat-ui.mjs';
 import {installHighlightUI} from './highlight-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights,chat}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onSearchHit,onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights,chat}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -243,13 +243,19 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const query=value.trim().toLocaleLowerCase(),version=++searchEpoch;searchQuery=query;
     matches=[];matchIndex=-1;el('search-count').textContent=query?'…':'';
     el('search-caption').hidden=true;el('search-prev').disabled=el('search-next').disabled=true;
+    onSearchHit?.(null);
     markText();if(!query)return;
     try{
       for(let n=1;n<=pdf.numPages;n++){
         if(closed||version!==searchEpoch)return;
         const page=await pdf.getPage(n),content=await page.getTextContent();
         if(closed||version!==searchEpoch)return;
-        if(content.items.map(x=>x.str??'').join(' ').toLocaleLowerCase().includes(query))matches.push(n);
+        const text=content.items.map(x=>x.str??'').join(' ');
+        const offset=text.toLocaleLowerCase().indexOf(query);
+        if(offset!==-1){
+          matches.push(n);
+          onSearchHit?.(n,text,offset,query.length);
+        }
         if(!active.has(n))page.cleanup();
       }
       if(version!==searchEpoch||closed)return;
@@ -266,6 +272,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;
     el('search-clear').hidden=!el('search-input').value;el('search-prev').disabled=el('search-next').disabled=true;
     el('search-caption').hidden=true;el('search-count').textContent=el('search-input').value.trim()?'…':'';
+    onSearchHit?.(null);
     searchQuery='';markText();searchTimer=setTimeout(()=>void search(el('search-input').value),220);
   };
   el('search-clear').onclick=()=>{el('search-input').value='';el('search-input').oninput();el('search-input').focus();};
@@ -289,5 +296,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current,false);}}).catch(()=>{});
   })();
-  return {ready,setTargetLanguage,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,setTargetLanguage,zoom,close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

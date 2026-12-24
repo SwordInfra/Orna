@@ -1,0 +1,99 @@
+// Keep the chrome stationary during a pinch. Scale the visible page layers
+// while fingers move, then ask the shared renderer for full-resolution pages.
+export function pinchZoom(scroller,view,idle,scroll){
+  const pages=scroller.querySelector('#pages');
+  const distance=([a,b])=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+  let pinch;
+  scroller.addEventListener('touchstart',event=>{
+    if(event.touches.length!==2)return;
+    event.preventDefault();
+    idle();
+    const [a,b]=event.touches,rect=pages.getBoundingClientRect();
+    pinch={length:Math.max(1,distance(event.touches)),ratio:1,
+      x:(a.clientX+b.clientX)/2-rect.left,y:(a.clientY+b.clientY)/2-rect.top};
+    pages.style.transformOrigin=pinch.x+'px '+pinch.y+'px';
+  },{passive:false});
+  scroller.addEventListener('touchmove',event=>{
+    if(!pinch){if(event.touches.length===1)scroll();return;}
+    event.preventDefault();
+    if(event.touches.length!==2)return;
+    pinch.ratio=Math.max(.4,Math.min(2.5,distance(event.touches)/pinch.length));
+    pages.style.transform='scale('+pinch.ratio+')';
+  },{passive:false});
+  const finish=event=>{
+    if(!pinch)return;
+    pages.style.transform='';
+    pages.style.transformOrigin='';
+    idle();
+    if(event.type!=='touchcancel'&&Math.abs(pinch.ratio-1)>.025){
+      const width=pages.scrollWidth;
+      view.zoom(pinch.ratio);
+      scroller.scrollLeft+=pinch.x*(pages.scrollWidth/width-1);
+    }
+    pinch=null;
+  };
+  scroller.addEventListener('touchend',finish);
+  scroller.addEventListener('touchcancel',finish);
+}
+
+// The native bridge receives page changes, never search terms or excerpts.
+export function searchHit(page,text,offset,length){
+  const hits=document.getElementById('hits');
+  if(!page){hits.replaceChildren();return;}
+  if(hits.childElementCount>=100)return;
+  const button=document.createElement('button'),label=document.createElement('b');
+  const line=document.createElement('span'),mark=document.createElement('mark');
+  button.type='button';
+  label.textContent=pageLabel(page);
+  mark.textContent=text.slice(offset,offset+length);
+  line.append((offset>18?'…':'')+text.slice(Math.max(0,offset-18),offset),mark,
+    text.slice(offset+length,offset+length+32)+(offset+length+32<text.length?'…':''));
+  button.append(label,line);
+  button.onclick=()=>{
+    const input=document.getElementById('page-number');
+    input.value=String(page);
+    input.dispatchEvent(new Event('change'));
+    document.getElementById('search-close').click();
+  };
+  hits.append(button);
+}
+
+function pageLabel(page){
+  const lang=document.documentElement.lang;
+  return lang.startsWith('en')?'Page '+page:lang.startsWith('ja')?page+' ページ':'第 '+page+(lang==='zh-TW'?' 頁':' 页');
+}
+
+export function jumpPanel(total,locale){
+  const el=id=>document.getElementById(id);
+  const dialog=el('jump'),field=el('target-page'),number=el('page-number'),go=el('go-page');
+  const [title,caption,action]=({
+    'zh-CN':['跳转页码','共 '+total+' 页','跳转'],
+    'zh-TW':['跳轉頁碼','共 '+total+' 頁','跳轉'],
+    ja:['ページ移動','全 '+total+' ページ','移動'],
+    en:['Go to page',total+' pages','Go']
+  })[locale];
+  el('jump-title').textContent=title;
+  el('page-count').textContent=caption;
+  field.setAttribute('aria-label',title);
+  go.textContent=action;
+  field.max=String(total);
+  field.oninput=()=>{go.disabled=!field.validity.valid;};
+  const open=()=>{
+    field.value=number.value;
+    field.oninput();
+    dialog.showModal();
+    field.focus();
+    field.select();
+  };
+  number.onclick=open;
+  number.onkeydown=event=>{if(event.key==='Enter'||event.key===' ')open();};
+  el('cancel-jump').onclick=()=>dialog.close();
+  dialog.onclick=event=>{if(event.target===dialog)dialog.close();};
+  el('jump-form').onsubmit=event=>{
+    event.preventDefault();
+    if(!field.validity.valid)return;
+    dialog.close();
+    number.value=field.value;
+    number.dispatchEvent(new Event('change'));
+  };
+}
