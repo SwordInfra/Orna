@@ -111,3 +111,21 @@ test('recognize truncated review ellipses without matching other actions or prof
  for(const label of ['Uninstall..','Install now','Install.. Cancel','Ignore','Cancel'])
   assert.equal(chooseAction(lines(title,label),title,'profile'),null);
 });
+
+test('Chrome 159 clipped heading only locates the confirmation crop (run 51615347503)',()=>{
+ const name='OrnaCI-C';
+ const desktop=lines('5 Orna Cl fixture','dd "OrnaC-e"?','Read your browsing history','Cancel','Add extension');
+ const header='Add "OrnaCI-C"?';
+ const detail=lines(header,'Cancel','Add extension');
+ assert.deepEqual(chooseBrowserAction(desktop,name,anchor=>{
+  assert.equal(anchor,desktop[1]);
+  return detail;
+ }),{type:'c',...detail[2]});
+ for(const crop of [desktop,lines('Add "OrnaCI-E"?','Cancel','Add extension'),
+  lines('Add "OrnaCI-Copy"?','Cancel','Add extension'),lines('OrnaCI-C','Cancel','Add extension'),
+  lines(header,'Add extension'),lines(header,'Cancel','Add'),lines(header,'Cancel Add extension'),
+  lines(header,'Cancel','Add extension','Add extension')])
+  assert.equal(chooseBrowserAction(desktop,name,()=>crop),null);
+ assert.equal(chooseBrowserAction(lines('dd "Other"?','Cancel','Add extension'),name,()=>detail),null);
+ assert.equal(chooseBrowserAction(desktop,'OrnaCI-E',()=>lines('Add "OrnaCI-E"?','Cancel','Add extension')),null);
+});
