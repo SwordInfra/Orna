@@ -130,6 +130,8 @@ npx playwright install --with-deps --no-shell chromium
 npm run test:browser
 ```
 
+[Reader search](docs/orna-reader.md#search-and-foreground-reading-329) finds phrases across text fragments and moves between individual matches, including several on the same page. Reading time starts with foreground samples after the first page is visible.
+
 In Orna Reader, select text to [highlight it](docs/orna-reader.md#pdf-highlights), change its color or remove it. Highlights save locally and sync only for PDFs already in your cloud bookshelf. The original PDF stays unchanged.
 
 See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [Orna Reader development](docs/orna-reader.md). GUI verification in real Edge/Chrome is still necessary before publishing.

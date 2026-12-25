@@ -25,7 +25,8 @@ export function periodsForDay(day){
 }
 export function readingSampleInterval(previous,current){
   if(!previous||!current?.bookId||!current.accessId||!Number.isInteger(current.tabId)||
-    previous.bookId!==current.bookId||previous.accessId!==current.accessId||previous.tabId!==current.tabId)return 0;
+    previous.bookId!==current.bookId||previous.accessId!==current.accessId||previous.tabId!==current.tabId||
+    previous.readerPeriod!==current.readerPeriod)return 0;
   const seconds=(current.time-previous.time)/1000;
   return Number.isFinite(seconds)&&seconds>=2&&seconds<=35?seconds:0;
 }
