@@ -86,3 +86,32 @@ extension ModelTests {
         await model.signOut()
     }
 }
+
+extension ModelTests {
+    static func alternateSource() async {
+        for cloudFirst in [true, false] {
+            let server = Fixture(), model = server.model()
+            server.cloudFirst = cloudFirst
+            await model.start()
+            let first = model.books[0].sources.first!
+            let alternate = model.books[0].sources.last!
+            await model.open(model.books[0])
+            model.readerFailure(.invalidPDF, file: model.document!.file)
+            model.closeDocument()
+            server.downloadErrors[alternate] = "invalid_pdf"
+            await model.open(model.books[0], preferredSource: alternate)
+            check(server.downloads.map(\.0) == [first, alternate] && model.document == nil &&
+                  model.books.first?.sourceFailure?.source == alternate, "do not loop back to the unparseable source")
+            server.downloadErrors = [:]
+            await model.open(model.books[0], preferredSource: alternate)
+            check(model.document?.source == alternate && model.books.first?.sourceFailure == nil,
+                  "retry just the chosen alternative")
+            model.closeDocument()
+            if cloudFirst { server.row.url = "https://example.org/replacement.pdf" }
+            else { server.row.stored = false }
+            await model.open(model.books[0], preferredSource: alternate)
+            check(model.document == nil && server.downloads.count == 3, "do not use a stale source after revalidation")
+            await model.signOut()
+        }
+    }
+}

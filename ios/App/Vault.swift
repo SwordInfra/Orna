@@ -1,18 +1,89 @@
 import Foundation
 import Security
 
-/// Credentials, an in-flight rotation and unsent pages belong to one login.
+/// Keep the account-scoped observations in the same atomic Keychain record
+/// across access-token rotations and same-account sign-in.
 struct SavedSession: Codable {
     var credential: Credential
     var rotation: Rotation?
     var pending = PendingPages()
+    // Optional for sessions written by previous versions.
+    private var rejected: [String: RejectedPage]?
+
+    struct RejectedPage: Codable {
+        let change: Change
+        let fileVersion: String?
+        let countMismatch: Bool
+    }
 
     init(credential: Credential, recovering old: SavedSession? = nil) {
         self.credential = credential
         if let old, old.credential.user.id == credential.user.id,
            old.credential.resetVersion == credential.resetVersion {
             pending = old.pending
+            rejected = old.rejected
         }
+    }
+
+    var latestFailure: RejectedPage? {
+        rejected?.values.max(by: { $0.change.operationAt < $1.change.operationAt })
+    }
+
+    func hasFailure(for key: String) -> Bool { rejected?[key] != nil }
+
+    mutating func capture(_ book: Book, page: Int, at time: Int, confirmed: Book) -> Bool {
+        if page == book.page {
+            guard hasFailure(for: book.id) else { return false }
+            discard(book.id)
+            return true
+        }
+        pending.capture(book, page: page, at: time)
+        guard let change = pending.entries[book.id], change.page == page else { return false }
+        if rejected?[book.id]?.countMismatch == true, let limit = confirmed.pageCount, page > limit {
+            // Keep the latest local turn without repeating a known invalid write.
+            reject(change, book: confirmed, countMismatch: true)
+        } else {
+            rejected?.removeValue(forKey: book.id)
+        }
+        return true
+    }
+
+    mutating func reject(_ change: Change, book: Book, countMismatch: Bool) {
+        guard pending.entries[change.key]?.mutationId == change.mutationId else { return }
+        if rejected == nil { rejected = [:] }
+        rejected?[change.key] = RejectedPage(change: change, fileVersion: book.row.fileVersion, countMismatch: countMismatch)
+        pending.discard(change.key)
+    }
+
+    mutating func discard(_ key: String) {
+        pending.discard(key)
+        rejected?.removeValue(forKey: key)
+    }
+
+    mutating func reconcile(_ books: [String: Book]) {
+        pending.reconcile(Array(books.values))
+        guard let rejected else { return }
+        for key in rejected.keys {
+            if let book = books[key] { reconsiderFailure(for: book) }
+            else { discard(key) }
+        }
+    }
+
+    // Only authoritative catalog metadata can unlock a rejected observation.
+    // Never forward the renderer's page count or apply the page to a new PDF.
+    mutating func reconsiderFailure(for book: Book) {
+        guard let failure = rejected?[book.id] else { return }
+        let change = failure.change
+        guard change.createdAt == book.createdAt, failure.fileVersion == book.row.fileVersion,
+              !book.sources.isEmpty, pending.entries[book.id] == nil,
+              (book.operationAt ?? 0) < change.operationAt,
+              book.row.revision <= change.baseRevision || book.operationAt != nil else {
+            rejected?.removeValue(forKey: book.id)
+            return
+        }
+        guard failure.countMismatch, let count = book.pageCount, change.page <= count else { return }
+        rejected?.removeValue(forKey: book.id)
+        pending.capture(book, page: change.page, at: change.operationAt)
     }
 }
 

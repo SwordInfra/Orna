@@ -15,15 +15,6 @@ extension Book {
         return "第 \(page) 页"
     }
 
-    var readFraction: Double? {
-        guard let page, page > 0, let pageCount, pageCount >= page else { return nil }
-        return Double(page) / Double(pageCount)
-    }
-
-    var percentageText: String? {
-        readFraction.map { "\(Int(($0 * 100).rounded()))%" }
-    }
-
     var readAction: String { (page ?? 0) > 0 ? "继续阅读" : "开始阅读" }
 }
 
@@ -133,6 +124,7 @@ struct ResumeCard: View {
     let model: MobileModel
     let book: Book
     let width: CGFloat
+    let compact: Bool
     let opening: Bool
 
     private var wide: Bool { width > 700 }
@@ -141,6 +133,26 @@ struct ResumeCard: View {
     }
 
     var body: some View {
+        if compact {
+            HStack(spacing: 16) {
+                BookJacket(model: model, book: book).frame(width: 62)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(book.readAction).font(.caption.bold()).foregroundStyle(OrnaStyle.purple)
+                    Text(book.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(book.pageDescription).font(.caption.monospacedDigit()).foregroundStyle(OrnaStyle.muted)
+                }
+                Spacer(minLength: 0)
+                if opening { ProgressView() }
+                else { Image(systemName: "arrow.right").foregroundStyle(OrnaStyle.purple) }
+            }
+            .padding(16)
+            .background(OrnaStyle.card, in: RoundedRectangle(cornerRadius: 20))
+        } else {
+            fullCard
+        }
+    }
+
+    private var fullCard: some View {
         ShelfArtwork(model: model, book: book) { image in
             GeometryReader { proxy in
                 let available = proxy.size.width

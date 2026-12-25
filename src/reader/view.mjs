@@ -1,5 +1,6 @@
 import {READER_PALETTES,normalizePalette,readerVisibleRects,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
+import {findReaderText,markReaderText} from './search.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
@@ -11,7 +12,9 @@ import {installHighlightUI} from './highlight-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
-export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},onPage=()=>{},onFirstPaint=()=>{},onSearchHit,onError=()=>{},translate,openTranslationSettings,targetLanguage,highlights,chat}){
+export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
+  onPage=()=>{},reportSamePageJumps=false,onFirstPaint=()=>{},onSearchHit,onError=()=>{},onPageError,
+  translate,openTranslationSettings,targetLanguage,highlights,chat}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -24,7 +27,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
-  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer;
+  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer,pendingMatch;
   let observer,stopResolution,rendering=false,closed=false;
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
@@ -60,17 +63,18 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('outline-close').onclick=()=>{setOutline(false);el('outline-toggle').focus();};
   function setCurrent(number,{fromJump=false}={}){
     const changed=current!==number;current=number;
+    if(changed||fromJump)pendingMatch=null;
     if(document.activeElement!==el('page-number'))el('page-number').value=String(number);
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
     outlineTree?.select(number);
     el('zoom-label').textContent=Math.round(scale/PDF_CSS_SCALE*100)+'%';
-    if(changed){observeInitial=false;onPage(number,{fromJump});}
+    if(changed||fromJump&&reportSamePageJumps){observeInitial=false;onPage(number,{fromJump});}
   }
-  function jump(number){
+  function jump(number,{restore=false}={}){
     if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;
     slots[number-1].node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
     pinnedPage=number;
-    setCurrent(number,{fromJump:true});el('page-number').value=String(number);schedule();
+    setCurrent(number,{fromJump:!restore});el('page-number').value=String(number);schedule();
   }
   function discard(number){
     const state=active.get(number);if(!state)return;
@@ -80,9 +84,25 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(state.done)state.page?.cleanup();
   }
   function markText(){
-    for(const slot of active.values())for(const span of slot.text.querySelectorAll('span')){
-      const text=span.textContent??'';
-      span.classList.toggle('match',!!searchQuery&&text.toLocaleLowerCase().includes(searchQuery));
+    for(const [number,slot] of active){
+      if(!onSearchHit){
+        for(const span of slot.text.querySelectorAll('span')){
+          const text=span.textContent??'';
+          span.classList.toggle('match',!!searchQuery&&text.toLocaleLowerCase().includes(searchQuery));
+        }
+        continue;
+      }
+      if(!slot.done)continue;
+      if((slot.marked??'')!==searchQuery){
+        markReaderText(slot.layer,searchQuery);
+        slot.marked=searchQuery;
+      }
+      // A distant result may not have a text layer until after the jump.
+      // Consume the request once, so prefetch cannot pull the reader back.
+      if(number===pendingMatch){
+        pendingMatch=null;
+        slot.text.querySelector('.match')?.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+      }
     }
   }
   async function render(number,version,maxPixels){
@@ -135,7 +155,19 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(state.abort.signal.aborted)return;
       slot.node.dataset.rendered='true';
       if(observeInitial&&number===current&&number===initial.page){observeInitial=false;onPage(number);}
-    }catch(error){if(!state.abort.signal.aborted&&!closed){failed.add(number);onError(error);}}
+    }catch(error){
+      if(!state.abort.signal.aborted&&!closed){
+        failed.add(number);
+        if(onPageError){
+          const retry=()=>{
+            if(closed||version!==epoch||!failed.delete(number))return;
+            slot.node.replaceChildren();
+            schedule();
+          };
+          onPageError(slot.node,retry);
+        }else onError(error);
+      }
+    }
     finally{
       if(state.abort.signal.aborted){state.page?.cleanup();}
       if(!state.done&&active.get(number)===state){discard(number);}
@@ -206,7 +238,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     hideSelection();
     const anchor=slots[current-1]?.node;
     const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
-    epoch++;failed.clear();for(const n of [...active.keys()])discard(n);
+    epoch++;
+    if(onPageError)for(const n of failed)slots[n-1].node.replaceChildren();
+    failed.clear();for(const n of [...active.keys()])discard(n);
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
     if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current);schedule();}
   }
@@ -257,14 +291,19 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   },{signal:controller.signal});
   function showMatch(delta){
     if(!matches.length)return;
-    matchIndex=matchIndex<0&&delta<0?matches.length-1:(matchIndex+delta+matches.length)%matches.length;
+    selectMatch(matchIndex<0&&delta<0?matches.length-1:(matchIndex+delta+matches.length)%matches.length);
+  }
+  function selectMatch(index){
+    matchIndex=index;
     el('search-count').textContent=(matchIndex+1)+' / '+matches.length;
     el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
-    jump(matches[matchIndex]);markText();
+    jump(matches[index]);
+    if(onSearchHit)pendingMatch=matches[index];
+    markText();
   }
   async function search(value){
     const query=value.trim().toLocaleLowerCase(),version=++searchEpoch;searchQuery=query;
-    matches=[];matchIndex=-1;el('search-count').textContent=query?'…':'';
+    matches=[];matchIndex=-1;pendingMatch=null;el('search-count').textContent=query?'…':'';
     el('search-caption').hidden=true;el('search-prev').disabled=el('search-next').disabled=true;
     onSearchHit?.(null);
     markText();if(!query)return;
@@ -273,11 +312,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
         if(closed||version!==searchEpoch)return;
         const page=await pdf.getPage(n),content=await page.getTextContent();
         if(closed||version!==searchEpoch)return;
-        const text=content.items.map(x=>x.str??'').join(' ');
-        const offset=text.toLocaleLowerCase().indexOf(query);
-        if(offset!==-1){
-          matches.push(n);
-          onSearchHit?.(n,text,offset,query.length);
+        const strings=content.items.map(x=>x.str??'');
+        const hit=onSearchHit?findReaderText(strings,query):strings.join(' ').toLocaleLowerCase().includes(query);
+        if(hit){
+          const index=matches.push(n)-1;
+          onSearchHit?.(n,hit.text,hit.offset,hit.length,()=>{if(!closed&&version===searchEpoch)selectMatch(index);});
         }
         if(!active.has(n))page.cleanup();
       }
@@ -299,7 +338,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   };
   el('search-prev').onclick=()=>showMatch(-1);
   el('search-input').oninput=()=>{
-    clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;
+    clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;pendingMatch=null;
     el('search-clear').hidden=!el('search-input').value;el('search-prev').disabled=el('search-next').disabled=true;
     el('search-caption').hidden=true;el('search-count').textContent=el('search-input').value.trim()?'…':'';
     onSearchHit?.(null);
@@ -310,7 +349,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
 
   const ready=(async()=>{
     if(pdf.numPages>READER_MAX_PAGES)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
-    const base=(await pdf.getPage(current)).getViewport({scale:1});
+    let base;
+    try{base=(await pdf.getPage(current)).getViewport({scale:1});}
+    catch(error){
+      if(!onPageError)throw error;
+      // Even the saved page may be damaged. Give its error UI a slot and
+      // let the normal renderer discover the sizes of the readable pages.
+      base={width:scroller.clientWidth,height:scroller.clientHeight};
+    }
     if(closed)return;
     reference={width:base.width,height:base.height};fitViewport(true);updateMode();
     const fragment=document.createDocumentFragment();
@@ -320,7 +366,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;
-    setCurrent(current);jump(current);
+    jump(current,{restore:true});
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);stopResolution=watchReaderResolution({changed:resolutionChanged});
     resolutionChanged(globalThis.devicePixelRatio||1);
     schedule();

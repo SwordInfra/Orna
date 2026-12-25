@@ -91,11 +91,28 @@ struct OrnaApp: App {
     }
 
     private var reconnect: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                reconnectControls
+                    .padding(20)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var reconnectControls: some View {
         VStack(spacing: 22) {
             OrnaWordmark(wide: true)
             Text(model.errorMessage ?? "需连接 Orna Cloud 验证设备。")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(OrnaStyle.muted)
+            if model.syncPending || model.syncFailure != nil {
+                Text("本机有未同步的阅读进度。重新连接后可核对同步状态。")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(OrnaStyle.muted)
+            }
             Button {
                 Task {
                     if model.user == nil { await model.retrySavedSession() }

@@ -9,12 +9,14 @@ final class TransportTests: XCTestCase {
         let req = try MobileService.request("pdf/doc/content", token: "example", version: 7, created: 11)
         XCTAssertEqual(req.url?.absoluteString, "https://swordlab.dev/api/orna/v1/mobile/pdf/doc/content")
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer example")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Orna-Mobile-Version"), "2")
         XCTAssertEqual(req.value(forHTTPHeaderField: "X-Orna-Reset-Version"), "7")
         XCTAssertEqual(req.value(forHTTPHeaderField: "X-Orna-Record-Created-At"), "11")
         XCTAssertThrowsError(try MobileService.request("../../settings", token:"example"))
         XCTAssertThrowsError(try MobileService.request("https://example.org/", token:"example"))
         let src = MobileService.externalRequest(URL(string:"https://example.org/book.pdf")!)
         XCTAssertNil(src.value(forHTTPHeaderField:"Authorization"))
+        XCTAssertNil(src.value(forHTTPHeaderField: "X-Orna-Mobile-Version"))
         XCTAssertFalse(src.httpShouldHandleCookies)
     }
     func testSessionAndRotation() throws {

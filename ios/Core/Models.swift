@@ -30,6 +30,7 @@ struct Admission: Decodable {
     var storeOnlinePdfs: Bool? = nil
     var onlinePdfPreference: String? = nil
     var shelfVersion: Int? = nil
+    var shelfScope: String? = nil
     let syncLocalPdfs: Bool
     let plan: String
     let resetVersion: Int
@@ -37,6 +38,7 @@ struct Admission: Decodable {
 struct LibraryPage: Decodable {
     var storeOnlinePdfs: Bool? = nil
     var shelfVersion: Int? = nil
+    var shelfScope: String? = nil
     var removedKeys: [String]? = nil
     var catalogCursor: Int? = nil
     var delta: Bool? = nil
@@ -161,6 +163,28 @@ struct Book: Identifiable, Hashable {
         }
         return list
     }
+    var readFraction: Double? {
+        guard let page, page > 0, let pageCount, pageCount >= page else { return nil }
+        return Double(page) / Double(pageCount)
+    }
+
+    var percentageText: String? {
+        guard let fraction = readFraction else { return nil }
+        let percent = page == pageCount ? 100 : min(99, Int((fraction * 100).rounded()))
+        return "\(percent)%"
+    }
+
+    // The model keeps books in recent-first order regardless of the visible sort.
+    static func resumeCandidate(in books: [Book]) -> Book? {
+        books.first { ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
+            ?? books.first { $0.unavailableReason == nil }
+    }
+
+    var alternateSource: Source? {
+        guard let failed = sourceFailure?.source else { return nil }
+        return sources.first { $0 != failed }
+    }
+
     func canResume(_ previous: Book) -> Bool {
         id == previous.id && createdAt == previous.createdAt && row.source == previous.row.source && !sources.isEmpty
     }

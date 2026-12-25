@@ -11,6 +11,22 @@ final class ShelfCheckpointTests: XCTestCase {
         """.utf8))
     }
 
+    func testShelfVersionsCannotCrossScopesEvenWhenEqual() throws {
+        let legacy = try page(0)
+        var current = legacy
+        current.shelfScope = "library"
+        let checkpoint = try XCTUnwrap(ShelfCheckpoint(current, books: [:]))
+        XCTAssertEqual(checkpoint.query, "library?after=9&since=100&scope=library")
+        XCTAssertEqual(checkpoint.lookups(for: current), [:])
+        XCTAssertNil(checkpoint.lookups(for: legacy))
+        XCTAssertNil(ShelfCheckpoint(legacy, books: [:])?.lookups(for: current))
+        current.shelfScope = "export"
+        XCTAssertNil(checkpoint.lookups(for: current))
+        XCTAssertEqual(ShelfCheckpoint(current, books: [:])?.query, "library?after=9&since=100&scope=export")
+        current.shelfScope = "other"
+        XCTAssertNil(ShelfCheckpoint(current, books: [:]))
+    }
+
     func testRevisionProofAndFallback() throws {
         let row = LibraryRow(progressKey: "opaque", key: "book", title: "Book", source: "online_pdf",
                              url: "https://example.org/a.pdf", createdAt: 1, revision: 3,

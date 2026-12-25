@@ -14,13 +14,19 @@ import Foundation
     var paths = [String]()
     var pages = [String: LibraryPage]()
     var shelfVersion: Int?
+    var shelfScope: String?
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
+    var admissionError: String?, writeError: String?
+    var beforeWrite: (() async -> Void)?, beforeDownload: (() async -> Void)?
+    var downloads = [(Book.Source, String)]()
+    var cloudFirst = true
+    var resetVersion = 1
 
     func token(_ access: String, _ refresh: String, user: String = "reader") -> Credential {
         Credential(accessToken: access, refreshToken: refresh, deviceId: "device",
                    expiresAt: (expireAll || access == "expired") ? 10 : 9_000_000_000_000,
-                   user: .init(id: user, name: "R", email: "reader@example.org"), plan: plan, resetVersion: 1)
+                   user: .init(id: user, name: "R", email: "reader@example.org"), plan: plan, resetVersion: resetVersion)
     }
     func saved(pending: Bool = false) -> SavedSession {
         var value = SavedSession(credential: token("initial", "initialRefresh"))
@@ -29,10 +35,10 @@ import Foundation
         }
         return value
     }
-    func model(pending: Bool = false) -> MobileModel {
+    func model(pending: Bool = false, clock: @escaping () -> Date = Date.init) -> MobileModel {
         MobileService.fixture = self
         Vault.saved = saved(pending: pending)
-        return MobileModel()
+        return MobileModel(clock: clock)
     }
 }
 
@@ -59,6 +65,13 @@ import Foundation
         case "progress":
             let change = try Wire.decode(Change.self, body!)
             server.writes.append(change)
+            let callback = server.beforeWrite
+            server.beforeWrite = nil
+            await callback?()
+            if let code = server.writeError {
+                server.writeError = nil
+                throw ServiceError(code)
+            }
             if server.failWrites { throw URLError(.timedOut) }
             server.row.page = change.page
             server.row.operationAt = change.operationAt
@@ -66,18 +79,22 @@ import Foundation
             return ProgressResult(status: "applied", record: Position(page: change.page, revision: server.row.revision,
                                                                       operationAt: change.operationAt)) as! T
         case "heartbeat":
+            if let code = server.admissionError { throw ServiceError(code) }
             var grant = try Wire.decode(Admission.self, Data("""
             {"plan":"\(server.plan)","reset_version":1,"sync_local_pdfs":\(server.syncLocal),
              "online_pdf_preference":"cloud","store_online_pdfs":\(server.storeOnline)}
             """.utf8))
             grant.shelfVersion = server.shelfVersion
+            grant.shelfScope = server.shelfScope
             return grant as! T
         default:
             precondition(path.hasPrefix("library?"))
+            if let code = server.admissionError { throw ServiceError(code) }
             server.fetchedDuringRotation = server.expireAll
             let snapshot = server.pages[path] ?? LibraryPage(
                 storeOnlinePdfs: server.storeOnline, records: [server.row], nextCursor: 1, hasMore: false,
-                plan: server.plan, onlinePdfPreference: "cloud", syncLocalPdfs: server.syncLocal, resetVersion: 1
+                plan: server.plan, onlinePdfPreference: server.cloudFirst ? "cloud" : "source",
+                syncLocalPdfs: server.syncLocal, resetVersion: server.resetVersion
             )
             let callback = server.afterSnapshot
             server.afterSnapshot = nil
@@ -93,6 +110,13 @@ import Foundation
     }
     func pdf(_ source: Book.Source, book: Book, session: Credential,
              progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> URL {
+        server.downloads.append((source, session.accessToken))
+        let before = server.beforeDownload
+        server.beforeDownload = nil
+        await before?()
+        if source == .cloud && session.accessToken != Vault.saved?.credential.accessToken {
+            throw ServiceError("sign_in_required")
+        }
         if let error = server.downloadErrors[source] { throw ServiceError(error) }
         progress(5, 10)
         await Task.yield()

@@ -74,7 +74,10 @@ function installTouchControls(total,initial){
     }
   },{passive:true});
   scroller.addEventListener('click',()=>{
-    if(getSelection()?.isCollapsed)document.body.classList.toggle('quiet');
+    if(getSelection()?.isCollapsed){
+      idle();
+      document.body.classList.toggle('quiet');
+    }
   });
   document.addEventListener('keydown',e=>{
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
@@ -205,11 +208,19 @@ async function open(){
   if(closed)return;
   const pages=({'zh-CN':'共 '+count+' 页','zh-TW':'共 '+count+' 頁',ja:'全 '+count+' ページ',en:count+' pages'})[getLocale()];
   el('outline-credit').textContent=[name,pages].filter(Boolean).join('　·　');
-  let coverTask,pendingPage;
+  // A toolbar or rotation can change the most visible page without changing
+  // the saved position. Deduplicate against the bridge, not the page label.
+  let coverTask,pendingPage,reportedPage=initial;
+  const report=page=>{
+    if(closed||page===reportedPage)return;
+    reportedPage=page;
+    notify('page',{page});
+  };
   const cover=()=>coverTask??=renderCover(pdf);
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     onSearchHit:searchHit,
+    reportSamePageJumps:true,
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       updateSlider(page);
@@ -220,15 +231,27 @@ async function open(){
       // The controls can be used while PDF.js is still painting. Defer only
       // the latest intentional destination until it is actually visible.
       if(!painted)pendingPage=deliberate?page:null;
-      else if(deliberate&&!closed)notify('page',{page});
+      else if(deliberate)report(page);
     },
     onFirstPaint(){
       painted=true;
       loading.complete();
-      if(pendingPage&&!closed)notify('page',{page:pendingPage});
+      if(pendingPage)report(pendingPage);
       if(needsThumbnail===true)scheduleThumbnail(cover);
     },
-    onError(){loading.error(t('此页面暂时无法渲染。'));},
+    onPageError(node,retry){
+      // The initial page can fail before the first successful canvas paint.
+      // Uncover the document without marking an unread page as painted.
+      loading.complete();
+      const message=document.createElement('div'),button=document.createElement('button');
+      message.className='page-error';
+      message.textContent=t('此页面暂时无法渲染。');
+      button.type='button';
+      button.textContent=t('重试');
+      button.onclick=event=>{event.stopPropagation();retry();};
+      message.append(button);
+      node.append(message);
+    },
   });
   await view.ready;
   if(!closed)installTouchControls(count,initial);

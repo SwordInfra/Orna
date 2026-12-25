@@ -52,7 +52,7 @@ private struct ProtectedShelfPanel<Content: View>: View {
 struct ShelfView: View {
     @ObservedObject var model: MobileModel
     @State private var panel: ShelfPanel?
-    @State private var pendingRetry: Book?
+    @State private var pendingRetry: (book: Book, source: Book.Source)?
     @Environment(\.scenePhase) private var scenePhase
     @State private var showGrid: Bool?
     @State private var order = ShelfOrder.recent
@@ -61,6 +61,7 @@ struct ShelfView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var needsSync: Bool { model.syncPending || model.syncFailure != nil }
     private var hasAuthors: Bool { model.books.contains { $0.shelfAuthor != nil } }
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var privacyLocked: Bool { scenePhase != .active || model.shielded || model.user == nil }
@@ -87,9 +88,11 @@ struct ShelfView: View {
                 VStack(spacing: 0) {
                     header(wide: wide, width: width)
                     if term.isEmpty && (wide || !searching),
-                       let book = model.books.first(where: { $0.unavailableReason == nil }) {
+                       let book = Book.resumeCandidate(in: model.books) {
                         Button { select(book) } label: {
-                            ResumeCard(model: model, book: book, width: width, opening: model.openingID == book.id)
+                            ResumeCard(model: model, book: book, width: width,
+                                       compact: proxy.size.height < 470 || typeSize.isAccessibilitySize,
+                                       opening: model.openingID == book.id)
                         }
                         .accessibilityLabel("\(book.readAction)，\(book.title)，\(book.shelfCredit)，\(book.pageDescription)")
                         .disabled(model.openingID != nil || model.busy)
@@ -130,7 +133,7 @@ struct ShelfView: View {
                 case .order:
                     OrderSheet(order: $order)
                 case .blocked(let book):
-                    BlockedBookSheet(book: book) { pendingRetry = book }
+                    BlockedBookSheet(book: book) { pendingRetry = (book, $0) }
                 }
             }
         }
@@ -141,6 +144,12 @@ struct ShelfView: View {
             Button("知道了", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
+        }
+        .onChange(of: model.document?.book) { previous, current in
+            guard current == nil, let previous, !privacyLocked,
+                  let book = model.books.first(where: { $0.canResume(previous) }),
+                  book.alternateSource != nil else { return }
+            panel = .blocked(book)
         }
         .onChange(of: privacyLocked) { _, locked in
             guard locked else { return }
@@ -189,7 +198,7 @@ struct ShelfView: View {
                 } label: {
                     OrnaAvatar(user: model.user, size: wide ? 38 : 33)
                         .overlay(alignment: .topTrailing) {
-                            if model.syncPending {
+                            if needsSync {
                                 Circle().fill(.orange).frame(width: 9, height: 9)
                                     .overlay(Circle().stroke(OrnaStyle.background, lineWidth: 1))
                             }
@@ -197,7 +206,7 @@ struct ShelfView: View {
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(model.syncPending ? "账号与外观，有待同步的进度" : "账号与外观")
+                .accessibilityLabel(needsSync ? "账号与外观，有待同步的进度" : "账号与外观")
                 .disabled(model.openingID != nil)
             }
         }
@@ -330,10 +339,10 @@ struct ShelfView: View {
     }
 
     private func retryAfterDismissal() {
-        guard let book = pendingRetry else { return }
+        guard let retry = pendingRetry else { return }
         pendingRetry = nil
         guard !privacyLocked else { return }
-        Task { await model.open(book) }
+        Task { await model.open(retry.book, preferredSource: retry.source) }
     }
 }
 
