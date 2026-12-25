@@ -1,5 +1,6 @@
 import {hasFileSchemeAccess} from '../browser/identity.mjs';
-import {normalizePdfUrl} from '../core.mjs';
+import {describeRecordUrl,normalizePdfUrl} from '../core.mjs';
+import {mimeRecordUrl} from './route.mjs';
 import {pageFromAnchor} from './model.mjs';
 
 export const mimeApi=api=>api.mimeHandler??globalThis.browser?.mimeHandler;
@@ -44,4 +45,15 @@ export function streamAnchor(source,accessId,record,storage){
 export async function notifyReader(runtime,tabId,type){
   try{return await runtime.sendMessage({namespace:'orna-reader',type,tabId});}
   catch{return null;}
+}
+
+// A download endpoint can serve either a website or a PDF. Probe only an
+// ambiguous current tab, never a pasted URL, and never broadcast its URL.
+export async function describeCurrentTab(api,tab,accessId){
+  const target=describeRecordUrl(tab?.url||tab?.pendingUrl);
+  if(target?.kind!=='web'||!accessId||!mimeApi(api)||!Number.isInteger(tab.id)||!mimeRecordUrl(tab,tab.url))return target;
+  const live=await notifyReader(api.runtime,tab.id,'mime-source');
+  if(live?.tabId!==tab.id||live.accessId!==accessId)return target;
+  const url=mimeRecordUrl(tab,live.sourceUrl);
+  return url?{kind:'pdf',url}:target;
 }

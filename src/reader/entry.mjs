@@ -55,7 +55,10 @@ function rememberAnchor(){
 function listenForEnrollment(){
   function respond(message,sender,reply){
     if(sender.id!==chrome.runtime.id||message?.namespace!=='orna-reader'||message.tabId!==stream.tabId)return false;
-    if(message.type==='mime-binding'&&record?.tracked){
+    if(message.type==='mime-source'){
+      const sourceUrl=normalizePdfUrl(stream.source,{allowSuffixlessOnline:true});
+      if(sourceUrl)reply({tabId:stream.tabId,accessId,sourceUrl});
+    }else if(message.type==='mime-binding'&&record?.tracked){
       reply({accessId,recordId:record.recordId,createdAt:record.createdAt});
     }else if(message.type==='mime-enrolled'){
       // Reply before requesting state. The worker serializes library writes.

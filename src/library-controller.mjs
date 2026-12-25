@@ -2,7 +2,7 @@ import {createPdfAnnotations} from './pdf-annotations.mjs';
 import {annotationChannel} from './reader/annotation-bridge.mjs';
 import {scopedReaderAllowed} from './reader/runtime.mjs';
 import {directReaderUrl,parseDirectReader,readerPage,isMimeSender,mimeRecordUrl,createCloudReaderHandoffs} from './reader/route.mjs';
-import {preferOriginal} from './reader/mime.mjs';
+import {describeCurrentTab,preferOriginal} from './reader/mime.mjs';
 import {readerSource,readerPermissionOrigin,switchEnrolledPdf} from './reader/source.mjs';
 import {prepareReadingTick} from './cloud-reading-activity.mjs';
 import {readerForegroundPeriod} from './reader/activity.mjs';
@@ -412,6 +412,20 @@ async function updateKnownTab(tab) {
 }
 
 const directReaderActive=()=>scopedReaderAllowed(chrome.storage.local);
+async function currentEnrollment(message,invalid){
+  const tab=await chrome.tabs.get(message.tabId);
+  const target=await describeCurrentTab(chrome,tab,readerRoute.accessId);
+  if(!target)throw new Error(invalid);
+  if(message.expectedUrl!==undefined&&message.expectedUrl!==target.url||
+     message.expectedKind!==undefined&&message.expectedKind!==target.kind)throw new Error('页面已变化，请刷新后重试。');
+  if(target.kind==='pdf'&&!normalizePdfUrl(target.url)){
+    // The tab may have navigated while waiting for the live MIME frame.
+    await assertActive();
+    const current=await chrome.tabs.get(tab.id);
+    if(mimeRecordUrl(current,target.url)!==target.url)throw new Error('页面已变化，请刷新后重试。');
+  }
+  return {tab,input:{...target,title:deriveRecordTitle(tab,target)}};
+}
 async function handleAction(message,signal,receivedAt=performance.now(),sender) {
   await ready;
   switch (message.type) {
@@ -558,11 +572,8 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       return finish();
     }
     case 'enroll-current': {
-      const tab = await chrome.tabs.get(message.tabId);
-      const input = describeRecordUrl(tab?.url || tab?.pendingUrl);
-      if (!input) throw new Error('当前标签页不支持收藏，请打开网页或 PDF。');
-      if (message.expectedUrl !== undefined && input.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
-      const result=await addBook({...input,title:deriveRecordTitle(tab,input)},message.shelfId);
+      const {tab,input}=await currentEnrollment(message,'当前标签页不支持收藏，请打开网页或 PDF。');
+      const result=await addBook(input,message.shelfId);
       return {...result,readerOpened:await openEnrolledReader(tab,result.book)};
     }
     case 'enroll-link': {
@@ -652,11 +663,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         if (descriptor.url.startsWith('file:') && !await hasFileSchemeAccess(chrome)) throw new Error('请在浏览器扩展详情中开启「允许访问文件网址」。');
         input = { ...descriptor, title: message.title };
       } else {
-        const tab = currentTab=await chrome.tabs.get(message.tabId);
-        const descriptor = describeRecordUrl(tab?.url || tab?.pendingUrl);
-        if (!descriptor) throw new Error('当前标签页不支持收藏，类别和记录均未创建。');
-        if (message.expectedUrl !== undefined && descriptor.url !== message.expectedUrl) throw new Error('页面已变化，请刷新后重试。');
-        input = { ...descriptor, title: deriveRecordTitle(tab, descriptor) };
+        ({tab:currentTab,input}=await currentEnrollment(message,'当前标签页不支持收藏，类别和记录均未创建。'));
       }
       const category = stampCategoryName({ id: crypto.randomUUID(), name });
       const result = await addBook(input,null,category);

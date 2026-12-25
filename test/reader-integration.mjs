@@ -39,7 +39,7 @@ const server=createServer((req,res)=>{
     const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
     finishCloudDownload=()=>res.end(pdf.subarray(half));return;
   }
-  if(req.url.startsWith('/book.pdf')){bookDownloads++;res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url.startsWith('/book.pdf')||req.url==='/download?guest=1'){bookDownloads++;res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
   if(req.url.startsWith('/api/orna/v1/annotations/'))annotationRequests++;
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
@@ -125,7 +125,8 @@ try{
   const handler='(chrome.mimeHandler??globalThis.browser?.mimeHandler)';
   assert.equal(await ctl(handler+".getMimeHandlerOptions('application/pdf').then(o=>o.enabled!==false)"),true,'PDF handling is active after install');
   assert.equal(await allowed(),true,'guest reading is available');
-  const guestUrl=url+'?guest=1';
+  // The server identifies this PDF by MIME type alone.
+  const guestUrl=origin+'/download?guest=1';
   await send('Target.createTarget',{url:guestUrl+'#page=4'});
   const guestTab=await nativeTab(guestUrl+'#page=4');
   const guestFrame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url==='chrome-extension://'+extension.id+'/src/reader/reader.html'),'guest MIME target');
@@ -136,6 +137,7 @@ try{
   assert.equal(await guestBook(),undefined,'opening a PDF never enrolls it');
   const save=await action('enroll-current',{tabId:guestTab.id,expectedUrl:guestUrl,shelfId:'reading'});
   assert.ok(save.ok&&save.readerOpened,JSON.stringify(save));
+  assert.equal(save.book.kind,'pdf','the live handler identifies a PDF without a filename extension');
   await wait(async()=>(await guestBook())?.progress?.page===4,'save in place without losing the page');
   assert.equal(await ctl('chrome.tabs.get('+guestTab.id+').then(t=>t.url)'),guestUrl+'#page=4');
   assert.equal((await action('open-record',{bookId:save.book.id})).timings.reusedTab,true);

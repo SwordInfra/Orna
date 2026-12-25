@@ -43,3 +43,26 @@ test('link mode cannot be clicked before the popup has registered its handlers',
   const html=await readFile('src/popup.html','utf8');
   assert.match(html,/<button id="add-mode-toggle"[^>]*\bdisabled\b/);
 });
+
+test('a suffixless stream preview keeps the PDF identity on submit and never affects pasted URLs',async()=>{
+  const url='https://example.test/download?id=42';
+  const tab={id:7,url:url+'#page=8'};
+  const messages=[];
+  const api={mimeHandler:{},runtime:{sendMessage:async message=>{
+    messages.push(message);
+    return {tabId:tab.id,accessId:'test',sourceUrl:url};
+  }}};
+  const {describeCurrentTab}=await import('../src/reader/mime.mjs');
+  const target=await describeCurrentTab(api,tab,'test');
+  assert.deepEqual(target,{kind:'pdf',url});
+  for(const category of ['reading',NEW_CATEGORY]){
+    const action=buildAddAction({mode:'current',target,tabId:tab.id,category,name:'Papers'});
+    assert.equal(action.params.expectedUrl,url);
+    assert.equal(action.params.expectedKind,'pdf');
+    assert.equal(action.params.url,undefined);
+  }
+  assert.equal(resolveAddTarget({mode:'link',tab,url}).kind,'web');
+  assert.equal((await describeCurrentTab(api,{...tab,url:'https://example.test/book.pdf'},'test')).kind,'pdf');
+  assert.equal(await describeCurrentTab(api,{...tab,url:'chrome://extensions'},'test'),null);
+  assert.deepEqual(messages,[{namespace:'orna-reader',type:'mime-source',tabId:tab.id}]);
+});

@@ -31,7 +31,7 @@ async function fixture(t,status){
     const sender={id:'test',url:browser.runtime.getURL('src/popup.html')};
     for(const fn of listeners)fn({namespace,type,accessId:'test',...params},sender,resolve);
   });
-  return {send,data,reads,writes,storage,installed};
+  return {send,data,reads,writes,storage,installed,browser};
 }
 
 test('PDF enrollment writes only the new record and an optional new category',async t=>{
@@ -48,6 +48,53 @@ test('PDF enrollment writes only the new record and an optional new category',as
     assert.equal(reads.filter(k=>k===BOOK_INDEX||k.startsWith('book:old')).length,0);
     assert.deepEqual(writes[0].sort(),[bookKey(response.book.id),...(create?['shelves']:[])].sort());
   }
+});
+
+test('both current-tab actions save a live suffixless MIME stream as a PDF and bind it without navigation',async t=>{
+  const url='https://example.test/download?id=9';
+  for(const type of ['enroll-current','create-category-and-enroll']){
+    const {send,browser}=await fixture(t);
+    const messages=[];
+    browser.tabs.get=async()=>({...tab,url:url+'#page=7'});
+    browser.mimeHandler={getMimeHandlerOptions:async()=>({enabled:true})};
+    browser.runtime.sendMessage=async message=>{
+      messages.push(message);
+      return message.type==='mime-source'?{tabId:tab.id,accessId:'test',sourceUrl:url}:{accepted:true};
+    };
+    const result=await send(type,{tabId:tab.id,expectedUrl:url,name:'Papers'});
+    assert.equal(result.added,true,result.error);
+    assert.equal(result.book.kind,'pdf');
+    assert.equal(result.book.url,url);
+    assert.equal(result.book.shelfId,type==='enroll-current'?'reading':result.category.id);
+    assert.equal(result.readerOpened,true);
+    assert.deepEqual(messages,['mime-source','mime-enrolled'].map(type=>({namespace:'orna-reader',type,tabId:tab.id})));
+  }
+});
+
+test('a live MIME tab and session are required for suffixless PDFs, including after a popup preview',async t=>{
+  const url='https://example.test/download?id=9';
+  const live={tabId:tab.id,accessId:'test',sourceUrl:url};
+  for(const mismatch of [{tabId:99},{accessId:'prior'},{sourceUrl:url+'0'},{sourceUrl:'blob:capability'}]){
+    const {send,browser,writes}=await fixture(t);
+    browser.tabs.get=async()=>({...tab,url});
+    browser.mimeHandler={};
+    browser.runtime.sendMessage=async()=>({...live,...mismatch});
+    const result=await send('create-category-and-enroll',{tabId:tab.id,name:'Papers',expectedUrl:url,expectedKind:'pdf'});
+    assert.equal(result.ok,false);
+    assert.deepEqual(writes,[]);
+    const unverified=await send('enroll-current',{tabId:tab.id,kind:'pdf',sourceUrl:url});
+    assert.equal(unverified.book.kind,'web');
+  }
+  const {send,browser,writes}=await fixture(t);
+  let current={...tab,url};
+  browser.tabs.get=async()=>current;
+  browser.mimeHandler={};
+  browser.runtime.sendMessage=async()=>{current={...current,pendingUrl:'https://example.test/other'};return live;};
+  const changed=await send('enroll-current',{tabId:tab.id,expectedUrl:url});
+  assert.equal(changed.ok,false);
+  assert.deepEqual(writes,[]);
+  const pasted=await send('enroll-link',{url,kind:'pdf',tabId:tab.id,sourceUrl:url});
+  assert.equal(pasted.book.kind,'web');
 });
 
 test('duplicate add and category move read only the matching record and preserve its progress',async t=>{

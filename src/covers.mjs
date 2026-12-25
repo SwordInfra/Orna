@@ -42,7 +42,7 @@ export async function ensureCover(book, { permissionChecked = false, onPageCount
       throw new Error('未授权读取 PDF；请在「设置 → 访问权限」中授权，或开启本地文件访问权限。');
     }
     const data = await readPdfData(sourceUrl,{onProgress,credentials:cloudSource?'omit':'include',signal});
-    // Keep the native reader untouched; PDF.js runs only on a transient copy for thumbnailing.
+    // Generate the thumbnail from a separate copy without disturbing the open document.
     signal?.throwIfAborted();
     const task = getDocument({
       data, isEvalSupported: false, useSystemFonts: true,
