@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
-import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
+import {createIndexedLibrary,openLibraryDatabase} from '../src/indexeddb-library.mjs';
 import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
 import {libraryStorageKey,LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
 import {createRecordStore,BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
 import {createAccountLibraryServices} from '../src/account-library-services.mjs';
-import {LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {LIBRARY_KEY,libraryKey,payload} from '../src/cloud-library.mjs';
 
 const book=(id,extra={})=>({id,title:id,url:'https://example.invalid/'+id+'.pdf',tracked:true,shelfId:'reading',...extra});
 function lockManager(){
@@ -318,4 +318,99 @@ test('checkpoint writes alone do not advance the UI revision or produce library 
   assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
   assert.equal(await lease.revision(),revision);
   assert.deepEqual(events,[]);
+});
+
+async function restoreFixture(t){
+  const f=await fixture(),events=[];
+  t.after(()=>f.db.close());
+  async function login(id){
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id}};
+    f.data[ACCOUNT_EPOCH_KEY]=crypto.randomUUID();
+    const lease=await openRoutedAccountLibrary(f.raw,{db:f.db,locks:f.locks,keyRange:IDBKeyRange,onCommitted:e=>events.push(e)});
+    await lease.migrate();
+    return lease;
+  }
+  const pages=owner=>new Promise((resolve,reject)=>{
+    const req=f.db.transaction('state').objectStore('state').count(IDBKeyRange.bound([owner,'catalogPage'],[owner,'catalogPage',[]]));
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  });
+  return {...f,login,pages,events};
+}
+async function restorePage(id,expectedLibraryRevision=0,userId='A'){
+  const after=expectedLibraryRevision*10,cursor=after+10;
+  const item=book(id),p=payload(item),key=await libraryKey(userId,p);
+  const known={[key]:{key,payload:p,sequence:cursor,revision:1,mutation_id:crypto.randomUUID(),updated_at:1}};
+  return {expectedLibraryRevision,books:[item],shelves:[{id:'reading',name:'Reading'}],after,
+    catalog:{userId,mode:'orna_cloud',consentRequired:false,metadataSupported:true,settingsUpdatedAt:1,cursor,known,deletes:{},pending:{}}};
+}
+
+test('restore pages reopen as one catalog and notify only the new records until a normal write compacts them',async t=>{
+  const f=await restoreFixture(t),lease=await f.login('A');
+  const one=await restorePage('a'),two=await restorePage('b',1);
+  assert.equal(await lease.commitCatalogPage(one),1);
+  f.events.length=0;
+  assert.equal(await lease.commitCatalogPage(two),2);
+  assert.equal(f.events.length,1);
+  const {changes}=f.events[0];
+  assert.deepEqual(changes[bookKey('b')].newValue,two.books[0]);
+  assert.equal(changes[bookKey('a')],undefined);
+  assert.equal(changes[BOOK_INDEX],undefined);
+  assert.deepEqual(changes[LIBRARY_KEY],{});
+  const resumed=await f.open(),library=createIndexedLibrary(f.db,resumed,{keyRange:IDBKeyRange});
+  const full={...two.catalog,known:{...one.catalog.known,...two.catalog.known}};
+  assert.equal(await f.pages(lease.owner),2);
+  assert.deepEqual(await resumed.catalogCheckpoint(),{libraryRevision:2});
+  assert.deepEqual(await resumed.readSnapshot([LIBRARY_KEY,'shelves']),{books:[...one.books,...two.books],shelves:two.shelves,[LIBRARY_KEY]:full});
+  assert.deepEqual(await library.getMetadata([LIBRARY_KEY]),{[LIBRARY_KEY]:full});
+  assert.equal((await library.query()).total,2);
+  await resumed.set({[LIBRARY_KEY]:full},synced(2));
+  assert.equal(await f.pages(lease.owner),0);
+  assert.deepEqual(await resumed.get(LIBRARY_KEY),{[LIBRARY_KEY]:full});
+  assert.equal((await resumed.catalogCheckpoint()).syncedRevision,2);
+  const next=await restorePage('c',2);
+  await resumed.commitCatalogPage(next);
+  assert.deepEqual(await resumed.get(LIBRARY_KEY),{[LIBRARY_KEY]:{...next.catalog,known:{...full.known,...next.catalog.known}}});
+});
+
+test('a failed restore page cannot advance records, cursor, counts, revisions or notifications',async t=>{
+  const f=await restoreFixture(t),lease=await f.login('A');
+  const one=await restorePage('a'),two=await restorePage('b',1);
+  await lease.commitCatalogPage(one);
+  two.shelves[0].name='Updated';
+  const revision=await lease.revision();
+  f.events.length=0;
+  const {IDBObjectStore}=await import('fake-indexeddb'),add=IDBObjectStore.prototype.add;
+  const fault=t.mock.method(IDBObjectStore.prototype,'add',function(value,key){
+    if(this.name==='state'&&key?.[1]==='catalogPage')throw new DOMException('Quota','QuotaExceededError');
+    return add.apply(this,arguments);
+  });
+  await assert.rejects(lease.commitCatalogPage(two),{name:'QuotaExceededError'});
+  fault.mock.restore();
+  await assert.rejects(lease.commitCatalogPage({...two,expectedLibraryRevision:0}),/Library revision changed/);
+  await assert.rejects(lease.commitCatalogPage({...two,after:0}),/cursor/i);
+  await assert.rejects(lease.commitCatalogPage({...two,books:[{...two.books[0],id:'a'}]}));
+  assert.deepEqual(await lease.readSnapshot([LIBRARY_KEY,'shelves']),{books:one.books,shelves:one.shelves,[LIBRARY_KEY]:one.catalog});
+  assert.equal((await createIndexedLibrary(f.db,lease,{keyRange:IDBKeyRange}).query()).total,1);
+  assert.equal(await lease.revision(),revision);
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:1});
+  assert.deepEqual(f.events,[]);
+  assert.equal(await lease.commitCatalogPage(two),2);
+});
+
+test('only the active account can append its restore pages and clearing one catalog preserves the other',async t=>{
+  const f=await restoreFixture(t),guest=await f.open(),a=await restorePage('a'),b=await restorePage('b',0,'B');
+  await guest.migrate();
+  await assert.rejects(guest.commitCatalogPage(a));
+  const first=await f.login('A');
+  await assert.rejects(first.commitCatalogPage(b));
+  await first.commitCatalogPage(a);
+  const second=await f.login('B');
+  await assert.rejects(first.commitCatalogPage(await restorePage('next',1)),/scope/i);
+  await second.commitCatalogPage(b);
+  assert.deepEqual(await second.get(LIBRARY_KEY),{[LIBRARY_KEY]:b.catalog});
+  await second.remove(LIBRARY_KEY);
+  assert.equal(await f.pages(second.owner),0);
+  assert.deepEqual(await second.get(LIBRARY_KEY),{});
+  assert.equal(await f.pages(first.owner),1);
+  assert.deepEqual(await (await f.login('A')).get(LIBRARY_KEY),{[LIBRARY_KEY]:a.catalog});
 });

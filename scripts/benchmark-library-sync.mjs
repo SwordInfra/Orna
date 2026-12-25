@@ -1,7 +1,7 @@
 // Local synthetic run. BENCH_RECORDS=100,500 node scripts/benchmark-library-sync.mjs
-// Reads and writes are counted at the storage API, not inside IDB transactions.
+// Count storage calls and the IDB work behind them separately.
 import assert from 'node:assert/strict';
-import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
+import {IDBFactory,IDBKeyRange,IDBIndex,IDBObjectStore} from 'fake-indexeddb';
 import {integers} from './benchmark-report.mjs';
 import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
 import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
@@ -13,6 +13,52 @@ import {createCloudPdfMetadata} from '../src/cloud-pdf-metadata.mjs';
 
 const userId='bench',mode='orna_cloud',scope='local-test-only';
 const sizes=integers(process.env.BENCH_RECORDS||'100,500,1000,5000',{min:1,max:5000});
+// Measure actual request sizes, including reads issued internally by a write.
+// Scope the hooks to one phase so setup and result checks stay outside it.
+function monitorStorage(stats){
+  const index=IDBIndex.prototype,store=IDBObjectStore.prototype;
+  const {getAll}=index,{put,add,get,getAll:getMany}=store;
+  const count=value=>Object.keys(value?.known??{}).length;
+  index.getAll=function(...args){
+    const request=getAll.apply(this,args);
+    if(this.name==='membership'){
+      stats.membershipReads++;
+      request.addEventListener('success',()=>{stats.membershipRows+=request.result.length;});
+    }
+    return request;
+  };
+  const read=method=>function(query){
+    const request=method.apply(this,arguments);
+    const key=query?.lower??query;
+    const pages=this.name==='state'&&key?.[1]==='catalogPage';
+    const catalog=this.name==='metadata'&&key?.[1]===LIBRARY_KEY;
+    if(pages||catalog){
+      if(pages)stats.pageReads++;
+      else stats.idbCatalogReads++;
+      request.addEventListener('success',()=>{
+        const rows=method===get?[request.result]:request.result;
+        for(const row of rows){
+          if(pages)stats.pageRowsRead+=count(row);
+          else stats.knownRowsRead+=count(row?.value);
+        }
+      });
+    }
+    return request;
+  };
+  const record=method=>function(value,key){
+    if(this.name==='metadata'&&value.key===LIBRARY_KEY){
+      stats.catalogWrites++;
+      stats.knownRowsWritten+=count(value.value);
+    }
+    if(this.name==='state'&&key?.[1]==='catalogPage')stats.pageRowsWritten+=count(value);
+    return method.apply(this,arguments);
+  };
+  store.get=read(get);
+  store.getAll=read(getMany);
+  store.put=record(put);
+  store.add=record(add);
+  return ()=>{index.getAll=getAll;store.get=get;store.getAll=getMany;store.put=put;store.add=add;};
+}
 async function run(db,n){
   const profile={[LIBRARY_LAYOUT_KEY]:{version:1},[ACCOUNT_EPOCH_KEY]:'session',
     [ACCOUNT_KEY]:{user:{id:userId},token:'a'.repeat(43),expiresAt:Date.now()+3600000}};
@@ -23,11 +69,14 @@ async function run(db,n){
   await lease.set({ornaCloudProgressV1:{userId,mode,settingsScope:scope},shelves:[{id:'reading',name:'default'}]});
   let stats;
   async function measure(phase,fn){
-    stats={node:process.version,backend:'fake-indexeddb',phase,n,digests:0,checkpointReads:0,catalogReads:0,scans:0,bookReads:0,writes:0,api:0,pushes:0};
+    stats={node:process.version,backend:'fake-indexeddb',phase,n,digests:0,checkpointReads:0,catalogReads:0,scans:0,bookReads:0,writes:0,api:0,pushes:0,
+      membershipReads:0,membershipRows:0,idbCatalogReads:0,knownRowsRead:0,catalogWrites:0,knownRowsWritten:0,
+      pageReads:0,pageRowsRead:0,pageWrites:0,pageRowsWritten:0};
+    const restoreStorage=monitorStorage(stats);
     const original=crypto.subtle.digest;
     crypto.subtle.digest=(...args)=>{stats.digests++;return original.apply(crypto.subtle,args);};
     const start=performance.now();
-    try{await fn();}finally{crypto.subtle.digest=original;}
+    try{await fn();}finally{crypto.subtle.digest=original;restoreStorage();}
     stats.ms=+(performance.now()-start).toFixed(2);
     console.log(JSON.stringify(stats));
     const result=stats;stats=null;return result;
@@ -56,6 +105,10 @@ async function run(db,n){
   if(lease.catalogCheckpoint)storage.catalogCheckpoint=()=>{
     if(stats)stats.checkpointReads++;
     return lease.catalogCheckpoint();
+  };
+  if(lease.commitCatalogPage)storage.commitCatalogPage=(...args)=>{
+    if(stats){stats.writes++;stats.pageWrites++;}
+    return lease.commitCatalogPage(...args);
   };
   const rows=[];
   for(let i=0;i<n;i++){

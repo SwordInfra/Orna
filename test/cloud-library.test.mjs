@@ -782,3 +782,125 @@ test('a remote deletion racing a single dirty record leaves all unrelated record
   await d.sync({request:once});await d.sync();
   assert.deepEqual((await d.store.list()).books.map(b=>b.id),[keep.id]);
 });
+
+test('paginated restore batches final PDF data without rereading past pages',async t=>{
+  const f=fixture(),books=Array.from({length:81},(_,i)=>book('https://example.test/many-'+i+'.pdf'));
+  await f.device({books,shelves:[...base().shelves,category]}).sync({consent:true});
+  for(const row of f.accounts.get('a').rows.values()){
+    if(row.payload.kind==='record')row.pdf_metadata={page_count:42,cover_id:crypto.randomUUID()};
+  }
+  const d=await indexedDevice(t,f);
+  const {IDBIndex,IDBObjectStore}=await import('fake-indexeddb');
+  const getAll=IDBIndex.prototype.getAll,put=IDBObjectStore.prototype.put;
+  let membershipScans=0,catalogRowsWritten=0;
+  const add=IDBObjectStore.prototype.add;
+  let pending=0,peak=0;
+  t.mock.method(IDBObjectStore.prototype,'add',function(...args){
+    const request=add.apply(this,args);
+    if(this.name==='records'){
+      peak=Math.max(peak,++pending);
+      request.addEventListener('success',()=>pending--);
+    }
+    return request;
+  });
+  t.mock.method(IDBIndex.prototype,'getAll',function(...args){
+    if(this.name==='membership')membershipScans++;
+    return getAll.apply(this,args);
+  });
+  t.mock.method(IDBObjectStore.prototype,'put',function(value,...args){
+    if(this.name==='metadata'&&value.key===LIBRARY_KEY)catalogRowsWritten+=Object.keys(value.value.known).length;
+    return put.call(this,value,...args);
+  });
+  await d.sync();
+  assert.equal(membershipScans,1,'only the initial local snapshot may read membership');
+  assert.equal(catalogRowsWritten,82,'compact the catalog just once');
+  assert.equal(peak,20,'queue one page of inserts at a time');
+  const restored=await d.store.list(['shelves',LIBRARY_KEY]);
+  assert.deepEqual(restored.books.map(b=>b.url),books.map(b=>b.url));
+  assert.equal(restored[LIBRARY_KEY].cursor,82);
+  assert.ok(restored.books.every(b=>b.pdfMetadata.pageCount===42&&b.cloudPdfMetadata.coverId&&b.shelfId===category.id));
+  assert.equal(restored.shelves.find(s=>s.id===category.id).name,category.name);
+});
+
+test('crash between pages, a local edit and a newer remote edit all survive resume',async t=>{
+  const f=fixture(),books=Array.from({length:65},(_,i)=>book('https://example.test/resume-'+i+'.pdf',{shelfId:'reading'}));
+  const peer=f.device({...base(),books});
+  await peer.sync({consent:true});
+  const d=await indexedDevice(t,f);
+  await assert.rejects(d.sync({request:(op,body)=>{
+    if(body.after===40)throw Error('disconnect');return f.request('a',op,body);
+  }}),/disconnect/);
+  const first=await d.store.list([LIBRARY_KEY]);
+  assert.equal(first[LIBRARY_KEY].cursor,40);
+  assert.equal(Object.keys(first[LIBRARY_KEY].known).length,40);
+  const saved=first.books[0];
+  await d.store.update({...saved,title:'Offline rename'},saved);
+  peer.data.books[0].readingStatus='finished';await peer.sync();
+  f.calls.length=0;await d.sync();
+  assert.equal(f.calls[0].body.after,40);
+  const restored=await d.store.list([LIBRARY_KEY]);
+  assert.equal(restored.books.length,65);
+  assert.equal(restored.books[0].id,saved.id);
+  assert.equal(restored.books[0].title,'Offline rename');
+  assert.equal(restored.books[0].readingStatus,'finished');
+  assert.equal(Object.keys(restored[LIBRARY_KEY].known).length,65);
+  await peer.sync();
+  assert.equal(peer.data.books[0].title,'Offline rename');
+});
+
+test('a reset server cursor supersedes an interrupted restore and preserves local records',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const books=Array.from({length:21},(_,i)=>book('https://example.test/reset-'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  await assert.rejects(d.sync({request:(op,body)=>{
+    if(body.after===20)throw Error('disconnect');
+    return f.request('a',op,body);
+  }}),/disconnect/);
+  f.accounts.delete('a');
+  await f.device({...base(),books:[books[20]]}).sync({consent:true});
+  f.calls.length=0;
+  await d.sync();
+  assert.deepEqual(f.calls.slice(0,2).map(c=>c.body.after),[20,0]);
+  await d.sync();
+  const restored=await d.store.list([LIBRARY_KEY]);
+  assert.deepEqual(restored.books.map(b=>b.url),books.map(b=>b.url));
+  assert.equal(restored[LIBRARY_KEY].cursor,21);
+  assert.equal(Object.keys(restored[LIBRARY_KEY].known).length,21);
+});
+
+test('a legacy local PDF gets a durable cloud identity before a new remote page commits',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const books=Array.from({length:21},(_,i)=>book('https://example.test/normal-'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  const legacy=book('file:///local.pdf',{id:'legacy',type:'local',shelfId:'reading'});
+  await d.store.replace([legacy]);
+  await assert.rejects(d.sync({request:(op,body)=>{
+    if(body.after===20)throw Error('disconnect');
+    return f.request('a',op,body);
+  }}),/disconnect/);
+  const saved=await d.store.get('legacy');
+  assert.ok(saved.cloudLocalId);
+  await d.sync();
+  assert.equal((await d.store.get('legacy')).cloudLocalId,saved.cloudLocalId);
+  assert.equal((await d.store.list()).books.length,22);
+});
+
+test('restore validates one page concurrently and rejects a bad identity before committing any row',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const books=Array.from({length:21},(_,i)=>book('https://example.test/verify-'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  const digest=crypto.subtle.digest;
+  let pending=0,peak=0;
+  t.mock.method(crypto.subtle,'digest',async(...args)=>{
+    peak=Math.max(peak,++pending);
+    try{return await digest(...args);}finally{pending--;}
+  });
+  await assert.rejects(d.sync({request:async(op,body)=>{
+    const page=await f.request('a',op,body);
+    page.records[19].payload.url=page.records[0].payload.url;
+    return page;
+  }}),/Invalid library identity/);
+  assert.equal((await d.store.list()).books.length,0);
+  assert.deepEqual(await d.storage.get(LIBRARY_KEY),{});
+  assert.equal(peak,19,'share the first identity check and stay within the page');
+});

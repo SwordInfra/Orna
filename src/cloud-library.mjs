@@ -100,7 +100,8 @@ function keyResolver(user,known={}){
   }
   return async p=>{
     const id=token(p);
-    if(!cache.has(id))cache.set(id,await libraryKey(user,p));
+    // Share in-flight identity checks within a page.
+    if(!cache.has(id))cache.set(id,libraryKey(user,p));
     return cache.get(id);
   };
 }
@@ -162,7 +163,8 @@ export function createCloudLibrary(storage){
       (checkpoint.syncedRevision===revision)===(checkpoint.dirtyIds.length===0);
     const readState=async()=>(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
     let state=incremental?checkpoint:await readState();
-    if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
+    let replaceBaseline=!!state&&state.userId!==userId;
+    if(replaceBaseline&&!attach)return {accountChanged:true};
     if(mode!=='orna_cloud'){
       if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,...(pauseMode(state.mode)&&pauseMode(mode)?{}:{deletes:{},pending:{}})}});
       return {};
@@ -176,6 +178,7 @@ export function createCloudLibrary(storage){
     catch(error){
       if(error.code!=='invalid_cursor'||state.cursor===0)throw error;
       incremental=false;
+      replaceBaseline=true;
       state=fresh(userId);
       page=await call('list',{after:0});
     }
@@ -212,7 +215,7 @@ export function createCloudLibrary(storage){
     if(page.pdf_metadata_supported===true&&!state.metadataSupported){
       // Replay on metadata support upgrades without losing pending edits.
       incremental=false;
-      if(state.cursor>0){state.cursor=0;page=await call('list',{after:0});}
+      if(state.cursor>0){replaceBaseline=true;state.cursor=0;page=await call('list',{after:0});}
       state.metadataSupported=true;
     }
     const keyFor=keyResolver(userId,state.known);
@@ -246,6 +249,7 @@ export function createCloudLibrary(storage){
       if(b.type==='local'&&!uuid(b.cloudLocalId))next={...next,cloudLocalId:uuid(b.id)?b.id:crypto.randomUUID()};
       return next;
     });
+    if(books.some((b,i)=>b!==persistedBooks[i]))replaceBaseline=true;
     const project=()=>entries(keyFor,books,subset?[]:shelves);
     let local=await project(),reindex=false;
     const apply=(row,{mergeLocal=false}={})=>{
@@ -362,9 +366,18 @@ export function createCloudLibrary(storage){
     let count=0;
     while(true){
       if(!Array.isArray(page.records)||page.records.length>20||!counter(page.next_cursor)||page.next_cursor<state.cursor||typeof page.has_more!=='boolean'||(page.has_more&&!page.records.length))throw Error('Invalid library page');
-      let cursor=state.cursor;
-      for(const raw of page.records){
-        const row=await validateRow(keyFor,raw);
+      // For a page of entirely new keys, apply() and applyMetadata() only
+      // need the current page. Keep the full key index for conflict detection.
+      const after=state.cursor;
+      const rows=await Promise.all(page.records.map(raw=>validateRow(keyFor,raw)));
+      const appendOnly=checkpoint&&storage.commitCatalogPage&&!subset&&!replaceBaseline&&rows.length&&
+        !Object.keys(state.deletes).length&&!Object.keys(state.pending).length&&
+        rows.every(r=>r.payload&&!local.has(r.key)&&!state.known[r.key])&&
+        new Set(rows.map(r=>r.key)).size===rows.length;
+      const prior=appendOnly?books:null;
+      if(appendOnly)books=[];
+      let cursor=after;
+      for(const row of rows){
         if(row.sequence<=cursor||row.sequence>page.next_cursor)throw Error('Invalid library cursor');
         cursor=row.sequence;
         const previous=state.known[row.key],pending=state.pending[row.key],intent=state.deletes[row.key];
@@ -389,7 +402,16 @@ export function createCloudLibrary(storage){
       if(page.next_cursor!==cursor)throw Error('Invalid library cursor');
       state.cursor=cursor;
       // Persist each page and its cursor together; an interrupted worker can resume.
-      if(page.records.length)await save({books,shelves});
+      if(appendOnly){
+        const known=Object.fromEntries(rows.map(row=>[row.key,row]));
+        await check();
+        revision=await storage.commitCatalogPage({expectedLibraryRevision:revision,after,books,shelves,catalog:{...state,known}});
+        prior.push(...books);
+        books=persistedBooks=prior;
+      }else if(page.records.length){
+        await save({books,shelves});
+        replaceBaseline=false;
+      }
       if(!page.has_more)break;
       // apply() already maintains the key index. Reconcile exceptional
       // membership changes (including historical duplicate keys) at boundaries.

@@ -32,16 +32,62 @@ and covers. With all entries complete it skips local books and network calls.
 Missing values may require one local scan. Uploads recheck the source and
 account. Cover downloads, PDF transfers and reading-progress sync run separately.
 
+## Restoring a new device
+
+For a page of up to 20 distinct new keys, the client validates the rows
+concurrently and updates the in-memory source index. It queues the new books
+together in one IndexedDB transaction with their order, counts, categories,
+catalog rows and cursor. An insert collision, stale revision or wrong starting
+cursor aborts the page. Notifications carry the new books and a catalog
+invalidation. There is no growing membership array in these notifications.
+
+The existing state store holds temporary pages by account and cursor. Readers
+combine them with the last saved catalog and check that the cursors connect.
+After a restart the client can resume at the last committed cursor. A normal
+catalog save folds the pages into one value and removes them atomically.
+Existing keys, deletions, pending writes and local ID migrations use the
+ordinary reconciliation path. A cursor reset replaces the old baseline before
+appends resume. Only a completed reconciliation can mark the account clean.
+
 ## Reproduce
 
 Run `npm ci` and `node scripts/benchmark-library-sync.mjs`. To select sizes,
-use `BENCH_RECORDS=100,500 node scripts/benchmark-library-sync.mjs`. To compare
-with the parent, copy just the benchmark script to a checkout of `753246f`.
+use `BENCH_RECORDS=100,500 node scripts/benchmark-library-sync.mjs`. Copy the current
+benchmark script to a checkout of `c887b47` to measure the previous page writes,
+or to `753246f` to compare with the original client.
 Each run uses synthetic URLs, a disposable account, the production storage
 router, fake-indexeddb and an in-process server with 20 records per page.
 A fresh sync client starts each phase. No live credentials or user data are used.
 
-### Results
+### Initial restore before and after page appends
+
+The paired values compare `c887b47` with page appends on Node
+24.24.0. The script counts IndexedDB requests inside the storage router,
+including reads made during a write. Each duration is a single sample.
+
+| Books | Restore (ms) | Membership reads | Membership rows returned | Catalog rows written, including temporary pages |
+|---:|---:|---:|---:|---:|
+| 100 | 144.99 → 37.85 | 11 → 1 | 500 → 0 | 400 → 200 |
+| 500 | 513.87 → 116.05 | 51 → 1 | 12,500 → 0 | 7,000 → 1,000 |
+| 1,000 | 1,429.06 → 380.05 | 101 → 1 | 50,000 → 0 | 26,500 → 2,000 |
+| 5,000 | 30,859.86 → 1,502.02 | 501 → 1 | 1,250,000 → 0 | 632,500 → 10,000 |
+
+The one membership read sees an empty local account. For 5,000 books, both
+versions still fetch and commit 250 pages and perform one final save. Each
+catalog entry is now written once in a page and once in the final catalog.
+An unchanged sync still performs two checkpoint reads, one server request,
+zero digests and zero catalog or record reads and writes.
+
+In an isolated headless Chromium 149 page using the production IndexedDB
+router, median restore time across three runs per version fell from 45.40 s
+to 10.24 s for 5,000 synthetic online PDFs. After closing and reopening the
+database, the first unchanged pull took 2.8 ms at the median. Each run ended
+with the expected 5,001 books after adding and renaming a local PDF. The
+server was simulated. These figures exclude network latency, the background
+scheduler, the open library view's own refreshes, and separate progress,
+cover and PDF transfers.
+
+### Earlier results for revision checks and key reuse (753246f → c887b47)
 
 Node 24.24.0, Linux. Each cell shows one baseline and one candidate sample in
 milliseconds. Timings vary with host load. API counters measure calls at the
@@ -65,5 +111,6 @@ The idle catalog path used two checkpoint reads, one incremental server call
 and zero full reads or writes. An ordinary rename used zero digests. An
 enrollment used one. Both read one book and wrote twice, once before the push
 and once on acknowledgement. The 100-book restore was slower in this sample.
-Large restores still compare membership per page. A changed sync still reads
-and saves the account's catalog blob, so its cost can grow with library size.
+At this stage large restores still compared membership per page. Even after
+the page optimization a local edit that requires a push reads and saves the
+account's catalog, so that cost can still grow with library size.

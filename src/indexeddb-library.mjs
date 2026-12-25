@@ -199,6 +199,24 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
     if(expected!==undefined&&expected!==checkpoint.libraryRevision)throw Error('Library revision changed');
     return checkpoint;
   }
+  // Pending restore pages belong to the same account and transaction as
+  // the books. A normal catalog reader always sees a single logical value.
+  const pageRange=()=>range([owner,'catalogPage']);
+  async function readMetadata(state,meta,key){
+    const stored=request(meta.get([owner,key]));
+    if(key!==LIBRARY_KEY)return stored;
+    const [base,pages]=await Promise.all([stored,request(state.getAll(pageRange()))]);
+    if(!pages.length)return base;
+    let cursor=base?.value?.cursor??0;
+    const known=base?.value?.known??{};
+    for(const page of pages){
+      if(page.after!==cursor||owner!=='account:'+page.userId)throw Error('Invalid catalog page chain');
+      Object.assign(known,page.known);
+      cursor=page.cursor;
+    }
+    const {after,...header}=pages.at(-1);
+    return {owner,key,value:{...header,known}};
+  }
   async function trackedRow(records,raw){
     const alias=cloudReaderPath(raw);
     const index=records.index(alias?'readerAddress':'address');
@@ -221,11 +239,11 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       if(migration?.phase==='copied')throw Error('Library migration awaiting cutover');
       const revision=await readRevision(state);
       const {puts,deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds,sync,
-        loaded,loadedMeta,result}=await plan(records,meta);
+        loaded,loadedMeta,result,page}=await plan(records,meta,state);
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw Error('Library revision changed');
       let checkpoint=sync&&await readCheckpoint(state,sync.expectedLibraryRevision);
-      let full=!sync&&metaKeys.includes(LIBRARY_KEY);
+      let full=!!page||(!sync&&metaKeys.includes(LIBRARY_KEY));
       const dirty=new Set();
       const ids=[...puts.map(b=>b.id),...deletes];
       const previous=loaded??await Promise.all(ids.map(id=>request(records.get([owner,id]))));
@@ -235,6 +253,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         counts??=(await request(state.get(stateKey('counts'))))??{};
         countsChanged=adjustCounts(counts,old,next)||countsChanged;
       }
+      const inserts=page?[]:null;
       for(let i=0;i<puts.length;i++){
         const book=puts[i],old=previous[i];
         if(old&&equal(old.book,book))continue;
@@ -251,8 +270,13 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         const next=recordRow(owner,book,position);
         await adjust(old,next);
         // An insert must not overwrite an unrelated record with the same ID.
-        await request(old?records.put(next):records.add(next));changed=true;
+        if(inserts)inserts.push(next);
+        else await request(old?records.put(next):records.add(next));
+        changed=true;
       }
+      // Queue all inserts for this page before waiting for their results.
+      // A duplicate aborts the same transaction as the cursor and counts.
+      if(inserts)await Promise.all(inserts.map(async row=>request(records.add(row))));
       for(let i=0;i<deletes.length;i++){
         const old=previous[puts.length+i];
         if(!old)continue;
@@ -273,7 +297,17 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
           ordinal=orderIds.length;ordinalChanged=true;changed=true;
         }
       }
+      if(page){
+        await request(state.add(page,[owner,'catalogPage',page.cursor]));
+        changed=true;
+      }
       for(const key of metaKeys){
+        // A reset, removal, or full save supersedes any partial restore.
+        // Clear even when the replacement equals the pre-restore base.
+        if(key===LIBRARY_KEY&&await request(state.count(pageRange()))){
+          await request(state.delete(pageRange()));
+          changed=true;
+        }
         const old=loadedMeta&&Object.hasOwn(loadedMeta,key)?loadedMeta[key]:await request(meta.get([owner,key]));
         if(Object.hasOwn(metadata,key)){
           if(old&&equal(old.value,metadata[key]))continue;
@@ -314,6 +348,28 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         return {puts:[book],loaded:[row],metadata:shelves?{shelves}:{},loadedMeta:{shelves:shelfRow},result};
       });
     },
+    commitCatalogPage(input){
+      const {books,shelves,after,catalog,expectedLibraryRevision}=structuredClone(input);
+      if(!Number.isSafeInteger(expectedLibraryRevision)||expectedLibraryRevision<0||
+        !catalog?.userId||owner!=='account:'+catalog.userId||catalog.mode!=='orna_cloud'||catalog.consentRequired||
+        !Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(catalog.cursor)||catalog.cursor<=after||
+        !Array.isArray(books)||!Array.isArray(shelves)||!catalog.known||
+        Object.keys(catalog.known).length>20||books.length>20)throw Error('Invalid catalog page');
+      books.forEach(validateBook);
+      unique(books.map(b=>b.id));
+      return write(async(_records,meta,state)=>{
+        const tail=await request(state.openKeyCursor(pageRange(),'prev'));
+        const base=tail?null:(await request(meta.get([owner,LIBRARY_KEY])))?.value;
+        if((tail?.key[2]??base?.cursor??0)!==after||base&&base.userId!==catalog.userId)
+          throw Error('Catalog cursor changed');
+        const oldShelves=await request(meta.get([owner,'shelves']));
+        // Every row is new. IDB add() rejects duplicate IDs and rolls the
+        // page back, so no prior record or membership scan is necessary.
+        return {puts:books,loaded:[],metadata:{shelves},loadedMeta:{shelves:oldShelves},
+          page:{...catalog,after},sync:{expectedLibraryRevision,synced:false},
+          result:{previousShelves:oldShelves?.value}};
+      });
+    },
     revision:()=>guarded('readonly',(_records,state)=>readRevision(state)),
     catalogCheckpoint:()=>guarded('readonly',(_records,state)=>readCheckpoint(state)),
     async get(id){
@@ -332,7 +388,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         .filter(row=>isLocalActivityDay(row.key)&&row.value?.seconds>0).map(row=>[row.key.slice(ACTIVITY_PREFIX.length),row.value.seconds]))),
     async getMetadata(keys){
       keys.forEach(validateMetadata);
-      return guarded('readonly',async(_records,_state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>request(meta.get([owner,key]))))).filter(Boolean).map(r=>[r.key,r.value])));
+      return guarded('readonly',async(_records,state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>readMetadata(state,meta,key)))).filter(Boolean).map(r=>[r.key,r.value])));
     },
     // One revision-consistent read for the storage-compatible facade.
     async readKeys(keys,{includeBooks=false,expectedLibraryRevision}={}){
@@ -343,7 +399,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async(records,state,meta)=>{
         const [revision,books,values,indexRows]=await Promise.all([
           readRevision(state),Promise.all(ids.map(id=>request(records.get([owner,id])))),
-          Promise.all(names.map(key=>request(meta.get([owner,key])))),
+          Promise.all(names.map(key=>readMetadata(state,meta,key))),
           includeBooks||keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null,
           // Check stale snapshots before validating their membership. The
           // writer always checks again inside the actual commit transaction.

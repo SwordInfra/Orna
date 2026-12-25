@@ -101,7 +101,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     },
     async remove(keys){await assertActive();await lease.remove(keys);await assertActive();}
   };
-  for(const method of ['findTracked','enroll','readSnapshot','catalogCheckpoint']){
+  for(const method of ['findTracked','enroll','readSnapshot','catalogCheckpoint','commitCatalogPage']){
     if(typeof lease[method]!=='function')continue;
     storage[method]=async(...args)=>{
       // Requests mixing profile preferences and library keys use get().

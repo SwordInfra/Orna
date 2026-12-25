@@ -5,6 +5,7 @@ import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.
 import {withAccountEpochLock} from './account-epoch-lock.mjs';
 import {createIndexedLibrary,createIndexedLibraryMigration} from './indexeddb-library.mjs';
 import {migrateAccountLibrary} from './indexeddb-migration.mjs';
+import {LIBRARY_KEY} from './cloud-library.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
 
 const same=(a,b)=>{
@@ -122,6 +123,17 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       });
     },
     owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,
+    commitCatalogPage(input){
+      const page=structuredClone(input);
+      return indexed('exclusive',async()=>{
+        const {revision,libraryRevision,previousShelves}=await library.commitCatalogPage(page);
+        const changes={[LIBRARY_KEY]:{}};
+        for(const book of page.books)changes[BOOK_PREFIX+book.id]={newValue:book};
+        if(!same(previousShelves,page.shelves))changes.shelves={oldValue:previousShelves,newValue:page.shelves};
+        notify({revision,changes});
+        return libraryRevision;
+      });
+    },
     catalogCheckpoint(){
       return locked('shared',async()=>await route()==='legacy'?null:library.catalogCheckpoint());
     },
