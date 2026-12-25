@@ -225,77 +225,6 @@ try{
     // Automatic mode now deliberately leaves reading margins. Compare the
     // explicit width mode to native below, rather than force a large default.
   }
-  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
-  // measure the backing store, not a model-only approximation.
-  const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  // Viewport and pointer commands target the tab. DOM reads target its Reader frame.
-  const dpiRead=read;
-  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
-  async function verifySmallText(dpr,palette='original'){
-    if(palette==='original'){
-      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
-    }else{
-      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
-    }
-    const colors=READER_PALETTES[palette];
-    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
-    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
-    const hi=await wait(async()=>{
-      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
-        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
-    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
-    console.log('READER DPR READY',JSON.stringify(hi));
-    assert.ok(hi.width*hi.height<=16000000);
-    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
-    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
-    // Compare the composed screenshot with the actual raster over 8/10pt
-    // text. A backing-store-only check cannot detect a second CSS resample.
-    const result=await dpiRead(`(async()=>{
-      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
-      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
-      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
-      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
-      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
-      const imageSize={width:image.width,height:image.height};
-      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
-      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
-      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
-      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
-      // Use the exact source pixels that this canvas's color mapping read.
-      // For original mode no mapping occurs; the unmodified canvas is source.
-      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
-      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
-      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
-      // Independently check total glyph coverage against white mode to detect
-      // gross rendering regressions without requiring two separately rendered
-      // browser canvases to be bit-identical (hinting/backend may differ).
-      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
-      const reference=globalThis.__smallTextReference;
-      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
-      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
-        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
-    })()`);
-    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
-    assert.ok(result.dark>100,'fixture contains visible small text');
-    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
-    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
-    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
-  }
-  try{
-    for(const dpr of [1.25,2.5]){
-      await verifySmallText(dpr);
-      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
-      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
-      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
-    }
-    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
-    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
-  }finally{
-    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
-    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
-  }
-
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
   const before=await geometry();
   const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
@@ -679,6 +608,84 @@ try{
   assert.equal(await externalRead('document.title'),cloudName);
   assert.equal((await action('open-record',{bookId:reenroll.book.id})).timings?.reusedTab,true);
   assert.equal(cloudDownloads,2);
+  // Chromium applies CDP density emulation only to the top-level target.
+  // Exercise the shared renderer in the private Reader tab at both densities.
+  await externalRead(`(()=>{
+    document.querySelector('button[data-palette=original]').click();
+    const input=document.getElementById('page-number');
+    input.value='7';input.dispatchEvent(new Event('change'));
+  })()`);
+  await wait(()=>externalRead("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'high-DPI fixture page');
+  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
+  // measure the backing store, not a model-only approximation.
+  const dpiSession=(await send('Target.attachToTarget',{targetId:externalTop.targetId,flatten:true})).sessionId;
+  const dpiRead=externalRead;
+  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
+  async function verifySmallText(dpr,palette='original'){
+    if(palette==='original'){
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+    }else{
+      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
+    }
+    const colors=READER_PALETTES[palette];
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
+    const hi=await wait(async()=>{
+      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
+        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
+    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    console.log('READER DPR READY',JSON.stringify(hi));
+    assert.ok(hi.width*hi.height<=16000000);
+    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
+    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
+    // Compare the composed screenshot with the actual raster over 8/10pt
+    // text. A backing-store-only check cannot detect a second CSS resample.
+    const result=await dpiRead(`(async()=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
+      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
+      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
+      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
+      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
+      const imageSize={width:image.width,height:image.height};
+      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
+      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
+      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
+      // Use the exact source pixels that this canvas's color mapping read.
+      // For original mode no mapping occurs; the unmodified canvas is source.
+      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
+      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
+      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
+      // Independently check total glyph coverage against white mode to detect
+      // gross rendering regressions without requiring two separately rendered
+      // browser canvases to be bit-identical (hinting/backend may differ).
+      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
+      const reference=globalThis.__smallTextReference;
+      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
+      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
+        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
+    })()`);
+    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
+    assert.ok(result.dark>100,'fixture contains visible small text');
+    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
+    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
+    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
+  }
+  try{
+    for(const dpr of [1.25,2.5]){
+      await verifySmallText(dpr);
+      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
+      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
+      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
+    }
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+  }finally{
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
+    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
+  }
+
   // Credential loss invalidates the previous session without disabling the viewer.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(()=>externalRead("document.getElementById('status').dataset.stage==='error' && !document.querySelector('.pdf-page')"),'logout revokes access to the private document');

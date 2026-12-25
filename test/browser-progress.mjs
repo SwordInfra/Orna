@@ -80,7 +80,10 @@ async function visiblePage(page,tab,number,previousOrigin){
  },{id:tab.id,url:tab.url,number,previousOrigin});
 }
 async function openReader(page,book,number){
- await page.locator('.record-row[data-record-id="'+book.id+'"] .cover-read').click();
+ // The cover can contain a separate site-permission button. Opening the
+ // original PDF via the row action must work without granting cover access.
+ const button=book.type==='local'?'.cover-read':'.primary.small-button';
+ await page.locator('.record-row[data-record-id="'+book.id+'"] '+button).click();
  const tab=await waitForAsync(page,async url=>
    (await chrome.tabs.query({active:true})).find(t=>t.url===url&&t.status==='complete'),book.url);
  const view=await visiblePage(page,tab,number);
