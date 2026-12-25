@@ -24,7 +24,7 @@ assert.match(version,/^(Google Chrome|Microsoft Edge)/);
 const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
-const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true});
+const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true,searchRuns:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
 let preference=edge,eligible=false,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
@@ -364,9 +364,27 @@ try{
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
   await wait(()=>savedPage(3),'backward page persisted');
+  // Both phrases span two PDF.js runs. The line break contributes a search
+  // separator but no text node to the DOM range.
+  await read(`(()=>{
+    const input=document.querySelector('#search-input');
+    input.value='search phrase';input.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('#search-panel').requestSubmit();
+  })()`);
+  await wait(()=>read("document.querySelector('#search-count').textContent==='1 / 2'"),'two matches on the same page');
+  const searchRanges=name=>read(`Array.from(CSS.highlights.get(${JSON.stringify(name)})??[],range=>
+    [range.startContainer.textContent,range.toString(),range.endContainer.textContent])`);
+  const first=['First search','searchphrase','phrase here.'],second=['Second search','searchphrase','phrase there.'];
+  assert.deepEqual(await searchRanges('orna-search'),[first,second]);
+  assert.deepEqual(await searchRanges('orna-search-current'),[first]);
+  await read("document.querySelector('#search-next').click()");
+  await wait(()=>read("document.querySelector('#search-count').textContent==='2 / 2'"),'next match on the same page');
+  assert.deepEqual(await searchRanges('orna-search-current'),[second]);
+  await read("document.querySelector('#search-clear').click()");
+  assert.equal(await read("CSS.highlights.has('orna-search')||CSS.highlights.has('orna-search-current')"),false);
+  await read("document.querySelector('#search-close').click()");
   // Use an actual substring of the PDF.js text layer. This Free account has
   // a local book and no cloud catalog record. Highlighting must work offline.
-  await read("document.querySelector('#search-clear').click();document.querySelector('#search-close').click()");
   function selectedWord(select=false){
     const line=[...document.querySelectorAll('.pdf-page[data-page="3"] .textLayer span')].find(s=>s.textContent.includes('Reader'));
     const offset=line.textContent.indexOf('Reader'),range=document.createRange();
@@ -578,8 +596,24 @@ try{
   assert.ok(loading.visible&&!loading.painted);
   assert.equal(loading.animation,'orna-breathe');
   assert.equal(loading.progress,Math.floor(100*Math.floor(pdf.length/2)/pdf.length));
+  // The top-level tab already exists during the controlled download. Its
+  // document must only answer after the visible canvas has been painted.
+  const cloudTabId=await cloudRead('chrome.tabs.getCurrent().then(t=>t.id)');
+  const probe=()=>ctl(`chrome.runtime.sendMessage({namespace:'orna-reader',type:'reading-sample',tabId:${cloudTabId}}).then(r=>r??null,()=>null)`);
+  assert.equal(await probe(),null);
   finishCloudDownload();
   await wait(()=>cloudRead("!!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'cloud PDF rendered');
+  await send('Target.activateTarget',{targetId:top.targetId});
+  const painted=await wait(probe,'painted Reader answers the foreground sample');
+  assert.equal(painted.tabId,cloudTabId);
+  assert.equal(painted.recordId,reenroll.book.id);
+  assert.equal(painted.accessId,new URL(top.url).searchParams.get('session'));
+  assert.ok(painted.period);
+  await send('Target.activateTarget',{targetId:control.targetId});
+  await wait(()=>cloudRead('document.hidden'),'Reader is in the background');
+  assert.equal(await probe(),null);
+  await send('Target.activateTarget',{targetId:top.targetId});
+  assert.notEqual((await wait(probe,'Reader returned to foreground')).period,painted.period);
   assert.equal(await cloudRead('document.title'),cloudName);
   assert.equal(await cloudRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready'"),true);
   const browserTab=await wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.includes('/src/reader/reader.html?record=')&&t.title==="+JSON.stringify(cloudName)+"))"),'actual browser tab book title');

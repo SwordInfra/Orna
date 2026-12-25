@@ -56,7 +56,8 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 .textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { --font-height:0; font-size:calc(var(--text-scale-factor)*var(--font-height)); --scale-x:1; --rotate:0deg; transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .textLayer .markedContent { display:contents; }
 .textLayer ::selection { background:#7952c855; color:transparent; }
-.textLayer .match { background:#efbb4966; }
+.textLayer ::highlight(orna-search) { background-color:#efbb4966; }
+.textLayer ::highlight(orna-search-current) { background-color:#ff7b2199; }
 #palette-panel,#search-panel { position:absolute; z-index:3; top:56px; right:12px; background:var(--paper); color:var(--ink); border:1px solid var(--line); box-shadow:0 4px 20px #0002; border-radius:9px; padding:12px; }
 #palette-panel { display:flex; gap:10px; }
 #palette-panel button { background:none; border:0; color:inherit; padding:4px; min-width:44px; text-align:center; }
@@ -102,6 +103,7 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 .search-footer,.search-navigation{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .search-footer{font-size:12px;color:var(--panel-muted);min-height:32px}
 #search-caption{margin-inline-start:6px}
+#search-count[aria-busy=true] + #search-caption::after{content:"…"}
 #search-panel .search-navigation button{border:1px solid var(--panel-border);background:var(--panel-hover);width:32px;height:32px;padding:0}
 .selection-surface{position:fixed;z-index:6;max-width:calc(100vw - 16px)}
 #selection-toolbar,#highlight-toolbar{display:flex;align-items:center;gap:4px;padding:5px;background:var(--panel);color:var(--panel-text);border:1px solid var(--panel-border);border-radius:11px;box-shadow:var(--panel-shadow)}

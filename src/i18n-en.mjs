@@ -7,7 +7,7 @@ export const EN = Object.freeze({
 
   "文档搜索": "Search document",
   "清空搜索": "Clear search",
-  "匹配页面": "matching pages",
+  "匹配项": "matches",
   "未找到匹配项": "No matches",
   "搜索失败，请重试。": "Search failed. Please retry.",
   "划词工具栏": "Selection toolbar",

@@ -5,6 +5,7 @@ import {directReaderUrl,parseDirectReader,readerPage,createCloudReaderHandoffs} 
 import {pageFromAnchor} from './reader/model.mjs';
 import {readerSource,readerPermissionOrigin,switchEnrolledPdf} from './reader/source.mjs';
 import {prepareReadingTick} from './cloud-reading-activity.mjs';
+import {readerForegroundPeriod} from './reader/activity.mjs';
 import {readingSampleInterval} from './reading-activity.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
@@ -19,7 +20,7 @@ import {getBrowserAdapter} from './browser/index.mjs';
 import {armRestore,readingUrl,sampleReaderDestination} from './native-progress.mjs';
 import { openWelcomeOnInstall } from './welcome.mjs';
 import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCategory } from './category-management.mjs';
-import { updateReadingStatus, promoteReadingStatus } from './reading-status.mjs';
+import { updateReadingStatus, promoteReadingStatus, READING_THRESHOLD_SECONDS } from './reading-status.mjs';
 import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-library.mjs';
 /* Orna: opt-in reading metadata, native PDF page capture and approximate
    foreground time. Reader is used only for explicitly opened enrolled PDF records. */
@@ -847,19 +848,29 @@ async function readingTick() {
   }
   const direct=ownReader(url);
   const active=direct?await records.get(direct.bookId):url&&await records.findTracked(url);
-  const bookId=active?.tracked?active.id:null;
+  const accessId=services.lease.accessId;
+  const readerPeriod=direct&&active?.tracked&&recordKind(active)==='pdf'&&await directReaderActive()
+    ?await readerForegroundPeriod(chrome.runtime,tabId,accessId,active):null;
+  const bookId=active?.tracked&&(!direct||readerPeriod)?active.id:null;
   const {readingSample}=await chrome.storage.session.get('readingSample');
-  const sample={bookId,tabId,time:now,accessId:services.lease.accessId};
+  const sample={bookId,tabId,time:now,accessId,...(readerPeriod?{readerPeriod}:{})};
   await chrome.storage.session.set({readingSample:sample});
   const elapsed=readingSampleInterval(readingSample,sample);
   if(elapsed<2)return;
   await serialWrite(async()=>{
     const current=await records.get(bookId);
-    if(!current?.tracked)return;
+    if(!current?.tracked||current.firstOpenedAt!==active.firstOpenedAt)return;
     const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
     const patch=services.lease.owner==='guest'?{}:await prepareReadingTick(services.storage,now,elapsed);
-    const book=activeElapsed>=2?{...current,readSeconds:(current.readSeconds||0)+Math.round(activeElapsed)}:current;
+    // Reader only needs enough local evidence to promote an unread record.
+    // Once promoted, keep incrementing the account summaries alone.
+    const seconds=current.readSeconds||0;
+    const remaining=READING_THRESHOLD_SECONDS+(current.readingStatusReset?.seconds||0)-seconds;
+    const evidence=direct
+      ?(current.readingStatus==='reading'||current.readingStatus==='finished'?0:Math.min(activeElapsed,remaining))
+      :activeElapsed;
+    const book=activeElapsed>=2&&evidence>0?{...current,readSeconds:seconds+Math.round(evidence)}:current;
     const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
     await records.update(next,current,patch);
   });
@@ -909,7 +920,7 @@ listen(chrome.alarms.onAlarm,alarm => {
 
   if (alarm.name === ALARM_NAME) {
     void services.lease.reconcile?.().catch(reportError);
-    readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);if(!await directReaderActive())await visualProgress?.sample(signal);},{background:true})).catch(reportError);
+    return readingTick().catch(reportError).then(()=>serialWrite(async signal=>{await ready;await refreshNativeProgress(false,signal);if(!await directReaderActive())await visualProgress?.sample(signal);},{background:true})).catch(reportError);
   }
 });
 
