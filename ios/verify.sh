@@ -3,7 +3,11 @@
 # or sign a distribution build. Use temporary simulators, leaving user ones alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift test --package-path ios
+# CI runs these tests in their own time-bounded step. A single worker
+# reports each test separately without competing for simulator resources.
+if [[ "${1:-}" != --app-only ]]; then
+  swift test --package-path ios --parallel --num-workers 1
+fi
 bash ios/prepare.sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
 device=''

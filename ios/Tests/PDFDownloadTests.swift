@@ -2,6 +2,11 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import XCTest
 @testable import OrnaCore
 
@@ -43,42 +48,76 @@ private final class PDFProtocol: URLProtocol {
 // Apple URLProtocol may buffer an unfinished synthetic response. Use real
 // loopback HTTP for partial transfers. The server deliberately never sends
 // EOF, so a timeout cannot satisfy any of the cancellation/limit assertions.
-private final class HangingResponse {
+private struct HangingResponse {
     let url: URL
-    private let process = Process()
 
-    init() throws {
-        let port = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", "--input-type=module", "-e", """
-        import {createServer} from 'node:http';
-        const server = createServer((req, res) => {
-          res.setHeader('Content-Type', 'application/pdf');
-          res.setHeader('X-Content-Type-Options', 'nosniff');
-          if (req.url === '/known') {
-            res.setHeader('Content-Length', '9');
-            res.flushHeaders();
-          } else {
-            res.write(Buffer.concat([Buffer.from('%PDF-1.7'), Buffer.alloc(65536)]));
-          }
-        });
-        server.listen(0, '127.0.0.1', () => console.log(server.address().port));
-        setTimeout(() => process.exit(1), 20000).unref();
-        """]
-        process.standardOutput = port
-        try process.run()
-        let value = String(decoding: port.fileHandleForReading.availableData, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let number = UInt16(value), let base = URL(string: "http://127.0.0.1:\(number)/") else {
-            if process.isRunning { process.terminate() }
+    // One endpoint per test. The only blocking I/O runs off the Swift
+    // executor and is time-bounded, even if the client never connects.
+    init(knownLength: Bool = false) throws {
+        #if canImport(Darwin)
+        let stream = SOCK_STREAM
+        #else
+        let stream = Int32(SOCK_STREAM.rawValue)
+        #endif
+        let listener = socket(AF_INET, stream, 0)
+        guard listener >= 0 else { throw URLError(.cannotConnectToHost) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        #if canImport(Darwin)
+        address.sin_len = UInt8(length)
+        #endif
+        let ready = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, length) == 0 && listen(listener, 1) == 0 &&
+                    getsockname(listener, $0, &length) == 0
+            }
+        }
+        guard ready, let base = URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))/") else {
+            close(listener)
             throw URLError(.cannotConnectToHost)
         }
         url = base
+        DispatchQueue.global().async {
+            defer { close(listener) }
+            guard Self.readable(listener) else { return }
+            let client = accept(listener, nil, nil)
+            guard client >= 0 else { return }
+            defer { close(client) }
+            #if canImport(Darwin)
+            var enabled: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+            let flags: Int32 = 0
+            #else
+            let flags = Int32(MSG_NOSIGNAL)
+            #endif
+            var request = [UInt8](repeating: 0, count: 8192)
+            guard Self.readable(client), recv(client, &request, request.count, 0) > 0 else { return }
+            let length = knownLength ? "Content-Length: 9\r\n" : ""
+            let headers = "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nX-Content-Type-Options: nosniff\r\n" +
+                          "Connection: close\r\n" + length + "\r\n"
+            var response = Data(headers.utf8)
+            if !knownLength {
+                response.append(Data("%PDF-1.7".utf8))
+                response.append(Data(count: 8192))
+            }
+            response.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let n = send(client, bytes.baseAddress!.advanced(by: offset), bytes.count - offset, flags)
+                    guard n > 0 else { return }
+                    offset += n
+                }
+            }
+            // Leave the response unfinished until the client closes it.
+            _ = Self.readable(client)
+        }
     }
 
-    func stop() {
-        if process.isRunning { process.terminate() }
-        process.waitUntilExit()
+    private static func readable(_ fd: Int32) -> Bool {
+        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        return poll(&event, 1, 8000) > 0
     }
 }
 
@@ -103,11 +142,10 @@ final class PDFDownloadTests: XCTestCase {
     }
 
     func testStopsWithAndWithoutAnAnnouncedLength() async throws {
-        let server = try HangingResponse()
-        defer { server.stop() }
         for name in ["known", "unknown", "understated"] {
+            let server = name == "understated" ? nil : try HangingResponse(knownLength: name == "known")
             do {
-                let transfer = Task { try await fetch(name, server: name == "understated" ? nil : server) }
+                let transfer = Task { try await fetch(name, server: server) }
                 let timeout = Task {
                     try await Task.sleep(for: .seconds(3))
                     transfer.cancel()
@@ -133,7 +171,6 @@ final class PDFDownloadTests: XCTestCase {
 
     func testCancellationClosesAPartialFile() async throws {
         let server = try HangingResponse()
-        defer { server.stop() }
         let started = expectation(description: "Received bytes with unknown length")
         let task = Task {
             try await fetch("cancel", server: server) { bytes, total in
