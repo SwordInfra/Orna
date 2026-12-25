@@ -6,12 +6,31 @@ import WebKit
 /// Runs in the simulator host app. Never signs in or changes the app's auth flow.
 final class ReaderIntegrationTests: XCTestCase {
     @MainActor
+    func testNavigationDeadlineIsCancelledWhenReaderHTMLCommits() async throws {
+        var exits: [ReaderView.CloseReason] = []
+        let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "Startup", page: 1,
+                                onPage: { _ in XCTFail("Unexpected page") }, onClose: { exits.append($0) })
+        let coordinator = reader.makeCoordinator()
+        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        coordinator.host = web
+        coordinator.expectOpen(within: .seconds(15), navigationTimeout: .milliseconds(20))
+        coordinator.webView(web, didCommit: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(exits.isEmpty)
+        XCTAssertTrue(coordinator.waitingForOpen)
+        coordinator.invalidate()
+        coordinator.webView(web, didCommit: nil)
+        XCTAssertFalse(coordinator.waitingForOpen)
+    }
+
+    @MainActor
     func testMissingBridgeFailsOnceAndReturnsToShelf() async throws {
         var exits: [ReaderView.CloseReason] = []
         let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "No bridge", page: 1,
                                 onPage: { _ in XCTFail("Unexpected page") }, onClose: { exits.append($0) })
         let coordinator = reader.makeCoordinator()
-        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(150))
+        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(150),
+                                     navigationTimeout: .milliseconds(150))
         defer { ReaderView.dismantleUIView(web, coordinator: coordinator) }
         // Remove the bridge before the main actor yields to WebKit. The HTML
         // can still load successfully, so navigation failures alone cannot help.
@@ -29,7 +48,8 @@ final class ReaderIntegrationTests: XCTestCase {
         let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "Sign out", page: 1,
                                 onPage: { _ in XCTFail("Unexpected page") }, onClose: { exits.append($0) })
         let coordinator = reader.makeCoordinator()
-        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(50))
+        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(50),
+                                     navigationTimeout: .milliseconds(50))
         XCTAssertTrue(coordinator.waitingForOpen)
         ReaderView.dismantleUIView(web, coordinator: coordinator)
         XCTAssertFalse(coordinator.waitingForOpen)

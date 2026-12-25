@@ -9,16 +9,17 @@ import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
 // A self-contained fixture with an internal outline and one searchable page.
-function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false}={}) {
+function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
-      `<< /Type /Pages /Kids [3 0 R 4 0 R ${'4 0 R '.repeat(extraPages)}5 0 R] /Count ${3+extraPages} >>`,
-    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
+      `<< /Type /Pages /Kids [3 0 R 4 0 R ${'4 0 R '.repeat(extraPages)}${broken?99:5} 0 R] /Count ${3+extraPages} >>`,
+    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(tall?'400 1700':wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...['Start','River','End'].map(label => {
       const drawing=heavy&&label==='River'?'50 30 30 20 re f '.repeat(30000):'';
-      const body=drawing+'BT /F 24 Tf 40 700 Td ('+label+') Tj ET';
+      const body=drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
+        'BT /F 24 Tf 40 700 Td ('+label+') Tj ET');
       return '<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream';
     }),
     '<< /Type /Outlines /Count 1 /First 11 0 R /Last 11 0 R >>',
@@ -69,7 +70,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),needsThumbnail,script}={}){
+  async function open(t,{pdf=fixture(),needsThumbnail,script,initial=2}={}){
     book=pdf;
     const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
     const errors=[];
@@ -77,14 +78,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
     t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
     page.setDefaultTimeout(8000);
-    await page.addInitScript(needsThumbnail=>{
+    await page.addInitScript(({needsThumbnail,initial})=>{
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
-        if(m.type==='open')return {title:'<b>River</b>',page:2,palette:'original',needsThumbnail};
+        if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
-    },needsThumbnail);
+    },{needsThumbnail,initial});
     if(script)await page.addInitScript(script);
     const messages=type=>page.evaluate(type=>window.events.filter(e=>e.type===type),type);
     await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
@@ -150,6 +151,83 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
 
   const box=(page,n)=>page.locator('.pdf-page[data-page="'+n+'"][data-rendered=true]').boundingBox();
+  for(const duringInertia of [false,true]){
+    await t.test('toolbar reflow never writes, but reselecting the visible page writes once '+(duringInertia?'during inertia':'after idle'),async t=>{
+      const {page,messages}=await open(t,{pdf:fixture({extraPages:3})});
+      await box(page,2);
+      await page.locator('#scroller').evaluate(node=>{
+        node.dispatchEvent(new WheelEvent('wheel',{deltaY:414,bubbles:true}));
+        node.scrollTop+=414;
+      });
+      await page.waitForFunction(()=>window.events.some(m=>m.type==='page'&&m.page===3));
+      if(!duringInertia)await page.waitForTimeout(1450);
+      await page.touchscreen.tap(201,334);
+      await page.waitForFunction(()=>document.getElementById('page-number').value==='2');
+      assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+      for(let i=0;i<2;i++){
+        await page.tap('#page-number');
+        await page.fill('#target-page','2');
+        await page.tap('#go-page');
+      }
+      await page.tap('#back');
+      assert.deepEqual(await messages('page'),[{type:'page',page:3},{type:'page',page:2}]);
+      assert.equal((await messages('close'))[0].page,2);
+    });
+  }
+  for(const [width,height,x,y] of [[393,852,153,560],[852,393,532,267]]){
+    await t.test('pinch in and out preserves both coordinates at '+width+'px',async t=>{
+      const {page,messages}=await open(t,{pdf:fixture({wide:true})});
+      await box(page,3);
+      await page.setViewportSize({width,height});
+      await page.waitForFunction(()=>Math.abs(document.querySelector('[data-page="2"]').offsetWidth-
+        document.getElementById('scroller').clientWidth+40)<=1);
+      for(const ratio of [2,.75]){
+        const before=await box(page,2);
+        await page.evaluate(({x,y,ratio})=>{
+          const touch=(type,radius)=>{
+            const event=new Event(type,{cancelable:true,bubbles:true});
+            Object.defineProperty(event,'touches',{value:radius?
+              [x-radius,x+radius].map(clientX=>({clientX,clientY:y})):[]});
+            document.getElementById('scroller').dispatchEvent(event);
+          };
+          touch('touchstart',50);touch('touchmove',50*ratio);touch('touchend');
+        },{x,y,ratio});
+        const after=await box(page,2);
+        assert.ok(Math.abs(after.width-before.width*ratio)<2);
+        assert.ok(Math.abs(after.y+(y-before.y)*after.height/before.height-y)<2,'vertical anchor shifted');
+        assert.ok(Math.abs(after.x+(x-before.x)*after.width/before.width-x)<2,'horizontal anchor shifted');
+      }
+      assert.deepEqual(await messages('page'),[]);
+    });
+  }
+  for(const [query,parts] of [['River',['River']],['End Delta',['End','Delta']],['nd Del',['nd','Del']]]){
+    await t.test('selecting '+query+' reveals the text near the bottom of a tall page',async t=>{
+      const {page,messages}=await open(t,{initial:1,pdf:fixture({tall:true,extraPages:query==='River'?0:3})});
+      await box(page,1);
+      await page.tap('#search-toggle');
+      await page.fill('#search-input',query);
+      await page.waitForSelector('#hits button');
+      assert.deepEqual(await messages('page'),[]);
+      await page.tap('#hits button');
+      const destination=query==='River'?2:6;
+      await box(page,destination);
+      await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
+      const selected=await page.evaluate(()=>{
+        const [range]=CSS.highlights.get('orna-search-current');
+        const rects=[...range.getClientRects()].filter(rect=>rect.width>0);
+        const text=range.startContainer===range.endContainer?[range.toString()]:
+          [range.startContainer.data.slice(range.startOffset),range.endContainer.data.slice(0,range.endOffset)];
+        const top=document.getElementById('scroller').getBoundingClientRect().top;
+        const bottom=document.getElementById('navigation').getBoundingClientRect().top;
+        return {text,visible:rects.length>0&&rects.every(r=>r.top>=top&&r.bottom<=bottom)};
+      });
+      assert.deepEqual(selected,{text:parts,visible:true});
+      assert.deepEqual(await messages('page'),[{type:'page',page:destination}]);
+      await page.tap('#search-toggle');
+      await page.tap('#search-clear');
+      assert.equal(await page.evaluate(()=>CSS.highlights.has('orna-search-current')),false);
+    });
+  }
   const fit=async page=>{
     await page.tap('#palette-toggle');
     await page.tap('#fit');
@@ -286,21 +364,41 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('#status[data-stage=error]');
     assert.deepEqual(await messages('failure'),[]);
   });
-  await t.test('a page raster failure is local to that page',async t=>{
+  await t.test('a page raster failure stays local and retry redraws only that page',async t=>{
     const {page,messages}=await open(t,{script:()=>{
       const context=HTMLCanvasElement.prototype.getContext;
+      let fail=true;
       HTMLCanvasElement.prototype.getContext=function(...args){
-        if(this.closest('[data-page="3"]'))throw Error('Page canvas unavailable');
+        if(fail&&this.closest('[data-page="3"]')){fail=false;throw Error('Page canvas unavailable');}
         return context.apply(this,args);
       };
     }});
-    await page.waitForSelector('#status[data-stage=error]');
+    await page.waitForSelector('[data-page="3"] button,#status[data-stage=error]');
+    assert.equal(await page.isHidden('#status'),true);
     assert.deepEqual(await messages('failure'),[]);
     await box(page,2);
-    await page.tap('#previous');
-    await box(page,1);
-    assert.deepEqual(await messages('page'),[{type:'page',page:1}]);
+    const canvas=await page.locator('[data-page="2"] canvas').elementHandle();
+    await page.tap('#next');
+    await page.tap('[data-page="3"] button');
+    await box(page,3);
+    assert.ok(await canvas.evaluate(node=>node.isConnected));
+    assert.ok(await page.isHidden('#status'));
+    assert.equal(await page.locator('[data-page="3"] button').count(),0);
+    assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
+  for(const initial of [2,3]){
+    await t.test('broken third page cannot obscure readable pages when opening page '+initial,async t=>{
+      const {page,messages}=await open(t,{initial,pdf:fixture({broken:true})});
+      await page.waitForSelector('[data-page="3"] button,#status[data-stage=error]');
+      assert.equal(await page.isHidden('#status'),true);
+      await box(page,2);
+      if(initial===3)await page.tap('#previous');
+      await page.tap('#previous');
+      await box(page,1);
+      assert.deepEqual(await messages('failure'),[]);
+      assert.equal((await messages('page')).at(-1).page,1);
+    });
+  }
 
   await t.test('only an opted-in reader exports the shared outline thumbnail after first paint',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:true});

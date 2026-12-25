@@ -9,9 +9,16 @@ export function pinchZoom(scroller,view,idle,scroll){
     event.preventDefault();
     idle();
     const [a,b]=event.touches,rect=pages.getBoundingClientRect();
-    pinch={length:Math.max(1,distance(event.touches)),ratio:1,
-      x:(a.clientX+b.clientX)/2-rect.left,y:(a.clientY+b.clientY)/2-rect.top};
-    pages.style.transformOrigin=pinch.x+'px '+pinch.y+'px';
+    const x=(a.clientX+b.clientX)/2,y=(a.clientY+b.clientY)/2;
+    // Gaps do not scale, and each sheet is centered on the widest one.
+    // Follow the actual page under the fingers through both layout passes.
+    const page=document.elementFromPoint(x,y)?.closest('.pdf-page')??
+      pages.children[Number(document.getElementById('slider').value)-1];
+    if(!page)return;
+    const box=page.getBoundingClientRect();
+    pinch={length:Math.max(1,distance(event.touches)),ratio:1,page,x,y,
+      u:(x-box.left)/box.width,v:(y-box.top)/box.height};
+    pages.style.transformOrigin=(x-rect.left)+'px '+(y-rect.top)+'px';
   },{passive:false});
   scroller.addEventListener('touchmove',event=>{
     if(!pinch){if(event.touches.length===1)scroll();return;}
@@ -26,9 +33,10 @@ export function pinchZoom(scroller,view,idle,scroll){
     pages.style.transformOrigin='';
     idle();
     if(event.type!=='touchcancel'&&Math.abs(pinch.ratio-1)>.025){
-      const width=pages.scrollWidth;
       view.zoom(pinch.ratio);
-      scroller.scrollLeft+=pinch.x*(pages.scrollWidth/width-1);
+      const box=pinch.page.getBoundingClientRect();
+      scroller.scrollLeft+=box.left+pinch.u*box.width-pinch.x;
+      scroller.scrollTop+=box.top+pinch.v*box.height-pinch.y;
     }
     pinch=null;
   };

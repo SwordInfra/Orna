@@ -6,9 +6,12 @@ import FoundationNetworking
 struct ServiceError: Decodable, Error {
     let error: String
     init(_ code: String) { error = code }
+    var temporaryRestriction: Bool {
+        error == "device_limit_reached" || error == "sync_mode_inactive"
+    }
     var blocked: Bool {
-        ["sign_in_required", "device_limit_reached", "orna_activation_required",
-         "cloud_sync_not_entitled", "sync_mode_inactive", "library_consent_required",
+        temporaryRestriction || ["sign_in_required", "orna_activation_required",
+         "cloud_sync_not_entitled", "library_consent_required",
          "reading_reset_required", "clear_in_progress"].contains(error)
     }
     var message: String {
@@ -78,6 +81,7 @@ final class MobileService {
         }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         r.httpShouldHandleCookies = false
+        r.setValue("2", forHTTPHeaderField: "X-Orna-Mobile-Version")
         if let token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let version { r.setValue(String(version), forHTTPHeaderField: "X-Orna-Reset-Version") }
         if let created { r.setValue(String(created), forHTTPHeaderField: "X-Orna-Record-Created-At") }
