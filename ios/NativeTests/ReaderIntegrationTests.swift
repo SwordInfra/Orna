@@ -6,6 +6,38 @@ import WebKit
 /// Runs in the simulator host app. Never signs in or changes the app's auth flow.
 final class ReaderIntegrationTests: XCTestCase {
     @MainActor
+    func testMissingBridgeFailsOnceAndReturnsToShelf() async throws {
+        var exits: [ReaderView.CloseReason] = []
+        let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "No bridge", page: 1,
+                                onPage: { _ in XCTFail("Unexpected page") }, onClose: { exits.append($0) })
+        let coordinator = reader.makeCoordinator()
+        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(150))
+        defer { ReaderView.dismantleUIView(web, coordinator: coordinator) }
+        // Remove the bridge before the main actor yields to WebKit. The HTML
+        // can still load successfully, so navigation failures alone cannot help.
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "reader", contentWorld: .page)
+        for _ in 0..<100 where exits.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(exits, [.failed])
+        coordinator.webViewWebContentProcessDidTerminate(web)
+        coordinator.close()
+        XCTAssertEqual(exits, [.failed])
+    }
+
+    @MainActor
+    func testDismantlingDuringStartupCancelsTimeoutWithoutReportingFailure() async throws {
+        var exits: [ReaderView.CloseReason] = []
+        let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "Sign out", page: 1,
+                                onPage: { _ in XCTFail("Unexpected page") }, onClose: { exits.append($0) })
+        let coordinator = reader.makeCoordinator()
+        let web = reader.makeWebView(coordinator: coordinator, handshakeTimeout: .milliseconds(50))
+        XCTAssertTrue(coordinator.waitingForOpen)
+        ReaderView.dismantleUIView(web, coordinator: coordinator)
+        XCTAssertFalse(coordinator.waitingForOpen)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(exits.isEmpty)
+    }
+
+    @MainActor
     func testBundledReaderRestoresAndReportsANewPage() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -33,7 +65,10 @@ final class ReaderIntegrationTests: XCTestCase {
         var closed = false
         let title = "<b>Reader fixture</b>"
         let reader = ReaderView(file: file, title: title, page: 2,
-                                onPage: { pages.append($0) }, onClose: { closed = true },
+                                onPage: { pages.append($0) }, onClose: { reason in
+                                    XCTAssertEqual(reason, .back)
+                                    closed = true
+                                },
                                 onMetadata: { author = $0; pageCount = $1 })
         let coordinator = reader.makeCoordinator()
         let web = reader.makeWebView(coordinator: coordinator)
@@ -72,6 +107,7 @@ final class ReaderIntegrationTests: XCTestCase {
         }
 
         try await waitForPage(2)
+        XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
         XCTAssertEqual(pageCount, 3)
         XCTAssertEqual(author, "Orna QA")

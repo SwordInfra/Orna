@@ -4,11 +4,13 @@ import WebKit
 /// The app owns authorization and download. WebKit only sees an opaque, local
 /// resource for the already authorized file and this build's Orna Reader assets.
 struct ReaderView: UIViewRepresentable {
+    enum CloseReason: Equatable { case back, failed }
+
     let file: URL
     let title: String
     let page: Int
     let onPage: (Int) -> Void
-    let onClose: () -> Void
+    let onClose: (CloseReason) -> Void
     var onMetadata: (String?, Int) -> Void = { _, _ in }
 
     var onChapter: (String, Int) -> Void = { _, _ in }
@@ -20,7 +22,7 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
-    func makeWebView(coordinator: Coordinator) -> WKWebView {
+    func makeWebView(coordinator: Coordinator, handshakeTimeout: Duration = .seconds(15)) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(coordinator, forURLScheme: "orna")
@@ -33,6 +35,7 @@ struct ReaderView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
         coordinator.host = web
+        coordinator.expectOpen(within: handshakeTimeout)
         web.load(URLRequest(url: Coordinator.startURL))
         return web
     }
@@ -61,20 +64,38 @@ struct ReaderView: UIViewRepresentable {
         weak var host: WKWebView?
         private var closed = false
         private var total = 0
+        private var handshake: Task<Void, Never>?
+        var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
 
         init(_ reader: ReaderView) { self.reader = reader }
 
+        // A successful HTML navigation doesn't guarantee reader.js installed
+        // its back button. Only time the bridge, never PDF parsing or passwords.
+        func expectOpen(within timeout: Duration) {
+            handshake = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.close(.failed)
+            }
+        }
+
+        private func cancelHandshake() {
+            handshake?.cancel()
+            handshake = nil
+        }
+
         func invalidate() {
             closed = true
+            cancelHandshake()
             deliveries.values.forEach { $0.cancel() }
             deliveries.removeAll()
         }
 
-        func close() {
+        func close(_ reason: CloseReason = .back) {
             guard !closed else { return }
             invalidate()
-            reader.onClose()
+            reader.onClose(reason)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -83,11 +104,11 @@ struct ReaderView: UIViewRepresentable {
             return .allow
         }
 
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { close() }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { close(.failed) }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
-                     withError error: Error) { close() }
+                     withError error: Error) { close(.failed) }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
-                     withError error: Error) { close() }
+                     withError error: Error) { close(.failed) }
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) async -> (Any?, String?) {
@@ -96,6 +117,7 @@ struct ReaderView: UIViewRepresentable {
                   let body = message.body as? [String: Any] else { return (nil, "inactive") }
             switch body["type"] as? String {
             case "open":
+                cancelHandshake()
                 let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette], nil)
             case "document":

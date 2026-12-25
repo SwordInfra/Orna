@@ -1,0 +1,66 @@
+name: Orna iOS
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '!ios/**/*.md'
+      - 'src/reader/**'
+      - 'src/pdf-progress.mjs'
+      - 'src/i18n*.mjs'
+      - 'src/assets/icon-32.png'
+      - 'src/assets/icon-128.png'
+      - 'package-lock.json'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
+      - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
+
+  simulator:
+    # Only Xcode can validate the iOS SDK, resource copy and native launches.
+    needs: reader
+    # Use the Intel pool as in CRX acceptance. The device build still targets arm64.
+    runs-on: macos-26-intel
+    # Both simulators boot from scratch, including the initial data migration.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Prepare Xcode and the pinned universal XcodeGen binary
+        run: |
+          xcodebuild -version
+          npm ci
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          ./xcodegen/bin/xcodegen --version
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Compile for devices and verify the app on iPhone and iPad simulators
+        run: bash ios/verify.sh
