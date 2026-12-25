@@ -13,7 +13,7 @@ import {installReaderSearch} from './search-ui.mjs';
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
-  onPage=()=>{},reportSamePageJumps=false,onFirstPaint=()=>{},onSearchHit,onError=()=>{},onPageError,
+  onPage=()=>{},onFirstPaint=()=>{},onSearchHit,onError=()=>{},onPageError,
   translate,openTranslationSettings,targetLanguage,highlights,chat}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
@@ -72,7 +72,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
     outlineTree?.select(number);
     el('zoom-label').textContent=Math.round(scale/PDF_CSS_SCALE*100)+'%';
-    if(changed||fromJump&&reportSamePageJumps){observeInitial=false;onPage(number,{fromJump});}
+    // A deliberate return to the same page can supersede an offline turn.
+    // Initial restoration and layout updates leave fromJump false.
+    if(changed||fromJump){observeInitial=false;onPage(number,{fromJump});}
   }
   function jump(number,{restore=false}={}){
     if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;

@@ -102,20 +102,23 @@ and re-enrollment of the same URL cannot redirect its old observations.
 The existing account/operation-time validation and native restore fences still
 apply. Browser tests cover backwards navigation, reopen without a page anchor,
 record replacement, Edge preference changes, entitlement loss and recovery.
-Cross-device cloud acceptance remains open.
 
 ### Cross-device operation timestamps
 
-A later direct Reader observation at the same saved page is still a reading
-operation (for example, a quick turn away and back within the coalescing window).
-Persist the newer operation timestamp even when the page number is unchanged;
-identical timestamp retries and older observations remain no-ops. Restoring
-a saved page does not report a new observation. This preserves the existing
-cloud operation-time conflict rule for online and consented local PDF records.
-Two-device storage/CAS tests exercise delayed offline writes, backwards reading,
-same-page observations, local PDF identity across different paths, and disabled
-Cloud Sync. These are deterministic domain tests, not physical-device or live
-production acceptance.
+An explicit jump can move the viewport without changing the page number.
+For example, selecting the current chapter in the outline takes the reader
+back to the top of that page. The extension records the time of the jump so
+an earlier offline turn arriving later cannot overwrite it. A quick turn
+away and back within the coalescing window follows the same rule. Restoring
+a saved position, zooming or scrolling within the page leaves the timestamp
+alone. Older observations and identical retries remain no-ops.
+
+Chrome and Edge tests click the selected chapter and check the saved time.
+The two-device fixture connects the shared view to independent stores and
+a simulated sync service. It checks reconnect after a same-page jump and
+a subsequent backward turn. Other cases cover local PDF identity across
+different paths and disabled Cloud Sync. Production cross-device acceptance
+remains open.
 
 
 ## First release feedback

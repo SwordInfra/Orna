@@ -1,3 +1,4 @@
+import {readerViewFixture} from './reader-view-fixture.mjs';
 import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -313,6 +314,30 @@ test('direct Reader observations converge across two devices, including a later 
   A.observe(8,4000);await A.client.sync();
   assert.equal(s.mutations.length,before,'retrying the same observation is idempotent');
   assert.deepEqual(s.mutations.map(r=>r.page),[20,20,8]);
+});
+
+test('an explicit jump within the restored page outranks an earlier offline turn after reconnect',async t=>{
+  const {A,B,latest}=setup();
+  A.observe(7,1000);await A.client.sync();await B.client.sync();
+  A.fault.offline=true;A.observe(5,2000);
+  await assert.rejects(A.client.sync(),/offline/);
+
+  const observations=createReaderObservations({now:()=>3000,send:({page,operationAt})=>{
+    B.observe(page,operationAt);return {ok:true};
+  }});
+  const reader=await readerViewFixture(t,{initialPage:B.page,onPage:observations.capture});
+  reader.el('zoom-out').onclick();await reader.settle();
+  reader.el('scroller').scrollTop+=160;await reader.refresh();
+  assert.deepEqual(reader.changes,[],'restore, zoom and scrolling within the page are passive');
+  await reader.jump(7);
+  observations.close({flush:true});
+  await B.client.sync();
+
+  A.restart();A.fault.offline=false;await A.client.sync();await B.client.sync();
+  assert.deepEqual([A.page,B.page,(await latest()).operation_at],[7,7,3000]);
+  assert.deepEqual(reader.changes,[7],'one intentional jump produces one observation');
+  A.observe(5,4000);await A.client.sync();await B.client.sync();
+  assert.equal(B.page,5,'a genuinely newer backward turn still wins');
 });
 
 test('Reader local PDFs share cloud identity across paths without syncing the path or bypassing consent',async()=>{

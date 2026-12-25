@@ -286,6 +286,12 @@ try{
   await read("document.querySelector('#fit').click()");
   await wait(()=>read("document.querySelector('#fit').dataset.mode==='auto' && document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')!==null"),'return to auto zoom');
   await wait(()=>read("!document.querySelector('#outline-toggle').disabled"),'outline resolved');
+  const savedProgress=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.find(b=>b.url==="+JSON.stringify(url)+")?.progress)");
+  const savedPage=async number=>(await savedProgress())?.page===number;
+  const savedOperation=async()=>(await savedProgress())?.operationAt;
+  await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
+  const anchorTime=await savedOperation();
+  assert.ok(Number.isSafeInteger(anchorTime)&&anchorTime>0);
   await read("document.querySelector('#outline-toggle').click()");
   const outline=await read("({font:parseFloat(getComputedStyle(document.querySelector('.outline-link')).fontSize),line:parseFloat(getComputedStyle(document.querySelector('.outline-link')).lineHeight),row:document.querySelector('.outline-row').getBoundingClientRect().height,nested:!!document.querySelector('#outline-items li ul li'),width:document.querySelector('#outline').getBoundingClientRect().width,selected:document.querySelector('.outline-link[aria-current=location]')?.textContent,expanded:document.querySelector('.outline-expand').getAttribute('aria-expanded')})");
   assert.ok(outline.font===14&&outline.line===20&&outline.row>=32&&outline.nested&&outline.width>=290,JSON.stringify(outline));
@@ -295,12 +301,27 @@ try{
   assert.equal(await read("document.querySelector('#page-number').value"),'7','collapse must not navigate');
   await read("document.querySelector('.outline-expand').click()");
   assert.equal(await read("document.querySelector('.outline-expand').getAttribute('aria-expanded')"),'true');
+
+  // Clicking the selected chapter returns to its top without changing the page.
+  const chapterTop=()=>read(`document.querySelector('[data-page="7"]').getBoundingClientRect().top-
+    document.querySelector('#scroller').getBoundingClientRect().top`);
+  await read("document.querySelector('#scroller').scrollTop+="+(await chapterTop()+160));
+  await wait(async()=>(await chapterTop()) < -100,'scrolled inside chapter seven');
+  assert.equal(await read("document.querySelector('#page-number').value"),'7');
+  assert.equal(await savedOperation(),anchorTime,'opening the outline is passive');
+  const targetBox=selector=>read('document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect().toJSON()');
+  const clickStart=await read('Date.now()');
+  await clickAt(target.targetId,await targetBox('.outline-link[data-destination="7"]'));
+  await wait(async()=>Math.abs(await chapterTop())<2,'returned to chapter start');
+  await wait(async()=>{
+    const saved=await savedProgress();
+    return saved?.page===7&&saved.operationAt>anchorTime&&saved.operationAt>=clickStart;
+  },'same-page outline click advances the saved operation time');
+
   await read("document.querySelector('#outline-close').click()");
   assert.equal(await read("document.querySelector('#outline').hidden"),true);
   await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
 
-  const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
-  await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
   // The entire clickable preview, including the label, uses the actual PDF colors.
   await read("document.querySelector('#palette-toggle').click()");
   const tiles=await read(`[...document.querySelectorAll('#palette-grid button')].map(button=>{
@@ -316,7 +337,7 @@ try{
   assert.equal(await read("getComputedStyle(document.querySelector('#workspace')).backgroundColor"),'rgb(212, 226, 204)');
   await read("document.querySelector('#next').click()");
   await wait(()=>read("document.querySelector('#page-number').value==='8' && !!document.querySelector('[data-page=\"8\"][data-rendered=\"true\"]')"),'next page');
-  await wait(()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page===8))"),'tracked v2 progress');
+  await wait(()=>savedPage(8),'tracked v2 progress');
   // At minimum zoom multiple destinations share a clamped scroll position.
   // Exercise real PDF.js canvas and text layers in both branded browsers.
   await read("for(let i=0;i<20;i++)document.querySelector('#zoom-out').click()");
@@ -400,7 +421,6 @@ try{
     chrome.runtime.sendMessage=message=>message.namespace==='orna-reader'&&message.type==='translate'
       ?Promise.resolve({ok:true,text:'Fixture: '+message.target}):sendMessage(message);
   })()`);
-  const targetBox=selector=>read('document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect().toJSON()');
   const translateWord=async()=>{
     await wait(()=>read('('+selectedWord+')(true)'),'select Reader text');
     await wait(()=>read("!document.querySelector('#selection-toolbar').hidden"),'translation action visible');
@@ -521,7 +541,6 @@ try{
   assert.equal(recolored.id,added.id);
   assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
   assert.equal(await read("location.hash"),'','opening page consumed after paint');
-  const savedOperation=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.find(b=>b.url==="+JSON.stringify(url)+")?.progress?.operationAt)");
   const readingTime=await savedOperation();
   assert.ok(Number.isSafeInteger(readingTime)&&readingTime>0);
   const beforeReload=await read("performance.timeOrigin");
