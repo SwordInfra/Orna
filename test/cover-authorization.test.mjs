@@ -6,7 +6,7 @@ import {COVER_ORIGINS, installCoverAuthorization} from '../src/cover-authorizati
 
 test('optional host access remains optional and normal enrollment never requests access',async()=>{
   const manifest=JSON.parse(await readFile('manifest.json','utf8'));
-  assert.deepEqual(manifest.optional_host_permissions,[...COVER_ORIGINS,'<all_urls>']);
+  assert.deepEqual(manifest.optional_host_permissions,['http://*/*','https://*/*']);
   assert.deepEqual(manifest.host_permissions,['file:///*','https://232788d3407697ae7499726ff487c2a2.r2.cloudflarestorage.com/*']);
   for(const file of ['src/popup.js','src/library.js','src/covers.mjs']){
     const source=await readFile(file,'utf8');
@@ -15,6 +15,7 @@ test('optional host access remains optional and normal enrollment never requests
 });
 test('Settings opens explicit global authorization dialog; denial remains optional',async()=>{
   const doc=new JSDOM('<button id="open-settings"></button><dialog id="settings-dialog"><button data-cover-authorization></button></dialog>').window.document;
+  Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:'Mozilla Chrome/158.0'});
   // jsdom lacks native modal methods.
   const proto=doc.defaultView.HTMLDialogElement.prototype;
   proto.showModal=function(){this.open=true;};
@@ -33,7 +34,7 @@ test('Settings opens explicit global authorization dialog; denial remains option
   assert.equal(dialog.querySelector('[data-cover-done]').hidden,true);
   assert.match(dialog.querySelector('.cover-auth-description').textContent,/所有 HTTP\/HTTPS 网站/);
   assert.match(dialog.querySelector('.cover-auth-description').textContent,/网页及 PDF 内容/);
-  assert.doesNotMatch(dialog.querySelector('.cover-auth-description').textContent,/封面/);
+  assert.doesNotMatch(dialog.textContent,/封面|截图|Chrome|Edge/);
   assert.equal(calls.length,0);
   dialog.querySelector('[data-cover-skip]').click();
   assert.equal(dialog.open,false);

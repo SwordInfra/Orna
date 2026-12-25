@@ -2,6 +2,7 @@ name: Linux Edge Cloud acceptance
 on:
   pull_request:
     paths:
+      - 'test/reader-probe*.mjs'
       - 'src/**'
       - 'test/linux-edge-cloud.mjs'
       - 'test/cloud-fixture-origin.mjs'
@@ -39,7 +40,7 @@ jobs:
       - name: Prepare two isolated Linux home directories
         run: |
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /home/orna-ci-a /home/orna-ci-b
-      - name: Run real Edge native PDF cloud acceptance
+      - name: Verify Orna Reader cloud sync on Microsoft Edge
         env:
           ORNA_EDGE_EXECUTABLE: /usr/bin/microsoft-edge-stable
           ORNA_EDGE_HOME_A: /home/orna-ci-a

@@ -1,13 +1,14 @@
+import {installReaderProbe} from './reader-probe.mjs';
 import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
-// Real Edge, independent browser profiles and actual native PDF writer.
+// Real Edge, independent browser profiles and actual Orna Reader.
 // Only the disposable test payload's API URL/host permission are changed;
-// no production credentials, no SQLite fixtures/writes, no source checkout edits.
+// no production credentials or source checkout edits.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -23,7 +24,7 @@ assert.ok(homes.every(h=>h&&/^\/home\/orna-ci-[ab]$/.test(h))&&homes[0]!==homes[
   'Use two disposable /home/orna-ci-a and /home/orna-ci-b directories');
 const temp=await mkdtemp(join(tmpdir(),'orna-edge-cloud-'));
 const payload=join(temp,'extension');
-const report={scope:'real Edge native reader; two isolated profiles on one GitHub Linux runner; local HTTP CAS contract server',version:null,edge:null,cases:[],result:'failed'};
+const report={scope:'Orna Reader on real Edge; two isolated profiles on one GitHub Linux runner; local HTTP CAS contract server',version:null,edge:null,cases:[],result:'failed'};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wait=async(fn,label,ms=45000)=>{
   const end=Date.now()+ms;let last;
@@ -268,26 +269,19 @@ async function syncMode(d,expectedMode){
 }
 const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>x.books.find(b=>b.url===url)),source);
 async function viewerPage(d){
-  const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
-  if(!target)return null;
-  let sid;
-  try{
-    sid=(await d.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-    const v=await d.send('Runtime.evaluate',{expression:'document.querySelector("#pageselector")?.value',returnByValue:true},sid);
-    return Number(v.result.value)||null;
-  }finally{if(sid)await d.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
+  return d.lib.evaluate(async()=>{
+    const state=await chrome.runtime.sendMessage({namespace:'orna-test-reader'}).catch(()=>null);
+    return state?.ready&&state.rendered?state.page:null;
+  });
 }
 async function turn(d,tab,delta,check){
   await tab.bringToFront();await tab.mouse.move(600,500);await tab.mouse.wheel(0,delta);
-  return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'native PDF page changed');
+  return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'Orna PDF page changed');
 }
 async function capture(d,p,source=url){
   const start=Date.now();
   await d.lib.bringToFront();
-  await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d,source);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
-  const discovered=await d.lib.evaluate(()=>chrome.storage.local.get('nativeProgressDb').then(x=>x.nativeProgressDb));
-  assert.equal(discovered,pathToFileURL(join(d.profile,'Default','Pdf','pdfSQLite')).href,'must discover own native database');
-  assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
+  await wait(async()=>(await book(d,source))?.progress?.page===p,'Orna Reader capture p'+p);
   return Date.now()-start;
 }
 async function resume(d,p){
@@ -295,7 +289,7 @@ async function resume(d,p){
   const opened=await command(d,'open-record',{bookId:b.id});
   const commandMs=performance.now()-start;
   let tab;
-  try{tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);}
+  try{tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url),'original PDF URL p'+p);}
   catch(error){
     console.log('RESUME_DIAGNOSTICS',JSON.stringify({expectedPage:p,actualPage:(await book(d))?.progress?.page,timings:opened.timings,urls:d.ctx.pages().map(t=>t.url())}));
     throw error;
@@ -311,34 +305,35 @@ try{
   manifest.host_permissions.push('http://127.0.0.1/*');
   await writeFile(manifestPath,JSON.stringify(manifest));
   await configureCloudFixtureOrigin(payload,origin);
+  await installReaderProbe(payload);
   let A=await launch(homes[0],'a'.repeat(43));
-  const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
-  await wait(()=>viewerPage(A),'A native reader');
-  const first=await turn(A,aTab,6800,p=>p>=5&&p<18);
   await command(A,'enroll-link',{url,title:'Orna CI fixture'});
+  const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
+  await wait(()=>viewerPage(A),'A Orna Reader');
+  const first=await turn(A,aTab,6800,p=>p>=5&&p<18);
   const captureMs=await capture(A,first),syncStart=Date.now();
   assert.equal((await sync(A)).syncState,'success');
   await wait(()=>rows.get(key)?.page===first,'A cloud upload');
-  passed('A actual native capture and cloud upload',{page:first,captureMs,syncMs:Date.now()-syncStart});
+  passed('A actual Reader capture and cloud upload',{page:first,captureMs,syncMs:Date.now()-syncStart});
   await aTab.close();
   const B=await launch(homes[1],'b'.repeat(43));
   await command(B,'enroll-link',{url,title:'Same fixture'});
   const restored=await resume(B,first);
-  passed('B actual native reader resumes A page',{page:first,resumeMs:restored.ms,commandMs:restored.commandMs,timings:restored.timings});
+  passed('B actual Orna Reader resumes A page',{page:first,resumeMs:restored.ms,commandMs:restored.commandMs,timings:restored.timings});
   const lower=await turn(B,restored.tab,-4800,p=>p<first);
   const reverseMs=await capture(B,lower);
   await sync(B);await wait(()=>rows.get(key)?.page===lower,'B backward upload');
   const aAgain=await resume(A,lower);
   passed('backward reading converges across devices',{page:lower,captureMs:reverseMs,resumeMs:aAgain.ms,commandMs:aAgain.commandMs,timings:aAgain.timings});
   // While A cannot reach the API, B publishes another observed page.
-  // A's later native observation must survive that revision on reconnect.
+  // A's later Reader observation must survive that revision on reconnect.
   offline.add(A.token);
   const competing=await turn(B,restored.tab,2000,p=>p>lower);
   await capture(B,competing);
   await sync(B);await wait(()=>rows.get(key)?.page===competing,'B competing cloud upload');
   const remoteOperation=rows.get(key).operation_at;
   await restored.tab.close();
-  pdfAvailable=false; // the already-loaded native document must remain readable
+  pdfAvailable=false; // the already-loaded Reader document must remain readable
   const next=await turn(A,aAgain.tab,6500,p=>p>competing);
   await capture(A,next);
   assert.equal((await sync(A)).syncState,'error');
@@ -376,7 +371,7 @@ try{
   assert.equal((await book(A)).progress.page,finalPage);
   passed('offline Edge restart, expired credential, durable renewal replay and automatic two-device sync',{page:finalPage});
 
-  await command(B,'refresh-native-progress');await sync(B);
+  await command(B,'refresh-cloud-progress');await sync(B);
   await A.lib.goto(new URL('/src/library.html',A.lib.url()).href);
   await A.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(rows.get(key).page,finalPage,'idle B cannot overwrite A');
@@ -442,7 +437,7 @@ try{
   assert.equal(await book(A,aUrl),undefined);
   passed('offline deletion survives concurrent remote edit and automatically converges');
 
-  // An eligible local PDF remains in the browser's native reader. Its
+  // An eligible local PDF remains in Orna Reader. Its
   // original path and UUID have already been transferred by catalog sync.
   // The fixture tests progress, not R2 PDF bytes or thumbnail transfer.
   localEnabled=true;modeRevision++;
@@ -451,7 +446,7 @@ try{
   assert.ok(localKey&&allowedProgressKeys.has(localKey));
   offline.add(A.token);
   const localTab=await A.ctx.newPage();await localTab.goto(localUrl,{waitUntil:'domcontentloaded'});
-  await wait(()=>viewerPage(A),'local PDF native reader');
+  await wait(()=>viewerPage(A),'local PDF Orna Reader');
   const localForward=await turn(A,localTab,6800,p=>p>=5&&p<18);
   await capture(A,localForward,localUrl);
   const localBack=await turn(A,localTab,-3500,p=>p<localForward);
@@ -462,7 +457,7 @@ try{
   offline.delete(A.token);
   await wait(()=>rows.get(localKey)?.page===localBack&&rows.get(localKey)?.operation_at===localPdfOperation,'automatic local PDF upload',160000);
   await wait(async()=>(await book(B,localUrl))?.progress?.page===localBack,'automatic local PDF remote pull',160000);
-  passed('eligible native local PDF forward/backward offline reading and automatic remote convergence',{page:localBack});
+  passed('eligible local PDF forward/backward offline reading and automatic remote convergence',{page:localBack});
   // Off is a pause of the same consented account catalog, not a reset.
   mode='off';modeRevision++;
   await syncMode(A,'off');
@@ -496,7 +491,7 @@ try{
   },'paused changes reconcile after re-enable',160000);
   assert.equal(rows.get(key).operation_at,pausedOperation);
   assert.equal((await book(B)).progress.operationAt,pausedOperation);
-  passed('Off retains remote catalog and progress; local additions, edits, deletes and native reading reconcile on resume',{page:pausedPage});
+  passed('Off retains remote catalog and progress; local additions, edits, deletes and reading reconcile on resume',{page:pausedPage});
   assert.equal(errors.length,0,errors.join('; '));
   const ids=new Set(mutations.map(m=>m.device_id));
   assert.equal(ids.size,2,'independent device IDs');

@@ -56,7 +56,7 @@ export async function applyReadingReset({browser,records,cache,pdfStorage,cfg,as
   // Derived data is outside the library transaction. Only use account-scoped
   // cache keys. Never access a source path or open a user file for deletion.
   if(obsolete.length)await storage.remove(obsolete).catch(()=>{});
-  await browser.storage.session?.set({readingSample:null,chromeVisualProgressSessions:{},nativeProgressDiscovery:null}).catch(()=>{});
+  await browser.storage.session?.set({readingSample:null}).catch(()=>{});
   if(removed.length&&cache?.removeCovers)await cache.removeCovers(removed).catch(()=>{});
   else if(cache?.removeCover)await Promise.allSettled(removed.map(id=>cache.removeCover(id)));
 }

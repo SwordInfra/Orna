@@ -56,13 +56,13 @@ test('language preference initializes before rendering and changes without modif
     assert.equal(reloads,1);
   }finally{setLocale('zh-CN');}
 });
-test('manifest has native store localization in all four supported languages',async()=>{
+test('store descriptions identify Orna Reader in all four languages',async()=>{
   const manifest=JSON.parse(await readFile('manifest.json','utf8'));
   assert.equal(manifest.default_locale,'en');
   assert.equal(manifest.description,'__MSG_extensionDescription__');
   for(const locale of ['en','zh_CN','zh_TW','ja']){
     const messages=JSON.parse(await readFile('_locales/'+locale+'/messages.json','utf8'));
-    assert.ok(messages.extensionDescription.message.length>0);
+    assert.match(messages.extensionDescription.message,/Orna Reader/);
   }
 });
 
@@ -121,4 +121,23 @@ test('Chinese display copy is polished without changing source message keys or u
     setLocale('en');
     assert.equal(t(key),'Your personal reading space');
   }finally{setLocale('zh-CN');}
+});
+
+test('Reader onboarding and privacy notices distinguish viewing from saving', async()=>{
+  const html=await readFile('src/welcome.html','utf8');
+  try {
+    for (const [locale,consent] of [['en',/not automatically saved/],['zh-CN',/不会自动收藏/],['zh-TW',/不會自動收藏/],['ja',/自動で保存されません/]]) {
+      setLocale(locale);
+      const doc=new JSDOM(html).window.document;
+      localizeStatic(doc);
+      assert.match(doc.body.textContent,/Orna Reader/);
+      assert.match(doc.body.textContent,consent);
+      assert.doesNotMatch(doc.body.textContent,/Chrome|Edge/);
+    }
+  } finally { setLocale('zh-CN'); }
+  const policy=new JSDOM(await readFile('src/privacy.html','utf8')).window.document;
+  for(const section of policy.querySelectorAll('section')) {
+    assert.match(section.textContent,/Orna Reader/);
+    assert.doesNotMatch(section.textContent,/pdfSQLite|in memory about every 30 seconds|工具栏页码/);
+  }
 });

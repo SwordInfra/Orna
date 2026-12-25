@@ -21,8 +21,9 @@ import {pdfPageLabel} from './record-presentation.mjs';
 import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import {parseDirectReader} from './reader/route.mjs';
-import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
-const isReaderTab=url=>Boolean(cloudReaderPath(url)||parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
+import {describeCurrentTab} from './reader/mime.mjs';
+import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+const isReaderTab=url=>Boolean(parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
 import { createOptionPicker } from './categories.mjs';
 import { addNeedsRefresh, readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -48,7 +49,7 @@ const categoryTrigger = $('#add-category-picker .category-trigger');
 categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
 categoryTrigger.setAttribute('aria-labelledby','category-label popup-category-value');
-let activeTab, pendingChanges;
+let activeTab, currentTarget, pendingChanges;
 let mode = 'current';
 let fileAllowed = false;
 let busy = false;
@@ -64,7 +65,7 @@ const addQuota=createAddQuotaFeedback(libraryApi,{
 function clearAddFeedback(){addQuota.clear();addQuotaBook=addQuotaReason=null;popupFeedback.clear();}
 
 function targetDescriptor() {
-  return resolveAddTarget({mode,tab:activeTab,url:$('#online-url').value});
+  return mode==='current'?currentTarget:resolveAddTarget({mode,url:$('#online-url').value});
 }
 function renderAdd() {
   const current = mode === 'current';
@@ -209,10 +210,14 @@ async function loadAdd(version) {
     try { bookId = (await command('resolve-pdf-reader', {tabId:tab.id,expectedUrl:tab.url})).reader?.bookId; }
     catch { /* Unresolved Reader pages must not be offered for enrollment. */ }
   }
-  const {shelves,existing} = await readAddTarget(store, {url:tab?.url,reader,bookId});
+  const [{shelves,existing},target] = await Promise.all([
+    readAddTarget(store, {url:tab?.url,reader,bookId}),
+    tab?.url && describeCurrentTab(chrome,tab,libraryApi.storage.local.accessId)
+  ]);
   await pageLibrary.assertActive();
   if (version !== loadVersion) return;
   activeTab = tab;
+  currentTarget = target;
   fileAllowed = allowed;
   addShelves = shelves;
   currentBook = existing;
@@ -227,7 +232,7 @@ async function loadAdd(version) {
 async function loadRecords(version) {
   if (!refreshedProgress) {
     refreshedProgress = true;
-    command('refresh-native-progress').catch(()=>{});
+    command('refresh-cloud-progress').catch(()=>{});
   }
   const [data, statuses] = await Promise.all([
     snapshots.read(['coverStatuses','ornaCloudProgressV1'], {full:!recordsLoaded}),

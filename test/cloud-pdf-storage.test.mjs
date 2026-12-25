@@ -7,7 +7,8 @@ import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
 import {createPdfCloudIcon,createRecordUrlGroup,pdfStorageUiChanged} from '../src/pdf-storage-ui.mjs';
 import {findTrackedRecord,describeRecordUrl} from '../src/core.mjs';
-import {edgePdfRecordId,progressKeys,applyNativeProgress} from '../src/native-progress.mjs';
+import {readerProgress} from '../src/reader/progress.mjs';
+import {recordKey} from '../src/cloud-progress.mjs';
 
 const book={id:'book',title:'My PDF',url:'https://example.test/a.pdf',kind:'pdf',type:'online',tracked:true};
 const payload={kind:'record',source:'online_pdf',url:book.url,title:book.title};
@@ -341,25 +342,23 @@ test('online PDF cloud status precedes the URL, with the complete URL retained f
   }
 });
 
-test('native cloud reader is an alias, never a second enrolled URL; progress remains on original record',async()=>{
-  const {api}=await setup();await api.configure({...settings,online_pdf_preference:'cloud'});
-  const {url,scope}=await api.open(book);
-  const path=new URL(url).origin+new URL(url).pathname,key=edgePdfRecordId(url);
-  const aliased={...book,cloudReader:{path,nativeKey:key,scope}};
-  assert.equal(findTrackedRecord([aliased],url+'#page=7'),aliased);
+test('reading a cloud copy updates the original progress key without saving its signed URL',async()=>{
+  const {api,data}=await setup();await api.configure({...settings,online_pdf_preference:'cloud'});
+  const {url}=await api.open(book);
+  assert.ok(!findTrackedRecord(data.books,url+'#page=7'));
   assert.equal(describeRecordUrl(url,'pdf'),null);
-  assert.ok(progressKeys([aliased]).has(key));
-  const next=applyNativeProgress([aliased],new Map([[key,{page:7,stamp:9}]]));
-  assert.equal(next[0].url,book.url);assert.equal(next[0].progress.page,7);
+  const next=readerProgress(data.books[0],7,900);
+  assert.equal(next.url,book.url);
+  assert.equal(next.progress.page,7);
+  assert.equal(await recordKey(userId,next),await recordKey(userId,book));
+  assert.doesNotMatch(JSON.stringify(data),/X-Amz-Signature/);
 });
 
-test('an expired or replaced cloud reader alias cannot roll progress back to an older source sample',()=>{
-  const cloudKey=edgePdfRecordId('https://swordlab.dev/api/orna/v1/pdf/abcdef/content?ticket=2');
-  const previous={...book,cloudReader:{nativeKey:cloudKey},progress:{page:90,updatedAt:100},nativeProgressSample:{page:90,stamp:10}};
-  const oldSource=new Map([[edgePdfRecordId(book.url),{page:12,stamp:5}]]);
-  assert.equal(applyNativeProgress([previous],oldSource)[0].progress.page,90);
-  oldSource.set(cloudKey,{page:88,stamp:11});
-  assert.equal(applyNativeProgress([previous],oldSource)[0].progress.page,88);
+test('a delayed Reader observation cannot roll back a more recent cloud page',()=>{
+  const previous={...book,progress:{version:2,page:90,updatedAt:100,operationAt:100}};
+  assert.equal(readerProgress(previous,12,50),previous);
+  const next=readerProgress(previous,88,110);
+  assert.deepEqual(next.progress,{version:2,page:88,updatedAt:110,operationAt:110});
 });
 
 test('large PDFs transfer directly in bounded 8 MiB parts; never through the Worker',async()=>{
@@ -561,7 +560,7 @@ test('external PDF read tickets work with any default, including cloud-only loca
     const source=await f.api.open(book);
     assert.equal(source?.url,ticket);assert.equal((await f.api.open(book,{forCover:true}))?.url,ticket);
     assert.equal(describeRecordUrl(ticket,'pdf'),null);
-    assert.equal(findTrackedRecord([{...book,cloudReader:{path:new URL(ticket).pathname,scope:source.scope}}],ticket+'#page=7')?.id,book.id);
+    assert.ok(!findTrackedRecord(f.data.books,ticket+'#page=7'));
     assert.doesNotMatch(JSON.stringify(f.data),/eyJhbGciOiJIUzI1NiJ9/);
   }
   const restored={...book,type:'local',url:'',cloudLocalId:crypto.randomUUID()};

@@ -7,10 +7,8 @@ or guest. An inactive account stays untouched until it becomes active.
 The popup and library wait for the worker to verify that cutover. The account
 page remains available for recovery if one owner's data cannot be opened.
 
-IndexedDB schema 2 adds two native compound indexes to the records store.
-The upgrade transaction indexes existing rows automatically. Each key starts
-with the owner, tracked flag and source. Next comes the stored address or
-the temporary Reader alias path, then the original membership ordinal.
+The compound address index uses the owner, tracked flag, source, original
+address and membership ordinal. Private download URLs are never indexed.
 A direct Reader route uses its scoped record ID. Web links keep exact
 fragments. PDFs use the normalized address without a page fragment.
 Local paths use file URLs. The first enrolled match wins in the same order

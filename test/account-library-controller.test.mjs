@@ -57,7 +57,7 @@ test('scoped worker commands and record storage isolate accounts and reject stal
   const id=created.book.id;
   assert.equal((await read()).books[0].title,'A secret');
   assert.equal((await f.send(a,'open-record',{bookId:id})).ok,true);
-  assert.ok(f.opened.some(t=>t.url===directReaderUrl('chrome-extension://test/src/reader/reader.html',id,a.accessId)),'signed-in Chrome routes its local PDF through the account-bound Reader even offline');
+  assert.ok(f.opened.some(t=>t.url===created.book.url),'the original file URL opens even offline');
   await f.client.signOut();a.dispose();
   const guest=await f.open();
   assert.equal((await read()).books.length,0);
@@ -286,4 +286,30 @@ test('only a continuous foreground interval after Reader paint counts toward act
   assert.equal((await saved()).readSeconds,30,'stop collecting per-record evidence at the threshold');
   reply=null;await tick();await tick();
   assert.equal(await seconds(),60,'a failed or closed reader stops contributing');
+});
+
+test('a global PDF stream is read-only until saved, then bound to the current record and live tab',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);
+  const url='https://docs.test/book.pdf',tab={id:7,url:url+'#page=9',status:'complete'};
+  f.browser.tabs.get=async()=>tab;
+  f.browser.mimeHandler={getMimeHandlerOptions:async()=>({enabled:true})};
+  const a=await f.open();t.after(()=>a.dispose());
+  const reader={id:'test',url:f.browser.runtime.getURL('src/reader/reader.html'),frameId:3,tab};
+  const request=(type,fields={})=>f.send(a,type,{sourceUrl:url,...fields},reader);
+  const books=async()=>(await createRecordStore(await f.openLibrary(f.raw)).list()).books;
+  assert.deepEqual(await request('reader-state'),{ok:true,tracked:false});
+  assert.equal((await books()).length,0);
+  const {book}=await f.send(a,'enroll-link',{url});
+  const bound=await request('reader-state');
+  assert.equal(bound.recordId,book.id);
+  assert.equal(bound.downloadUrl,undefined);
+  await f.send(a,'open-record',{bookId:book.id});
+  assert.equal(f.opened.at(-1).url,url);
+  const progress={recordId:book.id,createdAt:bound.createdAt,page:9,operationAt:Date.now()};
+  assert.equal((await request('reader-progress',{...progress,recordId:'stale'})).tracked,false);
+  assert.equal((await request('reader-progress',progress)).tracked,true);
+  assert.equal((await books())[0].progress.page,9);
+  tab.pendingUrl='https://docs.test/next.pdf';
+  assert.equal((await request('reader-progress',{...progress,page:12,operationAt:Date.now()+2})).ok,false);
+  assert.equal((await books())[0].progress.page,9);
 });

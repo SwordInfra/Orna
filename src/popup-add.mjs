@@ -1,4 +1,4 @@
-import { describeRecordUrl, findTrackedRecord } from './core.mjs';
+import { describeRecordUrl, findTrackedRecord, normalizePdfUrl } from './core.mjs';
 import { BOOK_INDEX, BOOK_PREFIX, bookKey } from './record-store.mjs';
 
 // The sentinel is not a persisted category ID.
@@ -15,6 +15,8 @@ export function resolveAddTarget({mode,tab,url}) {
 export function buildAddAction({target,mode,tabId,category,name}) {
   if (!target) throw new Error('请选择有效的网页或 PDF。');
   const params = mode === 'link' ? {url:target.url} : {tabId,expectedUrl:target.url};
+  // If a live stream disappears, do not silently save its address as a web page.
+  if(mode==='current'&&target.kind==='pdf'&&!normalizePdfUrl(target.url))params.expectedKind='pdf';
   if (category === NEW_CATEGORY) {
     const trimmed = (name || '').trim();
     if (!trimmed || trimmed.length > 40) throw new Error('请输入 1–40 个字符的类别名称。');

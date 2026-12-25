@@ -1,31 +1,26 @@
 # Orna Reader
 
-Status: incremental implementation of [#267](https://github.com/SwordInfra/Orna/issues/267).
-This is developer documentation, not a claim that Reader or Chrome is available to customers.
-
 ## Decisions
 
-- [#268](https://github.com/SwordInfra/Orna/issues/268): real Edge and Chrome 158 each
-  passed 18 disposable feasibility cases ([CI](https://github.com/SwordInfra/Orna/actions/runs/49088087838)).
-  The MIME feasibility result is historical. The owner subsequently chose explicit record navigation rather than global interception.
+- Use the same Reader in Chrome and Edge for guests and all subscription plans.
+  Opening a PDF and saving it are separate actions. Cloud Sync, PDF storage
+  and account AI retain their own access checks.
+- [#268](https://github.com/SwordInfra/Orna/issues/268) recorded 18 disposable
+  feasibility cases in each of Edge and Chrome 158 ([CI](https://github.com/SwordInfra/Orna/actions/runs/49088087838)).
+  That prototype predates the current extension integration.
 - [#269](https://github.com/SwordInfra/Orna/issues/269): approved minimalist UI.
   The purple toolbar remains fixed; the entire workspace, including outline,
   follows the selected reading palette. Retain continuous reading, page jump,
   zoom/fit-width, collapsible hierarchical outline, search/select/copy and
   accurate progress. No print, download, thumbnails or duplicate library UI.
-- Chrome always uses Reader when opening from Orna, regardless of plan.
-  Edge follows the account preference (off by default), set in Console regardless of
-  the Console browser. Free, Plus and Pro all have access. Activation and account
-  isolation remain unchanged; Cloud Sync and PDF storage retain separate entitlements.
 
 ## Core boundary (#270)
 
-The shared reader core does not fetch arbitrary caller-provided URLs. The
-actual extension entry resolves only an authorized, account-bound saved record
-after checking the account scope (and the Edge preference when applicable). The authorized source adapter supplies
-PDF bytes; the document session owns the PDF.js loading task
-and closes it on cancellation, load failure or caller teardown. Password
-challenges are delegated to the caller; the core never stores a password.
+The shared reader core accepts bytes from the browser’s MIME stream or from
+an authorized library source. It never accepts arbitrary caller-supplied
+URLs. The document session owns the PDF.js loading task and closes it on
+cancellation, load failure or caller teardown. The caller handles password
+challenges. The core never stores a password.
 Use only packaged resources, no remote code or PDF action execution.
 
 The page renderer limits individual canvas pixels, supports cancellation, and
@@ -57,35 +52,35 @@ POST and single-use sources cannot generally be replayed by an independent reade
 
 ## Integrated Reader activation
 
-The manifest no longer declares a MIME handler. Ordinary PDF browsing stays
-native in both browsers, even for already enrolled URLs. Reader access still
-uses authoritative entitlement expiry and the existing one-hour offline bound.
-Edge follows the saved preference; eligible Chrome ignores the Edge preference.
-The same account-bound top-level Reader route serves authorized local, online
-and cloud PDFs. Clicking Continue reading uses only matching Reader tabs in
-Reader mode; native PDF tab reuse is limited to Edge with Reader disabled.
-Webpage tab reuse is unchanged. Explicit enrollment of the current PDF
-switches the same tab if the Reader is eligible, preserving a valid URL page
-anchor; adding another URL does not open it. The current native page cannot be
-inferred from a Chrome native viewer without an explicit anchor.
+The [MIME handler](https://developer.chrome.com/docs/extensions/reference/api/mimeHandler)
+for `application/pdf` receives top-level PDF navigations. The manifest leaves
+embedded PDF frames, objects and embeds to the browser. Chrome and Edge use
+the same code and have no account setting for choosing a viewer.
 
-The Reader resolves source bytes from the stored record, never from URL
-parameters supplied by a caller. Existing website grants and file access
-remain required; users can grant the particular site from the Reader if it
-is missing. Signed cloud URLs are resolved from the authenticated storage
-service, not persisted in the Reader URL. Online requests include ordinary
-site credentials where the browser permits them, while local/cloud requests
-omit credentials; redirects are rejected rather than following a potentially
-untrusted destination. Authenticated POST, expiring/single-use links, custom
-request headers and some cookie configurations may be non-replayable; the
-error UI offers an explicit, revalidated native fallback. Enrollment is
-preserved on open failure. Edge native collection remains available alongside
-the custom Reader; old native rows must not overwrite custom observations.
+- **Direct navigation.** Use the response stream supplied by the browser
+  exactly once. Its original URL stays in the address bar and identifies
+  the source. Replaying that URL may fail for single-use links and POST
+  responses. A browser may download an attachment or handle a PDF itself
+  when the extension does not receive a stream.
+- **Unsaved documents.** Render locally, including when signed out. Never
+  create a record or upload the file on open. Reading progress, activity
+  and persistent annotations require a matching saved record in the active
+  library. Users can explicitly save the document from the toolbar popup.
+- **Library.** Use the original URL or authorized file path for ordinary
+  records. Confirm the live frame, account session and record before
+  reusing a tab. A private cloud route must validate the library session
+  and record before resolving a signed download. An expired account session
+  cannot authorize another library.
+- **Cloud copies.** Resolve the authorized download URL inside the extension.
+  Keep temporary links out of the address bar, persisted record URL and export.
+  These requests omit cookies and reject redirects.
+- **Failure.** Keep the record on open failure. A browser fallback can require
+  another request when a MIME stream was not fully buffered. Validate this
+  separately with POST and single-use sources.
 
-The real browser integration checks ordinary native navigation, same-tab
-enrollment, durable resume, title, cloud fetch, preference-driven reuse,
-entitlement and logout. Public Chrome distribution remains a separate task.
-No database migration or new broad host permissions are introduced.
+Exercise direct links, local files, embedded documents, untracked and saved
+PDFs, refresh, explicit enrollment, resume, account transitions and cloud
+sources on both branded browsers.
 
 ## Progress reliability (#272)
 
@@ -99,9 +94,9 @@ up to three retries. A visibility change or pagehide flushes pending work on
 a best-effort basis; abrupt process termination is not a durability guarantee.
 An already bound Reader session includes the record ID with writes, so removal
 and re-enrollment of the same URL cannot redirect its old observations.
-The existing account/operation-time validation and native restore fences still
-apply. Browser tests cover backwards navigation, reopen without a page anchor,
-record replacement, Edge preference changes, entitlement loss and recovery.
+Validate the library session and operation time before accepting a write.
+Regression cases include backwards navigation, reopening without an anchor,
+record replacement, account changes and loss of access.
 
 ### Cross-device operation timestamps
 
@@ -249,7 +244,7 @@ Select text from the PDF text layer to copy it or translate it. Translation is a
 
 ## PDF highlights
 
-Select text in Orna Reader and choose **Highlight**. Click a mark to change
+Select text in a saved PDF in Orna Reader and choose **Highlight**. Click a mark to change
 its color or remove it. The Reader paints a separate layer only on mounted
 pages. It stores PDF coordinates, so zooming or changing the reading palette
 keeps the highlight aligned. These marks stay outside the source PDF and

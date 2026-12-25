@@ -114,7 +114,7 @@ test('cover renderer is declared as a separate MV3 offscreen extension document'
   assert.ok(!html.includes('pdf-viewer'), 'must not replace native PDF rendering');
 });
 
-test('Settings has no manual backup entrypoints and retains native PDF resume', async () => {
+test('Settings has no manual backup entrypoints and routes PDFs through a single reader', async () => {
   const html = await readFile('src/library.html', 'utf8');
   const js = await readFile('src/library.js', 'utf8');
   assert.doesNotMatch(html, /id="export-backup"/);
@@ -124,8 +124,8 @@ test('Settings has no manual backup entrypoints and retains native PDF resume', 
   assert.doesNotMatch(js, /import-backup/);
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/library-controller.mjs','utf8');
-  assert.match(background,/chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
-  assert.match(background,/if\(useReader&&await directReaderActive\(\)\)\{[\s\S]*?chrome\.tabs\.create\(\{url:directReaderUrl\(readerBase,book\.id,readerRoute\.accessId\)\}\);\s*\}else\{[\s\S]*?chrome\.tabs\.create\(\{url:readingUrl\(target\)\}\)/);
+  assert.doesNotMatch(background,/\.visualProgress|\.nativeProgress\b|browserKind\(/);
+  assert.doesNotMatch(background,/preferOriginal|switchEnrolledPdf/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });

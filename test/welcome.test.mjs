@@ -74,15 +74,19 @@ test('no automatic authorization prompt in normal record interfaces',async()=>{
   for(const file of ['src/popup.js','src/library.js'])assert.doesNotMatch(await readFile(file,'utf8'),/offerOnce|claim-cover-intro|permissions\.request/);
 });
 
-test('Chrome requests the automatic capture grant through website access; Edge stays scoped',async()=>{
+test('Chrome and Edge explain the same PDF behavior and request only web origins',async()=>{
   const html=await readFile('src/welcome.html','utf8');
-  for(const [ua,origins] of [['Mozilla Chrome/158.0',['<all_urls>']],['Mozilla Chrome/158.0 Edg/158.0',['http://*/*','https://*/*']]]){
+  const origins=['http://*/*','https://*/*'];
+  for(const ua of ['Mozilla Chrome/158.0','Mozilla Chrome/158.0 Edg/158.0']){
     const doc=new JSDOM(html).window.document;
     Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:ua});
     const requests=[];let granted=false;
     const api={runtime:{id:'test'},permissions:{contains:async details=>{assert.deepEqual(details,{origins});return granted;},request:async details=>{requests.push(details);granted=true;return true;}},extension:{isAllowedFileSchemeAccess:async()=>false},tabs:{create:async()=>{}}};
     const controller=installWelcome(doc,api);await controller.refresh();
-    assert.equal(doc.querySelector('#welcome-visual-row'),null);
+    assert.match(doc.body.textContent,/Orna Reader/);
+    assert.match(doc.body.textContent,/不会自动收藏/);
+    assert.doesNotMatch(doc.body.textContent,/截图|Chrome|Edge/);
+    assert.match(doc.querySelector('#welcome-access-description').textContent,/HTTP\/HTTPS/);
     assert.equal(requests.length,0);
     doc.querySelector('#welcome-access').click();await new Promise(r=>setTimeout(r,0));
     assert.deepEqual(requests,[{origins}]);
@@ -95,8 +99,8 @@ test('first install requires every applicable permission before completing setup
   for(const ua of ['Mozilla Chrome/158.0','Mozilla Chrome/158.0 Edg/158.0']){
     const doc=new JSDOM(html).window.document;
     Object.defineProperty(doc.defaultView.navigator,'userAgent',{value:ua});
-    const data={welcomeAuthorizationPending:true};let web=false,file=false,visual=false,navigated=0;
-    const api={runtime:{id:'test'},storage:{local:fixtureStorage(data)},permissions:{contains:async p=>p.permissions?visual:web},extension:{isAllowedFileSchemeAccess:async()=>file}};
+    const data={welcomeAuthorizationPending:true};let web=false,file=false,navigated=0;
+    const api={runtime:{id:'test'},storage:{local:fixtureStorage(data)},permissions:{contains:async()=>web},extension:{isAllowedFileSchemeAccess:async()=>file}};
     const controller=installWelcome(doc,api,{navigate:()=>navigated++});
     const start=doc.querySelector('#welcome-start');
     await controller.refresh();assert.equal(start.disabled,true);

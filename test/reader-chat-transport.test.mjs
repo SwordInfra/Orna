@@ -10,7 +10,7 @@ const chunk=(delta,finish_reason=null)=>'data: '+JSON.stringify({choices:[{delta
 const end=chunk({},'stop')+'data: [DONE]\n\n';
 function event(){
   const listeners=new Set();
-  return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),emit:(...args)=>listeners.forEach(f=>f(...args)),listeners};
+  return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),emit:(...args)=>[...listeners].map(f=>f(...args)),listeners};
 }
 // Exercise both ends of a fresh extension port, including sender verification.
 function setup({sender={},permission=true,settings=async()=>Response.json(config),answer=async()=>new Response(chunk({content:'yes'})+end)}={}){
@@ -39,9 +39,14 @@ function setup({sender={},permission=true,settings=async()=>Response.json(config
   });
   state.ask=(messages=[question],options={})=>chatCompletion(messages,options,runtime);
   state.connect=()=>runtime.connect({name:'orna-reader-chat'});
-  state.translate=()=>new Promise(resolve=>runtime.onMessage.emit(
-    {namespace:'orna-reader',type:'translate',text:'Now',target:'zh-CN'},
-    {id:runtime.id,frameId:0,url:runtime.getURL('src/reader/reader.html?record=book&session=access1')},resolve));
+  const request=payload=>new Promise((resolve,reject)=>{
+    const handled=runtime.onMessage.emit(
+      {namespace:'orna-reader',...payload},
+      {id:runtime.id,frameId:0,url:runtime.getURL('src/reader/reader.html?record=book&session=access1'),...sender},resolve);
+    if(!handled.includes(true))reject(Error('Unhandled Reader message'));
+  });
+  state.translate=accessId=>request({type:'translate',text:'Now',target:'zh-CN',accessId});
+  state.authorize=()=>request({type:'authorize'});
   return state;
 }
 test('An unopened chat, an idle port and an already cancelled turn incur no requests',async()=>{
@@ -154,4 +159,41 @@ test('User cancellation and account revocation both abort a live provider reques
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(state.changes.listeners.size,0);
   }
+});
+
+const mimeSender={frameId:7,tab:{id:17,url:'https://example.test/a.pdf'},url:'chrome-extension://ext/src/reader/reader.html'};
+test('the MIME Reader binds translation and chat to its authorized library session',async()=>{
+  const state=setup({sender:mimeSender,answer:async state=>state.posts.length===1
+    ?Response.json({choices:[{finish_reason:'stop',message:{content:'现在'}}]})
+    :new Response(chunk({content:'yes'})+end)});
+  const grant=await state.authorize();
+  assert.deepEqual(grant,{ok:true,allowed:true,signedIn:true,accessId:'access1'});
+  assert.deepEqual(await state.translate(grant.accessId),{ok:true,text:'现在'});
+  assert.equal(await state.ask(undefined,{accessId:grant.accessId}),'yes');
+  assert.equal(state.configs.length,2);
+  assert.doesNotMatch(JSON.stringify(state.posts.map(req=>req.options.body)),/access1/);
+  state.accessId='new-epoch';
+  for(const accessId of [undefined,grant.accessId]){
+    await assert.rejects(state.ask(undefined,{accessId}));
+    assert.deepEqual(await state.translate(accessId),{ok:false,error:'translation_unavailable'});
+  }
+  assert.equal(state.configs.length,2);assert.equal(state.posts.length,2);
+});
+
+test('a guest may read but cannot use account AI, even with a valid Reader session',async()=>{
+  const state=setup({sender:mimeSender});
+  state.credential=undefined;
+  const grant=await state.authorize();
+  assert.equal(grant.allowed,true);
+  assert.equal(grant.signedIn,false);
+  await assert.rejects(state.ask(undefined,{accessId:grant.accessId}));
+  assert.deepEqual(await state.translate(grant.accessId),{ok:false,error:'translation_unavailable'});
+  assert.equal(state.configs.length,0);assert.equal(state.posts.length,0);
+});
+
+test('a stale direct Reader URL cannot request a new session or override its session for chat',async()=>{
+  const state=setup({sender:{url:'chrome-extension://ext/src/reader/reader.html?record=book&session=old'}});
+  assert.deepEqual(await state.authorize(),{ok:true,allowed:false});
+  await assert.rejects(state.ask(undefined,{accessId:state.accessId}));
+  assert.equal(state.configs.length,0);
 });

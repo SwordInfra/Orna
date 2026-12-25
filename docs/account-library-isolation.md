@@ -47,11 +47,11 @@ The library controller requires bound account services; the production worker
 has no shared-storage or unscoped cover fallback. The router registers MV3
 event listeners once and binds each controller
 to a verified access epoch. Account transitions invalidate network requests,
-native/session caches and stale messages. Cloud services may read the active
+session caches and stale messages. Cloud services may read the active
 credential but cannot mutate it; scoped storage cannot enumerate raw data.
 An opaque access ID accompanies record, sync and PDF commands. Pages discard
 their DOM and reload on identity transition; a delayed response is rejected
-rather than rendered or exported. Native PDF opens revalidate the lease before
+rather than rendered or exported. Library PDF opens revalidate the lease before
 focusing or opening a browser tab.
 
 Cover blobs use owner-qualified keys. The offscreen renderer obtains and

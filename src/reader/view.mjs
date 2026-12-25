@@ -24,7 +24,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const selection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage,quoteSelection:assistant?.quoteSelection});
   const hideSelection=selection.hide;
   function setTargetLanguage(language){targetLanguage=language;selection.setTargetLanguage(language);}
-  const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
+  let marks;
+  function attachHighlights(bridge){
+    if(!bridge||marks||closed)return;
+    marks=installHighlightUI({document,scroller,signal:controller.signal,highlights:bridge,hideSelection});
+    for(const [number,state] of active){
+      if(state.viewport)marks.attach(number,{node:slots[number-1].node,text:state.text,viewport:state.viewport},state.abort.signal);
+    }
+  }
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
   let epoch=0,scheduled=false;
@@ -32,6 +39,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
   const slots=[],active=new Map();let outlineTree;
+  attachHighlights(highlights);
   let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
@@ -131,6 +139,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       state.capped=outputScale<raster.dpr;
       state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){painted=true;onFirstPaint();}
+      state.viewport=viewport;
       marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
       // Selection/search overlay follows the identical rounded canvas mapping.
@@ -300,5 +309,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   })();
-  return {ready,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,attachHighlights,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

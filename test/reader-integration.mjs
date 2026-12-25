@@ -27,7 +27,7 @@ const payload=join(root,'extension');
 const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true,searchRuns:true});
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let preference=edge,eligible=false,settingsRequests=0,cloudEnabled=false,signedUrl,cloudDownloads=0,finishCloudDownload;
+let cloudEnabled=false,bookDownloads=0,signedUrl,cloudDownloads=0,finishCloudDownload;
 let annotationRequests=0;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
@@ -39,12 +39,11 @@ const server=createServer((req,res)=>{
     const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
     finishCloudDownload=()=>res.end(pdf.subarray(half));return;
   }
-  if(req.url.startsWith('/book.pdf')){res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
+  if(req.url.startsWith('/book.pdf')||req.url==='/download?guest=1'){bookDownloads++;res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
   if(req.url.startsWith('/api/orna/v1/annotations/'))annotationRequests++;
   if(req.headers.authorization!=='Bearer '+token)return json({error:'sign_in_required'},401);
   if(req.url==='/api/orna/v1/settings'){
-    settingsRequests++;
-    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',pdf_storage_provider:'orna_cloud',reader_enabled:preference,reader_entitled_until:eligible?Date.now()+3600000:null});
+    return json({user_id:user.id,sync_mode:cloudEnabled?'orna_cloud':'off',updated_at:cloudEnabled?2:1,sync_local_pdfs:false,store_online_pdfs:cloudEnabled,online_pdf_preference:cloudEnabled?'cloud':'source',pdf_storage_provider:'orna_cloud'});
   }
   if(req.url.endsWith('/open-direct')&&cloudEnabled)return json({url:signedUrl});
   if(req.url.endsWith('/progress/pull'))return json({records:[]});
@@ -123,14 +122,43 @@ try{
   const refresh=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
   const readerTabs=()=>ctl("chrome.tabs.query({}).then(t=>t.filter(x=>x.url?.includes('/src/reader/reader.html?record=')))");
   const nativeTab=async source=>wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==="+JSON.stringify(source)+"&&t.status==='complete'))"),'native PDF tab');
-  assert.equal(await ctl("Object.hasOwn(chrome.runtime.getManifest(),'mime_types_handler')"),false);
-  assert.equal(await allowed(),false,'guest not entitled');
+  const handler='(chrome.mimeHandler??globalThis.browser?.mimeHandler)';
+  assert.equal(await ctl(handler+".getMimeHandlerOptions('application/pdf').then(o=>o.enabled!==false)"),true,'PDF handling is active after install');
+  assert.equal(await allowed(),true,'guest reading is available');
+  // The server identifies this PDF by MIME type alone.
+  const guestUrl=origin+'/download?guest=1';
+  await send('Target.createTarget',{url:guestUrl+'#page=4'});
+  const guestTab=await nativeTab(guestUrl+'#page=4');
+  const guestFrame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url==='chrome-extension://'+extension.id+'/src/reader/reader.html'),'guest MIME target');
+  const guestRead=await attach(guestFrame.targetId);
+  await wait(()=>guestRead(`document.querySelector('#page-number')?.value==='4' && !!document.querySelector('[data-page="4"][data-rendered=true] canvas')`),'guest MIME paint at original URL');
+  assert.equal(bookDownloads,1,'the browser stream must not be fetched twice');
+  const guestBook=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(r=>r.books.find(b=>b.url==="+JSON.stringify(guestUrl)+"))");
+  assert.equal(await guestBook(),undefined,'opening a PDF never enrolls it');
+  const save=await action('enroll-current',{tabId:guestTab.id,expectedUrl:guestUrl,shelfId:'reading'});
+  assert.ok(save.ok&&save.readerOpened,JSON.stringify(save));
+  assert.equal(save.book.kind,'pdf','the live handler identifies a PDF without a filename extension');
+  await wait(async()=>(await guestBook())?.progress?.page===4,'save in place without losing the page');
+  assert.equal(await ctl('chrome.tabs.get('+guestTab.id+').then(t=>t.url)'),guestUrl+'#page=4');
+  assert.equal((await action('open-record',{bookId:save.book.id})).timings.reusedTab,true);
+  await guestRead("document.querySelector('#next').click()");
+  await wait(async()=>(await guestBook())?.progress?.page===5,'MIME progress after enrollment');
+  await ctl('chrome.tabs.remove('+guestTab.id+')');
+  await action('remove-book',{bookId:save.book.id});
   await ctl("chrome.storage.local.set({uiLanguage:'ja',swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
   await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
-  if(edge)assert.ok(settingsRequests>0,'Edge must obtain its preference through the normal route');
-  await send('Target.createTarget',{url:url+'#page=7'});
-  const originalTab=await nativeTab(url+'#page=7');
-  assert.equal((await readerTabs()).length,0,'ordinary PDF must stay native even when entitled');
+  const source=url+'#page=7';
+  const frameUrl='chrome-extension://'+extension.id+'/src/reader/reader.html';
+  async function renderedFrame(page,exclude){
+    return wait(async()=>{
+      const targets=(await send('Target.getTargets',{filter:[{}]})).targetInfos;
+      const frame=targets.find(t=>t.url===frameUrl&&t.targetId!==exclude);
+      if(!frame)return;
+      const evaluate=await attach(frame.targetId);
+      await wait(()=>evaluate("document.getElementById('page-number')?.value==='"+page+"' && !!document.querySelector('[data-page=\""+page+"\"][data-rendered=true] canvas')"),'Reader frame at page '+page);
+      return {frame,evaluate};
+    },'PDF MIME frame');
+  }
   // Measure the same 400-point vector marker in the actual native Edge PDF
   // compositor and the explicit Orna page. No private zoom DOM dependency.
   async function captureMarker(tab){
@@ -159,12 +187,24 @@ try{
       return measured;
     },'visible vector marker');
   }
-  const nativeGeometry=edge?await captureMarker(originalTab):null;
+  let nativeGeometry;
+  if(edge){
+    // Reference the platform's geometry only in the disposable control tab.
+    await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:false})");
+    await send('Target.createTarget',{url:source});
+    const baseline=await nativeTab(source);
+    nativeGeometry=await captureMarker(baseline);
+    await ctl('chrome.tabs.remove('+baseline.id+')');
+    await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:true})");
+  }
+  const target=await send('Target.createTarget',{url:source});
+  const originalTab=await nativeTab(source);
+  const openedFrame=await renderedFrame(7,guestFrame.targetId);
+  let read=openedFrame.evaluate;
   const enroll=await action('enroll-current',{tabId:originalTab.id,expectedUrl:url,shelfId:'reading'});
   assert.equal(enroll.ok,true,JSON.stringify(enroll));assert.equal(enroll.readerOpened,true);
-  await wait(()=>ctl("chrome.tabs.get("+originalTab.id+").then(t=>t.url?.includes('/src/reader/reader.html?record='))"),'same-tab enrollment switch');
-  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'Orna Reader record target');
-  const read=await attach(target.targetId);
+  assert.equal(await ctl('chrome.tabs.get('+originalTab.id+').then(t=>t.url)'),source);
+  assert.equal((await readerTabs()).length,0,'public PDF stays at its original URL');
   const state=()=>read(`({page:document.querySelector('#page-number')?.value,rendered:!!document.querySelector('[data-page="7"][data-rendered="true"]'),text:document.querySelector('[data-page="7"] .textLayer')?.textContent,toolbar:getComputedStyle(document.querySelector('#toolbar')).backgroundColor,palette:document.documentElement.dataset.palette,status:document.querySelector('#status')?.hidden})`);
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
@@ -185,80 +225,6 @@ try{
     // Automatic mode now deliberately leaves reading margins. Compare the
     // explicit width mode to native below, rather than force a large default.
   }
-  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
-  // measure the backing store, not a model-only approximation.
-  const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  const dpiRead=async expression=>{
-    const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},dpiSession);
-    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
-    return r.result.value;
-  };
-  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
-  async function verifySmallText(dpr,palette='original'){
-    if(palette==='original'){
-      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
-    }else{
-      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
-    }
-    const colors=READER_PALETTES[palette];
-    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
-    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
-    const hi=await wait(async()=>{
-      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
-        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
-    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
-    console.log('READER DPR READY',JSON.stringify(hi));
-    assert.ok(hi.width*hi.height<=16000000);
-    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
-    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
-    // Compare the composed screenshot with the actual raster over 8/10pt
-    // text. A backing-store-only check cannot detect a second CSS resample.
-    const result=await dpiRead(`(async()=>{
-      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
-      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
-      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
-      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
-      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
-      const imageSize={width:image.width,height:image.height};
-      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
-      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
-      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
-      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
-      // Use the exact source pixels that this canvas's color mapping read.
-      // For original mode no mapping occurs; the unmodified canvas is source.
-      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
-      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
-      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
-      // Independently check total glyph coverage against white mode to detect
-      // gross rendering regressions without requiring two separately rendered
-      // browser canvases to be bit-identical (hinting/backend may differ).
-      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
-      const reference=globalThis.__smallTextReference;
-      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
-      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
-        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
-    })()`);
-    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
-    assert.ok(result.dark>100,'fixture contains visible small text');
-    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
-    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
-    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
-  }
-  try{
-    for(const dpr of [1.25,2.5]){
-      await verifySmallText(dpr);
-      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
-      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
-      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
-    }
-    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
-    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
-  }finally{
-    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
-    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
-  }
-
   const geometry=()=>read("({width:document.querySelector('[data-page=\"7\"]').getBoundingClientRect().width,available:document.querySelector('#scroller').clientWidth,top:document.querySelector('#scroller').getBoundingClientRect().top,scroll:document.querySelector('#scroller').scrollTop})");
   const before=await geometry();
   const viewportHeight=await read("document.querySelector('#scroller').clientHeight");
@@ -540,26 +506,26 @@ try{
   const recolored=await markGeometry(read,2);
   assert.equal(recolored.id,added.id);
   assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
-  assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  assert.equal(await ctl('chrome.tabs.get('+originalTab.id+').then(t=>t.url)'),source,'scrolling preserves the original address');
   const readingTime=await savedOperation();
   assert.ok(Number.isSafeInteger(readingTime)&&readingTime>0);
   const beforeReload=await read("performance.timeOrigin");
   await ctl("chrome.tabs.reload("+originalTab.id+")");
-  await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
+  const reloaded=await renderedFrame(3,openedFrame.frame.targetId);
+  read=reloaded.evaluate;
+  assert.notEqual(await read('performance.timeOrigin'),beforeReload);
   await wait(()=>savedPage(3),'reload did not restore the old opening page');
   const reloadedMark=await markGeometry(read,2);
   assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
-  const oldTarget=target.targetId;
   await ctl("chrome.tabs.remove("+originalTab.id+")");
-  await send('Target.createTarget',{url});
-  const ordinary=await nativeTab(url);
-  assert.equal((await readerTabs()).length,0,'saved PDF opened outside Orna stays native');
   const openSaved=await action('open-record',{bookId:enroll.book.id});
-  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));assert.notEqual(openSaved.timings?.reusedTab,true,'native tab must not be reused in Reader mode');
-  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'reopened Orna Reader');
+  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));
+  const ordinary=await nativeTab(url);
+  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url===url),'reopened Orna Reader');
+  const resumed=(await renderedFrame(3,reloaded.frame.targetId)).evaluate;
+  assert.equal((await action('open-record',{bookId:enroll.book.id})).timings?.reusedTab,true);
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
-  const resumed=await attach(restored.targetId);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
@@ -579,32 +545,16 @@ try{
   await wait(()=>resumed("document.querySelector('#page-number').value==='4'"),'old view navigates after reenrollment');
   await sleep(700);
   assert.equal(await savedPage(4),false,'old view cannot write to the replacement record');
-  // Change account preference using the real settings refresh path. Chrome
-  // ignores saved off while Edge returns to native. Cloud Sync is off throughout.
-  preference=false;
-  await wait(async()=>{await refresh();return (await allowed())===!edge;},'browser-specific saved off');
-  const nativeOrReader=await action('open-record',{bookId:reenroll.book.id});
-  assert.equal(nativeOrReader.ok,true,JSON.stringify(nativeOrReader));
-  if(edge){
-    assert.equal(nativeOrReader.timings?.reusedTab,true,'Edge disabled reuses native tab');
-    assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.active)"),true);
-    preference=true;
-    await wait(async()=>{await refresh();return await allowed();},'Edge re-enabled');
-  }else{
-    assert.notEqual(nativeOrReader.timings?.reusedTab,true,'Chrome never reuses native PDF');
-    await wait(async()=>(await readerTabs()).some(t=>t.url.includes('record='+reenroll.book.id)),'Chrome ignores saved off');
-  }
-  // Reader stays enabled through upgrade and downgrade, even with sync off.
-  eligible=true;
-  await refresh();assert.equal(await allowed(),true,'paid account keeps Reader');
-  eligible=false;
-  await refresh();assert.equal(await allowed(),true,'Free account keeps Reader');
-  // Close all fixture record views so the cloud case must open a fresh tab.
-  await ctl("chrome.tabs.query({}).then(ts=>Promise.all(ts.filter(t=>t.url?.includes('/src/reader/reader.html?record=')).map(t=>chrome.tabs.remove(t.id))))");
+  await refresh();
+  assert.equal(await allowed(),true,'Reader stays available with sync off');
+  const replacementOpen=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(replacementOpen.ok,true,JSON.stringify(replacementOpen));
+  assert.notEqual(replacementOpen.timings?.reusedTab,true,'never reuse a removed record');
+  await wait(()=>ctl('chrome.tabs.query({}).then(ts=>ts.filter(t=>t.url==='+JSON.stringify(url)+').length===2)'),'distinct Reader for the replacement record');
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
   assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
-  eligible=true;cloudEnabled=true;
+  cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
   const cloudOpen=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
@@ -658,9 +608,88 @@ try{
   assert.equal(await externalRead('document.title'),cloudName);
   assert.equal((await action('open-record',{bookId:reenroll.book.id})).timings?.reusedTab,true);
   assert.equal(cloudDownloads,2);
-  // Real credential loss must disable interception and invalidate open Reader.
+  // Chromium applies CDP density emulation only to the top-level target.
+  // Exercise the shared renderer in the private Reader tab at both densities.
+  await externalRead(`(()=>{
+    document.querySelector('button[data-palette=original]').click();
+    const input=document.getElementById('page-number');
+    input.value='7';input.dispatchEvent(new Event('change'));
+  })()`);
+  await wait(()=>externalRead("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'high-DPI fixture page');
+  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
+  // measure the backing store, not a model-only approximation.
+  const dpiSession=(await send('Target.attachToTarget',{targetId:externalTop.targetId,flatten:true})).sessionId;
+  const dpiRead=externalRead;
+  const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
+  async function verifySmallText(dpr,palette='original'){
+    if(palette==='original'){
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:dpr,mobile:false},dpiSession);
+    }else{
+      await dpiRead("document.querySelector('button[data-palette="+palette+"]').click();document.activeElement.blur()");
+    }
+    const colors=READER_PALETTES[palette];
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    const foreground=rgb(colors.pageInk),background=rgb(colors.paper);
+    const hi=await wait(async()=>{
+      const r=await raster();return r?.dpr===dpr&&r.viewport===1100&&r.page==='7'&&r.palette===palette&&
+        [r.width-r.cssWidth*dpr,r.height-r.cssHeight*dpr,r.left*dpr-Math.round(r.left*dpr),r.top*dpr-Math.round(r.top*dpr)].every(v=>Math.abs(v)<.15)&&r;
+    },dpr+'x DPR canvas and physical pixel origin').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    console.log('READER DPR READY',JSON.stringify(hi));
+    assert.ok(hi.width*hi.height<=16000000);
+    assert.ok(hi.cssWidth<=937,'automatic width retains reading margins');
+    await dpiRead("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},dpiSession);
+    // Compare the composed screenshot with the actual raster over 8/10pt
+    // text. A backing-store-only check cannot detect a second CSS resample.
+    const result=await dpiRead(`(async()=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+${JSON.stringify(shot.data)})).blob());
+      const c=document.querySelector('[data-page="7"][data-rendered=true] canvas'),rect=c.getBoundingClientRect(),dpr=devicePixelRatio;
+      const {x,y,w,h}=(${smallTextCrop.toString()})(c);
+      const sx=Math.round(rect.left*dpr)+x,sy=Math.round(rect.top*dpr)+y;
+      if(sx<0||sy<0||sx+w>image.width||sy+h>image.height)throw Error('small-text crop not visible: '+JSON.stringify({sx,sy,w,h,width:image.width,height:image.height}));
+      const imageSize={width:image.width,height:image.height};
+      const out=new OffscreenCanvas(w,h),ctx=out.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(image,sx,sy,w,h,0,0,w,h);image.close();
+      const actual=ctx.getImageData(0,0,w,h).data,expected=c.getContext('2d').getImageData(x,y,w,h).data;
+      const palette=${JSON.stringify(palette)},fg=${JSON.stringify(foreground)},bg=${JSON.stringify(background)};
+      // Use the exact source pixels that this canvas's color mapping read.
+      // For original mode no mapping occurs; the unmodified canvas is source.
+      const source=palette==='original'?{w,h,rows:h,data:expected}:globalThis.__smallTextSources?.get(c);
+      if(source?.w!==w||source?.h!==h||source?.rows!==h)throw Error('Missing exact pre-map crop');
+      const measured=(${measureSmallText.toString()})(actual,expected,source.data,fg,bg);
+      // Independently check total glyph coverage against white mode to detect
+      // gross rendering regressions without requiring two separately rendered
+      // browser canvases to be bit-identical (hinting/backend may differ).
+      if(palette==='original')globalThis.__smallTextReference={w,h,dark:measured.dark,inkCoverage:measured.inkCoverage};
+      const reference=globalThis.__smallTextReference;
+      if(reference?.w!==w||reference?.h!==h)throw Error('Theme changed PDF geometry');
+      return {imageSize,sx,sy,w,h,...measured,originalDarkRatio:measured.dark/Math.max(1,reference.dark),
+        originalCoverageRatio:measured.inkCoverage/Math.max(1,reference.inkCoverage)};
+    })()`);
+    console.log('READER SMALL TEXT COMPOSITING',JSON.stringify({dpr,palette,...hi,...result}));
+    assert.ok(result.dark>100,'fixture contains visible small text');
+    assert.ok(result.maxColorError<=1&&result.coverageError<=1,'theme must retain original pixel coverage: '+JSON.stringify(result));
+    assert.ok(result.originalDarkRatio>=.85&&result.originalDarkRatio<=1.15&&result.originalCoverageRatio>=.9&&result.originalCoverageRatio<=1.1,'theme must retain white-mode glyph coverage: '+JSON.stringify(result));
+    assert.ok(result.meanDifference<=25&&result.darkRatio>=.85&&result.darkRatio<=1.15,'display must preserve small-text raster without material filtering: '+JSON.stringify(result));
+  }
+  try{
+    for(const dpr of [1.25,2.5]){
+      await verifySmallText(dpr);
+      for(const palette of ['warm','green','night'])await verifySmallText(dpr,palette);
+      await dpiRead("document.querySelector('button[data-palette=original]').click();document.activeElement.blur();delete globalThis.__smallTextReference");
+      await wait(async()=>{const r=await raster();return r.palette==='original'&&r.page==='7'&&r.width>0;},'restore original palette');
+    }
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
+    await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+  }finally{
+    await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
+    await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
+  }
+
+  // Credential loss invalidates the previous session without disabling the viewer.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
-  await wait(async()=>!(await allowed()),'logout revokes Reader access');
+  await wait(()=>externalRead("document.getElementById('status').dataset.stage==='error' && !document.querySelector('.pdf-page')"),'logout revokes access to the private document');
+  assert.equal(await allowed(),true,'logout keeps public PDF reading available');
   assert.equal(annotationRequests,0,'enabling sync without a known catalog record cannot sync annotations');
   console.log('PASS',version.trim(),'actual Orna worker/settings, record reader, palette, navigation, tracked progress, search, translation language, local highlights and logout');
 }finally{

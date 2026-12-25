@@ -6,7 +6,7 @@ Baseline: 0.0.22, main commit `599442e`, 2026-12-01. Run the repeatable unit-lev
 node test/benchmark-resume.mjs > resume-benchmark.json
 ```
 
-Each case primes the configuration, discards five warmup samples, then measures 30 opens. It invokes the real background and synchronization code but replaces browser storage with structuredClone, browser tabs with test doubles, and remote API responses with deterministic fixtures. The native capture case uses a read-only SQLite fixture. All cloud network delays are injected, not measured against production. No PDF is rendered, no production account is used. Raw samples, P50/P95, API counts and environment are reported. The benchmark asserts resume pages, cache hit/miss and API counts but has no brittle wall-time pass/fail thresholds. Real Edge acceptance also reports the command round trip, internal stages and viewer restoration separately. Its local HTTP CAS service is not production; the viewer polling interval is 500 ms.
+Each case primes the configuration, discards five warmup samples, then measures 30 opens. It invokes the real background and synchronization code but replaces browser storage with structuredClone, browser tabs with test doubles, and remote API responses with deterministic fixtures. All cloud network delays are injected, not measured against production. No PDF is rendered, no production account is used. Raw samples, P50/P95, API counts and environment are reported. The benchmark asserts resume pages, cache hit/miss and API counts but has no brittle wall-time pass/fail thresholds. Real Edge acceptance also reports the command round trip, internal stages and viewer restoration separately. Its local HTTP CAS service is not production; the viewer polling interval is 500 ms.
 
 ## Initial baseline
 
@@ -16,7 +16,6 @@ Linux, Node 22.22.1, two logical Intel Xeon Platinum CPUs; ms. With 100 ms simul
 |---|---:|---:|---:|
 | Anonymous online | 0 | 0.1 | 0.7 |
 | Local, settled | 0 | 0.2 | 0.7 |
-| Local, native read | 0 | 0.9 | 1.2 |
 | Source, warm | 1 | 103.6 | 105.1 |
 | Source, settings cold | 2 | 205.0 | 207.0 |
 | Cloud, warm | 1 | 104.0 | 106.4 |
@@ -39,7 +38,6 @@ Storage read time overlaps the business stages. The warm source path performs 26
 
 1. Avoid hashing and sorting the entire library for a selected-record pull; reduce repeated storage reads and unnecessary status writes. Target complexity independent of library size for lookup, then assess persistence cost.
 2. Refresh settings independently every 30 seconds, and send the fresh progress pull and optional signing request concurrently. Retain the independent protocols and fresh remote revision check on every enabled new reader; do not introduce a stale progress cache.
-3. Narrow native cache invalidation to relevant reader lifecycle events, and overlap independent read-only work where safe. Never parallelize conflicting storage commits.
 4. Collect production authenticated API and R2 data-plane timings separately with a dedicated test account, and actual browser measurements on user devices. Do not interpret synthetic 100 ms delays as a production network baseline.
 
 See [Cloud progress](cloud-progress.md) for the resume consistency requirements.
@@ -79,9 +77,7 @@ measurements; the API count and revision reconciliation are unchanged.
 The persistent layout is now one `book:<id>` key per record, plus an
 identity-only `bookIndex`. Both sync modes use the same local store.
 The foreground pull reads only selected records; page changes persist only
-changed record keys and the corresponding cloud CAS state. Background
-native recovery and catalog views can still enumerate
-records. The old books array is not read or migrated: reinstall required.
+changed record keys and the corresponding cloud CAS state. Catalog views can still enumerate records. The old books array is not read or migrated: reinstall required.
 
 First run of the same warm, zero-injected-delay harness, ms:
 

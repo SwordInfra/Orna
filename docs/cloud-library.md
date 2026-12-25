@@ -58,7 +58,7 @@ their existing revision-based behavior. Deleting a local-only record does not
 create a cloud tombstone without a cloud counterpart.
 Retries preserve mutation identity; ambiguous responses reconcile by pulling.
 A later edit after an ambiguous push is not silently lost. Existing online
-PDF local IDs, native page state and linked local paths survive remote
+PDF local IDs, saved progress and linked local paths survive remote
 metadata updates.
 
 Off pauses the same provider without losing pending mutations, deletion
@@ -74,9 +74,8 @@ credentials are rechecked before requests and storage commits.
 Full catalog pulls happen on login, startup, installation/update, periodic
 alarm, record list refresh, explicit changes (coalesced), reconnect and Sync
 now. Remote pages are pulled after restoring the catalog. The record list
-renders storage changes without reopening PDFs. A local read-only native
-snapshot still supplies new page observations and Off-mode progress.
-Cloud progress CAS and its native restore guards are unchanged.
+renders storage changes without reopening PDFs. Orna Reader supplies
+page observations directly, including while Cloud Sync is off.
 
 Each request has a bounded batch of 20. The backend limits accounts to 5,000
 catalog rows including tombstones. Browser-local storage has its own quota;
@@ -99,8 +98,7 @@ The Linux Edge Cloud acceptance workflow exercises real independent Edge
 profiles using the local contract fixture, including same-account catalog
 union, canonical deduplication, category and local PDF metadata, concurrent
 remote edits versus offline deletes, and automatic tombstone convergence.
-Native online and eligible local PDF progress is observed through the real
-reader. The online test shuts down and restarts Edge with expired credentials
+Use Orna Reader for online and eligible local PDF progress checks. The online test shuts down and restarts Edge with expired credentials
 and no open PDF, then waits for production background alarms without manual
 sync. The fixture simulates unavailable API/PDF endpoints and token rotation;
 it does not demonstrate independent physical hosts or production R2 transfer.

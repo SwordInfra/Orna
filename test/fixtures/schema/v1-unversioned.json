@@ -178,6 +178,5 @@
   "ornaCloudSyncStatusV1": {
     "scope": "fixture-scope",
     "state": "enabled"
-  },
-  "nativeProgressDb": "file:///fixture/pdfSQLite"
+  }
 }

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import {releaseDecision} from '../scripts/release-version.mjs';
-const newer=(next,current)=>releaseDecision(next,current)==='publish';
+import {fixtureUpgradeVersion,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
 export function verifyCloudUpgrade(before,after,version){
-  assert.ok(newer(version,before.version));
+  assert.equal(version,fixtureUpgradeVersion(before.version));
   assert.equal(after.version,version);
-  assert.equal(after.reloadAttempt,before.version+'->'+version);
+  verifyPermissionRetention(before.permissions,after.permissions);
   for(const key of ['extensionId','account','device','credential']){assert.ok(before[key]);assert.equal(after[key],before[key],key);}
   assert.equal(before.settings.sync_mode,'orna_cloud');
   assert.equal(before.settings.sync_local_pdfs,true);

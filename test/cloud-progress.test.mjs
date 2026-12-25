@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey,createCloudProgress,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {readerProgress} from '../src/reader/progress.mjs';
 const token='a'.repeat(43), url='https://example.test/private.pdf?q=secret';
 const book=(page=12)=>({id:'local',kind:'pdf',type:'online',tracked:true,url,progress:{version:2,page,updatedAt:100}});
 function setup(){
@@ -31,6 +32,25 @@ test('account-scoped deterministic keys; exclude local files and untracked recor
   assert.equal(await recordKey('a',{...book(),url:'file:///private.pdf',type:'local'}),null);
   assert.equal(await recordKey('a',{...book(),tracked:false}),null);
 });
+test('a pull updates only portable progress and a matching first sync leaves the book untouched',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');
+  const book=s.data.books[0];
+  book.readingStatus='finished';
+  book.progress.operationAt=100;
+  const key=await recordKey('a',book);
+  s.setRemote({key,page:12,revision:1,operation_at:100});
+  await s.client.sync();
+  assert.equal(s.data.books[0],book,'matching page and operation need no book write');
+  s.setRemote({key,page:4,revision:2,operation_at:200});
+  await s.client.sync();
+  const saved=s.data.books[0];
+  assert.ok(saved.progress.updatedAt>book.progress.updatedAt);
+  assert.deepEqual(saved,{...book,progress:{version:2,page:4,operationAt:200,updatedAt:saved.progress.updatedAt}});
+  assert.equal(s.data[CLOUD_KEY].known[key].revision,2);
+  assert.ok(!s.calls.some(([path])=>path.endsWith('/push')));
+});
+
 test('opt-in, only opaque progress, remote wins conflicts, backward page, offline retry and account switch',async()=>{
   const s=setup();
   assert.equal((await s.client.sync()).state,'disabled');assert.equal(s.calls.filter(([p])=>p.includes('/progress/')).length,0);
@@ -43,7 +63,7 @@ test('opt-in, only opaque progress, remote wins conflicts, backward page, offlin
   await s.client.sync();assert.equal(s.getRemote().page,5);
   s.setRemote({...s.getRemote(),page:99,revision:3});
   s.data.books=[book(8)];await s.client.sync();
-  assert.equal(s.data.books[0].progress.page,99);assert.equal(s.data.books[0].nativeProgressRestore,'pending');
+  assert.equal(s.data.books[0].progress.page,99);assert.equal(s.data.books[0].readingStatus,'reading');
   s.data.books=[book(15)];s.setFail(true);await assert.rejects(s.client.sync());assert.equal(s.data.books[0].progress.page,15);
   s.setFail(false);await s.client.sync();assert.equal(s.getRemote().page,15);
   s.setUser('b');assert.equal((await s.client.sync()).state,'account-changed');
@@ -52,7 +72,7 @@ test('opt-in, only opaque progress, remote wins conflicts, backward page, offlin
   assert.equal(s.data.books[0].progress.page,15);
 });
 
-test('server mode is authoritative; unsupported or unavailable mode never falls back to native',async()=>{
+test('server mode is authoritative; an unsupported or unavailable mode never publishes progress',async()=>{
   const s=setup();
   s.setMode('orna_cloud');await s.client.sync();
   const count=()=>s.calls.filter(([p])=>p.includes('/progress/')).length;
@@ -101,7 +121,7 @@ test('full refresh reconciles all saved online PDFs including unopened records b
   let pulls=0;
   const client=createCloudProgress({storage:{local}},async(path,opts)=>{
     if(path.endsWith('/settings'))return Response.json({user_id:'a',sync_mode:'orna_cloud',updated_at:1});
-    assert.ok(path.endsWith('/pull'),'stale native progress must not push');
+    assert.ok(path.endsWith('/pull'),'an initial pull must not push stale local progress');
     pulls++;
     const {keys}=JSON.parse(opts.body);
     assert.ok(keys.length<=20);
@@ -109,22 +129,29 @@ test('full refresh reconciles all saved online PDFs including unopened records b
   });
   await client.sync({all:true});
   assert.equal(pulls,3);
-  assert.ok(data.books.every(b=>b.progress.page===86&&b.nativeProgressRestore==='pending'));
+  assert.ok(data.books.every(b=>b.progress.page===86&&b.readingStatus==='reading'));
 });
 
-test('pausing cloud preserves restore guard against stale native snapshots',async()=>{
+test('pausing cloud keeps the last operation time and accepts a later offline backward turn',async()=>{
   const s=setup();
   s.setMode('orna_cloud');
   const key=await recordKey('a',s.data.books[0]);
-  s.setRemote({key,page:86,revision:2});
+  s.setRemote({key,page:86,revision:2,operation_at:200});
   await s.client.sync();
-  assert.equal(s.data.books[0].nativeProgressRestore,'pending');
   s.setMode('off');
   await s.client.sync();
-  const {applyNativeProgress,edgePdfRecordId}=await import('../src/native-progress.mjs');
-  const next=applyNativeProgress(s.data.books,new Map([[edgePdfRecordId(url),{page:12,stamp:1}]]));
-  assert.equal(next[0].progress.page,86);
-  assert.equal(next[0].nativeProgressRestore,'pending');
+  const restored=s.data.books[0];
+  assert.equal(restored.progress.operationAt,200);
+  assert.equal(readerProgress(restored,12,100,300),restored);
+  s.data.books=[readerProgress(restored,1,300,300)];
+  await s.client.sync();
+  assert.equal(s.getRemote().page,86);
+  assert.equal(s.data.books[0].readingStatus,'reading');
+  s.setMode('orna_cloud');await s.client.sync();
+  assert.equal(s.getRemote().page,1);
+  const change=s.calls.find(([path])=>path.endsWith('/push'))[1].changes[0];
+  assert.equal(change.operation_at,300);
+  assert.equal(change.base_revision,2);
 });
 
 test('changing URL preference does not erase an observed progress revision or lose a pending local page',async()=>{
@@ -264,4 +291,15 @@ test('settings refresh does not reset existing progress or send retired epoch he
   s.setMode('orna_cloud');await s.client.sync();
   assert.deepEqual(s.getRemote(),remote);
   assert.ok(s.calls.every(([, ,epoch])=>epoch===undefined));
+});
+
+test('a settings refresh preserves progress and its observed revision',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');await s.client.sync();
+  const known=structuredClone(s.data[CLOUD_KEY].known),before=structuredClone(s.data.books);
+  s.setLocalSettings({local_pdf_progress_sync:true});
+  await s.client.status(undefined,{refresh:true});
+  assert.equal(s.data[CLOUD_KEY].localEnabled,true);
+  assert.deepEqual(s.data[CLOUD_KEY].known,known);
+  assert.deepEqual(s.data.books,before);
 });

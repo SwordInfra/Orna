@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
+import {describeCurrentTab} from '../src/reader/mime.mjs';
 import { resolveAddTarget, buildAddAction, NEW_CATEGORY } from '../src/popup-add.mjs';
 
 test('default popup hides other-link form and has exactly one primary add button',async()=>{
@@ -42,4 +43,31 @@ test('link mode cannot be clicked before the popup has registered its handlers',
   const {readFile}=await import('node:fs/promises');
   const html=await readFile('src/popup.html','utf8');
   assert.match(html,/<button id="add-mode-toggle"[^>]*\bdisabled\b/);
+});
+
+test('a suffixless stream preview keeps the PDF identity on submit and never affects pasted URLs',async()=>{
+  const url='https://example.test/download?id=42';
+  const tab={id:7,url:url+'#page=8'};
+  const messages=[];
+  const api={mimeHandler:{},runtime:{sendMessage:async message=>{
+    messages.push(message);
+    return {tabId:tab.id,accessId:'test',sourceUrl:url};
+  }}};
+  const target=await describeCurrentTab(api,tab,'test');
+  assert.deepEqual(target,{kind:'pdf',url});
+  for(const category of ['reading',NEW_CATEGORY]){
+    const action=buildAddAction({mode:'current',target,tabId:tab.id,category,name:'Papers'});
+    assert.equal(action.params.expectedUrl,url);
+    assert.equal(action.params.expectedKind,'pdf');
+    assert.equal(action.params.url,undefined);
+  }
+  assert.equal(resolveAddTarget({mode:'link',tab,url}).kind,'web');
+  assert.equal((await describeCurrentTab(api,{...tab,url:'https://example.test/book.pdf'},'test')).kind,'pdf');
+  assert.equal(await describeCurrentTab(api,{...tab,url:'chrome://extensions'},'test'),null);
+  assert.equal(await describeCurrentTab(api,{...tab,url:'https://a:b@example.test/download'},'test'),null);
+  assert.equal(await describeCurrentTab(api,{...tab,url:'https://swordlab.dev/api/orna/v1/pdf/'+'x'.repeat(43)+'/content?ticket=secret'},'test'),null);
+  assert.equal((await describeCurrentTab({runtime:api.runtime},tab,'test')).kind,'web');
+  assert.deepEqual(messages,[{namespace:'orna-reader',type:'mime-source',tabId:tab.id}]);
+  api.runtime.sendMessage=async()=>{throw Error('No listener');};
+  assert.deepEqual(await describeCurrentTab(api,tab,'test'),{kind:'web',url:tab.url});
 });

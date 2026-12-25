@@ -21,7 +21,7 @@
 - [x] Keep cover failures from blocking enrollment and reading.
 - [x] Move auto-cover generation into a background offscreen document to survive popup closure, and expose cover errors / retries.
 - [x] Declare local file host access for cover reads, and retry generation after website permission is granted.
-- [ ] Verify real Edge installation, local-file cover generation, online origin permission prompts, and native resume.
+- [ ] Verify real Edge installation, local-file cover generation, online origin permission prompts, and Orna Reader resume.
 - [ ] Test GUI edge cases, file URL settings and accessibility.
 
 ## M2 — Reliability and polish
@@ -30,7 +30,7 @@
 
 - [x] Real Chromium extension cover regression, hidden-document rendering fix and automatic old-job/cache recovery (v0.4.1).
 
-- [x] HTTP(S) webpage bookmarks alongside native-viewer PDF records, with type filtering and v1/v2 backup compatibility.
+- [x] HTTP(S) webpage bookmarks alongside Orna Reader PDF records, with type filtering and v1/v2 backup compatibility.
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
 - [x] Reading status and smart views for webpages/PDFs, manual override and backup v3 compatibility.
@@ -39,7 +39,7 @@
 - [ ] Browser store packaged extension with stable identity, following a safe one-time migration.
 - [ ] Full browser regression test suite for online/local workflows.
 - [ ] Potential Recently Browsed filter **within My Records**, if requested.
-- [ ] Chrome resume compatibility and extension store publication.
+- [ ] Cross-browser resume compatibility and extension store publication.
 
 ## M3 — Orna Cloud
 
@@ -49,7 +49,11 @@
 - [ ] Deploy the SwordLab D1 migration and verify two real devices.
 - [ ] Cloud progress purge/retention controls and operational limits.
 - [ ] Cross-device local PDF identity by content hash, with explicit file access.
-- [ ] Native Chrome progress capture and webpage reading anchors.
+- [ ] Webpage reading anchors.
 - [ ] User-owned storage providers.
 
-Out of scope: replacing native PDF renderer, reading-page percentage.
+## Orna Reader
+
+- [x] Share [Orna Reader](orna-reader.md) across Chrome and Edge for guests and all account plans.
+- [x] Use the browser’s MIME handler for standalone PDFs and keep enrollment explicit.
+- [ ] Verify original addresses, embedded PDFs and library fallback across browser versions.

@@ -68,7 +68,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     controller.signal.throwIfAborted();
   };
   // These are browser/profile preferences, not account library contents.
-  const deviceKeys=new Set(['nativeProgressDb','nativeProgressProfileMarker','welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
+  const deviceKeys=new Set(['welcomeIntroduced','welcomeAuthorizationPending','coverAuthorizationIntroSeen']);
   const annotationStore=createAnnotationStore(lease.owner);
   const storage={
     async removeAnnotations(ids){await assertActive();await annotationStore.remove(ids);await assertActive();},
@@ -114,11 +114,10 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
   }
   // Supply a narrow storage facade to the existing domain services. The
   // account client still owns its own unscoped credential storage.
-  const sessionKeys=new Set(['readingSample','chromeVisualProgressSessions','nativeProgressDiscovery']);
   const session=browser.storage.session?{
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];
-      if(!list.every(key=>sessionKeys.has(key)))throw Error('Invalid session library key');
+      if(!list.every(key=>key==='readingSample'))throw Error('Invalid session library key');
       const scoped=key=>'ornaLibrarySession:'+lease.accessId+':'+key;
       await assertActive();
       const values=await browser.storage.session.get(list.map(scoped));
@@ -127,7 +126,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     },
     async set(patch){
       const keys=Object.keys(patch);
-      if(!keys.every(key=>sessionKeys.has(key)))throw Error('Invalid session library key');
+      if(!keys.every(key=>key==='readingSample'))throw Error('Invalid session library key');
       await assertActive();
       await browser.storage.session.set(Object.fromEntries(keys.map(key=>['ornaLibrarySession:'+lease.accessId+':'+key,patch[key]])));
       await assertActive();

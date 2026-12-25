@@ -287,7 +287,7 @@ try {
   assert.equal(local.ok, true, local.error);
   await waitReady(local.book.id);
   await verifyCover(local.book.id);
-  console.log('PASS local image-only PDF: native viewer remains in its own tab, file access and non-blank JPEG');
+  console.log('PASS local image-only PDF: original tab URL, file access and non-blank JPEG');
 
   const article = await send('enroll-link', {url:origin + '/article', title:'Article with image'});
   assert.equal(article.ok,true,article.error);

@@ -2,6 +2,8 @@ name: Independent Linux hosts acceptance
 on:
   pull_request:
     paths:
+      - 'test/reader-probe*.mjs'
+      - 'test/upgrade-retention*.mjs'
       - 'test/production-cross-runner.mjs'
       - 'test/edge-startup*.mjs'
       - 'test/browser-wait*.mjs'
@@ -65,14 +67,14 @@ jobs:
           role: ${{ matrix.role }}
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B'
-      - name: Verify independent Edge native capture (no production credentials)
+      - name: Verify Orna Reader in Edge without production credentials
         if: matrix.role == 'A'
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: smoke
           ORNA_EDGE_REPORT: ${{ runner.temp }}/cross-runner-${{ matrix.role }}.json
         run: node test/production-cross-runner.mjs
-      - name: Verify independent Chrome native capture (no production credentials)
+      - name: Verify Orna Reader in Chrome without production credentials
         if: matrix.role == 'B'
         env:
           ORNA_ROLE: B
@@ -138,25 +140,10 @@ jobs:
           role: ${{ matrix.role }}
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B' && inputs.pair == 'mixed'
-      - uses: actions/checkout@v4
-        if: inputs.scenario == 'cloud_upgrade' || inputs.scenario == 'off_upgrade'
-        with:
-          ref: 879c6b9b905f929a711369ef480176ed81614b88
-          path: upgrade-baseline
-          persist-credentials: false
-      - name: Build authentic 0.0.48 release
-        if: inputs.scenario == 'cloud_upgrade' || inputs.scenario == 'off_upgrade'
-        run: |
-          npm ci --prefix upgrade-baseline
-          node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
-          node -e 'if(require(process.argv[1]).version!=="0.0.48")process.exit(1)' "$RUNNER_TEMP/old-extension/manifest.json"
-          # Use the real baseline runtime but exclude the retired host permission in the test fixture.
-          node -e 'const fs=require("fs"),p=process.argv[1],m=JSON.parse(fs.readFileSync(p));m.permissions=m.permissions.filter(x=>x!=="nativeMessaging");fs.writeFileSync(p,JSON.stringify(m))' "$RUNNER_TEMP/old-extension/manifest.json"
       - name: Verify production Orna Cloud between independent hosts
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: production
-          ORNA_OLD_PAYLOAD: ${{ runner.temp }}/old-extension
           ORNA_ACCEPTANCE_PAIR: ${{ inputs.pair }}
           ORNA_ACCEPTANCE_SCENARIO: ${{ inputs.scenario }}
           ORNA_ACCEPTANCE_DIRECTION: ${{ inputs.direction }}

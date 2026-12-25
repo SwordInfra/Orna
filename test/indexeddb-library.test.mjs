@@ -163,10 +163,10 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
   }finally{db.close();}
 });
 
-test('v1 records gain searchable URLs and reader paths without rewriting accounts or revisions',async()=>{
+test('v1 records gain searchable URLs without rewriting accounts or revisions',async()=>{
   const factory=new IDBFactory();
   const path='/api/orna/v1/pdf/'+'a'.repeat(43)+'/content';
-  const old=book('legacy',{cloudReader:{path}});
+  const old=book('legacy');
   delete old.kind;
   // Existing v1 row layout, before either address index existed.
   await new Promise((resolve,reject)=>{
@@ -188,11 +188,12 @@ test('v1 records gain searchable URLs and reader paths without rewriting account
   const db=await openLibraryDatabase({factory});
   try{
     assert.equal(db.version,2);
+    assert.equal(db.transaction('records').objectStore('records').indexNames.contains('readerAddress'),false);
     for(const owner of ['guest','account:A']){
       const library=createIndexedLibrary(db,{owner,assertActive:async()=>{}},{keyRange:IDBKeyRange});
       const expected={...old,title:owner};
       assert.deepEqual(await library.findTracked(old.url+'#page=9'),expected);
-      assert.deepEqual(await library.findTracked('https://swordlab.dev'+path+'?ticket=test'),expected);
+      assert.equal(await library.findTracked('https://swordlab.dev'+path+'?ticket=test'),undefined);
       assert.equal(await library.revision(),7);
       assert.deepEqual(await library.list(),[expected]);
     }

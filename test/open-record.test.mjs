@@ -72,7 +72,7 @@ test('direct Reader reuses only a top-level tab of the same record and account s
   ]);
   assert.equal(await focusOpenRecord(book,api,undefined,route),true);
   assert.deepEqual(calls,[['tab',2,{active:true}],['window',1,{focused:true}]]);
-  assert.equal(await focusOpenRecord(book,api),false,'disabled Reader never focuses a direct Reader route');
+  assert.equal(await focusOpenRecord(book,api),false,'a session is required to focus a direct Reader route');
 });
 
 test('eligible PDF continue reading does not reuse an ordinary native PDF tab',async()=>{
@@ -82,10 +82,22 @@ test('eligible PDF continue reading does not reuse an ordinary native PDF tab',a
  assert.deepEqual(calls,[]);
 });
 
-test('Chrome never reuses native PDF even without Reader entitlement; Edge native mode may reuse it',async()=>{
+test('a PDF tab navigating to another document is never reused',async()=>{
  const book={...pdf,id:'record'};
- const {api,calls}=browser([{id:1,windowId:1,url:pdf.url}]);
- assert.equal(await focusOpenRecord(book,api,undefined,undefined,{allowNative:false}),false);
+ const {api,calls}=browser([{id:1,windowId:1,url:pdf.url,pendingUrl:'https://example.test/other.pdf'}]);
+ assert.equal(await focusOpenRecord(book,api),false);
  assert.deepEqual(calls,[]);
- assert.equal(await focusOpenRecord(book,api,undefined,undefined,{allowNative:true}),true);
+});
+
+test('reuse only a live MIME reader for the exact account and record, never a replacement at the same URL',async()=>{
+ const book={...pdf,id:'record',firstOpenedAt:10},route={base:'chrome-extension://test/src/reader/reader.html',accessId:'a'};
+ const {api,calls}=browser([{id:1,windowId:1,url:pdf.url}]);
+ let binding={accessId:'a',recordId:'record',createdAt:9};
+ api.runtime={sendMessage:async m=>{assert.equal(m.tabId,1);return binding;}};
+ assert.equal(await focusOpenRecord(book,api,undefined,route),false);
+ binding.createdAt=10;binding.accessId='b';
+ assert.equal(await focusOpenRecord(book,api,undefined,route),false);
+ binding.accessId='a';
+ assert.equal(await focusOpenRecord(book,api,undefined,route),true);
+ assert.equal(calls.length,2);
 });

@@ -1,51 +1,45 @@
-import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,cloudCredential,credentialScope,sameCredential} from '../account-client.mjs';
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,cloudCredential,sameCredential} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
-import {CLOUD_KEY} from '../cloud-progress.mjs';
-import {browserKind} from '../browser/identity.mjs';
-import {readerEnabled} from './policy.mjs';
-import {parseDirectReader} from './route.mjs';
+import {isMimeSender,parseDirectReader} from './route.mjs';
 import {translationRequest} from './translation.mjs';
 import {AI_CONFIG_URL,DEEPSEEK_ORIGIN,chatRequest,safeModelError} from './ai-transport.mjs';
 import {CHAT_PORT} from './chat-client.mjs';
 
 const validCredential=value=>{
   const c=cloudCredential(value);
-  return c?.user?.id&&!c.activationRequired&&!c.onlineLeaseBlocked?c:null;
+  return typeof c?.user?.id==='string'&&c.user.id&&!c.activationRequired&&!c.onlineLeaseBlocked?c:null;
 };
-export async function scopedReaderAllowed(storage,kind=browserKind()){
-  const c=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
-  if(!c)return false; // guest/native opening must never load cloud settings
-  if(kind==='chrome')return true; // independent of billing, preference and settings availability
-  const scope=await credentialScope(c);
-  const {[CLOUD_KEY]:cfg}=await storage.get(CLOUD_KEY);
-  const current=validCredential((await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
-  return Boolean(current?.user.id===c.user.id&&scope===await credentialScope(current)&&
-    cfg?.userId===c.user.id&&cfg.settingsScope===scope&&readerEnabled(cfg.readerPolicy,kind));
+// A missing credential selects the local guest library. An invalid or
+// blocked credential must never silently redirect a signed-in reader there.
+export async function scopedReaderAllowed(storage){
+  const value=(await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY];
+  return value===undefined||Boolean(validCredential(value));
 }
-export async function readerAccess(browser,kind=browserKind(),{openLibrary=openApplicationLibrary}={}){
+export async function readerAccess(browser,{openLibrary=openApplicationLibrary}={}){
   const raw=browser.storage.local;
-  if(!validCredential((await raw.get(ACCOUNT_KEY))[ACCOUNT_KEY]))return {allowed:false};
+  if(!await scopedReaderAllowed(raw))return {allowed:false};
   const lease=await openLibrary(raw);
-  const storage={async get(key){
-    await lease.assertActive();
-    const value=key===ACCOUNT_KEY?await raw.get(key):await lease.get(key);
-    await lease.assertActive();return value;
-  }};
   try{
-    if(!await scopedReaderAllowed(storage,kind))return {allowed:false};
+    // Activation or device access can change without rotating the epoch.
+    const value=(await raw.get(ACCOUNT_KEY))[ACCOUNT_KEY];
+    if(value!==undefined&&!validCredential(value))return {allowed:false};
     await lease.assertActive();
-    return {allowed:true,accessId:lease.accessId};
+    return {allowed:true,accessId:lease.accessId,signedIn:value!==undefined};
   }finally{lease.dispose?.();}
 }
 export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fetcher}={}){
-  const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser,browserKind(),{openLibrary})).catch(()=>({allowed:false}));
-  const senderRoute=sender=>sender?.id===browser.runtime.id&&sender.frameId===0&&
+  const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser,{openLibrary})).catch(()=>({allowed:false}));
+  // The MIME handler has no session in its URL. Its AI requests must
+  // carry the grant issued when this document was opened.
+  const senderRoute=sender=>isMimeSender(sender,browser)?{}:sender?.id===browser.runtime.id&&sender.frameId===0&&
     parseDirectReader(sender.url,browser.runtime.getURL('src/reader/reader.html'));
   const current=async()=>validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
-  async function runModel(direct,controller,request){
+  async function runModel(route,accessId=route.accessId,controller,request){
     const {signal}=controller;
+    if(!accessId||route.accessId&&route.accessId!==accessId)throw Error('translation_unavailable');
     await ready;
     const expected=await current();
+    if(!expected)throw Error('translation_unavailable');
     const matches=value=>value?.user.id===expected?.user.id&&sameCredential(value,expected);
     // A token refresh within the same session is fine. Logout, a new sign-in
     // or loss of access must also interrupt a response already streaming.
@@ -55,7 +49,7 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
     };
     const assertActive=async()=>{
       const grant=await access();
-      if(!grant.allowed||grant.accessId!==direct.accessId||!matches(await current()))throw Error('translation_unavailable');
+      if(!grant.allowed||grant.accessId!==accessId||!matches(await current()))throw Error('translation_unavailable');
       signal.throwIfAborted();
     };
     const credential=async()=>{
@@ -73,8 +67,8 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
   }
   browser.runtime.onConnect?.addListener(port=>{
     if(port.name!==CHAT_PORT)return;
-    const direct=senderRoute(port.sender);
-    if(!accountClient||!direct){port.disconnect();return;}
+    const route=senderRoute(port.sender);
+    if(!accountClient||!route){port.disconnect();return;}
     const controller=new AbortController();
     let connected=true;
     port.onDisconnect.addListener(()=>{connected=false;controller.abort();});
@@ -84,22 +78,22 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
     }
     function start(message){
       port.onMessage.removeListener(start);
-      void runModel(direct,controller,deps=>chatRequest(message?.messages,{...deps,onDelta:delta=>send({delta})}))
+      void runModel(route,message?.accessId,controller,deps=>chatRequest(message?.messages,{...deps,onDelta:delta=>send({delta})}))
         .then(()=>send({done:true}),error=>send({error:safeModelError(error)}));
     }
     port.onMessage.addListener(start);
   });
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='orna-reader'||!['authorize','translate'].includes(message.type))return false;
-    const direct=senderRoute(sender);
-    if(!direct)return false;
+    const route=senderRoute(sender);
+    if(!route)return false;
     if(message.type==='translate'){
       if(!accountClient)return false;
-      void runModel(direct,new AbortController(),deps=>translationRequest(message,deps))
+      void runModel(route,message.accessId,new AbortController(),deps=>translationRequest(message,deps))
         .then(text=>reply({ok:true,text}),error=>reply({ok:false,error:safeModelError(error)}));
       return true;
     }
-    access().then(value=>reply({ok:true,...(value.accessId===direct.accessId?value:{allowed:false})}),()=>reply({ok:false,allowed:false}));
+    access().then(value=>reply({ok:true,...(!route.accessId||value.accessId===route.accessId?value:{allowed:false})}),()=>reply({ok:false,allowed:false}));
     return true;
   });
 }

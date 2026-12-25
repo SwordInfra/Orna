@@ -1,7 +1,9 @@
-name: Linux Chrome native PDF acceptance
+name: Linux Chrome Orna Reader acceptance
 on:
   pull_request:
     paths:
+      - 'test/reader-probe*.mjs'
+      - 'test/upgrade-retention*.mjs'
       - 'src/**'
       - 'test/linux-chrome-native.mjs'
       - 'test/chrome-acceptance-wait*.mjs'
@@ -23,32 +25,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-chrome
-        id: desktop
-      - name: Verify real Chrome native PDF capabilities
+      - name: Verify Reader navigation, original addresses and restart
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
-          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-native-report.json
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-reader-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
-      - name: Investigate public extension page APIs (non-gating research)
-        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
+      - name: Verify local and online PDF progress with desktop wheel input
         env:
           ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
-          ORNA_CHROME_PAGE_API_PROBE: '1'
-          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-page-api-report.json
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
-        continue-on-error: true
-      - name: Verify automatic Chrome visual progress and benchmark
-        env:
-          ORNA_CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
-          ORNA_CHROME_VISUAL_ACCEPTANCE: '1'
-          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-visual-report.json
+          ORNA_CHROME_WHEEL_ACCEPTANCE: '1'
+          ORNA_CHROME_REPORT: ${{ runner.temp }}/orna-chrome-wheel-report.json
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node test/linux-chrome-native.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linux-chrome-native-report
+          name: linux-chrome-reader-report
           path: |
-            ${{ runner.temp }}/orna-chrome-native-report.json
-            ${{ runner.temp }}/orna-chrome-page-api-report.json
-            ${{ runner.temp }}/orna-chrome-visual-report.json
+            ${{ runner.temp }}/orna-chrome-reader-report.json
+            ${{ runner.temp }}/orna-chrome-wheel-report.json
           if-no-files-found: error

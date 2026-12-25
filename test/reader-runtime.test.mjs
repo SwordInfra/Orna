@@ -1,41 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scopedReaderAllowed} from '../src/reader/runtime.mjs';
-import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {CLOUD_KEY} from '../src/cloud-progress.mjs';
+import {readerAccess,scopedReaderAllowed} from '../src/reader/runtime.mjs';
+import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
+import {openAccountLibrary,LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 
-test('guest, expired non-renewable and blocked credentials never read cloud settings',async()=>{
- const token='a'.repeat(43),credential={token,expiresAt:Date.now()+60000,user:{id:'reader'},scope:'device:reader'};
- for(const value of [undefined,{...credential,expiresAt:0},{...credential,user:null},{...credential,activationRequired:true},{...credential,onlineLeaseBlocked:true}]){
-  const reads=[],storage={get:async keys=>{
-   reads.push(...(Array.isArray(keys)?keys:[keys]));
-   return {[ACCOUNT_KEY]:value};
-  }};
-  assert.equal(await scopedReaderAllowed(storage,'chrome'),false);
-  assert.deepEqual(reads,[ACCOUNT_KEY]);
- }
-});
-test('eligible Reader requires the current account and credential scope, including after a settings read',async()=>{
- const c={token:'a'.repeat(43),expiresAt:Date.now()+60000,user:{id:'reader'},scope:'device:reader'};
- const policy={userId:'reader',settingsScope:c.scope,readerPolicy:{enabled:true,validUntil:Date.now()+60000}};
- let value=c,config=policy,rotate=false;
- const storage={get:async keys=>{
-  if(keys===ACCOUNT_KEY)return {[ACCOUNT_KEY]:value};
-  if(keys===CLOUD_KEY){if(rotate)value={...c,scope:'device:other'};return {[CLOUD_KEY]:config};}
-  return {[ACCOUNT_KEY]:value,[CLOUD_KEY]:config};
- }};
- assert.equal(await scopedReaderAllowed(storage,'edge'),true);
- config={...policy,settingsScope:'device:other'};
- assert.equal(await scopedReaderAllowed(storage,'edge'),false);
- config=policy;rotate=true;
- assert.equal(await scopedReaderAllowed(storage,'edge'),false);
+const credential={token:'a'.repeat(43),expiresAt:Date.now()+60000,user:{id:'reader'},scope:'device:reader'};
+test('Reader works offline for guests and every account plan without any settings read',async()=>{
+  for(const value of [undefined,credential,{...credential,expiresAt:0,refreshToken:'renewable'}]){
+    const reads=[],storage={get:async key=>{reads.push(key);return {[ACCOUNT_KEY]:value};}};
+    assert.equal(await scopedReaderAllowed(storage),true);
+    assert.deepEqual(reads,[ACCOUNT_KEY]);
+  }
 });
 
-test('Chrome uses Reader for a valid account without fetching plan or preference, even offline',async()=>{
- const c={token:'a'.repeat(43),expiresAt:Date.now()+60000,user:{id:'free'},scope:'device:free'};
- const reads=[],storage={get:async key=>{
-  reads.push(key);assert.equal(key,ACCOUNT_KEY);return {[ACCOUNT_KEY]:c};
- }};
- assert.equal(await scopedReaderAllowed(storage,'chrome'),true);
- assert.deepEqual(reads,[ACCOUNT_KEY]);
+test('an invalid or blocked account cannot fall through to guest access',async()=>{
+  for(const value of [null,{}, {...credential,expiresAt:0},{...credential,user:null},{...credential,user:{id:1}},
+    {...credential,activationRequired:true},{...credential,onlineLeaseBlocked:true}]){
+    const raw={get:async()=>({[ACCOUNT_KEY]:value})};
+    assert.equal(await scopedReaderAllowed(raw),false);
+    assert.deepEqual(await readerAccess({storage:{local:raw}},{openLibrary:assert.fail}),{allowed:false});
+  }
+});
+
+test('Reader uses the library session for guests, sign-in and a subsequent logout',async()=>{
+  const data={[LIBRARY_LAYOUT_KEY]:{version:1}},raw={get:async()=>data};
+  const grant=()=>readerAccess({storage:{local:raw}},{openLibrary:openAccountLibrary});
+  const guest=await grant();
+  assert.deepEqual(guest,{allowed:true,signedIn:false,accessId:(await openAccountLibrary(raw)).accessId});
+  data[ACCOUNT_KEY]=credential;
+  data[ACCOUNT_EPOCH_KEY]='sign-in';
+  const account=await grant();
+  assert.equal(account.allowed,true);
+  assert.equal(account.signedIn,true);
+  assert.notEqual(account.accessId,guest.accessId);
+  delete data[ACCOUNT_KEY];
+  data[ACCOUNT_EPOCH_KEY]='logout';
+  const after=await grant();
+  assert.equal(after.allowed,true);
+  assert.notEqual(after.accessId,guest.accessId);
+  assert.notEqual(after.accessId,account.accessId);
+});
+
+test('Reader rechecks activation while opening and releases the denied lease',async()=>{
+  let account=credential,disposed=false;
+  const raw={get:async()=>({[ACCOUNT_KEY]:account})};
+  const openLibrary=async()=>{
+    account={...account,activationRequired:true};
+    return {accessId:'stale',assertActive:async()=>{},dispose(){disposed=true;}};
+  };
+  assert.deepEqual(await readerAccess({storage:{local:raw}},{openLibrary}),{allowed:false});
+  assert.equal(disposed,true);
 });
