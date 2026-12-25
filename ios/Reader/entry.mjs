@@ -220,7 +220,6 @@ async function open(){
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     onSearchHit:searchHit,
-    reportSamePageJumps:true,
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       updateSlider(page);
