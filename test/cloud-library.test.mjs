@@ -619,3 +619,166 @@ test('automatic reading syncs and a later manual unread reset survives old PDF p
   const fresh=f.device();await fresh.sync();
   assert.equal(getReadingStatus({...fresh.data.books[0],progress:{page:2,operationAt:100}}),'unread');
 });
+
+// Exercise the same account routing and durable state as a restarted worker.
+async function indexedDevice(t,f){
+  const {IDBFactory,IDBKeyRange}=await import('fake-indexeddb');
+  const {openLibraryDatabase}=await import('../src/indexeddb-library.mjs');
+  const {openRoutedAccountLibrary}=await import('../src/indexeddb-routing.mjs');
+  const {LIBRARY_LAYOUT_KEY}=await import('../src/account-library-storage.mjs');
+  const db=await openLibraryDatabase({factory:new IDBFactory()});
+  t.after(()=>db.close());
+  const data={[LIBRARY_LAYOUT_KEY]:{version:1},[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6,user:{id:'a'}}};
+  const raw={getKeys:async()=>Object.keys(data),get:async()=>clone(data),remove:async()=>{}};
+  const locks={request:(name,{mode},fn)=>fn({name,mode})};
+  const storage=await openRoutedAccountLibrary(raw,{db,locks,keyRange:IDBKeyRange});
+  await storage.migrate();
+  const reads={catalog:0,scans:0,digests:0,books:0,writes:0};
+  const reset=()=>{for(const k in reads)reads[k]=0;};
+  const digest=crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle,'digest',(...args)=>{reads.digests++;return digest(...args);});
+  const store=createRecordStore(storage);
+  const clientStorage={...storage,
+    get(keys){
+      for(const key of [keys].flat()){
+        if(key===LIBRARY_KEY)reads.catalog++;
+        if(key==='bookIndex')reads.scans++;
+        if(key.startsWith('book:'))reads.books++;
+      }
+      return storage.get(keys);
+    },
+    set(...args){reads.writes++;return storage.set(...args);},
+    readSnapshot(keys){reads.scans++;return storage.readSnapshot(keys);}
+  };
+  const sync=(opts={})=>createCloudLibrary(clientStorage).sync({userId:'a',mode:'orna_cloud',active:async()=>true,
+    request:(op,body)=>f.request('a',op,body),...opts});
+  const add=async name=>{
+    const b=book('https://example.test/'+name+'.pdf',{shelfId:'reading'});
+    await store.enroll(b.url,()=>({book:b}));return b;
+  };
+  return {store,storage,sync,add,reads,reset};
+}
+
+test('restore hashes each distinct identity once, then empty pull skips books and catalog across worker restarts',async t=>{
+  const f=fixture(),books=Array.from({length:65},(_,i)=>book('https://example.test/'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  const d=await indexedDevice(t,f);
+  await d.sync();
+  assert.equal(d.reads.digests,65);
+  assert.equal((await d.store.list()).books.length,65);
+  d.reset();f.calls.length=0;
+  await d.sync();
+  assert.deepEqual(d.reads,{catalog:0,scans:0,digests:0,books:0,writes:0});
+  assert.deepEqual(f.calls.map(c=>[c.op,c.body.after]),[['list',65]]);
+});
+
+test('one enrollment hashes once and a title edit reuses its key, even with a pending server echo',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  await d.sync({consent:true});
+  const b=await d.add('changed');d.reset();
+  await d.sync();
+  assert.equal(d.reads.digests,1);assert.equal(d.reads.scans,0);
+  assert.equal(d.reads.writes,2,'journal before the request, acknowledgement after it');
+  await d.store.update({...b,title:'New title'},b);
+  d.reset();await d.sync();
+  assert.equal(d.reads.digests,0);assert.equal(d.reads.scans,0);
+  assert.equal([...f.accounts.get('a').rows.values()][0].payload.title,'New title');
+  await d.sync();
+  const next=await d.store.get(b.id);
+  await d.store.update({...next,progress:{page:1},readSeconds:1},next,{coverStatuses:{[b.id]:{state:'ready'}}});
+  d.reset();await d.sync();
+  assert.deepEqual(d.reads,{catalog:0,scans:0,digests:0,books:0,writes:0});
+  await d.store.update({...next,progress:{page:2}},await d.store.get(b.id));
+  await d.sync();
+  assert.equal([...f.accounts.get('a').rows.values()][0].payload.reading_status,'reading');
+});
+
+test('a failed page, quota or lost push cannot certify a clean library',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const books=Array.from({length:45},(_,i)=>book('https://example.test/'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  await assert.rejects(d.sync({request:(op,body)=>{
+    if(body.after===20)throw Error('offline');return f.request('a',op,body);
+  }}),/offline/);
+  assert.equal((await d.store.list()).books.length,20);
+  f.calls.length=0;await d.sync();assert.equal(f.calls[0].body.after,20);
+  assert.equal((await d.store.list()).books.length,45);
+  await d.add('retry');f.setQuota(true);
+  await assert.rejects(d.sync(),{code:'record_quota_exceeded'});
+  f.setQuota(false);f.lose();
+  await assert.rejects(d.sync(),/response lost/);
+  await d.sync();await d.sync();
+  assert.equal((await d.store.list()).books.length,46);
+  assert.equal(f.accounts.get('a').rows.size,46);
+  const pushes=f.calls.filter(c=>c.op==='push');
+  assert.equal(pushes.length,2);
+  assert.equal(pushes[0].body.changes[0].mutation_id,pushes[1].body.changes[0].mutation_id);
+  d.reset();await d.sync();assert.equal(d.reads.scans,0);
+});
+
+test('abort after receiving a page leaves the previous durable cursor and rows intact',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const books=Array.from({length:45},(_,i)=>book('https://example.test/'+i+'.pdf',{shelfId:'reading'}));
+  await f.device({...base(),books}).sync({consent:true});
+  const controller=new AbortController();
+  await assert.rejects(d.sync({signal:controller.signal,request:async(op,body)=>{
+    const response=await f.request('a',op,body);
+    if(body.after===20)controller.abort();
+    return response;
+  }}),{name:'AbortError'});
+  assert.equal((await d.store.list()).books.length,20);
+  f.calls.length=0;await d.sync();
+  assert.equal(f.calls[0].body.after,20);
+  assert.equal((await d.store.list()).books.length,45);
+});
+
+test('first sync of an enrolled local PDF does not rewrite membership or scan existing books',async t=>{
+  const {createEnrolledBook}=await import('../src/core.mjs');
+  const f=fixture(),d=await indexedDevice(t,f);
+  await d.add('online');await d.sync({consent:true});await d.sync();
+  const book=createEnrolledBook({url:'file:///device/a.pdf',title:'Private'},123,'reading');
+  await d.store.enroll(book.url,()=>({book}));d.reset();
+  await d.sync();
+  assert.equal(d.reads.scans,0);assert.equal(d.reads.digests,1);
+  const saved=await d.store.get(book.id);
+  assert.equal(saved.cloudLocalId,book.id);
+  assert.equal(f.calls.at(-1).body.changes[0].payload.local_id,saved.cloudLocalId);
+  assert.equal((await d.store.list()).books.length,2);
+});
+
+test('remote edits merge into dirty rows without loading unrelated books or masking late writes',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const b=await d.add('one');await d.add('two');await d.sync({consent:true});await d.sync();
+  const other=f.device();await other.sync();
+  other.data.books.find(r=>r.url===b.url).readingStatus='finished';await other.sync();
+  await d.store.update({...b,title:'Offline edit'},b);d.reset();
+  await d.sync();assert.equal(d.reads.scans,0);
+  const after=await d.store.get(b.id);
+  assert.equal(after.title,'Offline edit');assert.equal(after.readingStatus,'finished');
+  await d.sync();await other.sync();
+  assert.equal(other.data.books.find(r=>r.url===b.url).title,'Offline edit');
+  await assert.rejects(d.sync({request:async(op,body)=>{
+    const page=await f.request('a',op,body);
+    await d.store.update({...after,title:'During pull'},after);
+    return page;
+  }}),/revision changed/);
+  await d.sync();await other.sync();
+  assert.equal(other.data.books.find(r=>r.url===b.url).title,'During pull');
+  assert.equal((await d.store.list()).books.length,2);
+});
+
+test('a remote deletion racing a single dirty record leaves all unrelated records in place',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f),b=await d.add('remove'),keep=await d.add('keep');
+  await d.sync({consent:true});await d.sync();
+  const other=f.device();await other.sync();
+  await d.store.update({...b,title:'Edit'},b);
+  const once=async(op,body)=>{
+    if(op==='push'){
+      const id=other.data.books.find(r=>r.url===b.url).id;
+      await other.remove(id,100);await other.sync();
+    }
+    return f.request('a',op,body);
+  };
+  await d.sync({request:once});await d.sync();
+  assert.deepEqual((await d.store.list()).books.map(b=>b.id),[keep.id]);
+});

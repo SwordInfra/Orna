@@ -154,7 +154,7 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
     assert.deepEqual(writes,[['records',undefined],['state',['guest','revision']]]);
     writes.length=0;
     await library.mutate({puts:[{...a,progress:{page:2}}]});
-    assert.deepEqual(writes,[['records',undefined],['state',['guest','counts']],['state',['guest','revision']]]);
+    assert.deepEqual(writes,[['records',undefined],['state',['guest','counts']],['state',['guest','catalogCheckpoint']],['state',['guest','revision']]]);
     writes.length=0;
     await library.mutate({puts:[{...a,progress:{page:5},readSeconds:30}]});
     assert.deepEqual(writes,[['records',undefined],['state',['guest','revision']]]);

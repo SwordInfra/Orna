@@ -4,10 +4,12 @@ import {recordSource,cloudReaderPath,normalizePdfUrl,normalizeWebUrl,findTracked
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
+import {LIBRARY_KEY,payload} from './cloud-library.mjs';
 
 const DATABASE='orna-library',VERSION=2;
 const RECORDS='records',STATE='state',META='metadata';
-const metadataKeys=new Set(['shelves','coverStatuses','ornaCloudLibraryV1','ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1']);
+const metadataKeys=new Set(['shelves','coverStatuses',LIBRARY_KEY,'ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1']);
+const MAX_DIRTY_IDS=128;
 const indexes={
   all:[],status:['status'],source:['source'],sourceStatus:['source','status'],
   category:['category'],categoryStatus:['category','status'],
@@ -71,6 +73,31 @@ function equal(a,b){
   if(!Array.isArray(a)&&Object.getPrototypeOf(a)!==Object.prototype)return false;
   const keys=Object.keys(a);
   return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
+}
+// The UI revision includes covers, activity and progress. Only changes to
+// the cloud representation (including derived reading status) need a push.
+function catalogChange(old,book){
+  if(!old?.tracked&&!book.tracked)return;
+  if(old&&(old.tracked!==book.tracked||old.shelfId!==book.shelfId))return 'full';
+  const before=old&&payload(old),after=payload(book);
+  if(old&&equal(before,after)&&equal(old.libraryFieldTimes,book.libraryFieldTimes))return;
+  if(!after||old&&(before?.source!==after.source||before.local_id!==after.local_id||before.url!==after.url))return 'full';
+  return 'record';
+}
+function nextCheckpoint(previous,sync,catalog,full,dirty){
+  const libraryRevision=previous.libraryRevision+(full||dirty.size?1:0);
+  if(sync?.synced){
+    const marker={libraryRevision,syncedRevision:libraryRevision,dirtyIds:[]};
+    for(const key of ['userId','cursor','settingsUpdatedAt','metadataSupported'])
+      if(catalog[key]!==undefined)marker[key]=catalog[key];
+    return marker;
+  }
+  // An unfinished sync or incomplete change list cannot authorize a skip.
+  if(!sync&&!full&&previous.syncedRevision!==undefined){
+    const dirtyIds=[...new Set([...previous.dirtyIds,...dirty])];
+    if(dirtyIds.length<=MAX_DIRTY_IDS)return {...previous,libraryRevision,dirtyIds};
+  }
+  return {libraryRevision};
 }
 const timestamp=n=>Number.isFinite(n)?n:0;
 function recordRow(owner,book,ordinal){
@@ -166,6 +193,12 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
   };
   const stateKey=key=>[owner,key];
   const readRevision=async state=>(await request(state.get(stateKey('revision'))))??0;
+  const checkpointKey=stateKey('catalogCheckpoint');
+  async function readCheckpoint(state,expected){
+    const checkpoint=(await request(state.get(checkpointKey)))??{libraryRevision:0};
+    if(expected!==undefined&&expected!==checkpoint.libraryRevision)throw Error('Library revision changed');
+    return checkpoint;
+  }
   async function trackedRow(records,raw){
     const alias=cloudReaderPath(raw);
     const index=records.index(alias?'readerAddress':'address');
@@ -187,10 +220,13 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       const migration=await request(state.get(stateKey('migration')));
       if(migration?.phase==='copied')throw Error('Library migration awaiting cutover');
       const revision=await readRevision(state);
-      const {puts,deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds,
+      const {puts,deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds,sync,
         loaded,loadedMeta,result}=await plan(records,meta);
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw Error('Library revision changed');
+      let checkpoint=sync&&await readCheckpoint(state,sync.expectedLibraryRevision);
+      let full=!sync&&metaKeys.includes(LIBRARY_KEY);
+      const dirty=new Set();
       const ids=[...puts.map(b=>b.id),...deletes];
       const previous=loaded??await Promise.all(ids.map(id=>request(records.get([owner,id]))));
       let counts,ordinal,countsChanged=false,ordinalChanged=false,changed=false;
@@ -202,6 +238,11 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       for(let i=0;i<puts.length;i++){
         const book=puts[i],old=previous[i];
         if(old&&equal(old.book,book))continue;
+        if(!full){
+          const change=catalogChange(old?.book,book);
+          if(change==='record')dirty.add(book.id);
+          full=change==='full'||dirty.size>MAX_DIRTY_IDS;
+        }
         let position=old?.ordinal;
         if(position===undefined){
           ordinal??=(await request(state.get(stateKey('ordinal'))))??0;
@@ -215,6 +256,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       for(let i=0;i<deletes.length;i++){
         const old=previous[puts.length+i];
         if(!old)continue;
+        full=true;
         await adjust(old,null);
         await request(records.delete([owner,deletes[i]]));changed=true;
       }
@@ -223,6 +265,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         const byId=new Map(rows.map(row=>[row.id,row]));
         if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
         if(rows.some((row,i)=>row.id!==orderIds[i])){
+          full=true;
           for(let i=0;i<orderIds.length;i++){
             const row=byId.get(orderIds[i]);
             if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
@@ -236,11 +279,19 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
           if(old&&equal(old.value,metadata[key]))continue;
           await request(meta.put({owner,key,value:metadata[key]}));changed=true;
         }else if(old){await request(meta.delete([owner,key]));changed=true;}
+        else continue;
+        if(key==='shelves')full=true;
       }
       if(countsChanged)await request(state.put(counts,stateKey('counts')));
       if(ordinalChanged)await request(state.put(ordinal,stateKey('ordinal')));
+      if(sync||full||dirty.size){
+        checkpoint??=await readCheckpoint(state);
+        const next=nextCheckpoint(checkpoint,sync,metadata[LIBRARY_KEY],full,dirty);
+        if(!equal(next,checkpoint))await request(state.put(next,checkpointKey));
+        checkpoint=next;
+      }
       if(changed)await request(state.put(revision+1,stateKey('revision')));
-      return {revision:revision+(changed?1:0),changed,...result};
+      return {revision:revision+(changed?1:0),changed,...result,...(sync?{libraryRevision:checkpoint.libraryRevision}:{})};
     });
   }
   return {
@@ -264,6 +315,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       });
     },
     revision:()=>guarded('readonly',(_records,state)=>readRevision(state)),
+    catalogCheckpoint:()=>guarded('readonly',(_records,state)=>readCheckpoint(state)),
     async get(id){
       validateId(id);
       return guarded('readonly',async records=>(await request(records.get([owner,id])))?.book);
@@ -283,7 +335,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async(_records,_state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>request(meta.get([owner,key]))))).filter(Boolean).map(r=>[r.key,r.value])));
     },
     // One revision-consistent read for the storage-compatible facade.
-    async readKeys(keys,{includeBooks=false}={}){
+    async readKeys(keys,{includeBooks=false,expectedLibraryRevision}={}){
       const ids=keys.filter(key=>key.startsWith(BOOK_PREFIX)).map(key=>key.slice(BOOK_PREFIX.length));
       ids.forEach(validateId);
       const names=keys.filter(key=>key!==BOOK_INDEX&&!key.startsWith(BOOK_PREFIX));
@@ -292,7 +344,10 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         const [revision,books,values,indexRows]=await Promise.all([
           readRevision(state),Promise.all(ids.map(id=>request(records.get([owner,id])))),
           Promise.all(names.map(key=>request(meta.get([owner,key])))),
-          includeBooks||keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null]);
+          includeBooks||keys.includes(BOOK_INDEX)?request(records.index('membership').getAll(range([owner]))):null,
+          // Check stale snapshots before validating their membership. The
+          // writer always checks again inside the actual commit transaction.
+          expectedLibraryRevision===undefined?null:readCheckpoint(state,expectedLibraryRevision)]);
         const data=Object.fromEntries([...books.filter(Boolean).map(r=>[BOOK_PREFIX+r.id,r.book]),
           ...values.filter(Boolean).map(r=>[r.key,r.value])]);
         if(includeBooks)data.books=indexRows.map(r=>r.book);
@@ -300,7 +355,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         return {revision,data};
       });
     },
-    async mutate({puts=[],deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds}={}){
+    async mutate({puts=[],deletes=[],metadata={},removeMetadata=[],expectedRevision,orderIds,sync}={}){
       // Snapshot caller data before the first await, including validation of
       // structured-cloneability. No transaction can observe later mutation.
       puts=structuredClone(puts);metadata=structuredClone(metadata);
@@ -310,7 +365,13 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       unique([...puts.map(b=>b.id),...deletes]);
       const metaKeys=[...Object.keys(metadata),...removeMetadata];
       metaKeys.forEach(validateMetadata);unique(metaKeys);
-      return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds}));
+      if(sync!==undefined){
+        if(!metadata[LIBRARY_KEY]||typeof metadata[LIBRARY_KEY]!=='object'||Array.isArray(metadata[LIBRARY_KEY])||
+          !Number.isSafeInteger(sync?.expectedLibraryRevision)||sync.expectedLibraryRevision<0||typeof sync.synced!=='boolean')
+          throw Error('Invalid catalog sync write');
+        sync={expectedLibraryRevision:sync.expectedLibraryRevision,synced:sync.synced};
+      }
+      return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds,sync}));
     },
     async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={}){
       if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid page size');

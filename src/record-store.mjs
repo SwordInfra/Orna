@@ -44,7 +44,7 @@ export function createRecordStore(storage){
     }
     if(Object.keys(patch).length)await storage.set(patch);
   }
-  async function replace(books,extras={},previous){
+  async function replace(books,extras={},previous,options){
     const old=previous??(await list()).books;
     const prior=new Map(old.map(b=>[b.id,b])),next=new Map(books.map(b=>[b.id,b]));
     if(next.size!==books.length)throw Error('Duplicate record ID');
@@ -56,11 +56,12 @@ export function createRecordStore(storage){
     // Tombstone together with the membership change so a failed cleanup
     // cannot make a deleted record accessible by ID or resurrect it.
     for(const key of removed)patch[key]=null;
-    if(Object.keys(patch).length)await storage.set(patch);
+    const result=Object.keys(patch).length?await storage.set(patch,options):undefined;
     if(removed.length){
       await storage.remove(removed).catch(()=>{});
       await storage.removeAnnotations?.(removed.map(key=>key.slice(BOOK_PREFIX.length))).catch(()=>{});
     }
+    return result;
   }
   return {get,getMany,list,readIndex,readSnapshot,identities,update,replace,
     findTracked:url=>storage.findTracked(url),

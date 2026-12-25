@@ -6,6 +6,8 @@ import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
 import {libraryStorageKey,LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
 import {createRecordStore,BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
+import {createAccountLibraryServices} from '../src/account-library-services.mjs';
+import {LIBRARY_KEY} from '../src/cloud-library.mjs';
 
 const book=(id,extra={})=>({id,title:id,url:'https://example.invalid/'+id+'.pdf',tracked:true,shelfId:'reading',...extra});
 function lockManager(){
@@ -183,4 +185,137 @@ test('background recovery and the Records view reuse full rows from a single IDB
   assert.equal(individual,0);
   const second=await reader.read([],{full:false});
   assert.equal(second.books[0],first.books[0]);
+});
+
+const catalog={userId:'A',cursor:20,settingsUpdatedAt:5,metadataSupported:true};
+const synced=expectedLibraryRevision=>({expectedLibraryRevision,synced:true});
+const clean=libraryRevision=>({...catalog,libraryRevision,syncedRevision:libraryRevision,dirtyIds:[]});
+test('catalog checkpoint is lightweight, scoped and revision-guarded through the account service',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  function select(id){
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id}};
+    f.data[ACCOUNT_EPOCH_KEY]=crypto.randomUUID();
+  }
+  select('A');
+  const services=await createAccountLibraryServices({storage:{local:f.raw}},{},{openLibrary:f.open});
+  t.after(services.dispose);
+  const {lease,storage}=services;
+  assert.equal(await storage.catalogCheckpoint(),null);
+  await lease.migrate();
+  assert.deepEqual(await storage.catalogCheckpoint(),{libraryRevision:0});
+  const patch={[LIBRARY_KEY]:{...catalog,known:{a:{title:'A private'}}}};
+  assert.equal(await storage.set(patch,synced(0)),0);
+  assert.deepEqual(await storage.catalogCheckpoint(),clean(0));
+  await assert.rejects(storage.set({shelves:[]},synced(0)),/catalog/i);
+  await assert.rejects(storage.set({[LIBRARY_KEY]:{...catalog,cursor:40}},synced(1)),/Library revision changed/);
+  assert.deepEqual(await storage.get(LIBRARY_KEY),patch);
+  select('B');
+  await assert.rejects(storage.catalogCheckpoint(),/scope/i);
+  const other=await f.open();await other.migrate();
+  assert.deepEqual(await other.catalogCheckpoint(),{libraryRevision:0});
+  select('A');
+  assert.deepEqual(await (await f.open()).catalogCheckpoint(),clean(0));
+});
+
+test('catalog tracks changed payloads once per commit, including derived reading status and field timestamps',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b');
+  await store.replace([a]);await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  await lease.set({[bookKey('a')]:{...a,readSeconds:5,progress:{page:1},lastOpenedAt:300},
+    coverStatuses:{a:{state:'ready'}},ornaCloudProgressV1:{cursor:22}});
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  await lease.enroll(b.url,()=>({book:b}));
+  assert.deepEqual(await lease.catalogCheckpoint(),{...clean(0),libraryRevision:1,dirtyIds:['b']});
+  // A stale sync snapshot omits the enrollment. A revision conflict must be
+  // reported before treating that snapshot as a corrupt membership list.
+  await assert.rejects(lease.set({[BOOK_INDEX]:[identity(a)],[LIBRARY_KEY]:catalog},synced(0)),/Library revision changed/);
+  const reading={...a,progress:{page:2}};
+  await lease.set({[bookKey('a')]:reading,[bookKey('b')]:{...b,title:'renamed'}});
+  const checkpoint={...clean(0),libraryRevision:2,dirtyIds:['b','a']};
+  assert.deepEqual(await lease.catalogCheckpoint(),checkpoint);
+  await lease.set({[bookKey('a')]:{...reading,progress:{page:12},readSeconds:90}});
+  assert.deepEqual(await lease.catalogCheckpoint(),checkpoint);
+  await lease.set({[bookKey('a')]:{...reading,libraryFieldTimes:{title:32}}});
+  assert.deepEqual(await lease.catalogCheckpoint(),{...checkpoint,libraryRevision:3});
+  await assert.rejects(lease.set({[bookKey('a')]:a,[LIBRARY_KEY]:catalog},synced(2)),/Library revision changed/);
+  assert.equal((await store.get('a')).libraryFieldTimes.title,32);
+  const next=await lease.set({[LIBRARY_KEY]:{...catalog,lastSyncAt:50}},synced(3));
+  assert.equal(next,3);
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(next));
+});
+
+test('partial sync, resets, membership and category changes require full reconciliation',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b'),c=book('a',{url:'https://other.invalid/new.pdf'});
+  await store.replace([a,b]);await lease.migrate();
+  let revision=0;
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  assert.equal(await lease.set({[LIBRARY_KEY]:{...catalog,cursor:21}},{expectedLibraryRevision:0,synced:false}),0);
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:0});
+  for(const change of [
+    ()=>lease.set({[LIBRARY_KEY]:{...catalog,consentRequired:true}}),
+    ()=>lease.remove(LIBRARY_KEY),
+    ()=>lease.set({shelves:[{id:'reading',name:'Reading'}]}),
+    ()=>store.replace([b,a]),
+    ()=>store.replace([b,c]),
+    ()=>store.replace([c])
+  ]){
+    revision=await lease.set({[LIBRARY_KEY]:catalog},synced(revision));
+    assert.deepEqual(await lease.catalogCheckpoint(),clean(revision));
+    await change();
+    assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:++revision});
+  }
+  revision=await lease.set({[LIBRARY_KEY]:catalog},synced(revision));
+  await lease.set({[LIBRARY_KEY]:catalog});
+  assert.equal((await lease.catalogCheckpoint()).syncedRevision,undefined);
+});
+
+test('the catalog dirty list is bounded and never keeps a partial set of changes',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  await lease.migrate();await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const books=Array.from({length:128},(_,i)=>book('item-'+i));
+  await store.replace(books);
+  assert.deepEqual(await lease.catalogCheckpoint(),{...clean(0),libraryRevision:1,dirtyIds:books.map(b=>b.id)});
+  const extra=book('extra');await lease.enroll(extra.url,()=>({book:extra}));
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:2});
+});
+
+test('aborted catalog checkpoint leaves the previous cursor, record and revisions intact',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease),a=book('a');
+  await store.replace([a]);await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const baseline=await lease.revision();
+  const {IDBObjectStore}=await import('fake-indexeddb');
+  const put=IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype,'put',function(value,...args){
+    if(this.name==='state'&&value?.syncedRevision!==undefined)throw new DOMException('Quota','QuotaExceededError');
+    return put.call(this,value,...args);
+  });
+  await assert.rejects(lease.set({[bookKey('a')]:{...a,title:'new'},[LIBRARY_KEY]:{...catalog,cursor:30}},synced(0)),{name:'QuotaExceededError'});
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  assert.deepEqual(await lease.get(LIBRARY_KEY),{[LIBRARY_KEY]:catalog});
+  assert.deepEqual(await store.get('a'),a);
+  assert.equal(await lease.revision(),baseline);
+});
+
+test('checkpoint writes alone do not advance the UI revision or produce library events',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const events=[];
+  const lease=await openRoutedAccountLibrary(f.raw,{db:f.db,locks:f.locks,keyRange:IDBKeyRange,onCommitted:e=>events.push(e)});
+  await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const revision=await lease.revision();
+  events.length=0;
+  await lease.set({[LIBRARY_KEY]:catalog},{expectedLibraryRevision:0,synced:false});
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:0});
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  assert.equal(await lease.revision(),revision);
+  assert.deepEqual(events,[]);
 });

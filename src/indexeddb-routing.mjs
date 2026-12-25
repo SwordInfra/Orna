@@ -24,10 +24,10 @@ function validateIndex(index){
   if(!Array.isArray(index)||index.some(item=>!item||typeof item.id!=='string'||!item.id)||
     new Set(index.map(item=>item.id)).size!==index.length)throw Error('Invalid library membership');
 }
-async function applyPatch(library,patch,removed=[]){
+async function applyPatch(library,patch,removed=[],sync){
   const keys=keysFor([...Object.keys(patch),...removed]);
   if(removed.includes(BOOK_INDEX))throw Error('Cannot remove library membership');
-  const {revision,data}=await library.readKeys(keys);
+  const {revision,data}=await library.readKeys(keys,{expectedLibraryRevision:sync?.expectedLibraryRevision});
   const puts=[],deletes=[],metadata={},removeMetadata=[];
   const index=Object.hasOwn(patch,BOOK_INDEX)?patch[BOOK_INDEX]:undefined;
   const hasIndex=Object.hasOwn(patch,BOOK_INDEX);
@@ -59,7 +59,7 @@ async function applyPatch(library,patch,removed=[]){
       throw Error('Library membership/identity mismatch');
     orderIds=index.map(item=>item.id);
   }
-  const result=await library.mutate({puts,deletes,metadata,removeMetadata,expectedRevision:revision,orderIds});
+  const result=await library.mutate({puts,deletes,metadata,removeMetadata,expectedRevision:revision,orderIds,sync});
   const changes={};
   if(result.changed)for(const key of keys){
     const oldValue=data[key],newValue=removed.includes(key)||recordKey(key)&&patch[key]===null?undefined:patch[key];
@@ -122,6 +122,9 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       });
     },
     owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,
+    catalogCheckpoint(){
+      return locked('shared',async()=>await route()==='legacy'?null:library.catalogCheckpoint());
+    },
     revision(){
       return locked('shared',async()=>{
         const marker=await migration.status();
@@ -135,13 +138,17 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       const list=keysFor(keys);
       return locked('shared',async()=>await route()==='legacy'?lease.get(list):(await library.readKeys(list)).data);
     },
-    set(patch){
-      const values=structuredClone(patch);
+    set(patch,options){
+      const values=structuredClone(patch),sync=structuredClone(options);
       keysFor(Object.keys(values));
       return locked('exclusive',async()=>{
-        if(await route()==='legacy')return lease.set(values);
-        const result=await applyPatch(library,values);
+        if(await route()==='legacy'){
+          if(sync!==undefined)throw Error('Library migration required for catalog sync writes');
+          return lease.set(values);
+        }
+        const result=await applyPatch(library,values,[],sync);
         if(result.changed)notify({revision:result.revision,changes:result.changes});
+        return result.libraryRevision;
       });
     },
     remove(keys){

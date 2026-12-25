@@ -1,4 +1,4 @@
-import {createRecordStore} from './record-store.mjs';
+import {createRecordStore,identity} from './record-store.mjs';
 // Account-scoped catalog sync. All storage writes are serialized by the caller.
 import {ACCOUNT_KEY,storedCredential} from './account-client.mjs';
 import {recordKind,normalizePdfUrl,normalizeWebUrl} from './core.mjs';
@@ -53,10 +53,13 @@ export function stampRecordChanges(books,previous,now=Date.now()){
   return books.map(b=>stampRecordFields(b,old.get(b.id),now));
 }
 
-export async function libraryKey(user,p){
+function identityParts(p){
   const type=p.kind==='category'?'category':p.source;
   const id=p.kind==='category'?p.id:type==='local_pdf'?p.local_id:p.url;
-  const hash=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(['orna-library-v1',user,type,id])));
+  return [type,id];
+}
+export async function libraryKey(user,p){
+  const hash=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(['orna-library-v1',user,...identityParts(p)])));
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 }
 export function payload(book){
@@ -86,27 +89,42 @@ function canonical(p){
   }
   return {kind:'record',source:p.source,url:p.url,local_id:p.local_id,content_hash:p.content_hash,title:p.title,category_id:p.category_id,reading_status:p.reading_status,created_at:p.created_at};
 }
-async function validateRow(user,row){
+// A key identifies a source, not its editable fields. Only seed the cache
+// from a previously validated account baseline, never from an incoming row.
+function keyResolver(user,known={}){
+  const cache=new Map();
+  const token=p=>JSON.stringify(identityParts(p));
+  for(const key in known){
+    const row=known[key];
+    if(row?.payload&&row.key===key)cache.set(token(row.payload),key);
+  }
+  return async p=>{
+    const id=token(p);
+    if(!cache.has(id))cache.set(id,await libraryKey(user,p));
+    return cache.get(id);
+  };
+}
+async function validateRow(keyFor,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
   if(row.deleted_at!==undefined&&(p!==null||!validTime(row.deleted_at)))throw Error('Invalid library deletion time');
   const rawTimes=row.field_times;
   if(rawTimes!=null&&(!p||typeof rawTimes!=='object'||Array.isArray(rawTimes)||
     Object.entries(rawTimes).some(([k,v])=>!editableFields(p).includes(k)||!validTime(v))))throw Error('Invalid library field times');
-  if(p&&await libraryKey(user,p)!==row.key)throw Error('Invalid library identity');
+  if(p&&await keyFor(p)!==row.key)throw Error('Invalid library identity');
   const m=row.pdf_metadata;
   if(m!==undefined&&(!p||p.kind!=='record'||p.source==='web'||!m||
     !(m.page_count===null||Number.isSafeInteger(m.page_count)&&m.page_count>0&&m.page_count<=10000000)||
     !(m.cover_id===null||uuid(m.cover_id))))throw Error('Invalid PDF metadata');
   return {...row,payload:p,field_times:fieldTimes(p,rawTimes)};
 }
-async function entries(user,books,shelves){
+async function entries(keyFor,books,shelves){
   const map=new Map();
   for(const shelf of shelves){
-    const p=categoryPayload(shelf);if(p)map.set(await libraryKey(user,p),{payload:p,id:shelf.id,times:fieldTimes(p,shelf.libraryFieldTimes)});
+    const p=categoryPayload(shelf);if(p)map.set(await keyFor(p),{payload:p,id:shelf.id,times:fieldTimes(p,shelf.libraryFieldTimes)});
   }
   for(const book of books){
-    const p=payload(book);if(p){const key=await libraryKey(user,p);if(!map.has(key))map.set(key,{payload:p,id:book.id,times:fieldTimes(p,book.libraryFieldTimes)});}
+    const p=payload(book);if(p){const key=await keyFor(p);if(!map.has(key))map.set(key,{payload:p,id:book.id,times:fieldTimes(p,book.libraryFieldTimes)});}
   }
   return map;
 }
@@ -121,7 +139,7 @@ export function createCloudLibrary(storage){
     if(cfg&&(!pauseMode(cfg.mode)||cfg.userId!==state?.userId))return {};
     if(!state||!pauseMode(state.mode)||state.consentRequired||!storedCredential(credential)||credential.user&&credential.user.id!==state.userId)return {};
     const deletes={...state.deletes};
-    for(const [key] of await entries(state.userId,books,shelves)){
+    for(const [key] of await entries(keyResolver(state.userId,state.known),books,shelves)){
       const row=state.known[key];
       const pending=state.pending?.[key];
       if(pending?.payload)deletes[key]={revision:pending.base_revision+1,afterMutation:pending.mutation_id,mutation_id:crypto.randomUUID(),deleted_at:now};
@@ -129,43 +147,93 @@ export function createCloudLibrary(storage){
     }
     return {[LIBRARY_KEY]:{...state,deletes}};
   }
-  async function sync({userId,mode,settingsUpdatedAt,active,request,consent=false,attach=false}){
-    let state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
+  async function sync({userId,mode,settingsUpdatedAt,active,request,consent=false,attach=false,signal}){
+    const check=async()=>{
+      signal?.throwIfAborted();
+      if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});
+      signal?.throwIfAborted();
+    };
+    const call=async(op,body)=>{await check();const result=await request(op,body);await check();if(!result)throw Object.assign(Error('Signed out'),{code:'signed-out'});return result;};
+    const checkpoint=mode==='orna_cloud'?await storage.catalogCheckpoint?.():null;
+    let revision=checkpoint?.libraryRevision;
+    let incremental=!consent&&!attach&&checkpoint?.userId===userId&&counter(checkpoint?.cursor)&&
+      checkpoint.settingsUpdatedAt===settingsUpdatedAt&&counter(checkpoint.syncedRevision)&&
+      checkpoint.syncedRevision<=revision&&Array.isArray(checkpoint.dirtyIds)&&
+      (checkpoint.syncedRevision===revision)===(checkpoint.dirtyIds.length===0);
+    const readState=async()=>(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
+    let state=incremental?checkpoint:await readState();
     if(state&&state.userId!==userId&&!attach)return {accountChanged:true};
     if(mode!=='orna_cloud'){
       if(state&&state.userId===userId&&(state.mode!==mode||state.settingsUpdatedAt!==settingsUpdatedAt)&&await active())await storage.set({[LIBRARY_KEY]:{...state,mode,settingsUpdatedAt,...(pauseMode(state.mode)&&pauseMode(mode)?{}:{deletes:{},pending:{}})}});
       return {};
     }
-    let {books=[],shelves=[]}=await records.list(['shelves']);
-    state=state?.userId===userId?{...state,mode,...(pauseMode(state.mode)?{}:{deletes:{},pending:{}})}:fresh(userId);
-    state.settingsUpdatedAt=settingsUpdatedAt;
-    state={...state,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
-    const check=async()=>{if(!await active())throw Object.assign(Error('Account changed'),{code:'signed-out'});};
-    const call=async(op,body)=>{await check();const result=await request(op,body);await check();if(!result)throw Object.assign(Error('Signed out'),{code:'signed-out'});return result;};
-    let persistedBooks=books;
-    const save=async({books:next,...patch}={})=>{await check();if(next){await records.replace(next,{...patch,[LIBRARY_KEY]:state},persistedBooks);persistedBooks=next;}else await storage.set({...patch,[LIBRARY_KEY]:state});};
+    if(!state||state.userId!==userId)state=fresh(userId);
     if(consent){const result=await call('consent',{version:1});if(result.version!==1)throw Error('Invalid consent response');}
-    // No metadata leaves the device before an authenticated, consented pull.
+    // Probe with just the durable cursor. A worker restart must not force a
+    // catalog read when both peers are clean.
     let page;
     try{page=await call('list',{after:state.cursor});}
     catch(error){
       if(error.code!=='invalid_cursor'||state.cursor===0)throw error;
-      // The server explicitly rejected this cursor (for example after an
-      // explicit server-side catalog reset). The old revisions,
-      // tombstones and pending mutations belong to the deleted catalog. Keep
-      // device records intact and reconcile against a fresh server baseline.
-      state={...fresh(userId),settingsUpdatedAt};
+      incremental=false;
+      state=fresh(userId);
       page=await call('list',{after:0});
     }
+    if(incremental){
+      if(!equal(checkpoint,await storage.catalogCheckpoint()))throw Error('Library revision changed');
+      if(!page.consentRequired&&page.has_more===false&&page.next_cursor===checkpoint.cursor&&
+        Array.isArray(page.records)&&!page.records.length&&revision===checkpoint.syncedRevision&&
+        !(page.pdf_metadata_supported===true&&!checkpoint.metadataSupported)){
+        await check();
+        return {consentRequired:false,batchSize:1,lastSyncAt:Date.now()};
+      }
+      state=await readState();
+      if(state?.userId!==userId||state.cursor!==checkpoint.cursor)throw Error('Library revision changed');
+    }
+    state={...state,mode,settingsUpdatedAt,known:{...state.known},deletes:{...state.deletes},pending:{...state.pending}};
+    const save=async({books:next,...patch}={},synced=false)=>{
+      const options=checkpoint?{expectedLibraryRevision:revision,synced}:undefined;
+      const values={...patch,[LIBRARY_KEY]:state};
+      await check();
+      if(!next){revision=await storage.set(values,options);return;}
+      // A conflict may delete a dirty book. Never replace the membership
+      // array with a partial snapshot, even during conflict recovery.
+      if(subset&&!equal(next.map(identity),persistedBooks.map(identity))){
+        const all=(await records.list()).books,changed=new Map(next.map(b=>[b.id,b]));
+        const touched=new Set(persistedBooks.map(b=>b.id));
+        const merged=all.flatMap(b=>touched.has(b.id)?changed.get(b.id)??[]:b);
+        await check();
+        revision=await records.replace(merged,values,all,options);
+      }else revision=await records.replace(next,values,persistedBooks,options);
+      persistedBooks=next;
+    };
     if(page.consentRequired){state.consentRequired=true;await save();return {consentRequired:true};}
     state.consentRequired=false;
     if(page.pdf_metadata_supported===true&&!state.metadataSupported){
-      // A legacy client may have consumed metadata-only sequence updates.
-      // Replay once on upgrade without losing CAS baselines or pending edits.
+      // Replay on metadata support upgrades without losing pending edits.
+      incremental=false;
       if(state.cursor>0){state.cursor=0;page=await call('list',{after:0});}
       state.metadataSupported=true;
     }
-
+    const keyFor=keyResolver(userId,state.known);
+    // Only patch known, independently addressable records. Membership and
+    // category changes, a replay or ambiguous identities use reconciliation.
+    let subset=incremental&&page.has_more===false&&Array.isArray(page.records)&&
+      page.records.every(r=>r?.payload?.kind==='record'&&state.known[r.key]?.bookId);
+    let books,shelves;
+    if(subset){
+      const ids=[...new Set([...checkpoint.dirtyIds,...page.records.map(r=>state.known[r.key].bookId)])];
+      books=await records.getMany(ids);
+      shelves=await records.shelves();
+      if(books.length!==ids.length||books.some(b=>b.type==='local'&&!uuid(b.cloudLocalId)))subset=false;
+      // A re-enrollment under a different local ID needs full lifecycle checks.
+      if(subset)for(const book of books){
+        const p=payload(book),old=p&&state.known[await keyFor(p)];
+        if(!p||old&&old.bookId!==book.id){subset=false;break;}
+      }
+    }
+    if(!subset)({books=[],shelves=[]}=await records.list(['shelves']));
+    let persistedBooks=books;
     // Migrate legacy custom IDs once, preserving relationships and local book IDs.
     const remap=new Map();
     shelves=shelves.map(s=>{
@@ -178,7 +246,8 @@ export function createCloudLibrary(storage){
       if(b.type==='local'&&!uuid(b.cloudLocalId))next={...next,cloudLocalId:uuid(b.id)?b.id:crypto.randomUUID()};
       return next;
     });
-    let local=await entries(userId,books,shelves);
+    const project=()=>entries(keyFor,books,subset?[]:shelves);
+    let local=await project(),reindex=false;
     const apply=(row,{mergeLocal=false}={})=>{
       const previous=state.known[row.key],existing=local.get(row.key);
       let p=row.payload,times=fieldTimes(p,row.field_times);
@@ -201,9 +270,10 @@ export function createCloudLibrary(storage){
       if(p===null){
         const old=existing?.payload||previous?.payload;
         if(old?.kind==='category'){
+          reindex=true;
           const id=old.id;shelves=shelves.filter(s=>s.id!==id);
           books=books.map(b=>b.shelfId===id?withTimes({...b,shelfId:'reading'},Object.fromEntries(Object.entries(b.libraryFieldTimes||{}).filter(([k])=>k!=='category_id'))):b);
-        }else if(existing)books=books.filter(b=>b.id!==existing.id);
+        }else if(existing){books=books.filter(b=>b.id!==existing.id);reindex=true;}
         local.delete(row.key);
       }else if(p.kind==='category'){
         const old=shelves.find(s=>s.id===p.id);
@@ -227,7 +297,7 @@ export function createCloudLibrary(storage){
         }
         const stamped=withTimes(next,times);
         books=old?books.map(b=>b.id===id?stamped:b):[...books,stamped];
-        local.set(row.key,{id,payload:p,times});
+        local.set(row.key,{id,payload:payload(stamped),times});
       }
     };
     // A deletion fences the enrollment, not individual metadata fields.
@@ -294,7 +364,7 @@ export function createCloudLibrary(storage){
       if(!Array.isArray(page.records)||page.records.length>20||!counter(page.next_cursor)||page.next_cursor<state.cursor||typeof page.has_more!=='boolean'||(page.has_more&&!page.records.length))throw Error('Invalid library page');
       let cursor=state.cursor;
       for(const raw of page.records){
-        const row=await validateRow(userId,raw);
+        const row=await validateRow(keyFor,raw);
         if(row.sequence<=cursor||row.sequence>page.next_cursor)throw Error('Invalid library cursor');
         cursor=row.sequence;
         const previous=state.known[row.key],pending=state.pending[row.key],intent=state.deletes[row.key];
@@ -319,15 +389,17 @@ export function createCloudLibrary(storage){
       if(page.next_cursor!==cursor)throw Error('Invalid library cursor');
       state.cursor=cursor;
       // Persist each page and its cursor together; an interrupted worker can resume.
-      await save({books,shelves});
+      if(page.records.length)await save({books,shelves});
       if(!page.has_more)break;
-      local=await entries(userId,books,shelves);
+      // apply() already maintains the key index. Reconcile exceptional
+      // membership changes (including historical duplicate keys) at boundaries.
+      if(reindex){local=await project();reindex=false;}
       page=await call('list',{after:state.cursor});
     }
 
     // Missing local storage is never a delete. Reconcile durable intents
     // against the confirmed baseline even when the pull contains no changes.
-    local=await entries(userId,books,shelves);
+    if(reindex)local=await project();
     for(const [key,intent] of Object.entries(state.deletes)){
       if(!validTime(intent.deleted_at))continue;
       const row=state.known[key];
@@ -335,14 +407,14 @@ export function createCloudLibrary(storage){
       else if(createdAfter(local.get(key)?.payload,intent.deleted_at))delete state.deletes[key];
       else if(local.has(key))apply({key,payload:null});
     }
-    for(const row of Object.values(state.known)){
+    if(!subset)for(const row of Object.values(state.known)){
       if(row.payload&&!local.has(row.key)&&!state.deletes[row.key]){apply(row);applyMetadata(row);}
       if(row.payload===null&&validTime(row.deleted_at)&&!createdAfter(local.get(row.key)?.payload,row.deleted_at)&&local.has(row.key))apply(row);
     }
     // A category may have been deleted remotely while records still reference it.
     const shelfIds=new Set(shelves.map(s=>s.id));
     books=books.map(b=>shelfIds.has(b.shelfId)?b:withTimes({...b,shelfId:'reading'},Object.fromEntries(Object.entries(b.libraryFieldTimes||{}).filter(([k])=>k!=='category_id'))));
-    local=await entries(userId,books,shelves);
+    local=await project();
     const changes=[];
     for(const [key,entry] of local){
       const previous=state.known[key];
@@ -374,14 +446,15 @@ export function createCloudLibrary(storage){
       }
       changes.push({key,payload:null,base_revision:intent.revision,mutation_id:intent.mutation_id});
     }
-    await save({books,shelves});
-    let quotaExceeded=false;
+    let quotaExceeded=false,conflict=false;
     const rejected={...state.quotaRejected};
     for(let i=0;i<changes.length;){
       const batch=changes.slice(i,i+20);
       i+=batch.length; // A short batch can append retries.
       for(const c of batch)state.pending[c.key]=c;
-      await save();
+      // Commit normalized records and durable mutation IDs together before
+      // sending. The last acknowledgement can include the final checkpoint.
+      await save({books,shelves});
       const response=await call('push',{changes:batch});
       if(!Array.isArray(response.results)||response.results.length!==batch.length||new Set(response.results.map(r=>r.key)).size!==batch.length)throw Error('Invalid library write response');
       for(const result of response.results){
@@ -394,6 +467,7 @@ export function createCloudLibrary(storage){
           continue;
         }
         delete rejected[change.key];
+        if(result.status==='conflict')conflict=true;
         if(result.status==='conflict'&&result.record===null&&change.base_revision>0&&
             state.known[change.key]?.revision===change.base_revision){
           // Console clear removes rows but preserves the sequence. Forget only
@@ -407,7 +481,7 @@ export function createCloudLibrary(storage){
           continue;
         }
         if(!result.record)throw Error('Missing cloud library record');
-        const row=await validateRow(userId,result.record);
+        const row=await validateRow(keyFor,result.record);
         if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');
         if(result.status==='conflict'){
           if(!reconcileLifecycle(row)){
@@ -426,14 +500,29 @@ export function createCloudLibrary(storage){
       // Persist each acknowledged batch, including actual quota rejections,
       // before the next network request. Do not advance the list cursor.
       if(quotaExceeded||Object.hasOwn(state,'quotaRejected'))state.quotaRejected={...rejected};
-      await save({books,shelves});
+      if(i<changes.length)await save({books,shelves});
     }
     for(const [key,entry] of Object.entries(rejected)){
       if(state.pending[key]?.mutation_id!==entry.mutationId||local.get(key)?.id!==entry.bookId)delete rejected[key];
     }
-    if(quotaExceeded||Object.hasOwn(state,'quotaRejected')){state.quotaRejected=rejected;await save();}
-    if(quotaExceeded)throw Object.assign(Error('Cloud library quota reached'),{code:'record_quota_exceeded'});
-    state.lastSyncAt=Date.now();await save();
+    if(quotaExceeded||Object.hasOwn(state,'quotaRejected'))state.quotaRejected=rejected;
+    if(quotaExceeded){
+      await save({books,shelves});
+      throw Object.assign(Error('Cloud library quota reached'),{code:'record_quota_exceeded'});
+    }
+    // A conflict can preserve a local field that needs a subsequent push.
+    // An incomplete round must never authorize skipping that reconciliation.
+    let synced=!conflict&&!Object.keys(state.pending).length&&!Object.keys(state.deletes).length;
+    if(checkpoint&&synced){
+      let mapped=0;
+      for(const [key,entry] of local){
+        if(entry.payload.kind!=='record')continue;
+        const row=state.known[key];
+        if(row?.payload){row.bookId=entry.id;mapped++;}
+      }
+      synced=mapped===books.filter(b=>b.tracked).length;
+    }
+    state.lastSyncAt=Date.now();await save({books,shelves},synced);
     return {consentRequired:false,batchSize:Math.max(count,1),lastSyncAt:state.lastSyncAt};
   }
   async function status(userId){

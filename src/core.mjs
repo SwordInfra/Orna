@@ -106,10 +106,13 @@ export function enrollBook(books, input, now, shelfId) {
 // Input has already passed describeRecordUrl or normalizePdfUrl.
 export function createEnrolledBook(input, now, shelfId) {
   const {url,kind='pdf'}=input;
+  const id=crypto.randomUUID(),type=classifyPdfUrl(url);
   return {
-    id: crypto.randomUUID(),
+    id,
     url,
-    type: classifyPdfUrl(url),
+    type,
+    // Use the same ID assigned by catalog migration, before indexing the book.
+    ...(type==='local'&&kind==='pdf'?{cloudLocalId:id}:{}),
     kind,
     title: (input.title || '').trim() || deriveRecordTitle(null, {url,kind}),
     tracked: true,
