@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,extname} from 'node:path';
 import {chromium,webkit} from 'playwright';
 import {buildReader} from './build.mjs';
+import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
 // A self-contained fixture with an internal outline and one searchable page.
 function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false}={}) {
@@ -221,6 +222,29 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await assertFitted(page,3);
     assert.equal(await page.evaluate(()=>window.pageStage),'ready');
     await page.tap('#back');
+    assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+  });
+
+  await t.test('tapping a cross-line excerpt selects that occurrence and keeps it highlighted',async t=>{
+    const {page,messages}=await open(t,{pdf:fixturePdf('Orna Reader',{searchRuns:true})});
+    await box(page,2);
+    await page.tap('#search-toggle');
+    await page.fill('#search-input','Search Phrase');
+    await page.waitForSelector('#hits button');
+    assert.deepEqual(await page.locator('#hits mark').allTextContents(),['search phrase','search phrase']);
+    assert.equal(await page.textContent('#search-count'),'2');
+    assert.equal(await page.textContent('#search-caption'),'匹配项');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#hits button:nth-child(2)');
+    assert.ok(await page.isHidden('#search-panel'));
+    assert.equal(await page.inputValue('#page-number'),'3');
+    assert.equal(await page.textContent('#search-count'),'2 / 2');
+    await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
+    assert.deepEqual(await page.evaluate(()=>{
+      const [current]=CSS.highlights.get('orna-search-current');
+      return [current.startContainer.textContent,current.endContainer.textContent];
+    }),['Second search','phrase there.']);
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
 

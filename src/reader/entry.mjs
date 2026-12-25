@@ -1,3 +1,4 @@
+import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
@@ -15,7 +16,7 @@ import {chatSource} from './chat-context.mjs';
 import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
 const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
-const abort=new AbortController();
+const abort=new AbortController(),activity=new AbortController();
 let session,view,record,accessId,monitor,recordId,libraryLease,openingAnchor,closing=false;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
@@ -29,6 +30,7 @@ const observations=createReaderObservations({send:async sample=>{
   return result;
 }});
 function error(message,allowFallback=true){
+  activity.abort();
   loading.error(message);
   status.querySelectorAll('button').forEach(button=>button.remove());
   if(!allowFallback||!record?.tracked)return;
@@ -57,6 +59,7 @@ function error(message,allowFallback=true){
 }
 function stop(){
   if(closing)return;closing=true;
+  activity.abort();
   clearInterval(monitor);libraryLease?.dispose();observations.close();view?.close();abort.abort();
   void session?.close().catch(()=>{});
 }
@@ -131,6 +134,7 @@ try{
     savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:observations.capture,onFirstPaint(){
       loading.complete();
       openingAnchor?.painted();
+      void listenForReadingSamples({browser:chrome,doc:document,signal:activity.signal,accessId,record}).catch(()=>{});
     },onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
 }catch(e){if(!closing){stop();error(t(e?.message||'无法读取 PDF。'));}}

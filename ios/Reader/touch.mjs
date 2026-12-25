@@ -37,7 +37,7 @@ export function pinchZoom(scroller,view,idle,scroll){
 }
 
 // The native bridge receives page changes, never search terms or excerpts.
-export function searchHit(page,text,offset,length){
+export function searchHit(page,text,offset,length,select){
   const hits=document.getElementById('hits');
   if(!page){hits.replaceChildren();return;}
   if(hits.childElementCount>=100)return;
@@ -49,12 +49,7 @@ export function searchHit(page,text,offset,length){
   line.append((offset>18?'…':'')+text.slice(Math.max(0,offset-18),offset),mark,
     text.slice(offset+length,offset+length+32)+(offset+length+32<text.length?'…':''));
   button.append(label,line);
-  button.onclick=()=>{
-    const input=document.getElementById('page-number');
-    input.value=String(page);
-    input.dispatchEvent(new Event('change'));
-    document.getElementById('search-close').click();
-  };
+  button.onclick=select;
   hits.append(button);
 }
 
