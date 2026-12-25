@@ -347,7 +347,8 @@ async function restorePage(id,expectedLibraryRevision=0,userId='A'){
 test('restore pages reopen as one catalog and notify only the new records until a normal write compacts them',async t=>{
   const f=await restoreFixture(t),lease=await f.login('A');
   const one=await restorePage('a'),two=await restorePage('b',1);
-  assert.equal(await lease.commitCatalogPage(one),1);
+  assert.equal(await lease.commitCatalogPage({...one,morePages:true}),1);
+  assert.deepEqual(f.events.at(-1).changes[LIBRARY_KEY],{morePages:true});
   f.events.length=0;
   assert.equal(await lease.commitCatalogPage(two),2);
   assert.equal(f.events.length,1);
@@ -413,4 +414,71 @@ test('only the active account can append its restore pages and clearing one cata
   assert.deepEqual(await second.get(LIBRARY_KEY),{});
   assert.equal(await f.pages(first.owner),1);
   assert.deepEqual(await (await f.login('A')).get(LIBRARY_KEY),{[LIBRARY_KEY]:a.catalog});
+});
+
+test('the open library uses the stored ordinal across gaps, batches and metadata-only changes',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const original=book('visible'),hidden=book('hidden',{tracked:false});
+  await store.replace([book('removed'),original,hidden]);
+  await lease.migrate();
+  await store.replace([original,hidden]);
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const reader=createLibrarySnapshotReader(store);
+  const first=await reader.read();
+  assert.deepEqual(first.books,[original]);
+  const {IDBIndex}=await import('fake-indexeddb'),getAll=IDBIndex.prototype.getAll;
+  const ranges=[];
+  t.mock.method(IDBIndex.prototype,'getAll',function(...args){
+    if(this.name==='membership')ranges.push(args[0].lower);
+    return getAll.apply(this,args);
+  });
+  const more=[book('a'),book('b')];
+  for(const item of more)await store.enroll(item.url,()=>({book:item}));
+  // No invalidation is necessary. The database may be ahead of the channel.
+  const next=await reader.read([],{full:false});
+  assert.deepEqual(next.books,[original,...more]);
+  assert.equal(next.books[0],first.books[0]);
+  assert.equal(first.books.length,1);
+  assert.deepEqual(ranges,[[lease.owner,3]]);
+  await lease.set({coverStatuses:{a:{state:'ready'}}});
+  const covers=await reader.read(['coverStatuses'],{full:false});
+  assert.equal(covers.coverStatuses.a.state,'ready');
+  assert.equal(covers.books[2],next.books[2]);
+  assert.equal(ranges.length,1);
+  const renamed={...original,title:'Missed'};
+  await store.update(renamed,original);
+  const edited=await reader.read([],{full:false});
+  assert.deepEqual(edited.books,[renamed,...more]);
+  assert.equal(edited.books[2],next.books[2]);
+  assert.equal(ranges.length,1,'a single edit reads only its row');
+  assert.deepEqual((await reader.read()).books,edited.books);
+  assert.deepEqual(ranges.at(-1),[lease.owner]);
+});
+
+test('structural edits and missed rewrites replace stale view rows and preserve membership order',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b'),c=book('c');
+  await store.replace([a,b,c]);
+  await lease.migrate();
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const reader=createLibrarySnapshotReader(store);
+  const initial=await reader.read();
+  const a1={...a,title:'A1'},b1={...b,title:'B1'};
+  await store.update(a1,a);await store.update(b1,b);
+  reader.invalidate({[bookKey('b')]:{newValue:book('bogus')}});
+  const current=async()=> (await reader.read([],{full:false})).books;
+  assert.deepEqual(await current(),[a1,b1,c]);
+  await store.replace([c,b1,a1]);
+  assert.deepEqual(await current(),[c,b1,a1]);
+  await store.replace([c,{...b1,tracked:false},a1]);
+  assert.deepEqual(await current(),[c,a1]);
+  await store.replace([b1,a1]);
+  assert.deepEqual(await current(),[b1,a1]);
+  await store.replace([b1,a1,{...c,title:'Re-added'}]);
+  assert.deepEqual(await current(),[b1,a1,{...c,title:'Re-added'}]);
+  assert.deepEqual(initial.books,[a,b,c]);
 });

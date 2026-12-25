@@ -101,6 +101,10 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
     return fn();
   });
   return {
+    readView(extras,cursor){
+      const keys=keysFor(extras);
+      return locked('shared',async()=>await route()==='indexeddb'?library.readView(keys,cursor):undefined);
+    },
     readSnapshot(extras){
       const list=keysFor(extras);
       if(list.includes(BOOK_INDEX)||list.some(recordKey))throw Error('Expected metadata keys');
@@ -127,7 +131,7 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       const page=structuredClone(input);
       return indexed('exclusive',async()=>{
         const {revision,libraryRevision,previousShelves}=await library.commitCatalogPage(page);
-        const changes={[LIBRARY_KEY]:{}};
+        const changes={[LIBRARY_KEY]:page.morePages?{morePages:true}:{}};
         for(const book of page.books)changes[BOOK_PREFIX+book.id]={newValue:book};
         if(!same(previousShelves,page.shelves))changes.shelves={oldValue:previousShelves,newValue:page.shelves};
         notify({revision,changes});

@@ -1,4 +1,4 @@
-import {createPageLibrary} from './page-library.mjs';
+import {createPageLibrary,createViewRefresh} from './page-library.mjs';
 import {installCrxUpdateUI} from './crx-update-ui.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
 import {coalesceRefresh,mountPopupRecords} from './popup-records.mjs';
@@ -269,6 +269,8 @@ const refreshRecords = coalesceRefresh(async () => {
   if (!$('#view-records').hidden) await loadRecords(++loadVersion);
 });
 
+const refreshView=createViewRefresh(()=>refreshRecords().catch(reportLoadError));
+
 function load() {
   return $('#view-records').hidden ? loadAdd(++loadVersion) : refreshRecords();
 }
@@ -496,6 +498,6 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
   if (changes.libraryReset || recordChanges(changes) || changes.coverStatuses ||
       (changes.ornaCloudProgressV1 && changes.ornaCloudProgressV1.oldValue?.mode !== changes.ornaCloudProgressV1.newValue?.mode) ||
       pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential))
-    load().catch(reportLoadError);
+    refreshView(changes);
 });
 load().catch(reportLoadError);

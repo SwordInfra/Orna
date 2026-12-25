@@ -647,6 +647,7 @@ async function indexedDevice(t,f){
       }
       return storage.get(keys);
     },
+    commitCatalogPage(input){reads.writes++;return storage.commitCatalogPage(input);},
     set(...args){reads.writes++;return storage.set(...args);},
     readSnapshot(keys){reads.scans++;return storage.readSnapshot(keys);}
   };
@@ -792,6 +793,11 @@ test('paginated restore batches final PDF data without rereading past pages',asy
   const d=await indexedDevice(t,f);
   const {IDBIndex,IDBObjectStore}=await import('fake-indexeddb');
   const getAll=IDBIndex.prototype.getAll,put=IDBObjectStore.prototype.put;
+  const more=[],commit=d.storage.commitCatalogPage;
+  t.mock.method(d.storage,'commitCatalogPage',input=>{
+    more.push(input.morePages);
+    return commit(input);
+  });
   let membershipScans=0,catalogRowsWritten=0;
   const add=IDBObjectStore.prototype.add;
   let pending=0,peak=0;
@@ -815,6 +821,7 @@ test('paginated restore batches final PDF data without rereading past pages',asy
   assert.equal(membershipScans,1,'only the initial local snapshot may read membership');
   assert.equal(catalogRowsWritten,82,'compact the catalog just once');
   assert.equal(peak,20,'queue one page of inserts at a time');
+  assert.deepEqual(more,[true,true,true,true,false]);
   const restored=await d.store.list(['shelves',LIBRARY_KEY]);
   assert.deepEqual(restored.books.map(b=>b.url),books.map(b=>b.url));
   assert.equal(restored[LIBRARY_KEY].cursor,82);

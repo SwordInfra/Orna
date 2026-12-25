@@ -248,6 +248,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       const ids=[...puts.map(b=>b.id),...deletes];
       const previous=loaded??await Promise.all(ids.map(id=>request(records.get([owner,id]))));
       let counts,ordinal,countsChanged=false,ordinalChanged=false,changed=false;
+      let rewrote=false,editedId;
       async function adjust(old,next){
         if(JSON.stringify(buckets(old))===JSON.stringify(buckets(next)))return;
         counts??=(await request(state.get(stateKey('counts'))))??{};
@@ -257,6 +258,10 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       for(let i=0;i<puts.length;i++){
         const book=puts[i],old=previous[i];
         if(old&&equal(old.book,book))continue;
+        if(old){
+          rewrote=true;
+          if(puts.length===1&&!deletes.length&&!orderIds&&old.book.tracked===book.tracked)editedId=book.id;
+        }
         if(!full){
           const change=catalogChange(old?.book,book);
           if(change==='record')dirty.add(book.id);
@@ -280,7 +285,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       for(let i=0;i<deletes.length;i++){
         const old=previous[puts.length+i];
         if(!old)continue;
-        full=true;
+        full=rewrote=true;
         await adjust(old,null);
         await request(records.delete([owner,deletes[i]]));changed=true;
       }
@@ -289,7 +294,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         const byId=new Map(rows.map(row=>[row.id,row]));
         if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
         if(rows.some((row,i)=>row.id!==orderIds[i])){
-          full=true;
+          full=rewrote=true;
           for(let i=0;i<orderIds.length;i++){
             const row=byId.get(orderIds[i]);
             if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
@@ -324,7 +329,12 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         if(!equal(next,checkpoint))await request(state.put(next,checkpointKey));
         checkpoint=next;
       }
-      if(changed)await request(state.put(revision+1,stateKey('revision')));
+      // Appends and metadata changes preserve every existing position.
+      // Record only the latest rewrite, independent of the cloud checkpoint.
+      if(changed)await Promise.all([
+        request(state.put(revision+1,stateKey('revision'))),
+        rewrote&&request(state.put({revision:revision+1,editedId},stateKey('bookRewrite')))
+      ]);
       return {revision:revision+(changed?1:0),changed,...result,...(sync?{libraryRevision:checkpoint.libraryRevision}:{})};
     });
   }
@@ -389,6 +399,36 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
     async getMetadata(keys){
       keys.forEach(validateMetadata);
       return guarded('readonly',async(_records,state,meta)=>Object.fromEntries((await Promise.all(keys.map(key=>readMetadata(state,meta,key)))).filter(Boolean).map(r=>[r.key,r.value])));
+    },
+    // A short-lived view cursor describes the cached prefix, including
+    // hidden books and gaps. Never use the visible count as an ordinal.
+    async readView(keys,cursor){
+      keys.forEach(validateMetadata);
+      return guarded('readonly',async(records,state,meta)=>{
+        const [revision,ordinal,rewrite,values]=await Promise.all([
+          readRevision(state),request(state.get(stateKey('ordinal'))),
+          cursor&&request(state.get(stateKey('bookRewrite'))),
+          Promise.all(keys.map(key=>readMetadata(state,meta,key)))
+        ]);
+        const next={owner,revision,ordinal};
+        const data=Object.fromEntries(values.filter(Boolean).map(r=>[r.key,r.value]));
+        const index=records.index('membership');
+        let incremental=cursor?.owner===owner&&cursor.revision<=revision&&cursor.ordinal<=ordinal;
+        const books=[];
+        if(incremental&&rewrite?.revision>cursor.revision){
+          // Only a single, immediately following in-place edit can be
+          // repaired by ID. Earlier missed edits require a fresh snapshot.
+          const row=rewrite.editedId&&rewrite.revision===cursor.revision+1&&
+            await request(records.get([owner,rewrite.editedId]));
+          if(row)books.push(row.book);
+          else incremental=false;
+        }
+        if(!incremental||cursor.ordinal<ordinal){
+          const bounds=incremental?keyRange.bound([owner,cursor.ordinal],[owner,[]],false,true):range([owner]);
+          for(const row of await request(index.getAll(bounds)))books.push(row.book);
+        }
+        return {cursor:next,incremental,data,books};
+      });
     },
     // One revision-consistent read for the storage-compatible facade.
     async readKeys(keys,{includeBooks=false,expectedLibraryRevision}={}){

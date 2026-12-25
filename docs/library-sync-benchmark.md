@@ -59,6 +59,54 @@ Each run uses synthetic URLs, a disposable account, the production storage
 router, fake-indexeddb and an in-process server with 20 records per page.
 A fresh sync client starts each phase. No live credentials or user data are used.
 
+### Restoring with the library open
+
+Every page or popup that displays records keeps a cursor containing the owner,
+the UI revision and the next stored ordinal. This is independent of the cloud
+cursor and of the visible book count. An insertion or a metadata change leaves
+the existing books in place. A write affecting existing rows also updates one
+small account marker in the same IndexedDB transaction, including on a progress
+edit. This preserves the existing numeric revision and needs no database upgrade.
+
+The reader checks the marker and reads the new membership range and requested
+metadata in a single snapshot. A single in-place edit immediately following
+the cached revision requires only that row. Reorders, removals, changes to
+tracking and ambiguous edit histories trigger a full refresh. The view still
+honors a reset on a gap in the notification sequence. Events never supply the
+cached book contents.
+
+Use `BENCH_OPEN_VIEW=1 node scripts/benchmark-library-sync.mjs` in this checkout
+and with the same script on `b222795`. This mode opens a second account lease
+and waits for the view to refresh after every page. Both clients start with an
+empty library. The initial empty view is loaded before timing. The counts
+include the sync client's single empty membership scan. The timings are
+medians of three Node runs with fake-indexeddb and exclude DOM rendering.
+
+| Books | Refreshes | Full membership reads | Membership rows returned | Restore with view (ms) |
+|---:|---:|---:|---:|---:|
+| 100 | 5 | 6 → 1 | 300 → 100 | 61.25 → 50.46 |
+| 500 | 25 | 26 → 1 | 6,500 → 500 | 309.75 → 148.46 |
+| 1,000 | 50 | 51 → 1 | 25,500 → 1,000 | 679.31 → 268.59 |
+| 5,000 | 250 | 251 → 1 | 627,500 → 5,000 | 11,148.79 → 1,722.69 |
+
+The UI also groups bursts of restore notifications. The first and last
+pages request an immediate refresh. Intermediate pages share a refresh
+every 500 ms while data keeps arriving. If a transfer stalls, the timer
+still displays committed records. Manual edits and resets bypass the timer.
+The views still assemble arrays for filtering and sorting.
+
+An isolated Chromium 149 test loaded the actual library HTML and JavaScript
+with IndexedDB and BroadcastChannel. The extension APIs and server were
+simulated. Timing starts at sync and ends when the pagination UI shows the
+final count. In one 5,000-book run, this took 27.92 s → 8.01 s. The view
+showed progress across 16 renders. The prior version discarded intermediate
+results and rendered once at the end. Page count checks, navigation, search,
+list/grid switching and a rename from another lease passed. For 500 books,
+the median of three alternating runs was 1.17 s → 1.07 s, with two individual
+pairs slower. Timing depends on host load and notification delivery.
+These measurements include rendering and should be compared independently
+of the catalog-only results.
+
 ### Initial restore before and after page appends
 
 The paired values compare `c887b47` with page appends on Node

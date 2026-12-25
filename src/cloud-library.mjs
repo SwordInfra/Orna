@@ -405,7 +405,7 @@ export function createCloudLibrary(storage){
       if(appendOnly){
         const known=Object.fromEntries(rows.map(row=>[row.key,row]));
         await check();
-        revision=await storage.commitCatalogPage({expectedLibraryRevision:revision,after,books,shelves,catalog:{...state,known}});
+        revision=await storage.commitCatalogPage({expectedLibraryRevision:revision,after,books,shelves,morePages:page.has_more,catalog:{...state,known}});
         prior.push(...books);
         books=persistedBooks=prior;
       }else if(page.records.length){

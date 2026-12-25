@@ -1,17 +1,20 @@
 // Local synthetic run. BENCH_RECORDS=100,500 node scripts/benchmark-library-sync.mjs
+// BENCH_OPEN_VIEW=1 measures a restore with an open reader in a separate run.
 // Count storage calls and the IDB work behind them separately.
 import assert from 'node:assert/strict';
 import {IDBFactory,IDBKeyRange,IDBIndex,IDBObjectStore} from 'fake-indexeddb';
 import {integers} from './benchmark-report.mjs';
 import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
+import {openApplicationLibrary} from '../src/application-library.mjs';
 import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
 import {LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
-import {createRecordStore,BOOK_INDEX,BOOK_PREFIX} from '../src/record-store.mjs';
+import {createRecordStore,createLibrarySnapshotReader,recordChanges,BOOK_INDEX,BOOK_PREFIX} from '../src/record-store.mjs';
 import {createCloudLibrary,libraryKey,LIBRARY_KEY,stampRecordFields} from '../src/cloud-library.mjs';
 import {createCloudPdfMetadata} from '../src/cloud-pdf-metadata.mjs';
 
 const userId='bench',mode='orna_cloud',scope='local-test-only';
+const openView=process.env.BENCH_OPEN_VIEW==='1';
 const sizes=integers(process.env.BENCH_RECORDS||'100,500,1000,5000',{min:1,max:5000});
 // Measure actual request sizes, including reads issued internally by a write.
 // Scope the hooks to one phase so setup and result checks stay outside it.
@@ -23,12 +26,14 @@ function monitorStorage(stats){
     const request=getAll.apply(this,args);
     if(this.name==='membership'){
       stats.membershipReads++;
+      if(args[0]?.lower?.length===1)stats.fullMembershipReads++;
       request.addEventListener('success',()=>{stats.membershipRows+=request.result.length;});
     }
     return request;
   };
   const read=method=>function(query){
     const request=method.apply(this,arguments);
+    if(this.name==='records'&&method===get)stats.recordGets++;
     const key=query?.lower??query;
     const pages=this.name==='state'&&key?.[1]==='catalogPage';
     const catalog=this.name==='metadata'&&key?.[1]===LIBRARY_KEY;
@@ -64,13 +69,18 @@ async function run(db,n){
     [ACCOUNT_KEY]:{user:{id:userId},token:'a'.repeat(43),expiresAt:Date.now()+3600000}};
   const raw={getKeys:async()=>Object.keys(profile),get:async keys=>structuredClone(Object.fromEntries(keys.map(k=>[k,profile[k]])))};
   const locks={request:(name,{mode},fn)=>fn({name,mode})}; // Single writer.
-  const lease=await openRoutedAccountLibrary(raw,{db,keyRange:IDBKeyRange,locks});
+  const options={db,keyRange:IDBKeyRange,locks};
+  // A one-way channel lets the view consume real commit notifications.
+  const channel={close(){}};
+  const lease=openView?await openApplicationLibrary(raw,{...options,channelFactory:()=>({
+    postMessage:data=>channel.onmessage?.({data:structuredClone(data)}),close(){}
+  })}):await openRoutedAccountLibrary(raw,options);
   await lease.migrate();
   await lease.set({ornaCloudProgressV1:{userId,mode,settingsScope:scope},shelves:[{id:'reading',name:'default'}]});
   let stats;
   async function measure(phase,fn){
     stats={node:process.version,backend:'fake-indexeddb',phase,n,digests:0,checkpointReads:0,catalogReads:0,scans:0,bookReads:0,writes:0,api:0,pushes:0,
-      membershipReads:0,membershipRows:0,idbCatalogReads:0,knownRowsRead:0,catalogWrites:0,knownRowsWritten:0,
+      membershipReads:0,fullMembershipReads:0,membershipRows:0,recordGets:0,idbCatalogReads:0,knownRowsRead:0,catalogWrites:0,knownRowsWritten:0,
       pageReads:0,pageRowsRead:0,pageWrites:0,pageRowsWritten:0};
     const restoreStorage=monitorStorage(stats);
     const original=crypto.subtle.digest;
@@ -133,6 +143,42 @@ async function run(db,n){
   // Recreate each sync client to exercise durable checkpoints after a worker restart.
   const sync=()=>createCloudLibrary(storage).sync({userId,mode,settingsUpdatedAt:1,request,active:async()=>true});
   const store=createRecordStore(storage);
+  if(openView){
+    const view=await openApplicationLibrary(raw,{...options,channelFactory:()=>channel});
+    const reader=createLibrarySnapshotReader(createRecordStore(view));
+    const extras=['shelves','coverStatuses','ornaCloudProgressV1'];
+    let snapshot=await reader.read(extras),refresh;
+    assert.equal(snapshot.books.length,0);
+    view.onChanged.addListener(changes=>{
+      reader.invalidate(changes);
+      if(changes.libraryReset||recordChanges(changes)||changes.shelves){
+        stats.refreshes++;
+        refresh=reader.read(extras,{full:!!changes.libraryReset});
+      }
+    });
+    // Drain each committed page so timings and row counts include every
+    // refresh, independent of host scheduling or network latency.
+    const commit=storage.commitCatalogPage;
+    storage.commitCatalogPage=async input=>{
+      const revision=await commit(input);
+      await view.reconcile();
+      snapshot=await refresh;
+      return revision;
+    };
+    try{
+      const result=await measure('restore-open-view',async()=>{
+        stats.refreshes=0;
+        await sync();
+        await view.reconcile();
+        snapshot=await refresh;
+      });
+      assert.equal(result.refreshes,Math.ceil(n/20));
+      assert.equal(result.pushes,0);
+      assert.equal(new Set(snapshot.books.map(b=>b.id)).size,n);
+      assert.deepEqual(snapshot.books.map(b=>[b.url,b.title]),rows.map(r=>[r.payload.url,r.payload.title]));
+    }finally{view.dispose();lease.dispose();}
+    return;
+  }
   const restored=await measure('restore',sync);
   assert.equal(restored.pushes,0);assert.equal(restored.api,Math.ceil(n/20));
   assert.equal((await store.identities()).length,n);

@@ -1,6 +1,6 @@
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
 import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
-import {createPageLibrary} from './page-library.mjs';
+import {createPageLibrary,createViewRefresh} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
 import {cloudStoredLocal} from './core.mjs';
@@ -439,12 +439,13 @@ function renderCover(book, target) {
     } else fallback();
   }).catch(() => fallback());
 }
+const refreshView=createViewRefresh(full=>load(full).catch(console.error));
 libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
   if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)))void activityView.refresh();
-  if(changes.libraryReset){load(true).catch(console.error);return;}
+  if(changes.libraryReset){refreshView(changes);return;}
   librarySnapshot.invalidate(changes);
-  if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) load(false).catch(console.error);
+  if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) refreshView(changes);
 });
 load().catch(console.error);
 
