@@ -44,7 +44,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   }
   for(const [key,colors] of Object.entries(READER_PALETTES)){
     const button=document.createElement('button'),swatch=document.createElement('span');
-    button.type='button';button.dataset.palette=key;swatch.className='swatch';swatch.style.background=colors.paper;swatch.style.color=colors.pageInk;
+    button.type='button';button.dataset.palette=key;swatch.className='swatch';
+    button.style.setProperty('--sample-paper',colors.paper);
+    button.style.setProperty('--sample-ink',colors.pageInk);
     swatch.textContent='Aa';const caption=document.createElement('span');caption.textContent=t(labels[key]);
     button.append(swatch,caption);button.onclick=()=>{hideSelection();applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
     el('palette-grid').append(button);

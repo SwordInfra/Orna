@@ -301,7 +301,16 @@ try{
 
   const savedPage=number=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.some(b=>b.url==="+JSON.stringify(url)+"&&b.progress?.page==="+number+"))");
   await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
-  await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
+  // The entire clickable preview, including the label, uses the actual PDF colors.
+  await read("document.querySelector('#palette-toggle').click()");
+  const tiles=await read(`[...document.querySelectorAll('#palette-grid button')].map(button=>{
+    const style=getComputedStyle(button);
+    return [button.dataset.palette,style.backgroundColor,getComputedStyle(button.lastElementChild).color,button.getAttribute('aria-pressed')];
+  })`);
+  const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
+  assert.deepEqual(tiles,Object.entries(READER_PALETTES).map(([key,colors])=>
+    [key,rgb(colors.paper),rgb(colors.pageInk),String(key===initial.palette)]));
+  await read("document.querySelector('button[data-palette=green]').click()");
   const themed=await wait(async()=>{const s=await state();return s.palette==='green'&&s.rendered&&s;},'whole page palette');
   assert.equal(themed.toolbar,initial.toolbar);
   assert.equal(await read("getComputedStyle(document.querySelector('#workspace')).backgroundColor"),'rgb(212, 226, 204)');
