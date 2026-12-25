@@ -15,7 +15,7 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
   async function context(){
     const data=await storage.get([ACCOUNT_KEY,LIBRARY_KEY,'ornaCloudProgressV1']);
     const c=data[ACCOUNT_KEY],catalog=data[LIBRARY_KEY],cfg=data.ornaCloudProgressV1;
-    if(!storedCredential(c)||!catalog?.metadataSupported||catalog.consentRequired||catalog.mode!=='orna_cloud'||cfg?.mode!=='orna_cloud'||cfg.userId!==catalog.userId||cfg.settingsScope!==await getScope())return null;
+    if(!storedCredential(c)||!catalog?.metadataSupported||catalog.consentRequired||catalog.mode!=='orna_cloud'||cfg?.mode!=='orna_cloud'||cfg.readingReset?.clearing||cfg.userId!==catalog.userId||cfg.settingsScope!==await getScope())return null;
     return {c,catalog,userId:catalog.userId,version:cfg.readingReset?.version};
   }
   const active=async ctx=>{const next=await context();return sameCredential(next?.c,ctx.c)&&next.userId===ctx.userId&&next.version===ctx.version;};
@@ -27,10 +27,12 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
     return row?.payload?.source===source?{key,row}:null;
   }
   async function request(ctx,key,{body,cover=false}={}){
-    if(!await active(ctx))throw Error('Account changed');
+    if(!await active(ctx))throw new DOMException('Account changed','AbortError');
     const r=await authorizedFetch(API+key+(cover?'/cover':''),{method:body?'POST':'GET',headers:{...resetHeaders(ctx.version),Authorization:'Bearer '+ctx.c.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)},ctx.c);
-    if(!r.ok||!await active(ctx))throw Error('PDF metadata unavailable');
-    return r;
+    if(!r.ok)throw Error('PDF metadata unavailable');
+    const result=cover?r:await r.json();
+    if(!await active(ctx))throw new DOMException('Account changed','AbortError');
+    return result;
   }
   async function restoreCover(book){
     const ctx=await context();if(!ctx||book.cloudPdfMetadata?.userId!==ctx.userId||!uuid(book.cloudPdfMetadata?.coverId))return false;
@@ -48,22 +50,41 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
   async function scan(){
     const ctx=await context();if(!ctx){acknowledged.clear();return;}
     if(acknowledged.size>5000)acknowledged.clear();
-    const {books=[],coverStatuses={}}=await records.list(['coverStatuses']);
-    let sent=0;
-    for(const book of books){
-      if(sent>=10||!await active(ctx))break;
-      const entry=await identity(ctx,book);if(!entry)continue;
-      const previous=acknowledged.get(ctx.userId+':'+entry.key+':'+entry.row.mutation_id);
-      const m=entry.row.pdf_metadata||{};
+    // A complete catalog needs no local snapshot. Match gaps by the same
+    // source identity as libraryKey, then verify only actual uploads.
+    const local=new Map(),online=new Map();
+    for(const [key,row] of Object.entries(ctx.catalog.known||{})){
+      const p=row?.payload;
+      if(p?.source!=='local_pdf'&&p?.source!=='online_pdf')continue;
+      const ack=ctx.userId+':'+key+':'+row.mutation_id;
+      const previous=acknowledged.get(ack);
+      const m=row.pdf_metadata||{};
       const hasCount=valid(m.page_count)||valid(previous?.page_count);
       const hasCover=uuid(m.cover_id)||uuid(previous?.cover_id);
       if(hasCount&&hasCover)continue;
+      const gap={key,ack,hasCount,hasCover};
+      if(p.source==='local_pdf')local.set(p.local_id,gap);
+      else online.set(p.url,gap);
+    }
+    if(!local.size&&!online.size)return;
+    const {books=[],coverStatuses={}}=await records.list(['coverStatuses']);
+    const rerender=[];
+    let sent=0,checkedCache=false;
+    for(const book of books){
+      if(sent>=10)break;
+      if(!book?.tracked||recordKind(book)!=='pdf')continue;
+      const gap=book.type==='local'?local.get(book.cloudLocalId):online.get(book.url);
+      if(!gap)continue;
+      const {key,ack,hasCount,hasCover}=gap;
       const status=coverStatuses[book.id]||{};
       const count=(book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined)??(status.url===book.url?status.pageCount:undefined)??book.progress?.pageCount;
       const body={};
       if(!hasCount&&valid(count))body.page_count=count;
-      else if(!hasCount&&book.url&&status.state==='ready'&&status.rendererVersion!==COVER_RENDERER_VERSION)onMissingCount(book);
+      else if(!hasCount&&book.url&&status.state==='ready'&&status.rendererVersion!==COVER_RENDERER_VERSION)rerender.push(book);
       if(!hasCover&&status.state==='ready'){
+        // The scoped cache also checks its account lease around each read.
+        if(!checkedCache&&!await active(ctx))return;
+        checkedCache=true;
         const blob=await cache.getCoverBlob(book.id).catch(()=>null);
         if(blob?.type==='image/jpeg'&&blob.size>0&&blob.size<=128*1024){
           const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
@@ -73,12 +94,17 @@ export function createCloudPdfMetadata(browser,fetcher=fetch,{getScope,cache={ge
       }
       if(!Object.keys(body).length)continue;
       try{
-        const latest=await records.get(book.id);if(!latest?.tracked||latest.url!==book.url)continue;
+        const latest=await records.get(book.id);
+        if(latest?.url!==book.url||(await identity(ctx,latest))?.key!==key)continue;
         sent++;
-        const m=await (await request(ctx,entry.key,{body})).json();
-        if((m.page_count===null||valid(m.page_count))&&(m.cover_id===null||uuid(m.cover_id)))acknowledged.set(ctx.userId+':'+entry.key+':'+entry.row.mutation_id,m);
-      }catch{/* Retry independently at the next catalog sync. */}
+        const m=await request(ctx,key,{body});
+        if((m.page_count===null||valid(m.page_count))&&(m.cover_id===null||uuid(m.cover_id)))acknowledged.set(ack,m);
+      }catch(error){
+        if(error?.name==='AbortError')return;
+        // Retry individual failures at the next catalog sync.
+      }
     }
+    if(rerender.length&&await active(ctx))for(const book of rerender)onMissingCount(book);
   }
   function sync(){
     requested=true;

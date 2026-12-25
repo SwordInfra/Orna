@@ -2,10 +2,37 @@
 // lease. When identity changes, discard the complete view before reloading;
 // old dialogs, search text, URLs and export callbacks must not survive.
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,sameCredential} from './account-client.mjs';
+import {LIBRARY_KEY} from './cloud-library.mjs';
 import {libraryStorageKey} from './account-library-storage.mjs';
 import {openApplicationLibrary} from './application-library.mjs';
 import {createScopedCoverCache} from './scoped-cover-cache.mjs';
 import * as rawCache from './cover-cache.mjs';
+
+// Show the first restored page immediately. During a burst, paint the latest
+// committed state at most once per interval, even if the stream never pauses.
+// A normal edit or reset reads current storage and supersedes queued work.
+export function createViewRefresh(refresh){
+  let timer,pending=false;
+  function paintPage(){
+    pending=false;
+    timer=setTimeout(()=>{
+      timer=undefined;
+      if(pending)paintPage();
+    },500);
+    refresh(false);
+  }
+  return changes=>{
+    if(!changes.libraryReset&&changes[LIBRARY_KEY]?.morePages){
+      if(timer===undefined)paintPage();
+      else pending=true;
+      return;
+    }
+    clearTimeout(timer);
+    timer=undefined;
+    pending=false;
+    refresh(!!changes.libraryReset);
+  };
+}
 
 const scopedMessages=new Set(['weblibrary','orna-cloud','orna-pdf-storage']);
 export async function createPageLibrary(browser=chrome,{invalidate=()=>{

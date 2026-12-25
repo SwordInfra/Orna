@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
+import {IDBFactory,IDBKeyRange,IDBIndex} from 'fake-indexeddb';
 import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
 import {openApplicationLibrary} from '../src/application-library.mjs';
 import {ACCOUNT_EPOCH_KEY,ACCOUNT_KEY} from '../src/account-client.mjs';
 import {LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
-import {createRecordStore,bookKey} from '../src/record-store.mjs';
+import {libraryKey,payload} from '../src/cloud-library.mjs';
+import {createRecordStore,createLibrarySnapshotReader,bookKey} from '../src/record-store.mjs';
 
 function fixture(){
   const data={[LIBRARY_LAYOUT_KEY]:{version:1},[ACCOUNT_EPOCH_KEY]:'guest-1'};
@@ -99,4 +100,78 @@ test('account transition waits for an in-flight library write and invalidates th
     await assert.rejects(lease.set({[bookKey(book.id)]:{...book,title:'Stale A write'}}),/scope/i);
     assert.equal(f.data['ornaLibrary:account%3AA:book:one'].title,'Last A write');
   }finally{lease.dispose();db.close();}
+});
+
+test('an open view reads only appended pages, repairs a missed edit and rejects a stale lease',async t=>{
+  const f=fixture(),db=await openLibraryDatabase({factory:new IDBFactory()});
+  f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id:'A'}};
+  const options={db,locks:f.locks,keyRange:IDBKeyRange,channelFactory:f.channelFactory};
+  const writer=await openApplicationLibrary(f.raw,options);
+  await writer.migrate();
+  const view=await openApplicationLibrary(f.raw,options),reader=createLibrarySnapshotReader(createRecordStore(view));
+  t.after(()=>{writer.dispose();view.dispose();db.close();});
+  await reader.read(['shelves']);
+  const refreshes=[];
+  view.onChanged.addListener(changes=>{
+    reader.invalidate(changes);
+    refreshes.push(reader.read(['shelves'],{full:!!changes.libraryReset}));
+  });
+  let rows=0;
+  const getAll=IDBIndex.prototype.getAll;
+  t.mock.method(IDBIndex.prototype,'getAll',function(...args){
+    const req=getAll.apply(this,args);
+    if(this.name==='membership')req.addEventListener('success',()=>{rows+=req.result.length;});
+    return req;
+  });
+  async function append(cursor){
+    const item={...book,id:String(cursor),url:'https://example.invalid/'+cursor+'.pdf'};
+    const p=payload(item),key=await libraryKey('A',p);
+    const known={[key]:{key,payload:p,sequence:cursor,revision:1,mutation_id:crypto.randomUUID(),updated_at:1}};
+    await writer.commitCatalogPage({after:cursor-1,expectedLibraryRevision:(await writer.catalogCheckpoint()).libraryRevision,
+      books:[item],shelves:[{id:'reading',name:'Shelf '+cursor}],catalog:{userId:'A',mode:'orna_cloud',cursor,known}});
+    await view.reconcile();
+    return refreshes.shift();
+  }
+  const first=await append(1),second=await append(2),appendRows=rows;
+  assert.deepEqual(first.books.map(b=>b.id),['1']);
+  assert.deepEqual(second.books.map(b=>b.id),['1','2']);
+  assert.equal(second.shelves[0].name,'Shelf 2');
+  f.drop(true);
+  await writer.set({[bookKey('1')]:{...first.books[0],title:'Missed edit'}});
+  f.drop(false);
+  const repaired=await append(3);
+  assert.deepEqual(repaired.books.map(b=>b.id),['1','2','3']);
+  assert.equal(repaired.books[0].title,'Missed edit');
+  f.data[ACCOUNT_EPOCH_KEY]='new-session';
+  await assert.rejects(reader.read([],{full:false}),/scope/i);
+  assert.equal(appendRows,2,'each appended book should be read once');
+});
+
+test('restore pages show immediately, share trailing refreshes and never delay manual edits or resets',async t=>{
+  const {createViewRefresh}=await import('../src/page-library.mjs');
+  const {LIBRARY_KEY}=await import('../src/cloud-library.mjs');
+  t.mock.timers.enable({apis:['setTimeout']});
+  const calls=[],refresh=createViewRefresh(full=>calls.push(full));
+  const page={[LIBRARY_KEY]:{morePages:true}};
+  refresh(page);
+  assert.deepEqual(calls,[false]);
+  for(let i=0;i<50;i++)refresh(page);
+  t.mock.timers.tick(499);
+  assert.equal(calls.length,1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls,[false,false]);
+  refresh(page);
+  refresh({[bookKey('one')]:{}});
+  assert.deepEqual(calls,[false,false,false]);
+  t.mock.timers.tick(500);
+  assert.equal(calls.length,3);
+  refresh(page);refresh(page);
+  refresh({libraryReset:true});
+  t.mock.timers.tick(500);
+  assert.deepEqual(calls,[false,false,false,false,true]);
+  refresh(page);refresh(page);
+  refresh({[LIBRARY_KEY]:{}}); // Last page should not wait for the timer.
+  assert.equal(calls.length,7);
+  t.mock.timers.tick(500);
+  assert.equal(calls.length,7);
 });

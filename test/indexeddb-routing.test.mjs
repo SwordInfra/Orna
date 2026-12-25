@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
-import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
+import {createIndexedLibrary,openLibraryDatabase} from '../src/indexeddb-library.mjs';
 import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
 import {libraryStorageKey,LIBRARY_LAYOUT_KEY} from '../src/account-library-storage.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
 import {createRecordStore,BOOK_INDEX,bookKey,identity} from '../src/record-store.mjs';
+import {createAccountLibraryServices} from '../src/account-library-services.mjs';
+import {LIBRARY_KEY,libraryKey,payload} from '../src/cloud-library.mjs';
 
 const book=(id,extra={})=>({id,title:id,url:'https://example.invalid/'+id+'.pdf',tracked:true,shelfId:'reading',...extra});
 function lockManager(){
@@ -183,4 +185,300 @@ test('background recovery and the Records view reuse full rows from a single IDB
   assert.equal(individual,0);
   const second=await reader.read([],{full:false});
   assert.equal(second.books[0],first.books[0]);
+});
+
+const catalog={userId:'A',cursor:20,settingsUpdatedAt:5,metadataSupported:true};
+const synced=expectedLibraryRevision=>({expectedLibraryRevision,synced:true});
+const clean=libraryRevision=>({...catalog,libraryRevision,syncedRevision:libraryRevision,dirtyIds:[]});
+test('catalog checkpoint is lightweight, scoped and revision-guarded through the account service',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  function select(id){
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id}};
+    f.data[ACCOUNT_EPOCH_KEY]=crypto.randomUUID();
+  }
+  select('A');
+  const services=await createAccountLibraryServices({storage:{local:f.raw}},{},{openLibrary:f.open});
+  t.after(services.dispose);
+  const {lease,storage}=services;
+  assert.equal(await storage.catalogCheckpoint(),null);
+  await lease.migrate();
+  assert.deepEqual(await storage.catalogCheckpoint(),{libraryRevision:0});
+  const patch={[LIBRARY_KEY]:{...catalog,known:{a:{title:'A private'}}}};
+  assert.equal(await storage.set(patch,synced(0)),0);
+  assert.deepEqual(await storage.catalogCheckpoint(),clean(0));
+  await assert.rejects(storage.set({shelves:[]},synced(0)),/catalog/i);
+  await assert.rejects(storage.set({[LIBRARY_KEY]:{...catalog,cursor:40}},synced(1)),/Library revision changed/);
+  assert.deepEqual(await storage.get(LIBRARY_KEY),patch);
+  select('B');
+  await assert.rejects(storage.catalogCheckpoint(),/scope/i);
+  const other=await f.open();await other.migrate();
+  assert.deepEqual(await other.catalogCheckpoint(),{libraryRevision:0});
+  select('A');
+  assert.deepEqual(await (await f.open()).catalogCheckpoint(),clean(0));
+});
+
+test('catalog tracks changed payloads once per commit, including derived reading status and field timestamps',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b');
+  await store.replace([a]);await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  await lease.set({[bookKey('a')]:{...a,readSeconds:5,progress:{page:1},lastOpenedAt:300},
+    coverStatuses:{a:{state:'ready'}},ornaCloudProgressV1:{cursor:22}});
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  await lease.enroll(b.url,()=>({book:b}));
+  assert.deepEqual(await lease.catalogCheckpoint(),{...clean(0),libraryRevision:1,dirtyIds:['b']});
+  // A stale sync snapshot omits the enrollment. A revision conflict must be
+  // reported before treating that snapshot as a corrupt membership list.
+  await assert.rejects(lease.set({[BOOK_INDEX]:[identity(a)],[LIBRARY_KEY]:catalog},synced(0)),/Library revision changed/);
+  const reading={...a,progress:{page:2}};
+  await lease.set({[bookKey('a')]:reading,[bookKey('b')]:{...b,title:'renamed'}});
+  const checkpoint={...clean(0),libraryRevision:2,dirtyIds:['b','a']};
+  assert.deepEqual(await lease.catalogCheckpoint(),checkpoint);
+  await lease.set({[bookKey('a')]:{...reading,progress:{page:12},readSeconds:90}});
+  assert.deepEqual(await lease.catalogCheckpoint(),checkpoint);
+  await lease.set({[bookKey('a')]:{...reading,libraryFieldTimes:{title:32}}});
+  assert.deepEqual(await lease.catalogCheckpoint(),{...checkpoint,libraryRevision:3});
+  await assert.rejects(lease.set({[bookKey('a')]:a,[LIBRARY_KEY]:catalog},synced(2)),/Library revision changed/);
+  assert.equal((await store.get('a')).libraryFieldTimes.title,32);
+  const next=await lease.set({[LIBRARY_KEY]:{...catalog,lastSyncAt:50}},synced(3));
+  assert.equal(next,3);
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(next));
+});
+
+test('partial sync, resets, membership and category changes require full reconciliation',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b'),c=book('a',{url:'https://other.invalid/new.pdf'});
+  await store.replace([a,b]);await lease.migrate();
+  let revision=0;
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  assert.equal(await lease.set({[LIBRARY_KEY]:{...catalog,cursor:21}},{expectedLibraryRevision:0,synced:false}),0);
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:0});
+  for(const change of [
+    ()=>lease.set({[LIBRARY_KEY]:{...catalog,consentRequired:true}}),
+    ()=>lease.remove(LIBRARY_KEY),
+    ()=>lease.set({shelves:[{id:'reading',name:'Reading'}]}),
+    ()=>store.replace([b,a]),
+    ()=>store.replace([b,c]),
+    ()=>store.replace([c])
+  ]){
+    revision=await lease.set({[LIBRARY_KEY]:catalog},synced(revision));
+    assert.deepEqual(await lease.catalogCheckpoint(),clean(revision));
+    await change();
+    assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:++revision});
+  }
+  revision=await lease.set({[LIBRARY_KEY]:catalog},synced(revision));
+  await lease.set({[LIBRARY_KEY]:catalog});
+  assert.equal((await lease.catalogCheckpoint()).syncedRevision,undefined);
+});
+
+test('the catalog dirty list is bounded and never keeps a partial set of changes',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  await lease.migrate();await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const books=Array.from({length:128},(_,i)=>book('item-'+i));
+  await store.replace(books);
+  assert.deepEqual(await lease.catalogCheckpoint(),{...clean(0),libraryRevision:1,dirtyIds:books.map(b=>b.id)});
+  const extra=book('extra');await lease.enroll(extra.url,()=>({book:extra}));
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:2});
+});
+
+test('aborted catalog checkpoint leaves the previous cursor, record and revisions intact',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease),a=book('a');
+  await store.replace([a]);await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const baseline=await lease.revision();
+  const {IDBObjectStore}=await import('fake-indexeddb');
+  const put=IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype,'put',function(value,...args){
+    if(this.name==='state'&&value?.syncedRevision!==undefined)throw new DOMException('Quota','QuotaExceededError');
+    return put.call(this,value,...args);
+  });
+  await assert.rejects(lease.set({[bookKey('a')]:{...a,title:'new'},[LIBRARY_KEY]:{...catalog,cursor:30}},synced(0)),{name:'QuotaExceededError'});
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  assert.deepEqual(await lease.get(LIBRARY_KEY),{[LIBRARY_KEY]:catalog});
+  assert.deepEqual(await store.get('a'),a);
+  assert.equal(await lease.revision(),baseline);
+});
+
+test('checkpoint writes alone do not advance the UI revision or produce library events',async t=>{
+  const f=await fixture();t.after(()=>f.db.close());
+  const events=[];
+  const lease=await openRoutedAccountLibrary(f.raw,{db:f.db,locks:f.locks,keyRange:IDBKeyRange,onCommitted:e=>events.push(e)});
+  await lease.migrate();
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  const revision=await lease.revision();
+  events.length=0;
+  await lease.set({[LIBRARY_KEY]:catalog},{expectedLibraryRevision:0,synced:false});
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:0});
+  await lease.set({[LIBRARY_KEY]:catalog},synced(0));
+  assert.deepEqual(await lease.catalogCheckpoint(),clean(0));
+  assert.equal(await lease.revision(),revision);
+  assert.deepEqual(events,[]);
+});
+
+async function restoreFixture(t){
+  const f=await fixture(),events=[];
+  t.after(()=>f.db.close());
+  async function login(id){
+    f.data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()+3600000,user:{id}};
+    f.data[ACCOUNT_EPOCH_KEY]=crypto.randomUUID();
+    const lease=await openRoutedAccountLibrary(f.raw,{db:f.db,locks:f.locks,keyRange:IDBKeyRange,onCommitted:e=>events.push(e)});
+    await lease.migrate();
+    return lease;
+  }
+  const pages=owner=>new Promise((resolve,reject)=>{
+    const req=f.db.transaction('state').objectStore('state').count(IDBKeyRange.bound([owner,'catalogPage'],[owner,'catalogPage',[]]));
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  });
+  return {...f,login,pages,events};
+}
+async function restorePage(id,expectedLibraryRevision=0,userId='A'){
+  const after=expectedLibraryRevision*10,cursor=after+10;
+  const item=book(id),p=payload(item),key=await libraryKey(userId,p);
+  const known={[key]:{key,payload:p,sequence:cursor,revision:1,mutation_id:crypto.randomUUID(),updated_at:1}};
+  return {expectedLibraryRevision,books:[item],shelves:[{id:'reading',name:'Reading'}],after,
+    catalog:{userId,mode:'orna_cloud',consentRequired:false,metadataSupported:true,settingsUpdatedAt:1,cursor,known,deletes:{},pending:{}}};
+}
+
+test('restore pages reopen as one catalog and notify only the new records until a normal write compacts them',async t=>{
+  const f=await restoreFixture(t),lease=await f.login('A');
+  const one=await restorePage('a'),two=await restorePage('b',1);
+  assert.equal(await lease.commitCatalogPage({...one,morePages:true}),1);
+  assert.deepEqual(f.events.at(-1).changes[LIBRARY_KEY],{morePages:true});
+  f.events.length=0;
+  assert.equal(await lease.commitCatalogPage(two),2);
+  assert.equal(f.events.length,1);
+  const {changes}=f.events[0];
+  assert.deepEqual(changes[bookKey('b')].newValue,two.books[0]);
+  assert.equal(changes[bookKey('a')],undefined);
+  assert.equal(changes[BOOK_INDEX],undefined);
+  assert.deepEqual(changes[LIBRARY_KEY],{});
+  const resumed=await f.open(),library=createIndexedLibrary(f.db,resumed,{keyRange:IDBKeyRange});
+  const full={...two.catalog,known:{...one.catalog.known,...two.catalog.known}};
+  assert.equal(await f.pages(lease.owner),2);
+  assert.deepEqual(await resumed.catalogCheckpoint(),{libraryRevision:2});
+  assert.deepEqual(await resumed.readSnapshot([LIBRARY_KEY,'shelves']),{books:[...one.books,...two.books],shelves:two.shelves,[LIBRARY_KEY]:full});
+  assert.deepEqual(await library.getMetadata([LIBRARY_KEY]),{[LIBRARY_KEY]:full});
+  assert.equal((await library.query()).total,2);
+  await resumed.set({[LIBRARY_KEY]:full},synced(2));
+  assert.equal(await f.pages(lease.owner),0);
+  assert.deepEqual(await resumed.get(LIBRARY_KEY),{[LIBRARY_KEY]:full});
+  assert.equal((await resumed.catalogCheckpoint()).syncedRevision,2);
+  const next=await restorePage('c',2);
+  await resumed.commitCatalogPage(next);
+  assert.deepEqual(await resumed.get(LIBRARY_KEY),{[LIBRARY_KEY]:{...next.catalog,known:{...full.known,...next.catalog.known}}});
+});
+
+test('a failed restore page cannot advance records, cursor, counts, revisions or notifications',async t=>{
+  const f=await restoreFixture(t),lease=await f.login('A');
+  const one=await restorePage('a'),two=await restorePage('b',1);
+  await lease.commitCatalogPage(one);
+  two.shelves[0].name='Updated';
+  const revision=await lease.revision();
+  f.events.length=0;
+  const {IDBObjectStore}=await import('fake-indexeddb'),add=IDBObjectStore.prototype.add;
+  const fault=t.mock.method(IDBObjectStore.prototype,'add',function(value,key){
+    if(this.name==='state'&&key?.[1]==='catalogPage')throw new DOMException('Quota','QuotaExceededError');
+    return add.apply(this,arguments);
+  });
+  await assert.rejects(lease.commitCatalogPage(two),{name:'QuotaExceededError'});
+  fault.mock.restore();
+  await assert.rejects(lease.commitCatalogPage({...two,expectedLibraryRevision:0}),/Library revision changed/);
+  await assert.rejects(lease.commitCatalogPage({...two,after:0}),/cursor/i);
+  await assert.rejects(lease.commitCatalogPage({...two,books:[{...two.books[0],id:'a'}]}));
+  assert.deepEqual(await lease.readSnapshot([LIBRARY_KEY,'shelves']),{books:one.books,shelves:one.shelves,[LIBRARY_KEY]:one.catalog});
+  assert.equal((await createIndexedLibrary(f.db,lease,{keyRange:IDBKeyRange}).query()).total,1);
+  assert.equal(await lease.revision(),revision);
+  assert.deepEqual(await lease.catalogCheckpoint(),{libraryRevision:1});
+  assert.deepEqual(f.events,[]);
+  assert.equal(await lease.commitCatalogPage(two),2);
+});
+
+test('only the active account can append its restore pages and clearing one catalog preserves the other',async t=>{
+  const f=await restoreFixture(t),guest=await f.open(),a=await restorePage('a'),b=await restorePage('b',0,'B');
+  await guest.migrate();
+  await assert.rejects(guest.commitCatalogPage(a));
+  const first=await f.login('A');
+  await assert.rejects(first.commitCatalogPage(b));
+  await first.commitCatalogPage(a);
+  const second=await f.login('B');
+  await assert.rejects(first.commitCatalogPage(await restorePage('next',1)),/scope/i);
+  await second.commitCatalogPage(b);
+  assert.deepEqual(await second.get(LIBRARY_KEY),{[LIBRARY_KEY]:b.catalog});
+  await second.remove(LIBRARY_KEY);
+  assert.equal(await f.pages(second.owner),0);
+  assert.deepEqual(await second.get(LIBRARY_KEY),{});
+  assert.equal(await f.pages(first.owner),1);
+  assert.deepEqual(await (await f.login('A')).get(LIBRARY_KEY),{[LIBRARY_KEY]:a.catalog});
+});
+
+test('the open library uses the stored ordinal across gaps, batches and metadata-only changes',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const original=book('visible'),hidden=book('hidden',{tracked:false});
+  await store.replace([book('removed'),original,hidden]);
+  await lease.migrate();
+  await store.replace([original,hidden]);
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const reader=createLibrarySnapshotReader(store);
+  const first=await reader.read();
+  assert.deepEqual(first.books,[original]);
+  const {IDBIndex}=await import('fake-indexeddb'),getAll=IDBIndex.prototype.getAll;
+  const ranges=[];
+  t.mock.method(IDBIndex.prototype,'getAll',function(...args){
+    if(this.name==='membership')ranges.push(args[0].lower);
+    return getAll.apply(this,args);
+  });
+  const more=[book('a'),book('b')];
+  for(const item of more)await store.enroll(item.url,()=>({book:item}));
+  // No invalidation is necessary. The database may be ahead of the channel.
+  const next=await reader.read([],{full:false});
+  assert.deepEqual(next.books,[original,...more]);
+  assert.equal(next.books[0],first.books[0]);
+  assert.equal(first.books.length,1);
+  assert.deepEqual(ranges,[[lease.owner,3]]);
+  await lease.set({coverStatuses:{a:{state:'ready'}}});
+  const covers=await reader.read(['coverStatuses'],{full:false});
+  assert.equal(covers.coverStatuses.a.state,'ready');
+  assert.equal(covers.books[2],next.books[2]);
+  assert.equal(ranges.length,1);
+  const renamed={...original,title:'Missed'};
+  await store.update(renamed,original);
+  const edited=await reader.read([],{full:false});
+  assert.deepEqual(edited.books,[renamed,...more]);
+  assert.equal(edited.books[2],next.books[2]);
+  assert.equal(ranges.length,1,'a single edit reads only its row');
+  assert.deepEqual((await reader.read()).books,edited.books);
+  assert.deepEqual(ranges.at(-1),[lease.owner]);
+});
+
+test('structural edits and missed rewrites replace stale view rows and preserve membership order',async t=>{
+  const f=await fixture();
+  t.after(()=>f.db.close());
+  const lease=await f.open(),store=createRecordStore(lease);
+  const a=book('a'),b=book('b'),c=book('c');
+  await store.replace([a,b,c]);
+  await lease.migrate();
+  const {createLibrarySnapshotReader}=await import('../src/record-store.mjs');
+  const reader=createLibrarySnapshotReader(store);
+  const initial=await reader.read();
+  const a1={...a,title:'A1'},b1={...b,title:'B1'};
+  await store.update(a1,a);await store.update(b1,b);
+  reader.invalidate({[bookKey('b')]:{newValue:book('bogus')}});
+  const current=async()=> (await reader.read([],{full:false})).books;
+  assert.deepEqual(await current(),[a1,b1,c]);
+  await store.replace([c,b1,a1]);
+  assert.deepEqual(await current(),[c,b1,a1]);
+  await store.replace([c,{...b1,tracked:false},a1]);
+  assert.deepEqual(await current(),[c,a1]);
+  await store.replace([b1,a1]);
+  assert.deepEqual(await current(),[b1,a1]);
+  await store.replace([b1,a1,{...c,title:'Re-added'}]);
+  assert.deepEqual(await current(),[b1,a1,{...c,title:'Re-added'}]);
+  assert.deepEqual(initial.books,[a,b,c]);
 });

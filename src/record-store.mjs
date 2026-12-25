@@ -44,7 +44,7 @@ export function createRecordStore(storage){
     }
     if(Object.keys(patch).length)await storage.set(patch);
   }
-  async function replace(books,extras={},previous){
+  async function replace(books,extras={},previous,options){
     const old=previous??(await list()).books;
     const prior=new Map(old.map(b=>[b.id,b])),next=new Map(books.map(b=>[b.id,b]));
     if(next.size!==books.length)throw Error('Duplicate record ID');
@@ -56,24 +56,26 @@ export function createRecordStore(storage){
     // Tombstone together with the membership change so a failed cleanup
     // cannot make a deleted record accessible by ID or resurrect it.
     for(const key of removed)patch[key]=null;
-    if(Object.keys(patch).length)await storage.set(patch);
+    const result=Object.keys(patch).length?await storage.set(patch,options):undefined;
     if(removed.length){
       await storage.remove(removed).catch(()=>{});
       await storage.removeAnnotations?.(removed.map(key=>key.slice(BOOK_PREFIX.length))).catch(()=>{});
     }
+    return result;
   }
   return {get,getMany,list,readIndex,readSnapshot,identities,update,replace,
+    readView:storage.readView?.bind(storage),
     findTracked:url=>storage.findTracked(url),
     shelves:async()=>(await storage.get('shelves')).shelves??[],
     enroll:(url,prepare)=>storage.enroll(url,prepare)
   };
 }
 
-// A page-local cache, never shared between account leases. The authoritative
-// index is reread on every refresh; record change events only invalidate
-// keys. Read actual values from storage rather than trusting event payloads.
+// Each page keeps its own cache. IndexedDB validates the previous snapshot
+// in the same transaction as its updates. Legacy stores reread the index.
+// Change notifications can invalidate keys but never supply book values.
 export function createLibrarySnapshotReader(store){
-  let cache=null,dirty=new Set(),tail=Promise.resolve();
+  let cache=null,cursor,dirty=new Set(),tail=Promise.resolve();
   function invalidate(changes){
     for(const key of Object.keys(changes))if(key.startsWith(BOOK_PREFIX))dirty.add(key.slice(BOOK_PREFIX.length));
   }
@@ -81,7 +83,15 @@ export function createLibrarySnapshotReader(store){
     const task=tail.then(async()=>{
       const changed=dirty;dirty=new Set();
       try{
-        const snapshot=await store.readSnapshot?.(extras);
+        const view=await store.readView?.(extras,full?undefined:cursor);
+        if(view){
+          if(!view.incremental)cache=new Map();
+          for(const book of view.books)if(book.tracked)cache.set(book.id,book);
+          cursor=view.cursor;
+          return {...view.data,books:[...cache.values()]};
+        }
+        cursor=undefined;
+        const snapshot=!store.readView&&await store.readSnapshot?.(extras);
         if(snapshot){
           const next=new Map();
           for(const book of snapshot.books)if(book.tracked===true){
@@ -104,7 +114,7 @@ export function createLibrarySnapshotReader(store){
         }
         cache=next;
         return {...rest,books:[...next.values()]};
-      }catch(error){cache=null;throw error;}
+      }catch(error){cache=null;cursor=undefined;throw error;}
     });
     // Serialize reads so a late result cannot replace a newer snapshot.
     tail=task.catch(()=>{});

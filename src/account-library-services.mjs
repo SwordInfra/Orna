@@ -85,7 +85,7 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
       await assertActive();
       return values;
     },
-    async set(patch){
+    async set(patch,sync){
       const keys=Object.keys(patch);
       if(!keys.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)))throw Error('Invalid account library key');
       await assertActive();
@@ -93,13 +93,15 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
       // not share a mutation with account data.
       const local=keys.filter(isLibraryStorageKey),device=keys.filter(key=>deviceKeys.has(key));
       if(local.length&&device.length)throw Error('Mixed device and library write');
-      if(local.length)await lease.set(patch);
-      else if(device.length)await raw.set(patch);
+      if(sync!==undefined&&(!local.length||!lease.catalogCheckpoint))throw Error('Invalid catalog sync write');
+      const revision=local.length?await lease.set(patch,sync):undefined;
+      if(device.length)await raw.set(patch);
       await assertActive();
+      return revision;
     },
     async remove(keys){await assertActive();await lease.remove(keys);await assertActive();}
   };
-  for(const method of ['findTracked','enroll','readSnapshot']){
+  for(const method of ['findTracked','enroll','readSnapshot','catalogCheckpoint','commitCatalogPage']){
     if(typeof lease[method]!=='function')continue;
     storage[method]=async(...args)=>{
       // Requests mixing profile preferences and library keys use get().
