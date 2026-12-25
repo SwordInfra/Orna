@@ -243,3 +243,47 @@ test('actual worker router and page adapters keep one authoritative library afte
     await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:id}),/scope/i);
   }finally{page.dispose();router.dispose();db.close();}
 });
+
+test('only a continuous foreground interval after Reader paint counts toward activity and reading status',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  let now=Date.now(),focused=true,reply;
+  t.mock.method(Date,'now',()=>now);
+  f.browser.windows={getLastFocused:async()=>({focused,id:2})};
+  f.browser.idle={queryState:async()=>'active'};
+  f.browser.tabs.query=async()=>[tab];
+  f.browser.runtime.sendMessage=async message=>{
+    if(message.namespace!=='orna-reader'||message.type!=='reading-sample'||message.tabId!==tab.id)throw Error('Unexpected message');
+    if(!reply)throw Error('No receiver before first paint');
+    return reply;
+  };
+  const a=await f.open();t.after(()=>a.dispose());
+  const {book}=await f.send(a,'create-category-and-enroll',{url:'file:///tmp/slow.pdf',title:'Slow',name:'Books'});
+  const {accessId}=a,tab={id:7,status:'complete',url:directReaderUrl(f.browser.runtime.getURL('src/reader/reader.html'),book.id,accessId)};
+  const tick=async(ms=30000)=>{
+    now+=ms;
+    await Promise.all(f.browser.alarms.onAlarm.emit({name:'reading-tick'}));
+  };
+  const seconds=async()=>(await a.services.storage.get('readingSummary:ALL'))['readingSummary:ALL']?.seconds??0;
+  const saved=()=>a.services.records.get(book.id);
+  // The HTML tab is complete but the authorisation, download or password prompt is still pending.
+  await tick();await tick();
+  assert.equal(await seconds(),0,'waiting for the first canvas is not reading');
+  assert.equal((await saved()).readSeconds,0);
+  const ready={accessId,recordId:book.id,createdAt:book.firstOpenedAt,tabId:tab.id,period:'first'};
+  for(const mismatch of [{accessId:'other'},{recordId:'other'},{tabId:8},{createdAt:0},{period:''}]){
+    reply={...ready,...mismatch};await tick();await tick();
+  }
+  reply=ready;await tick();
+  reply={...ready,period:'after-hide-or-reload'};await tick();
+  focused=false;await tick();focused=true;await tick();
+  assert.equal(await seconds(),0,'never bridge stale routes, interrupted visibility or window changes');
+  assert.equal((await saved()).readingStatus??'unread','unread');
+  await tick(29000);
+  assert.equal((await saved()).readingStatus??'unread','unread');
+  await tick(2000);await tick(29000);
+  assert.equal(await seconds(),60);
+  assert.equal((await saved()).readingStatus,'reading');
+  assert.equal((await saved()).readSeconds,30,'stop collecting per-record evidence at the threshold');
+  reply=null;await tick();await tick();
+  assert.equal(await seconds(),60,'a failed or closed reader stops contributing');
+});

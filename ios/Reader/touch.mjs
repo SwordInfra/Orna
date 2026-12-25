@@ -57,10 +57,7 @@ export function searchHit(page,text,offset,length,select){
   line.append((offset>18?'…':'')+text.slice(Math.max(0,offset-18),offset),mark,
     text.slice(offset+length,offset+length+32)+(offset+length+32<text.length?'…':''));
   button.append(label,line);
-  button.onclick=()=>{
-    document.getElementById('search-close').click();
-    select();
-  };
+  button.onclick=select;
   hits.append(button);
 }
 

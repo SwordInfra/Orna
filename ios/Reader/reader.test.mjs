@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,extname} from 'node:path';
 import {chromium,webkit} from 'playwright';
 import {buildReader} from './build.mjs';
+import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
 // A self-contained fixture with an internal outline and one searchable page.
 function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
@@ -210,18 +211,21 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.tap('#hits button');
       const destination=query==='River'?2:6;
       await box(page,destination);
-      const marks=page.locator('[data-page="'+destination+'"] .textLayer .match');
-      assert.deepEqual(await marks.allTextContents(),parts);
-      const top=(await page.locator('#scroller').boundingBox()).y;
-      const bottom=(await page.locator('#navigation').boundingBox()).y;
-      for(const mark of await marks.all()){
-        const rect=await mark.boundingBox();
-        assert.ok(rect.y>=top&&rect.y+rect.height<=bottom,'match hidden at '+rect.y);
-      }
+      await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
+      const selected=await page.evaluate(()=>{
+        const [range]=CSS.highlights.get('orna-search-current');
+        const rects=[...range.getClientRects()].filter(rect=>rect.width>0);
+        const text=range.startContainer===range.endContainer?[range.toString()]:
+          [range.startContainer.data.slice(range.startOffset),range.endContainer.data.slice(0,range.endOffset)];
+        const top=document.getElementById('scroller').getBoundingClientRect().top;
+        const bottom=document.getElementById('navigation').getBoundingClientRect().top;
+        return {text,visible:rects.length>0&&rects.every(r=>r.top>=top&&r.bottom<=bottom)};
+      });
+      assert.deepEqual(selected,{text:parts,visible:true});
       assert.deepEqual(await messages('page'),[{type:'page',page:destination}]);
       await page.tap('#search-toggle');
       await page.tap('#search-clear');
-      assert.equal(await marks.count(),0);
+      assert.equal(await page.evaluate(()=>CSS.highlights.has('orna-search-current')),false);
     });
   }
   const fit=async page=>{
@@ -296,6 +300,29 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await assertFitted(page,3);
     assert.equal(await page.evaluate(()=>window.pageStage),'ready');
     await page.tap('#back');
+    assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+  });
+
+  await t.test('tapping a cross-line excerpt selects that occurrence and keeps it highlighted',async t=>{
+    const {page,messages}=await open(t,{pdf:fixturePdf('Orna Reader',{searchRuns:true})});
+    await box(page,2);
+    await page.tap('#search-toggle');
+    await page.fill('#search-input','Search Phrase');
+    await page.waitForSelector('#hits button');
+    assert.deepEqual(await page.locator('#hits mark').allTextContents(),['search phrase','search phrase']);
+    assert.equal(await page.textContent('#search-count'),'2');
+    assert.equal(await page.textContent('#search-caption'),'匹配项');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#hits button:nth-child(2)');
+    assert.ok(await page.isHidden('#search-panel'));
+    assert.equal(await page.inputValue('#page-number'),'3');
+    assert.equal(await page.textContent('#search-count'),'2 / 2');
+    await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
+    assert.deepEqual(await page.evaluate(()=>{
+      const [current]=CSS.highlights.get('orna-search-current');
+      return [current.startContainer.textContent,current.endContainer.textContent];
+    }),['Second search','phrase there.']);
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
 

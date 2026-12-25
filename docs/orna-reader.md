@@ -159,6 +159,25 @@ and bounded download behavior remain unchanged. Streaming first-page
 render before the entire PDF has arrived is not implemented here.
 
 
+## Search and foreground reading (#329)
+
+The extension and iOS Reader search PDF.js text in page order. A shared
+normalizer maps each match to its original text items and UTF-16 offsets.
+It collapses whitespace and joins adjacent CJK fragments. Each occurrence
+gets its own position in the counter. Only mounted pages retain DOM ranges,
+which are recreated after zoom or remount. Search leaves PDF text and saved
+annotations intact.
+
+The extension moves to the first match as soon as it is available. On iOS,
+typing shows excerpts and selecting one moves to that occurrence. Enter
+and Shift+Enter move between matches. Clearing or closing search cancels
+the scan and releases the highlights. Selecting an iOS excerpt folds the
+panel while keeping the selected match visible.
+
+The extension only answers [reading activity](reading-activity.md) samples
+after the first visible canvas has painted. Errors and teardown disable
+the responder. No extra PDF download or browser permission is required.
+
 ## Native-scale and high-DPI acceptance
 
 Portrait automatic mode retains reading margins on roomy screens and limits

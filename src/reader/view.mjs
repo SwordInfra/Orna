@@ -1,6 +1,5 @@
 import {READER_PALETTES,normalizePalette,readerVisibleRects,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
-import {findReaderText,markReaderText} from './search.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
@@ -9,6 +8,7 @@ import {watchReaderResolution} from './resolution.mjs';
 import {installSelectionUI} from './selection-ui.mjs';
 import {installChatUI} from './chat-ui.mjs';
 import {installHighlightUI} from './highlight-ui.mjs';
+import {installReaderSearch} from './search-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
@@ -27,7 +27,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const marks=highlights&&installHighlightUI({document,scroller,signal:controller.signal,highlights,hideSelection});
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
   let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
-  let epoch=0,searchEpoch=0,searchQuery='',matches=[],matchIndex=-1,scheduled=false,searchTimer,pendingMatch;
+  let epoch=0,scheduled=false;
   let observer,stopResolution,rendering=false,closed=false;
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
@@ -35,7 +35,10 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
-  function toggle(id,button,open){
+  const search=installReaderSearch({document,pdf,scroller,signal:controller.signal,jump,active,onSearchHit,
+    collapse:()=>toggle('search-panel','search-toggle',false,{keepSearch:true})});
+  function toggle(id,button,open,{keepSearch=false}={}){
+    if(id==='search-panel'&&!open&&!keepSearch)search.clear();
     el(id).hidden=!open;el(button).setAttribute('aria-expanded',String(open));
     if(id!=='outline'){if(open)toolbar.show();else toolbar.release();}
   }
@@ -63,7 +66,6 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('outline-close').onclick=()=>{setOutline(false);el('outline-toggle').focus();};
   function setCurrent(number,{fromJump=false}={}){
     const changed=current!==number;current=number;
-    if(changed||fromJump)pendingMatch=null;
     if(document.activeElement!==el('page-number'))el('page-number').value=String(number);
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
     outlineTree?.select(number);
@@ -78,32 +80,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   }
   function discard(number){
     const state=active.get(number);if(!state)return;
+    search.detach(number);
     state.abort.abort();state.layer?.cancel();state.canvas.width=0;state.canvas.height=0;
     state.canvas.remove();state.text.remove();active.delete(number);delete slots[number-1].node.dataset.rendered;delete slots[number-1].node.dataset.pending;delete slots[number-1].node.dataset.painted;
     // Pending renders are cancelled; never call cleanup while a render owns the page.
     if(state.done)state.page?.cleanup();
-  }
-  function markText(){
-    for(const [number,slot] of active){
-      if(!onSearchHit){
-        for(const span of slot.text.querySelectorAll('span')){
-          const text=span.textContent??'';
-          span.classList.toggle('match',!!searchQuery&&text.toLocaleLowerCase().includes(searchQuery));
-        }
-        continue;
-      }
-      if(!slot.done)continue;
-      if((slot.marked??'')!==searchQuery){
-        markReaderText(slot.layer,searchQuery);
-        slot.marked=searchQuery;
-      }
-      // A distant result may not have a text layer until after the jump.
-      // Consume the request once, so prefetch cannot pull the reader back.
-      if(number===pendingMatch){
-        pendingMatch=null;
-        slot.text.querySelector('.match')?.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
-      }
-    }
   }
   async function render(number,version,maxPixels){
     if(closed||version!==epoch||active.has(number)||failed.has(number))return;
@@ -151,8 +132,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       // Selection/search overlay follows the identical rounded canvas mapping.
       state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+')';
       const layer=state.layer=new TextLayer({textContentSource:page.streamTextContent(),container:state.text,viewport});
-      await layer.render();state.done=true;markText();
+      await layer.render();state.done=true;
       if(state.abort.signal.aborted)return;
+      search.attach(number);
       slot.node.dataset.rendered='true';
       if(observeInitial&&number===current&&number===initial.page){observeInitial=false;onPage(number);}
     }catch(error){
@@ -289,64 +271,6 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();}
     if(event.key==='Escape'){toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}
   },{signal:controller.signal});
-  function showMatch(delta){
-    if(!matches.length)return;
-    selectMatch(matchIndex<0&&delta<0?matches.length-1:(matchIndex+delta+matches.length)%matches.length);
-  }
-  function selectMatch(index){
-    matchIndex=index;
-    el('search-count').textContent=(matchIndex+1)+' / '+matches.length;
-    el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
-    jump(matches[index]);
-    if(onSearchHit)pendingMatch=matches[index];
-    markText();
-  }
-  async function search(value){
-    const query=value.trim().toLocaleLowerCase(),version=++searchEpoch;searchQuery=query;
-    matches=[];matchIndex=-1;pendingMatch=null;el('search-count').textContent=query?'…':'';
-    el('search-caption').hidden=true;el('search-prev').disabled=el('search-next').disabled=true;
-    onSearchHit?.(null);
-    markText();if(!query)return;
-    try{
-      for(let n=1;n<=pdf.numPages;n++){
-        if(closed||version!==searchEpoch)return;
-        const page=await pdf.getPage(n),content=await page.getTextContent();
-        if(closed||version!==searchEpoch)return;
-        const strings=content.items.map(x=>x.str??'');
-        const hit=onSearchHit?findReaderText(strings,query):strings.join(' ').toLocaleLowerCase().includes(query);
-        if(hit){
-          const index=matches.push(n)-1;
-          onSearchHit?.(n,hit.text,hit.offset,hit.length,()=>{if(!closed&&version===searchEpoch)selectMatch(index);});
-        }
-        if(!active.has(n))page.cleanup();
-      }
-      if(version!==searchEpoch||closed)return;
-      if(!matches.length){
-        el('search-count').textContent=t('未找到匹配项');el('search-caption').hidden=true;
-      }else if(onSearchHit){
-        // Touch clients show excerpts first. Typing must never move the
-        // current page or replace saved progress before selecting a result.
-        el('search-count').textContent=String(matches.length);
-        el('search-caption').hidden=false;el('search-prev').disabled=el('search-next').disabled=false;
-      }else showMatch(1);
-    }catch(error){if(!closed&&version===searchEpoch)el('search-count').textContent=t('搜索失败，请重试。');}
-  }
-  el('search-panel').onsubmit=event=>{
-    event.preventDefault();clearTimeout(searchTimer);const value=el('search-input').value;
-    if(value.trim().toLocaleLowerCase()===searchQuery&&matches.length)showMatch(1);
-    else void search(value);
-  };
-  el('search-prev').onclick=()=>showMatch(-1);
-  el('search-input').oninput=()=>{
-    clearTimeout(searchTimer);searchEpoch++;matches=[];matchIndex=-1;pendingMatch=null;
-    el('search-clear').hidden=!el('search-input').value;el('search-prev').disabled=el('search-next').disabled=true;
-    el('search-caption').hidden=true;el('search-count').textContent=el('search-input').value.trim()?'…':'';
-    onSearchHit?.(null);
-    searchQuery='';markText();searchTimer=setTimeout(()=>void search(el('search-input').value),220);
-  };
-  el('search-clear').onclick=()=>{el('search-input').value='';el('search-input').oninput();el('search-input').focus();};
-  el('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();if(matches.length)showMatch(event.shiftKey?-1:1);else{clearTimeout(searchTimer);void search(el('search-input').value);}}};
-
   const ready=(async()=>{
     if(pdf.numPages>READER_MAX_PAGES)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
     let base;
@@ -372,5 +296,5 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     schedule();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   })();
-  return {ready,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;searchEpoch++;clearTimeout(searchTimer);controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

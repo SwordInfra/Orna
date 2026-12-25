@@ -4,6 +4,16 @@
 
 Reading Activity requires a signed-in Orna account, on Free, Plus or Pro. Guests do not see the activity navigation and do not collect new global summaries; their record progress and reading-status evidence continue locally. Only explicitly saved PDFs and webpages accrue time, using the idle-aware foreground alarm. Consecutive samples must match account epoch, tab and record, and be 2–35 seconds apart; longer gaps establish a new baseline. These identifiers are temporary session evidence only. Existing cumulative duration is not assigned to fabricated dates. The foreground estimate is not proof of attention.
 
+For Orna Reader, the worker checks the active tab with a live message.
+Only a focused, visible top-level Reader that has painted the current page
+can respond. It supplies its account epoch, record ID, creation time, tab
+ID and an opaque foreground period. A reload, blur or visibility change
+breaks the period even between samples. Authorization, download, password
+prompts and failed opens contribute no time. The first qualifying sample
+establishes the baseline. Reader stops adding local reading-status evidence
+once it reaches 30 seconds or leaves unread status. An explicit reset starts
+a fresh evidence window. Only the account totals keep growing.
+
 ## Incremental materialization
 
 Account-owned `readingSummary:<period>` metadata stores only `seconds` and `activeDays` per day, ISO week, month, year and ALL. Each tick incrementally updates its affected summaries in the same serialized library mutation as existing reading-status evidence. First nonzero activity on a date increments the active-day count once in each containing period. A tick crossing local midnight updates both days. No device or document dimension, open count, recent-record list, or per-document history is stored. Deleting a record does not erase global activity; resetting a record's reading status does not change activity already accrued. Existing record duration remains internal evidence for the 30-second reading-status threshold, no longer a displayed statistic. Legacy open count values are ignored (no migration).
