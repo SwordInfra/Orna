@@ -16,6 +16,27 @@ Select the Orna scheme and an iPhone or iPad simulator. Select a signing team fo
 
 The [mobile API](https://github.com/SwordInfra/swordlab-website/pull/320) must be available at swordlab.dev before interactive login. Use an existing verified SwordLab account with Orna enabled, a free device slot, active Plus or Pro cloud rights and library sync enabled. This includes effective trial or granted rights. Set up and manage the library on desktop.
 
+## 用个人 Apple 账号在自己的设备上测试
+
+有 Mac 和普通 Apple 账号即可。先安装支持设备系统版本的 Xcode，打开一次并完成组件安装。准备好 Node.js 24 和 XcodeGen（可用 `brew install xcodegen`）。在上面的命令生成工程后，按以下步骤安装。
+
+1. 在 Xcode → Settings → Accounts 中登录自己的 Apple 账号。连接并解锁 iPhone 或 iPad，按提示信任这台 Mac。配对后，按提示在设备的「设置 → 隐私与安全性 → 开发者模式」中启用并重启确认。
+2. 打开工程，选中 Targets 下的 Orna → Signing & Capabilities。勾选 Automatically manage signing，Team 选择自己的 Personal Team。个人测试可以用一个自己独有的 Bundle Identifier，例如将 `dev.swordlab.orna.yourname` 的末尾改为自己的唯一标识。记下这个值和所选团队。
+3. 在顶部选择 Orna 和已连接的真机，按 ⌘R。按设备提示信任开发者。另一台设备也用同一个团队和标识，切换运行目标后再按 ⌘R。打开 Orna 后用有云同步权益的 SwordLab 账号登录。
+
+### 覆盖更新与续签
+
+Orna 暂无手机端自动更新。用专门克隆的干净 `main` 工作区，先确认阅读进度已同步，关闭 Xcode 工程，在仓库根目录更新。
+
+```sh
+git switch main && git pull --ff-only origin main &&
+  npm ci && bash ios/prepare.sh && open ios/Orna.xcodeproj
+```
+
+重新生成工程会重置 Xcode 中的本地签名选择。重新选回**原来的 Team 和 Bundle Identifier**，选择同一台设备按 ⌘R 即可覆盖安装，无需先删除 App。若标识变了，设备会将它视为另一个 App。
+
+[Apple 免费个人团队的描述文件](https://developer.apple.com/help/account/basics/about-your-developer-account/)有效期为 7 天。只续签、不更新代码时，打开已有工程，连接设备，在 Xcode 中重新构建并运行即可。两台设备都需要续签。Apple 账号、证书和私钥只在本机交给 Xcode 管理。当前 CI 只做未签名构建和模拟器验收。
+
 ## Data and behavior
 
 - SwiftUI handles login, library, search, sort, appearance, account and explanations for inaccessible records. The library loads a paginated snapshot and checks each document again when opening. Use pull to refresh. Missing covers get a typeset title. Author search includes names available from PDFs opened during this session.
