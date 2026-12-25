@@ -64,7 +64,6 @@ struct AccountSheet: View {
     @ObservedObject var model: MobileModel
     @AppStorage("appearance") private var appearance = 0
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmSignOut = false
 
     private var cloudStatus: String {
         if model.busy { return "同步中…" }
@@ -114,16 +113,7 @@ struct AccountSheet: View {
                 .pickerStyle(.segmented)
             }
             Divider()
-            Button("退出登录") {
-                if model.syncPending { confirmSignOut = true } else { signOut() }
-            }
-            .frame(minHeight: 44)
-            .foregroundStyle(OrnaStyle.purple)
-            .disabled(model.busy)
-            .confirmationDialog("还有阅读进度未同步，仍要退出登录吗？", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("退出登录", role: .destructive) { signOut() }
-                Button("取消", role: .cancel) {}
-            }
+            SignOutButton(model: model, beforeExit: { dismiss() })
         }
         .font(.subheadline)
     }
@@ -150,8 +140,29 @@ struct AccountSheet: View {
         }
     }
 
+}
+
+@MainActor
+struct SignOutButton: View {
+    @ObservedObject var model: MobileModel
+    var beforeExit: () -> Void = {}
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        Button("退出登录") {
+            if model.syncPending { confirmSignOut = true } else { signOut() }
+        }
+        .frame(minHeight: 44)
+        .foregroundStyle(OrnaStyle.purple)
+        .disabled(model.busy)
+        .confirmationDialog("退出会清除本机未同步的阅读进度，仍要退出吗？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { signOut() }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
     private func signOut() {
-        dismiss()
+        beforeExit()
         Task { await model.signOut() }
     }
 }
@@ -198,14 +209,7 @@ struct BlockedBookSheet: View {
     }
 
     private var explanation: String {
-        if book.sourceFailure == "文件过大" {
-            return "这份 PDF 超出可读取的大小，请在原设备上打开。"
-        }
-        if book.sourceFailure != nil {
-            return book.local
-                ? "暂时无法下载云端原件。请检查网络连接后重试。"
-                : "原链接无法直接读取，可能需要在原网站登录。书架中仍保留这份 PDF 的记录和阅读进度。"
-        }
+        if let failure = book.sourceFailure { return failure.detail }
         if !book.local {
             return "这份 PDF 没有可用的安全链接或云端原件。请在原设备上检查文件来源。"
         }
@@ -219,7 +223,7 @@ struct BlockedBookSheet: View {
     }
 
     var body: some View {
-        let canRetry = book.sourceFailure != nil && book.sourceFailure != "文件过大" && !book.sources.isEmpty
+        let canRetry = book.sourceFailure?.canRetry == true && !book.sources.isEmpty
         ShelfSheet(title: nil, height: canRetry ? 380 : 320) {
             Image(systemName: book.local && !canRetry ? "lock" : "exclamationmark.icloud")
                 .font(.title2)

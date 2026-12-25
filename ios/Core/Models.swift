@@ -27,11 +27,21 @@ struct Rotation: Codable {
     let refreshToken, nextAccessToken, nextRefreshToken: String
 }
 struct Admission: Decodable {
+    var storeOnlinePdfs: Bool? = nil
+    var onlinePdfPreference: String? = nil
+    var shelfVersion: Int? = nil
     let syncLocalPdfs: Bool
     let plan: String
     let resetVersion: Int
 }
 struct LibraryPage: Decodable {
+    var storeOnlinePdfs: Bool? = nil
+    var shelfVersion: Int? = nil
+    var removedKeys: [String]? = nil
+    var catalogCursor: Int? = nil
+    var delta: Bool? = nil
+    var catalogChanges: Int? = nil
+    var progressHints: [ProgressHint]? = nil
     let records: [LibraryRow]
     let nextCursor: Int
     let hasMore: Bool
@@ -45,6 +55,9 @@ struct LibraryPage: Decodable {
     }
 }
 struct LibraryRow: Decodable, Hashable {
+    var fileVersion: String? = nil
+    var coverVersion: String? = nil
+    var progressKey: String? = nil
     var key, title, source: String
     var url: String?
     var createdAt, revision: Int
@@ -53,10 +66,64 @@ struct LibraryRow: Decodable, Hashable {
 }
 
 struct Book: Identifiable, Hashable {
-    enum Source: Equatable { case cloud, origin(URL) }
+    enum Source: Hashable { case cloud, origin(URL) }
+    struct SourceFailure: Hashable {
+        enum Kind: Hashable {
+            case tooLarge, tooManyPages, invalidPDF, missing, storageInactive, inaccessible, rateLimited, network
+        }
+        let source: Source
+        let kind: Kind
+
+        init(source: Source, kind: Kind) {
+            self.source = source
+            self.kind = kind
+        }
+
+        init(source: Source, error: Error) {
+            self.source = source
+            switch (error as? ServiceError)?.error {
+            case "pdf_too_large": kind = .tooLarge
+            case "too_many_pages": kind = .tooManyPages
+            case "invalid_pdf": kind = .invalidPDF
+            case "pdf_missing": kind = .missing
+            case "pdf_storage_inactive", "pdf_storage_not_entitled": kind = .storageInactive
+            case "source_unavailable": kind = .inaccessible
+            case "rate_limited": kind = .rateLimited
+            default: kind = .network
+            }
+        }
+
+        var title: String {
+            switch kind {
+            case .tooLarge: return "文件过大"
+            case .tooManyPages: return "页数过多"
+            case .invalidPDF: return "PDF 无法解析"
+            case .missing: return "暂无云端文件"
+            case .storageInactive: return "云端文件同步不可用"
+            case .rateLimited: return "下载请求过于频繁"
+            case .inaccessible, .network: return source == .cloud ? "云端文件暂不可用" : "原链接暂不可用"
+            }
+        }
+
+        var detail: String {
+            let file = source == .cloud ? "云端副本" : "原链接中的文件"
+            switch kind {
+            case .tooLarge: return "\(file)超过 128 MiB，请在原设备上打开。"
+            case .tooManyPages: return "\(file)超过 20,000 页，请在原设备上打开。"
+            case .invalidPDF: return "\(file)可能已损坏，请在原设备上检查 PDF 后重试。"
+            case .missing: return "找不到这份 PDF 的云端副本，请在原设备上检查文件同步状态。"
+            case .storageInactive: return "请在原设备上检查文件同步设置和云端存储权益。"
+            case .rateLimited: return "下载请求过于频繁，请稍后重试。"
+            case .inaccessible where source != .cloud: return "原链接无法直接读取，可能需要在原网站登录。"
+            case .inaccessible, .network: return "暂时无法下载\(file)，请检查网络连接后重试。"
+            }
+        }
+
+        var canRetry: Bool { kind != .tooLarge && kind != .tooManyPages }
+    }
     var chapter: String?
     var author: String?
-    var sourceFailure: String?
+    var sourceFailure: SourceFailure?
     var row: LibraryRow
     let plan: String
     let syncLocal, cloudFirst: Bool
@@ -76,7 +143,7 @@ struct Book: Identifiable, Hashable {
     var local: Bool { row.source == "local_pdf" }
     var hasCover: Bool { row.cover }
     var unavailableReason: String? {
-        if let sourceFailure { return sourceFailure }
+        if let sourceFailure { return sourceFailure.title }
         if local {
             if plan != "pro" { return "仅原设备可读" }
             if !syncLocal { return "本地文件同步未开启" }
@@ -101,8 +168,13 @@ struct Book: Identifiable, Hashable {
     // The shared catalog has no author. Preserve only what this login read
     // from this generation of the PDF, and never send it in a progress write.
     func retainingDetails(from previous: Book?) -> Book {
-        guard let previous, id == previous.id, createdAt == previous.createdAt else { return self }
+        guard let previous, id == previous.id, createdAt == previous.createdAt,
+              row.source == previous.row.source, row.fileVersion == previous.row.fileVersion,
+              row.url == previous.row.url else { return self }
         var copy = self
+        if let failure = previous.sourceFailure, previous.sources == sources, sources.contains(failure.source) {
+            copy.sourceFailure = failure
+        }
         if previous.page == page { copy.chapter = previous.chapter }
         copy.author = previous.author
         if copy.row.pageCount == nil { copy.row.pageCount = previous.pageCount }

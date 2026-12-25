@@ -1,0 +1,108 @@
+import Foundation
+
+@MainActor final class Fixture {
+    var plan = "pro", syncLocal = true, storeOnline = true
+    var offline = false, failWrites = false, expireAll = false
+    var loginError: String?, rotationError: String?, loginUser = "reader"
+    var row = LibraryRow(key: "book", title: "Book", source: "online_pdf",
+                         url: "https://example.org/book.pdf", createdAt: 1, revision: 1,
+                         page: 42, pageCount: 200, operationAt: 100, stored: true, cover: false)
+    var revoked = [String](), rotations = [Rotation](), writes = [Change]()
+    var fetchedDuringRotation = false
+    var afterSnapshot: (() async -> Void)?, duringDownload: (() async -> Void)?
+    var lastFile: URL?
+    var paths = [String]()
+    var pages = [String: LibraryPage]()
+    var shelfVersion: Int?
+    var downloadErrors = [Book.Source: String]()
+    var coverReads = 0
+
+    func token(_ access: String, _ refresh: String, user: String = "reader") -> Credential {
+        Credential(accessToken: access, refreshToken: refresh, deviceId: "device",
+                   expiresAt: (expireAll || access == "expired") ? 10 : 9_000_000_000_000,
+                   user: .init(id: user, name: "R", email: "reader@example.org"), plan: plan, resetVersion: 1)
+    }
+    func saved(pending: Bool = false) -> SavedSession {
+        var value = SavedSession(credential: token("initial", "initialRefresh"))
+        if pending {
+            value.pending.capture(Book(row, plan: plan, syncLocal: syncLocal, cloudFirst: true), page: 57, at: 500)
+        }
+        return value
+    }
+    func model(pending: Bool = false) -> MobileModel {
+        MobileService.fixture = self
+        Vault.saved = saved(pending: pending)
+        return MobileModel()
+    }
+}
+
+@MainActor final class MobileService {
+    static var fixture = Fixture()
+    let server = MobileService.fixture
+
+    func call<T: Decodable>(_ path: String, token: String? = nil, version: Int? = nil,
+                            body: Data? = nil) async throws -> T {
+        server.paths.append(path)
+        if server.offline { throw URLError(.timedOut) }
+        if token == "expired" { throw ServiceError("sign_in_required") }
+        switch path {
+        case "session":
+            if let code = server.loginError { throw ServiceError(code) }
+            return server.token("new", "newRefresh", user: server.loginUser) as! T
+        case "refresh":
+            if let code = server.rotationError { throw ServiceError(code) }
+            let proposal = try Wire.decode(Rotation.self, body!)
+            precondition(Vault.saved?.rotation?.nextRefreshToken == proposal.nextRefreshToken)
+            precondition(Vault.saved?.credential.refreshToken == proposal.refreshToken)
+            server.rotations.append(proposal)
+            return server.token(proposal.nextAccessToken, proposal.nextRefreshToken) as! T
+        case "progress":
+            let change = try Wire.decode(Change.self, body!)
+            server.writes.append(change)
+            if server.failWrites { throw URLError(.timedOut) }
+            server.row.page = change.page
+            server.row.operationAt = change.operationAt
+            server.row.revision += 1
+            return ProgressResult(status: "applied", record: Position(page: change.page, revision: server.row.revision,
+                                                                      operationAt: change.operationAt)) as! T
+        case "heartbeat":
+            var grant = try Wire.decode(Admission.self, Data("""
+            {"plan":"\(server.plan)","reset_version":1,"sync_local_pdfs":\(server.syncLocal),
+             "online_pdf_preference":"cloud","store_online_pdfs":\(server.storeOnline)}
+            """.utf8))
+            grant.shelfVersion = server.shelfVersion
+            return grant as! T
+        default:
+            precondition(path.hasPrefix("library?"))
+            server.fetchedDuringRotation = server.expireAll
+            let snapshot = server.pages[path] ?? LibraryPage(
+                storeOnlinePdfs: server.storeOnline, records: [server.row], nextCursor: 1, hasMore: false,
+                plan: server.plan, onlinePdfPreference: "cloud", syncLocalPdfs: server.syncLocal, resetVersion: 1
+            )
+            let callback = server.afterSnapshot
+            server.afterSnapshot = nil
+            await callback?()
+            return snapshot as! T
+        }
+    }
+
+    func revoke(_ refresh: String) async { server.revoked.append(refresh) }
+    func cover(_ book: Book, _ session: Credential) async throws -> Data {
+        server.coverReads += 1
+        return Data("fixture".utf8)
+    }
+    func pdf(_ source: Book.Source, book: Book, session: Credential,
+             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> URL {
+        if let error = server.downloadErrors[source] { throw ServiceError(error) }
+        progress(5, 10)
+        await Task.yield()
+        let callback = server.duringDownload
+        server.duringDownload = nil
+        await callback?()
+        // Deliberately return a file even if cancellation raced with completion.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("fixture".utf8).write(to: file)
+        server.lastFile = file
+        return file
+    }
+}

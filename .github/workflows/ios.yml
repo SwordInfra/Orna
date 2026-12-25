@@ -33,6 +33,8 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Check mobile session and synchronization behavior
+        run: bash ios/ModelTests/run.sh
       - run: npx playwright install --with-deps chromium webkit
       - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
       - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
@@ -40,8 +42,8 @@ jobs:
   simulator:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
     needs: reader
-    # Use the Intel pool as in CRX acceptance. The device build still targets arm64.
-    runs-on: macos-26-intel
+    # Use Apple silicon for both the native device and simulator builds.
+    runs-on: macos-26
     # Both simulators boot from scratch, including the initial data migration.
     timeout-minutes: 45
     steps:
@@ -62,5 +64,8 @@ jobs:
           unzip -q xcodegen.zip
           ./xcodegen/bin/xcodegen --version
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Verify Swift package on macOS
+        timeout-minutes: 8
+        run: swift test --package-path ios --parallel --num-workers 1
       - name: Compile for devices and verify the app on iPhone and iPad simulators
-        run: bash ios/verify.sh
+        run: bash ios/verify.sh --app-only

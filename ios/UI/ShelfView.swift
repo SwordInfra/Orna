@@ -61,6 +61,7 @@ struct ShelfView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var hasAuthors: Bool { model.books.contains { $0.shelfAuthor != nil } }
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var privacyLocked: Bool { scenePhase != .active || model.shielded || model.user == nil }
 
@@ -116,6 +117,11 @@ struct ShelfView: View {
         .tint(OrnaStyle.purple)
         .background(OrnaStyle.background.ignoresSafeArea())
         .buttonStyle(.plain)
+        .safeAreaInset(edge: .bottom) {
+            if model.openingID != nil {
+                DownloadStatus(model: model)
+            }
+        }
         .sheet(item: $panel, onDismiss: retryAfterDismissal) { item in
             ProtectedShelfPanel(model: model) {
                 switch item {
@@ -201,7 +207,7 @@ struct ShelfView: View {
     private var searchBox: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(OrnaStyle.muted)
-            TextField("搜索书名或作者", text: $query)
+            TextField(hasAuthors ? "搜索书名或已知作者" : "搜索书名", text: $query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -296,7 +302,7 @@ struct ShelfView: View {
                     .font(.system(size: 36))
                     .foregroundStyle(OrnaStyle.subtle)
                 Text(term.isEmpty ? "书架还是空的" : "没找到这本书").font(.headline)
-                Text(term.isEmpty ? "在其他设备上用 Orna 阅读 PDF 后，下拉同步书架。" : "试试其他书名或作者")
+                Text(term.isEmpty ? "在其他设备上用 Orna 阅读 PDF 后，下拉同步书架。" : (hasAuthors ? "试试书名，作者仅限已打开且有作者信息的 PDF。" : "试试书名中的其他关键词。"))
                     .foregroundStyle(OrnaStyle.muted)
                     .font(.subheadline)
                 if !term.isEmpty {
@@ -328,5 +334,56 @@ struct ShelfView: View {
         pendingRetry = nil
         guard !privacyLocked else { return }
         Task { await model.open(book) }
+    }
+}
+
+@MainActor
+private struct DownloadStatus: View {
+    @ObservedObject var model: MobileModel
+
+    private var amounts: String {
+        let size = ByteCountFormatter()
+        size.countStyle = .file
+        let read = size.string(fromByteCount: model.downloadedBytes)
+        if let total = model.downloadTotal, total > 0 {
+            return read + " / " + size.string(fromByteCount: total)
+        }
+        return model.downloadedBytes > 0 ? read : "正在连接…"
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let total = model.downloadTotal, total > 0 {
+                let fraction = min(1, Double(model.downloadedBytes) / Double(total))
+                ZStack {
+                    Circle().stroke(OrnaStyle.lavender, lineWidth: 3)
+                    Circle().trim(from: 0, to: CGFloat(fraction))
+                        .stroke(OrnaStyle.purple, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
+            } else {
+                ProgressView()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("正在打开 PDF").font(.subheadline.weight(.semibold))
+                Text(amounts).font(.caption.monospacedDigit()).foregroundStyle(OrnaStyle.muted)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer()
+            Button("取消") { model.cancelOpening() }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(OrnaStyle.purple)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("取消下载")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 420)
+        .background(OrnaStyle.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
     }
 }

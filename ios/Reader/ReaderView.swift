@@ -1,5 +1,7 @@
 import SwiftUI
 import WebKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// The app owns authorization and download. WebKit only sees an opaque, local
 /// resource for the already authorized file and this build's Orna Reader assets.
@@ -12,8 +14,30 @@ struct ReaderView: UIViewRepresentable {
     let onPage: (Int) -> Void
     let onClose: (CloseReason) -> Void
     var onMetadata: (String?, Int) -> Void = { _, _ in }
-
     var onChapter: (String, Int) -> Void = { _, _ in }
+    var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
+    var needsThumbnail = false
+    var onThumbnail: (Data) -> Void = { _ in }
+
+    // Bound both allocations. Check the image header before decoding pixels,
+    // then verify the dimensions of the actual decoded JPEG.
+    static func thumbnail(_ encoded: String) -> Data? {
+        let maxBytes = 128 * 1024
+        guard encoded.utf8.count <= ((maxBytes + 2) / 3) * 4,
+              let data = Data(base64Encoded: encoded), data.count <= maxBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source), type as String == UTType.jpeg.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, (1...256).contains(width),
+              let height = info[kCGImagePropertyPixelHeight] as? Int, (1...384).contains(height),
+              let image = CGImageSourceCreateImageAtIndex(
+                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+              ),
+              image.width == width, image.height == height,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        return data
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -64,6 +88,8 @@ struct ReaderView: UIViewRepresentable {
         weak var host: WKWebView?
         private var closed = false
         private var total = 0
+        private var failed = false
+        private var receivedThumbnail = false
         private var handshake: Task<Void, Never>?
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
@@ -119,12 +145,29 @@ struct ReaderView: UIViewRepresentable {
             case "open":
                 cancelHandshake()
                 let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
-                return (["title": reader.title, "page": reader.page, "palette": palette], nil)
+                return (["title": reader.title, "page": reader.page, "palette": palette,
+                         "needsThumbnail": reader.needsThumbnail], nil)
+            case "failure":
+                guard !waitingForOpen, !failed, total == 0 else { return (nil, "invalid failure") }
+                let reason: Book.SourceFailure.Kind
+                switch body["reason"] as? String {
+                case "invalid_pdf": reason = .invalidPDF
+                case "too_many_pages": reason = .tooManyPages
+                default: return (nil, "invalid failure")
+                }
+                failed = true
+                reader.onFailure(reason)
             case "document":
                 guard let count = body["pages"] as? Int, (1...20_000).contains(count),
-                      total == 0 else { return (nil, "invalid document") }
+                      !waitingForOpen, !failed, total == 0 else { return (nil, "invalid document") }
                 total = count
                 reader.onMetadata((body["author"] as? String).map { String($0.prefix(200)) }, count)
+            case "thumbnail":
+                guard reader.needsThumbnail, total > 0, !receivedThumbnail,
+                      let encoded = body["jpeg"] as? String,
+                      let data = ReaderView.thumbnail(encoded) else { return (nil, "invalid thumbnail") }
+                receivedThumbnail = true
+                reader.onThumbnail(data)
             case "page":
                 guard let page = body["page"] as? Int, page > 0, page <= total else {
                     return (nil, "invalid page")
