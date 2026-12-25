@@ -125,7 +125,7 @@ test('Settings has no manual backup entrypoints and routes PDFs through a single
   assert.match(js, /command\('open-record',\{bookId:book.id\}\)/);
   const background=await readFile('src/library-controller.mjs','utf8');
   assert.doesNotMatch(background,/\.visualProgress|\.nativeProgress\b|browserKind\(/);
-  assert.match(background,/cloud\|\|!await preferOriginal\(chrome,url\)/);
+  assert.doesNotMatch(background,/preferOriginal|switchEnrolledPdf/);
   const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));
   assert.equal(manifest.key, undefined, 'do not change the existing unpacked extension ID during this migration');
 });

@@ -40,7 +40,7 @@ if(mode==='production'){
       verifyUpgradeRetention(before,after,r.version,{signedInOff:true});
       verifyUpgradeRetention(before,restarted,r.version,{signedInOff:true});
       assert.equal(before.off.account,r.account);
-      assert.ok(r.cases.some(c=>c.name.endsWith('restart retained native page 7')));
+      assert.ok(r.cases.some(c=>c.name.endsWith('restart retained Reader page 7')));
     }
     assert.deepEqual(a.offUpgrade.before.off.settings,b.offUpgrade.before.off.settings);
     assert.ok(a.offUpgrade.before.books.every(x=>!b.offUpgrade.before.books.some(y=>y.url===x.url)),'Off fixtures must remain device-local');
@@ -48,7 +48,7 @@ if(mode==='production'){
   }else if(scenario==='local_pdf_storage'||scenario==='cloud_upgrade'){
     assert.equal(pair,'mixed');verifyLocalPdfStorage(a,b,direction);
     if(scenario==='cloud_upgrade')verifyCloudUpgradePair(a,b,direction);
-    console.log('PASS: independent hosts, missing local source, R2 integrity, shared ID and native local progress round trip');
+    console.log('PASS: independent hosts, missing local source, R2 integrity, shared ID and local Reader progress round trip');
   }else if(scenario==='library_storage'){
     assert.equal(pair,'mixed');
     verifyLibraryStorage(a,b,direction);
@@ -67,7 +67,7 @@ if(mode==='production'){
   console.log('PASS: independent hosts, production authenticated D1 round trip A7 → B7 → B3 → A3');
   }
 }else{
-  assert.ok(a.cases.some(c=>c.name==='native online PDF capture'));
-  assert.ok(b.cases.some(c=>c.name==='native online PDF capture'));
-  console.log('PASS: independent Linux hosts and real native PDF capture; NOT production sync acceptance');
+  assert.ok(a.cases.some(c=>c.name==='Orna Reader saved online PDF progress'));
+  assert.ok(b.cases.some(c=>c.name==='Orna Reader saved online PDF progress'));
+  console.log('PASS: independent Linux hosts and real Orna Reader page changes');
 }

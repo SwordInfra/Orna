@@ -30,7 +30,7 @@
 
 - [x] Real Chromium extension cover regression, hidden-document rendering fix and automatic old-job/cache recovery (v0.4.1).
 
-- [x] HTTP(S) webpage bookmarks alongside native-viewer PDF records, with type filtering and v1/v2 backup compatibility.
+- [x] HTTP(S) webpage bookmarks alongside Orna Reader PDF records, with type filtering and v1/v2 backup compatibility.
 
 - [ ] Handle exceptionally large / encrypted PDF covers and restricted online URLs.
 - [x] Reading status and smart views for webpages/PDFs, manual override and backup v3 compatibility.

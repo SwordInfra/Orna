@@ -14,14 +14,13 @@ Chrome and Edge use the same extension, distribution payload, business logic,
 storage schema and cloud protocol. `src/browser/identity.mjs` provides the
 browser-specific settings URL. The manifest registers one
 `application/pdf` handler. Its MIME stream is an input to the same packaged
-PDF.js reader that opens authorized records from the library. When the
-browser cannot supply a stream, library records still use the extension page.
+PDF.js reader that opens authorized records from the library. Public links and local files open at their original addresses. Only a
+private cloud copy uses an internal extension page.
 The background owns serialization and cloud synchronization.
 
 `src/pdf-progress.mjs` validates progress from Reader observations and cloud
-reconciliation. Version 1 (legacy detailed position) and version 2 (page
-only) remain compatible. A page-only observation preserves existing detail
-on an unchanged page. The cloud progress protocol remains page-only.
+reconciliation. A new observation stores the page and its operation time.
+The cloud progress protocol remains page-only.
 
 ## Local record storage (0.0.26)
 
@@ -74,8 +73,9 @@ Webpage and PDF records both use the cover generation and site-permission path. 
 
 `describeRecordUrl` validates permitted URL schemes, strips PDF fragments only
 and preserves web fragments. `findTrackedRecord` matches exact web URLs first,
-then normalized legacy/PDF URLs. `enroll-link` auto-classifies .pdf paths,
-otherwise defaults to web. All new enrollment commands use the same suffix rule, without a manual override. Existing suffixless PDF records retain their type and remain supported by tracking.
+then normalized PDF URLs. Pasted links use the file extension. For the
+current tab, a live MIME handler can confirm a PDF without a filename
+extension. Enrollment rechecks the tab, original URL and library session.
 
 ## Cover renderer reliability
 
@@ -91,8 +91,7 @@ The Reader knows which page has rendered. Only an authorized library record
 can receive progress, and a stale Reader session cannot write to another
 account. Source addresses identify saved online PDFs. A temporary cloud
 download link stays internal to the Reader and never becomes the record
-identity. See [progress reliability](orna-reader.md#progress-reliability-272)
-and the [historical native viewer investigation](chrome-native-pdf.md).
+identity. See [progress reliability](orna-reader.md#progress-reliability-272).
 
 ### Existing reading tabs
 

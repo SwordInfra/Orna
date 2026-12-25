@@ -87,7 +87,7 @@ test('offline retry and lost response do not duplicate; remote revision wins com
   await a.sync({userId:'b'});assert.equal(f.calls.length,count);
   assert.equal(a.data[LIBRARY_KEY].userId,'a');
 });
-test('remote apply preserves local IDs, native progress and linked paths; delete journal survives failed request',async()=>{
+test('remote apply preserves local IDs, Reader progress and linked paths; delete journal survives failed request',async()=>{
   const f=fixture(),pdf=book('https://example.test/a.pdf',{progress:{version:2,page:12,updatedAt:5}}),a=f.device({books:[pdf],shelves:base().shelves});
   await a.sync({consent:true});const other={...pdf,id:crypto.randomUUID(),progress:{version:2,page:99,updatedAt:6}},b=f.device({books:[other],shelves:base().shelves});
   await b.sync();assert.equal(b.data.books[0].id,other.id);assert.equal(b.data.books[0].progress.page,99);
@@ -99,8 +99,7 @@ test('restored local source paths and existing device associations do not overwr
   const f=fixture(),local=book('file:///a/private.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves}),b=f.device();
   await a.sync({consent:true});await b.sync();
   const placeholder=b.data.books[0];
-  const {applyNativeProgress}=await import('./legacy-native/native-progress.mjs');
-  assert.equal(placeholder.url,local.url);assert.equal(placeholder.cloudLocalId,local.id);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
+  assert.equal(placeholder.url,local.url);assert.equal(placeholder.cloudLocalId,local.id);assert.equal(placeholder.progress,undefined);
   // A preexisting device-specific association from an earlier installation.
   b.data.books=[{...placeholder,url:'file:///b/private.pdf'}];
   await b.sync();await a.sync();

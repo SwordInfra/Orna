@@ -26,7 +26,14 @@ async function probeReader(streamTabId,archiveBytes){
     const bounds=canvas?.getBoundingClientRect();
     const rendered=Boolean(canvas?.width&&canvas.height&&bounds.bottom>0&&bounds.top<innerHeight);
     const tracked=!document.getElementById('selection-highlight').hidden;
-    reply({page,ready,rendered,tracked,...(message.archive?{archive}:{})});
+    const state={page,ready,rendered,tracked};
+    if(message.fixturePage){
+      // Check the synthetic page label locally. Never forward document text.
+      const layer=canvas?.closest('.pdf-page')?.querySelector('.textLayer');
+      state.fixturePage=layer?.textContent.trim()==='Test page '+page?page:null;
+      state.timeOrigin=performance.timeOrigin;
+    }
+    reply({...state,...(message.archive?{archive}:{})});
     return false;
   });
 }

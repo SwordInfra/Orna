@@ -66,11 +66,11 @@ the same code and have no account setting for choosing a viewer.
   create a record or upload the file on open. Reading progress, activity
   and persistent annotations require a matching saved record in the active
   library. Users can explicitly save the document from the toolbar popup.
-- **Library.** Open saved PDFs in Orna Reader even when the browser lacks
-  MIME handling. A direct extension route must validate the library session
-  and record before resolving a source. Local file and site permissions
-  still apply when Orna reads the source itself. An expired account session
-  cannot authorize another library. Reuse a matching live Reader when possible.
+- **Library.** Use the original URL or authorized file path for ordinary
+  records. Confirm the live frame, account session and record before
+  reusing a tab. A private cloud route must validate the library session
+  and record before resolving a signed download. An expired account session
+  cannot authorize another library.
 - **Cloud copies.** Resolve the authorized download URL inside the extension.
   Keep temporary links out of the address bar, persisted record URL and export.
   These requests omit cookies and reject redirects.
@@ -80,8 +80,7 @@ the same code and have no account setting for choosing a viewer.
 
 Exercise direct links, local files, embedded documents, untracked and saved
 PDFs, refresh, explicit enrollment, resume, account transitions and cloud
-sources on both branded browsers. The [native viewer investigation](chrome-native-pdf.md)
-describes the retired progress adapters.
+sources on both branded browsers.
 
 ## Progress reliability (#272)
 

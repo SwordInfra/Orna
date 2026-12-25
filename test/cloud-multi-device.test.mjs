@@ -6,7 +6,6 @@ import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
 import {readerProgress} from '../src/reader/progress.mjs';
 import {createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
-import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from './legacy-native/native-progress.mjs';
 
 const PDF_URL='https://example.test/book.pdf?q=1';
 const credential=token=>({token,expiresAt:Date.now()+60000});
@@ -55,36 +54,33 @@ function setup(){
       await fault.after?.(path,opts);
       return res;
     });
-    const sample=(n,stamp)=>{data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(book.url),{page:n,stamp}]]),stamp*1000);};
-    const open=()=>{const b=data.books[0];data.books=[armRestore(b)];return readingUrl(b);};
-    return {data,client:createClient(),observe(n,time){const b=data.books[0];data.books=[readerProgress(b,n,time,time)];},restart(){this.client=createClient();},fault,sample,open,get page(){return data.books[0].progress?.page;},setPage:(n,time)=>{data.books[0].progress=page(n,time);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
+    return {data,client:createClient(),observe(n,time){const b=data.books[0];data.books=[readerProgress(b,n,time,time)];},restart(){this.client=createClient();},fault,get page(){return data.books[0].progress?.page;},setPage:(n,time)=>{data.books[0].progress=page(n,time);},login:t=>{data[ACCOUNT_KEY]=credential(t.repeat(43));}};
   }
   const A=device('A','a',10), B=device('B','b');
   return {A,B,rows,mutations,requests,setMode,tokens,device,enableLocal(user){modes.set(user,{...modes.get(user),local_pdf_progress_sync:true});},latest:async(user='u')=>rows.get(user+':'+await recordKey(user,A.data.books[0]))};
 }
-test('two devices resume, reverse and never upload stale native restore samples',async()=>{
+test('two devices resume and reverse without republishing a restored or delayed Reader observation',async()=>{
   const s=setup(),{A,B}=s;
-  A.sample(100,1);await A.client.sync();
+  A.observe(100,1000);await A.client.sync();
   await B.client.sync();assert.equal(B.page,100);
-  B.sample(12,1);assert.equal(B.page,100);
-  assert.equal(new URL(B.open()).hash,'#page=100');
-  B.sample(12,1);await B.client.sync();
+  assert.deepEqual(readerInitialObservation(PDF_URL,150,B.page),{page:100,observe:false});
+  B.observe(12,900);await B.client.sync();
+  assert.equal(B.page,100);
   assert.equal(s.mutations.length,1);
-  B.sample(100,2);await B.client.sync();
-  assert.equal(s.mutations.length,1,'restore is not a mutation');
-  B.sample(80,3);await B.client.sync();
+  B.observe(80,3000);await B.client.sync();
   await A.client.sync();assert.equal(A.page,80);
-  A.sample(100,1);await A.client.sync();
+  A.observe(100,1000);await A.client.sync();
   assert.equal((await s.latest()).page,80);
   assert.equal(s.mutations.length,2);
   assert.notEqual(A.data[CLOUD_KEY].deviceId,B.data[CLOUD_KEY].deviceId);
   assert.ok(!JSON.stringify(s.requests).includes(PDF_URL));
 });
-test('equal initial local and remote page still protects against an unobserved stale native snapshot',async()=>{
+test('equal initial pages adopt the remote operation time before a delayed local observation arrives',async()=>{
   const s=setup(),{A,B}=s;
-  A.setPage(100);await A.client.sync();
+  A.observe(100,2000);await A.client.sync();
   B.setPage(100);await B.client.sync();
-  B.sample(12,1);await B.client.sync();
+  assert.equal(B.data.books[0].progress.operationAt,2000);
+  B.observe(12,1000);await B.client.sync();
   assert.equal(B.page,100);
   assert.equal((await s.latest()).page,100);
   assert.equal(s.mutations.length,1);
@@ -145,24 +141,24 @@ test('disabled mode, expiry and account switching never silently send old accoun
   assert.equal(B.page,90);assert.equal((await s.latest()).page,90);
   assert.equal((await s.latest('v')).page,20);
 });
-test('matching native baseline on initial reconciliation permits continued reading without reopening',async()=>{
+test('matching initial observations allow turning the page without reopening the Reader',async()=>{
   const s=setup(),{A,B}=s;
-  A.sample(100,1);await A.client.sync();
-  B.sample(100,1);await B.client.sync();
-  assert.equal(B.data.books[0].nativeProgressRestore,undefined);
-  B.sample(101,2);await B.client.sync();
+  A.observe(100,1000);await A.client.sync();
+  B.observe(100,1000);await B.client.sync();
+  assert.equal(s.mutations.length,1);
+  B.observe(101,2000);await B.client.sync();
   assert.equal((await s.latest()).page,101);
 });
-test('matching remote page must not repeatedly reset an already armed restore',async()=>{
+test('repeated pulls leave the restored page untouched until an intentional page change',async()=>{
   const s=setup(),{A,B}=s;
-  A.sample(100,1);await A.client.sync();
-  B.setPage(100);await B.client.sync();
-  B.sample(12,1);
-  B.open();
-  assert.equal(B.data.books[0].nativeProgressRestore,'armed');
+  A.observe(100,1000);await A.client.sync();await B.client.sync();
+  const restored=B.data.books[0];
   await B.client.sync();
-  assert.equal(B.data.books[0].nativeProgressRestore,'armed');
-  B.sample(101,2);await B.client.sync();
+  assert.equal(B.data.books[0],restored);
+  assert.equal(s.mutations.length,1);
+  const jump=readerInitialObservation(PDF_URL+'#page=101',150,B.page);
+  assert.equal(jump.observe,true);
+  B.observe(jump.page,2000);await B.client.sync();
   assert.equal((await s.latest()).page,101);
 });
 test('credential change during pull prevents old response applying or pushing',async()=>{

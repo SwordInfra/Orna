@@ -145,14 +145,20 @@ try{
   await wait(async()=>(await guestBook())?.progress?.page===5,'MIME progress after enrollment');
   await ctl('chrome.tabs.remove('+guestTab.id+')');
   await action('remove-book',{bookId:save.book.id});
-  // Exercise the compatibility route in the same disposable profile. This
-  // also provides the native Edge geometry baseline for the raster tests.
-  await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:false})");
   await ctl("chrome.storage.local.set({uiLanguage:'ja',swordlabAccountCredential:"+JSON.stringify({token,expiresAt:Date.now()+3600000,refreshToken:'r'.repeat(43),deviceId:'reader-fixture-device',scope:'device:reader-fixture-device',user})+"})");
   await wait(async()=>{await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'status'}))");return await allowed();},'eligible explicit Reader');
-  await send('Target.createTarget',{url:url+'#page=7'});
-  const originalTab=await nativeTab(url+'#page=7');
-  assert.equal((await readerTabs()).length,0,'disabling the API for this fixture restores the native baseline');
+  const source=url+'#page=7';
+  const frameUrl='chrome-extension://'+extension.id+'/src/reader/reader.html';
+  async function renderedFrame(page,exclude){
+    return wait(async()=>{
+      const targets=(await send('Target.getTargets',{filter:[{}]})).targetInfos;
+      const frame=targets.find(t=>t.url===frameUrl&&t.targetId!==exclude);
+      if(!frame)return;
+      const evaluate=await attach(frame.targetId);
+      await wait(()=>evaluate("document.getElementById('page-number')?.value==='"+page+"' && !!document.querySelector('[data-page=\""+page+"\"][data-rendered=true] canvas')"),'Reader frame at page '+page);
+      return {frame,evaluate};
+    },'PDF MIME frame');
+  }
   // Measure the same 400-point vector marker in the actual native Edge PDF
   // compositor and the explicit Orna page. No private zoom DOM dependency.
   async function captureMarker(tab){
@@ -181,12 +187,24 @@ try{
       return measured;
     },'visible vector marker');
   }
-  const nativeGeometry=edge?await captureMarker(originalTab):null;
+  let nativeGeometry;
+  if(edge){
+    // Reference the platform's geometry only in the disposable control tab.
+    await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:false})");
+    await send('Target.createTarget',{url:source});
+    const baseline=await nativeTab(source);
+    nativeGeometry=await captureMarker(baseline);
+    await ctl('chrome.tabs.remove('+baseline.id+')');
+    await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:true})");
+  }
+  const target=await send('Target.createTarget',{url:source});
+  const originalTab=await nativeTab(source);
+  const openedFrame=await renderedFrame(7,guestFrame.targetId);
+  let read=openedFrame.evaluate;
   const enroll=await action('enroll-current',{tabId:originalTab.id,expectedUrl:url,shelfId:'reading'});
   assert.equal(enroll.ok,true,JSON.stringify(enroll));assert.equal(enroll.readerOpened,true);
-  await wait(()=>ctl("chrome.tabs.get("+originalTab.id+").then(t=>t.url?.includes('/src/reader/reader.html?record='))"),'same-tab enrollment switch');
-  const target=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'Orna Reader record target');
-  const read=await attach(target.targetId);
+  assert.equal(await ctl('chrome.tabs.get('+originalTab.id+').then(t=>t.url)'),source);
+  assert.equal((await readerTabs()).length,0,'public PDF stays at its original URL');
   const state=()=>read(`({page:document.querySelector('#page-number')?.value,rendered:!!document.querySelector('[data-page="7"][data-rendered="true"]'),text:document.querySelector('[data-page="7"] .textLayer')?.textContent,toolbar:getComputedStyle(document.querySelector('#toolbar')).backgroundColor,palette:document.documentElement.dataset.palette,status:document.querySelector('#status')?.hidden})`);
   const initial=await wait(async()=>{const s=await state();return s.rendered&&s.text?.includes('Orna Reader page 7')&&s.status&&s;},'real page 7 render');
   assert.equal(initial.page,'7');
@@ -210,11 +228,8 @@ try{
   // Real rendering at fractional high-DPI. Use a stable CSS viewport and
   // measure the backing store, not a model-only approximation.
   const dpiSession=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-  const dpiRead=async expression=>{
-    const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},dpiSession);
-    if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
-    return r.result.value;
-  };
+  // Viewport and pointer commands target the tab. DOM reads target its Reader frame.
+  const dpiRead=read;
   const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
   async function verifySmallText(dpr,palette='original'){
     if(palette==='original'){
@@ -562,26 +577,26 @@ try{
   const recolored=await markGeometry(read,2);
   assert.equal(recolored.id,added.id);
   assert.notEqual(recolored.fill,added.fill,'color choice changes the visible fill');
-  assert.equal(await read("location.hash"),'','opening page consumed after paint');
+  assert.equal(await ctl('chrome.tabs.get('+originalTab.id+').then(t=>t.url)'),source,'scrolling preserves the original address');
   const readingTime=await savedOperation();
   assert.ok(Number.isSafeInteger(readingTime)&&readingTime>0);
   const beforeReload=await read("performance.timeOrigin");
   await ctl("chrome.tabs.reload("+originalTab.id+")");
-  await wait(()=>read(`performance.timeOrigin!==${beforeReload} && document.querySelector('#page-number')?.value==='3' && !!document.querySelector('[data-page="3"][data-rendered=true]')`),'same-tab reload preserves the new position');
+  const reloaded=await renderedFrame(3,openedFrame.frame.targetId);
+  read=reloaded.evaluate;
+  assert.notEqual(await read('performance.timeOrigin'),beforeReload);
   await wait(()=>savedPage(3),'reload did not restore the old opening page');
   const reloadedMark=await markGeometry(read,2);
   assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
-  const oldTarget=target.targetId;
   await ctl("chrome.tabs.remove("+originalTab.id+")");
-  await send('Target.createTarget',{url});
-  const ordinary=await nativeTab(url);
-  assert.equal((await readerTabs()).length,0,'disabled MIME cannot replace an external tab');
   const openSaved=await action('open-record',{bookId:enroll.book.id});
-  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));assert.notEqual(openSaved.timings?.reusedTab,true,'native tab must not be reused in Reader mode');
-  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.targetId!==oldTarget&&t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+enroll.book.id)),'reopened Orna Reader');
+  assert.equal(openSaved.ok,true,JSON.stringify(openSaved));
+  const ordinary=await nativeTab(url);
+  const restored=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url===url),'reopened Orna Reader');
+  const resumed=(await renderedFrame(3,reloaded.frame.targetId)).evaluate;
+  assert.equal((await action('open-record',{bookId:enroll.book.id})).timings?.reusedTab,true);
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
-  const resumed=await attach(restored.targetId);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
@@ -603,16 +618,13 @@ try{
   assert.equal(await savedPage(4),false,'old view cannot write to the replacement record');
   await refresh();
   assert.equal(await allowed(),true,'Reader stays available with sync off');
-  const compatibilityOpen=await action('open-record',{bookId:reenroll.book.id});
-  assert.equal(compatibilityOpen.ok,true,JSON.stringify(compatibilityOpen));
-  assert.notEqual(compatibilityOpen.timings?.reusedTab,true,'never reuse a removed record');
-  await wait(async()=>(await readerTabs()).some(t=>t.url.includes('record='+reenroll.book.id)),'same compatibility route on both browsers');
-  // Close all fixture record views so the cloud case must open a fresh tab.
-  await ctl("chrome.tabs.query({}).then(ts=>Promise.all(ts.filter(t=>t.url?.includes('/src/reader/reader.html?record=')).map(t=>chrome.tabs.remove(t.id))))");
+  const replacementOpen=await action('open-record',{bookId:reenroll.book.id});
+  assert.equal(replacementOpen.ok,true,JSON.stringify(replacementOpen));
+  assert.notEqual(replacementOpen.timings?.reusedTab,true,'never reuse a removed record');
+  await wait(()=>ctl('chrome.tabs.query({}).then(ts=>ts.filter(t=>t.url==='+JSON.stringify(url)+').length===2)'),'distinct Reader for the replacement record');
   // Open the actual cloud-backed record via the library, not a fake title
   // inside the MIME iframe. Assert the outer browser Tab.title.
   assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
-  await ctl(handler+".setMimeHandlerOptions('application/pdf',{enabled:true})");
   cloudEnabled=true;
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
   await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");

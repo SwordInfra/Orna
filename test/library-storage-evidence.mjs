@@ -9,7 +9,7 @@ export function verifyLibraryStorage(a,b,direction='edge_to_chrome'){
   assert.ok(has(sender,source+' saved PDF and web records'));
   assert.ok(has(sender,source+' observed R2 stored'));
   assert.ok(has(receiver,target+' restored records without enrollment'));
-  assert.ok(has(receiver,target+' opened native reader from R2'));
+  assert.ok(has(receiver,target+' opened Orna Reader from R2'));
   assert.ok(has(receiver,target+' published record rename'));
   assert.ok(has(sender,source+' received '+target+' rename'));
   assert.match(a.file?.sha256||'',/^[a-f0-9]{64}$/);
@@ -38,8 +38,8 @@ export function verifyLocalPdfStorage(a,b,direction){
     assert.notEqual(r.first.deviceId,r.reverse.deviceId);
   }
   const has=(r,name)=>r.cases.some(c=>c.name===name);
-  for(const name of [source+' saved local PDF',source+' observed local R2 stored',source+' restored local native page 3',source+' received '+target+' local rename'])assert.ok(has(sender,name),name);
-  for(const name of [target+' local source absent',target+' restored local record without enrollment',target+' opened native R2 PDF page 7',target+' published native page 3',target+' published local rename'])assert.ok(has(receiver,name),name);
+  for(const name of [source+' saved local PDF',source+' observed local R2 stored',source+' restored local page 3 in Orna Reader',source+' received '+target+' local rename'])assert.ok(has(sender,name),name);
+  for(const name of [target+' local source absent',target+' restored local record without enrollment',target+' opened R2 PDF at page 7 in Orna Reader',target+' published Reader page 3',target+' published local rename'])assert.ok(has(receiver,name),name);
   assert.deepEqual(a.file,b.file,'local PDF R2 bytes must match source');
   assert.deepEqual(a.record,b.record,'shared local record identity and metadata');
   assert.deepEqual(a.first,b.first);assert.deepEqual(a.reverse,b.reverse);

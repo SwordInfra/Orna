@@ -57,7 +57,7 @@ test('scoped worker commands and record storage isolate accounts and reject stal
   const id=created.book.id;
   assert.equal((await read()).books[0].title,'A secret');
   assert.equal((await f.send(a,'open-record',{bookId:id})).ok,true);
-  assert.ok(f.opened.some(t=>t.url===directReaderUrl('chrome-extension://test/src/reader/reader.html',id,a.accessId)),'signed-in Chrome routes its local PDF through the account-bound Reader even offline');
+  assert.ok(f.opened.some(t=>t.url===created.book.url),'the original file URL opens even offline');
   await f.client.signOut();a.dispose();
   const guest=await f.open();
   assert.equal((await read()).books.length,0);

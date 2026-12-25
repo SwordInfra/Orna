@@ -150,7 +150,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       await storage.set({[CLOUD_KEY]:cfg});
     }else if(cfg.mode!==mode){
       // Off pauses the same provider; preserve its CAS baseline, exact
-      // pending mutation and native restore guard. A different provider
+      // pending mutation and device ID. A different provider
       // must never inherit those revisions or pending operations.
       const pauseTransition=['off','orna_cloud'].includes(cfg.mode)&&['off','orna_cloud'].includes(mode);
       cfg={...cfg,mode,settingsUpdatedAt:updatedAt,...(pauseTransition?{}:{known:{},pending:{},cursor:0,lastSyncAt:null})};
@@ -167,7 +167,6 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     if(pdfStorage)await pdfStorage.configure(remote,c.scope?c:c.token);
     if(!sameCredential(await credential(),c))return {state:'signed-out'};
     const limits=entitlementLimits(remote);
-    delete cfg.readerPolicy; // Retire the previous per-account preference on refresh.
     cfg={...cfg,localEnabled:Object.hasOwn(remote,'local_pdf_progress_sync')?remote.local_pdf_progress_sync===true:remote.sync_local_pdfs===true,onlineArchiveEnabled:remote.store_online_pdfs===true,settingsCheckedAt:Date.now(),settingsScope,...(limits?{entitlementLimits:limits}:{})};
     await storage.set({[CLOUD_KEY]:cfg});
     const state=mode==='off'?'disabled':Object.hasOwn(providers,mode)?'enabled':'unsupported';
@@ -280,19 +279,16 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       known[entry.key]={bookId:entry.book.id,page:r.page,revision:r.revision,checkedAt:Date.now()};
       delete pending[entry.key];
     };
-    const accept=(entry,r,{authoritative=false}={})=>{
-      const {book,key}=entry;
+    const accept=(entry,r)=>{
+      const {book}=entry;
       // A pull is not a reading action. Keep the remote operation time
       // (or unknown for old rows), never the time we downloaded it.
       const {operationAt:ignored,...base}=pageProgress(book.progress,r.page);
       const progress={...base,...(validOperationTime(r.operation_at)?{operationAt:r.operation_at}:{})};
       const differentPage=book.progress?.page!==r.page;
       const differentTime=book.progress?.operationAt!==progress.operationAt;
-      const guard=differentPage||authoritative&&!book.nativeProgressRestore&&book.nativeProgressSample?.page!==r.page;
-      if(differentPage||differentTime||guard){
-        const next={...book,progress,...(guard?{nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'}:{})};
-        if(differentPage)delete next.nativeProgressSample;
-        replacements.set(book.id,promoteReadingStatus(next,book));
+      if(differentPage||differentTime){
+        replacements.set(book.id,promoteReadingStatus({...book,progress},book));
       }
       acknowledge(entry,r);
     };
@@ -312,7 +308,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       const remoteChanged=r&&(!previous||previous.revision!==r.revision||previous.page!==r.page);
       const localNewer=newer(book,r);
       if(r&&!localNewer&&(remoteChanged||!validPage(page)||page===r.page||comparable(book,r))){
-        accept(entry,r,{authoritative:!!remoteChanged});continue;
+        accept(entry,r);continue;
       }
       if(!validPage(page)){if(!r)known[key]={bookId:book.id,page:null,revision:0,checkedAt:Date.now()};delete pending[key];continue;}
       if(pullOnly){
@@ -350,7 +346,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
           // Rebase only a genuinely newer observation, not a stale retry.
           // The next automatic sync sends it with the confirmed CAS base.
           acknowledge(entry,result.record);
-        }else accept(entry,result.record,{authoritative:result.status==='conflict'});
+        }else accept(entry,result.record);
       }
     }
     if(!await active())return {state:'signed-out'};

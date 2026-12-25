@@ -44,22 +44,11 @@ export function describeRecordUrl(raw, kind) {
   return web ? {url: web, kind: 'web'} : null;
 }
 export function findTrackedRecord(books, raw) {
-  const alias=cloudReaderPath(raw);
-  if(alias)return books.find(b=>b.tracked===true&&recordKind(b)==='pdf'&&b.cloudReader?.path===alias);
   const web = normalizeWebUrl(raw);
   const pdf = normalizePdfUrl(raw, { allowSuffixlessOnline: true });
   return books.find(b => b.tracked === true && recordKind(b) === 'web' && web && b.url === web)
     || books.find(b => b.tracked === true && recordKind(b) === 'pdf' && pdf && b.url === pdf);
 }
-export function matchTrackedPdfTab(books,tab,scope){
-  if(!tab||tab.pendingUrl||tab.status!=='complete')return null;
-  const book=findTrackedRecord(books,tab.url);
-  if(!book||recordKind(book)!=='pdf')return null;
-  if(cloudReaderPath(tab.url)&&(!scope||book.cloudReader?.scope!==scope))return null;
-  return book;
-}
-// Storage availability is independent of the original record source.
-// A local PDF remains local even when a private cloud copy exists.
 export function cloudStoredLocal(book,status){
   return recordKind(book)==='pdf'&&book.type==='local'&&status?.status==='stored';
 }

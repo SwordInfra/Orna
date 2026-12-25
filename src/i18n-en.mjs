@@ -70,7 +70,6 @@ export const EN = Object.freeze({
   "体验优化": "Improvements",
   "问题修复": "Fixes",
 
-  "允许访问 PDF": "Allow PDF access",
   "展开章节": "Expand section",
   "折叠章节": "Collapse section",
   "关闭目录": "Close contents",

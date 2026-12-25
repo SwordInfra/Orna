@@ -1,17 +1,17 @@
-import {hasFileSchemeAccess} from '../browser/identity.mjs';
-import {describeRecordUrl,normalizePdfUrl} from '../core.mjs';
+import {describeRecordUrl,normalizePdfUrl,recordKind} from '../core.mjs';
 import {mimeRecordUrl} from './route.mjs';
 import {pageFromAnchor} from './model.mjs';
 
 export const mimeApi=api=>api.mimeHandler??globalThis.browser?.mimeHandler;
 
-export async function preferOriginal(api,url){
-  if(!normalizePdfUrl(url,{allowSuffixlessOnline:true}))return false;
-  try{
-    const options=await mimeApi(api)?.getMimeHandlerOptions('application/pdf');
-    if(!options||options.enabled===false)return false;
-    return !url.startsWith('file:')||await hasFileSchemeAccess(api);
-  }catch{return false;}
+// Enrollment attaches to the live response without replaying the request.
+export async function bindEnrolledPdf({api,tab,book,assertActive}){
+  if(!Number.isInteger(tab?.id)||!book?.tracked||recordKind(book)!=='pdf'||!book.url||
+     mimeRecordUrl(tab,book.url)!==book.url)return false;
+  const current=await api.tabs.get(tab.id).catch(()=>null);
+  if(current?.url!==tab.url||mimeRecordUrl(current,book.url)!==book.url)return false;
+  await assertActive();
+  return Boolean((await notifyReader(api.runtime,tab.id,'mime-enrolled'))?.accepted);
 }
 
 // streamUrl is a single-use browser capability. Never derive it from the

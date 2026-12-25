@@ -3,7 +3,7 @@ import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
 // Real Edge, independent browser profiles and actual Orna Reader.
 // Only the disposable test payload's API URL/host permission are changed;
-// no production credentials, no SQLite fixtures/writes, no source checkout edits.
+// no production credentials or source checkout edits.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
@@ -282,7 +282,6 @@ async function capture(d,p,source=url){
   const start=Date.now();
   await d.lib.bringToFront();
   await wait(async()=>(await book(d,source))?.progress?.page===p,'Orna Reader capture p'+p);
-  assert.equal(await d.lib.evaluate(async()=>Boolean((await chrome.storage.local.get('nativeProgressDb')).nativeProgressDb)),false);
   return Date.now()-start;
 }
 async function resume(d,p){
@@ -372,7 +371,7 @@ try{
   assert.equal((await book(A)).progress.page,finalPage);
   passed('offline Edge restart, expired credential, durable renewal replay and automatic two-device sync',{page:finalPage});
 
-  await command(B,'refresh-native-progress');await sync(B);
+  await command(B,'refresh-cloud-progress');await sync(B);
   await A.lib.goto(new URL('/src/library.html',A.lib.url()).href);
   await A.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(rows.get(key).page,finalPage,'idle B cannot overwrite A');

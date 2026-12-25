@@ -10,7 +10,7 @@ A standalone PDF opens in **Orna Reader** when the browser routes PDF documents 
 
 - Read without signing in. Opening a new PDF does not save it, track your progress or upload the file. Use the Orna toolbar button to add it to your library.
 - Select **Continue reading** to return to a saved PDF. Orna Reader is available to guests and to Free, Plus and Pro accounts. It records progress directly from the document.
-- If the browser cannot route standalone PDFs to extensions, open a saved PDF from the library to use Orna Reader. A cloud copy opens on a private extension page so the temporary download link stays out of the address bar.
+- Orna requires the public PDF handler in Chromium 151 or later. Enable file URL access for local files. A cloud copy opens on a private extension page so the temporary download link stays out of the address bar.
 
 See [how Orna Reader handles PDFs](docs/orna-reader.md#integrated-reader-activation).
 
@@ -196,7 +196,7 @@ without login or consuming a native update check. **Update now** requests a brow
 - [Account-owned local library isolation](docs/account-library-isolation.md) — storage foundation and cutover gates.
 - [Local record storage architecture](docs/architecture.md#local-record-storage-0026) — per-record persistence; 0.0.26 requires a clean reinstall.
 
-- [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — actual old release to candidate, automatic reload and restart.
+- [Real Edge/Chrome upgrade retention acceptance](docs/upgrade-acceptance.md) — current Reader records, permissions, reload and restart.
 - [Production synthetic cloud clear acceptance](docs/upgrade-acceptance.md#production-synthetic-cloud-clear) — protected, manual, fixture-only Console clearing. See [Clear all reading data](docs/reading-activity.md#clear-all-reading-data) for device scope and offline behavior.
 
 ### Web installation

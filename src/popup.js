@@ -22,8 +22,8 @@ import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss,
 import { renderWebFallback } from './web-covers.mjs';
 import {parseDirectReader} from './reader/route.mjs';
 import {describeCurrentTab} from './reader/mime.mjs';
-import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, cloudReaderPath } from './core.mjs';
-const isReaderTab=url=>Boolean(cloudReaderPath(url)||parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
+import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+const isReaderTab=url=>Boolean(parseDirectReader(url,chrome.runtime.getURL('src/reader/reader.html')));
 import { createOptionPicker } from './categories.mjs';
 import { addNeedsRefresh, readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -232,7 +232,7 @@ async function loadAdd(version) {
 async function loadRecords(version) {
   if (!refreshedProgress) {
     refreshedProgress = true;
-    command('refresh-native-progress').catch(()=>{});
+    command('refresh-cloud-progress').catch(()=>{});
   }
   const [data, statuses] = await Promise.all([
     snapshots.read(['coverStatuses','ornaCloudProgressV1'], {full:!recordsLoaded}),

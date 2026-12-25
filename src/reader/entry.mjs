@@ -5,7 +5,6 @@ import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs'
 import {createAnnotationBridge} from './annotation-bridge.mjs';
 import {installReaderView} from './view.mjs';
 import {parseDirectReader} from './route.mjs';
-import {readerFetchOptions} from './source.mjs';
 import {createOpeningAnchor,createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
@@ -74,37 +73,14 @@ function error(message,allowFallback=true){
   activity.abort();
   loading.error(message);
   status.querySelectorAll('button').forEach(button=>button.remove());
-  if(!allowFallback)return;
-  const addButton=(label,action)=>{
-    const button=document.createElement('button');button.textContent=t(label);button.onclick=action;status.append(button);
+  if(!allowFallback||!stream)return;
+  const button=document.createElement('button');
+  button.textContent=t('返回原生阅读器');
+  button.onclick=async()=>{
+    try{await mimeApi(chrome).abortAndFallbackToNativeHandler();}
+    catch{loading.error(t('无法回退，请重新打开文档。'));}
   };
-  if(stream){
-    addButton('返回原生阅读器',async()=>{
-      try{await mimeApi(chrome).abortAndFallbackToNativeHandler();}
-      catch{loading.error(t('无法回退，请重新打开文档。'));}
-    });
-    return;
-  }
-  if(!record?.tracked)return;
-  if(record.permissionOrigin){
-    addButton('允许访问 PDF',async()=>{
-      try{if(await chrome.permissions.request({origins:[record.permissionOrigin]}))location.reload();}
-      catch{loading.error(t('无法读取 PDF。'));}
-    });
-  }
-  if(record.nativeUrl){
-    addButton('返回原生阅读器',async()=>{
-      // Revalidate the route and record before navigating to a fresh source.
-      try{
-        const latest=await command('reader-state');
-        if(!latest?.ok||!latest.tracked||!latest.nativeUrl)throw Error();
-        const target=new URL(latest.nativeUrl),page=Number(document.getElementById('page-number').value);
-        if(view&&Number.isSafeInteger(page)&&page>0)target.hash='page='+page;
-        else if(location.hash)target.hash=location.hash;
-        location.replace(target.href);
-      }catch{loading.error(t('无法回退，请重新打开文档。'));}
-    });
-  }
+  status.append(button);
 }
 function stop(){
   if(closing)return;closing=true;
@@ -169,7 +145,7 @@ try{
   if(!stream&&!record.downloadUrl)throw Error(t('无法读取 PDF。'));
   loading.stage('download');
   const response=stream?await fetch(stream.streamUrl,{signal:abort.signal}):
-    await fetch(record.downloadUrl,readerFetchOptions(record.sourceKind,abort.signal));
+    await fetch(record.downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
   const bytes=await readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
   loading.stage('parse');
   abort.signal.throwIfAborted();

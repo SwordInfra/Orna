@@ -1,41 +1,37 @@
 # Browser upgrade retention acceptance (#87)
 
-The Linux acceptance workflow runs independently on real Microsoft Edge and
-Google Chrome. It builds the actual 0.0.48 source (pinned commit
-`879c6b9b905f929a711369ef480176ed81614b88`) and the candidate source using the
-test fixture builder, including a stable test identity and
-installed-version marker solely for the historical baseline reload check.
-The baseline fixture omits the retired native messaging permission. It does not simulate an old manifest version.
+The Linux acceptance workflow installs the current build in fresh Microsoft
+Edge and Google Chrome profiles. Both jobs must pass. The disposable unpacked
+extension uses a test public key. The harness increments the patch number in
+that copy's manifest and fixture marker and calls `chrome.runtime.reload()`.
+It checks the browser registry for an enabled extension with the original ID
+and the expected version, then confirms the version in the running extension.
+The repository version and signed packages are unchanged.
 
-In a disposable, initially signed-out profile, enroll a local PDF, online PDF
-and webpage, assign a category and distinct reading statuses, navigate the
-native local PDF reader to page 7, and wait for the generated 12-page metadata
-and cover. Compare the record IDs, URLs, titles, statuses, category, local PDF
-page, total pages, cover SHA-256, extension ID and permissions before and after
-the file replacement and automatic runtime reload. Restart the browser without
-reinstalling and verify that Orna Reader resumes at page 7.
+Each job starts signed out, saves a local PDF, an online PDF and a webpage,
+assigns a category and distinct reading statuses, and opens the local PDF in
+Orna Reader. It navigates to page 7 and waits for the 12-page document's
+metadata and cover. The checks compare record IDs, URLs, titles, statuses,
+category, page, page count, cover SHA-256, extension ID, file access and all
+granted permissions across reload and browser restart. Reopening the local
+record must display page 7 at the original file URL with progress intact.
 
-Both jobs must pass. Reports are available as workflow artifacts. The
-file replacement harness tests the browser activation and persistence boundary;
-it does not validate the signed CRX browser update transport,
-authenticated Cloud Sync, signed-in Off mode, or cross-device continuation
-after upgrade. Those are separate acceptance cases. No production credentials
-are used by this workflow.
+These jobs use no production credentials. Reports are workflow artifacts.
+The separate CRX acceptance workflow covers signed browser-managed updates.
 
 ## Authenticated Cloud Sync upgrade (production)
 
 The protected independent-host workflow's `cloud_upgrade` scenario uses
-the same pinned 0.0.48 release and candidate payload. The sender enrolls a
-unique synthetic local PDF, assigns a category and reads page 7. Both hosts
-must preserve the original account credential (verified without exporting
-it), extension/device identity, record/category/status, server settings,
-page, cloud revision, PDF object identity and digest, cover identity and
-digest, and total pages through automatic reload and browser restart.
-The receiver waits for the sender's upgrade-ready cloud record before
-upgrading; only after both upgrades does it open the archived PDF and
-publish page 3 and a rename back to the sender. Execute both directions
-on the same candidate commit before merging. Archive equality is evidence
-of stable stored objects, not a count of transient network requests.
+the same update procedure. The sender saves a unique synthetic local PDF,
+assigns a category and reads page 7. Both hosts must preserve the original
+account credential (verified without exporting it), extension and device
+identity, record, category, status, server settings, page, cloud revision,
+PDF object identity and digest, cover identity and digest, and total pages
+through reload and restart. The receiver waits for the sender's ready record,
+then updates and restarts before opening the archived PDF and publishing
+page 3 and a rename back to the sender. Execute both directions on the same
+candidate commit before merging. The checks compare the stored objects.
+They do not count transient network requests.
 
 ## Shared production test account settings
 
@@ -44,8 +40,8 @@ policy. A single protected preparation job authenticates using the dedicated
 acceptance account and sets the policy through the versioned Settings API.
 Both browser runners independently read and verify that policy and its revision
 before and after acceptance. The final verifier requires the same revision.
-Production workflows sharing this account are serialized; PR smoke tests are
-separate and never use the account. No scenario restores the previous settings.
+Production workflows sharing this account are serialized. PR smoke tests
+never use the account. No scenario restores the previous settings.
 
 | Scenario | Mode | Sync local PDF | Store online PDF | Online preference |
 | --- | --- | --- | --- | --- |
@@ -57,11 +53,10 @@ separate and never use the account. No scenario restores the previous settings.
 
 Production authorization uses the repository's pinned `ORNA_CRX_PUBLIC_KEY`
 and `ORNA_CRX_EXTENSION_ID`. The preparation job checks their correspondence,
-and both disposable browser payloads use that public manifest key, including
-both sides of historical file-replacement tests. No production private key is
-used. This validates Cloud APIs under the approved client ID, not the signed
-CRX install/update transport or client-code attestation. PR smoke and isolated
-upgrade fixtures retain their separate test identity. Isolated backend fixtures
+and both disposable browser payloads use that public manifest key throughout
+the test. No production private key is used. This validates Cloud APIs under
+the approved client ID. PR smoke and isolated upgrade fixtures retain their
+separate test identity. Isolated backend fixtures
 explicitly configure their own test-only ID.
 
 The same protected environment and existing `ORNA_TEST_EMAIL` /
@@ -79,7 +74,7 @@ pair `mixed` on the candidate PR branch. The preparation job sets Off mode.
 Both real browsers enroll distinct device-local fixtures and verify
 the original login, unchanged Off configuration, no local archive status
 entries, stable extension ID, record/category/status, page, cover and
-permissions across actual payload replacement, automatic reload and restart.
+permissions through the fixture update, extension reload and browser restart.
 The final verifier checks both independent host reports and disjoint fixture
 URLs. Signed CRX browser-managed upgrade transport is covered separately by the CRX acceptance workflow.
 

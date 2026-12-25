@@ -1,6 +1,6 @@
 // Transactional account-owned storage core.
 import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
-import {recordSource,cloudReaderPath,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './core.mjs';
+import {recordSource,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './core.mjs';
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
@@ -34,11 +34,10 @@ export function openLibraryDatabase({factory=globalThis.indexedDB}={}){
         db.createObjectStore(STATE);
         db.createObjectStore(META,{keyPath:['owner','key']});
       }
-      // Both key paths use existing v1 fields. IndexedDB backfills all owners
+      // The address index uses existing fields. IndexedDB backfills all owners
       // inside the upgrade transaction without rewriting books or revisions.
       const records=r.transaction.objectStore(RECORDS);
       records.createIndex('address',['owner','trackedKey','source','book.url','ordinal']);
-      records.createIndex('readerAddress',['owner','trackedKey','source','book.cloudReader.path','ordinal']);
     };
     r.onerror=()=>reject(r.error);
     r.onblocked=()=>{blocked=true;reject(Error('Library database upgrade blocked'));};
@@ -218,17 +217,16 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
     return {owner,key,value:{...header,known}};
   }
   async function trackedRow(records,raw){
-    const alias=cloudReaderPath(raw);
-    const index=records.index(alias?'readerAddress':'address');
+    const index=records.index('address');
     const first=(source,address)=>request(index.get(range([owner,1,source,address])));
     // Keep findTrackedRecord precedence, including exact Web fragments and
     // suffixless PDF routes. Membership order breaks ties across PDF sources.
-    const web=!alias&&normalizeWebUrl(raw);
+    const web=normalizeWebUrl(raw);
     if(web){
       const exact=await first('web',web);
       if(exact)return exact;
     }
-    const pdf=alias||normalizePdfUrl(raw,{allowSuffixlessOnline:true});
+    const pdf=normalizePdfUrl(raw,{allowSuffixlessOnline:true});
     if(!pdf)return;
     const [online,local]=await Promise.all([first('online',pdf),first('local',pdf)]);
     return !online||local&&local.ordinal<online.ordinal?local:online;
@@ -349,7 +347,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         if(!prepared?.book||prepared.then)throw Error('Synchronous enrollment required');
         const {book,shelves}=structuredClone(prepared);
         validateBook(book);
-        if(!findTrackedRecord([book],raw)||(!previous&&cloudReaderPath(raw))||
+        if(!findTrackedRecord([book],raw)||
           previous&&(!equal(identity(previous),identity(book))||recordSource(previous)!==recordSource(book)))
           throw Error('Enrollment identity mismatch');
         if(shelves!==undefined&&!Array.isArray(shelves))throw Error('Invalid shelves');

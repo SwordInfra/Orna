@@ -108,30 +108,20 @@ test('scope-bound storage permits credential reads but never writes credentials,
   a.dispose();
 });
 
-test('native Chrome acceptance reads the current epoch session and not the previous account or legacy observation',async()=>{
+test('the only reader sample belongs to the active library epoch',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
-  f.browser.runtime.getURL=path=>new URL('../'+path,import.meta.url).href;
-  const original=globalThis.chrome;globalThis.chrome=f.browser;
-  const key='chromeVisualProgressSessions';
-  const legacy={9:{bookId:'legacy',observation:{page:99}}};
-  await f.browser.storage.session.set({[key]:legacy});
-  let a,b,again;
-  try{
-    const {visualSessions}=await import('./browser-library-access.mjs');
-    a=await f.open();
-    const own={1:{bookId:'same',observation:{page:7}}};
-    await a.browser.storage.session.set({[key]:own});
-    assert.deepEqual(await visualSessions(),own);
-    await f.login('B','b1');b=await f.open();
-    assert.deepEqual(await visualSessions(),{});
-    const other={1:{bookId:'same',observation:{page:3}}};
-    await b.browser.storage.session.set({[key]:other});
-    assert.deepEqual(await visualSessions(),other);
-    await assert.rejects(a.browser.storage.session.get(key),/scope/i);
-    await f.login('A','a2');again=await f.open();
-    assert.deepEqual(await visualSessions(),{},'a new epoch cannot inherit old tab observations');
-    assert.deepEqual((await f.browser.storage.session.get(key))[key],legacy);
-  }finally{a?.dispose();b?.dispose();again?.dispose();globalThis.chrome=original;}
+  const a=await f.open(),sample={tabId:9,bookId:'same',time:42};
+  await a.browser.storage.session.set({readingSample:sample});
+  assert.deepEqual(await a.browser.storage.session.get('readingSample'),{readingSample:sample});
+  await assert.rejects(a.browser.storage.session.set({unrelated:{}}),/session library key/i);
+  await f.login('B','b1');
+  const b=await f.open();
+  assert.deepEqual(await b.browser.storage.session.get('readingSample'),{});
+  await assert.rejects(a.browser.storage.session.get('readingSample'),/scope/i);
+  await f.login('A','a2');
+  const again=await f.open();
+  assert.deepEqual(await again.browser.storage.session.get('readingSample'),{});
+  a.dispose();b.dispose();again.dispose();
 });
 
 test('reading activity requests use the active account credential and cannot follow an account switch',async()=>{

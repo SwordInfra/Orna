@@ -458,22 +458,17 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal((await action('export-backup')).ok,false);
   assert.equal((await action('import-backup',{backup:{records:[]}})).ok,false);
   assert.deepEqual({books:local.books,shelves:local.shelves},prior);
-  // Upgrades may leave an old Edge profile hint. Reader navigation, tab
-  // closure, and refresh must not inspect the profile or replace cloud state.
+  // Reader navigation, tab closure, and refresh must preserve saved progress.
   const originalFetch=globalThis.fetch,requests=[];
-  const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
-  local.nativeProgressDb='file:///tmp/Profile/Pdf/pdfSQLite';
-  chrome.runtime.getPlatformInfo=async()=>({os:'linux'});
-  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
   try{
-    globalThis.fetch=async url=>{requests.push(url);throw Error('Unexpected profile access');};
-    const enrolled=await action('enroll-link',{url:'file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf'});
+    globalThis.fetch=async url=>{requests.push(url);throw Error('Unexpected access');};
+    const enrolled=await action('enroll-link',{url:'file:///tmp/reader-progress.pdf'});
     const {id,url}=enrolled.book;
     await waitForCover(id);
-    assert.equal((await action('refresh-native-progress')).ok,true);
+    assert.equal((await action('refresh-cloud-progress')).ok,true);
     const stored=local.books.find(b=>b.id===id);
     assert.equal(stored.progress,undefined);
-    const restored={...stored,progress:{version:2,page:12,updatedAt:Date.now()},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
+    const restored={...stored,progress:{version:2,page:12,updatedAt:Date.now()}};
     await chrome.storage.local.set({['book:'+id]:restored});
     const beforeOpenCount=openedTabs.length;
     // The URL alone is insufficient to reuse a native or different-account tab.
@@ -492,25 +487,17 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     chrome.tabs.onRemoved.emit(tab.id,{windowId:6,isWindowClosing:false});
     visibleTabs=[];
     liveReader=undefined;
-    assert.equal((await action('refresh-native-progress')).ok,true);
+    assert.equal((await action('refresh-cloud-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
     assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,false);
-    assert.equal((await action('set-native-progress-db',{path:''})).ok,false);
 
-    // Without a MIME implementation the same shelf item opens a direct
-    // session-bound Reader. The page comes from storage rather than the URL.
-    delete chrome.mimeHandler;
-    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    // Private Reader routes must never grant access to a local file.
     const direct=directReaderUrl(readerBase,id,controller.accessId);
-    assert.deepEqual(openedTabs.at(-1),{url:direct});
     visibleTabs=[{...tab,id:203,url:direct}];
     const state=await action('reader-state',{},{url:direct,frameId:0,tab:visibleTabs[0]});
-    assert.equal(state.ok,true,state.error);
-    assert.equal(state.page,12);
-    assert.equal(state.downloadUrl,url);
-    assert.equal((await action('open-record',{bookId:id})).timings.reusedTab,true);
-    assert.deepEqual(focusedTabs.at(-1),[203,{active:true}]);
-    assert.deepEqual(requests,[],'no profile discovery or SQLite fetches');
+    assert.equal(state.downloadUrl,undefined);
+    assert.equal(state.ok,false);
+    assert.deepEqual(requests,[]);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
-  }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
+  }finally{globalThis.fetch=originalFetch;}
 });

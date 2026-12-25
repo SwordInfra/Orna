@@ -57,6 +57,16 @@ test('fixture observes one MIME read and exercises the real page control on the 
   document.getElementById('selection-highlight').hidden=false;
   assert.deepEqual(read({tabId:7,goTo:7}),{page:7,ready:true,rendered:true,tracked:true});
   assert.equal(changes,1);
+  const layer=document.createElement('div');
+  layer.className='textLayer';
+  layer.textContent='Test page 7';
+  document.querySelector('.pdf-page').appendChild(layer);
+  assert.deepEqual(read({tabId:7,fixturePage:true}),{page:7,ready:true,rendered:true,tracked:true,fixturePage:7,timeOrigin:performance.timeOrigin});
+  layer.textContent='Private text';
+  const state=read({tabId:7,fixturePage:true});
+  assert.equal(state.fixturePage,null);
+  assert.doesNotMatch(JSON.stringify(state),/Private text/);
+  assert.ok(!('timeOrigin' in read({tabId:7})));
 });
 
 test('fixture reports only the hash and length of the actual private Reader response',async t=>{

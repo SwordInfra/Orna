@@ -37,7 +37,7 @@ unsupported.
 | storage.local | uiLanguage, uiTheme, welcomeIntroduced, welcomeAuthorizationPending, coverAuthorizationIntroSeen | Device preferences and onboarding |
 | storage.local | swordlabAccountCredential | Sensitive account credential; never export through migration logs |
 | storage.local | ornaCloudLibraryV1, ornaCloudProgressV1, ornaPdfStorageV1 | Sync identity, pending operations, conflict state and PDF storage metadata; preserve |
-| storage.local | ornaCloudSyncStatusV1, coverStatuses, nativeProgressDb, nativeProgressProfileMarker | Rebuildable status, cover and profile hints |
+| storage.local | ornaCloudSyncStatusV1, coverStatuses | Rebuildable status and cover hints |
 | IndexedDB | weblibrary-covers / covers (DB version 1) | Rebuildable cover blobs; no V1 changes |
 | storage.local | ornaCrxUpdateActivationIntent | Short-lived activation receipt, owned by the independent native update controller; not part of the user-data schema |
 | storage.session | transient samples, discovery, update and visual progress state | Ephemeral; not a durable schema migration target |

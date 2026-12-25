@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isMimeSender,mimeRecordUrl} from '../src/reader/route.mjs';
-import {pdfStream,preferOriginal,streamAnchor} from '../src/reader/mime.mjs';
+import {pdfStream,streamAnchor} from '../src/reader/mime.mjs';
 const url='https://example.test/report?document=1';
 const runtime={id:'test',getURL:p=>'chrome-extension://test/'+p};
 const browser={runtime,tabs:{get:async id=>({id,url:url+'#page=9'})}};
@@ -27,15 +27,6 @@ test('MIME identity requires the packaged handler and matching live tab, not a s
  assert.equal(mimeRecordUrl(sender.tab,url+'2'),null);
  assert.equal(mimeRecordUrl({url:'blob:abc'},'blob:abc'),null);
 });
-test('the shelf opens original URLs only on an active MIME implementation and respects local navigation permissions',async()=>{
- const api={mimeHandler:{getMimeHandlerOptions:async key=>{assert.equal(key,'application/pdf');return {enabled:true};}}};
- assert.equal(await preferOriginal(api,url),true);
- assert.equal(await preferOriginal(api,'file:///tmp/book.pdf'),false);
- assert.equal(await preferOriginal({...api,extension:{isAllowedFileSchemeAccess:async()=>true}},'file:///tmp/book.pdf'),true);
- assert.equal(await preferOriginal({},url),false);
- assert.equal(await preferOriginal({mimeHandler:{getMimeHandlerOptions:async()=>({enabled:false})}},url),false);
- assert.equal(await preferOriginal(api,'chrome://extensions'),false);
-});
 test('only a confirmed opening anchor in this tab and session is consumed on refresh',()=>{
  const stored=new Map(),storage={getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)};
  const open=(scope='a',source=url+'#page=2')=>streamAnchor(source,scope,{recordId:'book',createdAt:1},storage);
@@ -58,4 +49,18 @@ test('the extension ships no screenshot recognizer or private browser database r
    const code=await readFile(new URL(path,src),'utf8');
    assert.equal(/captureVisibleTab|pdfSQLite|supportsVisualProgress|allowNative\b/.test(code),false,path);
  }
+});
+
+test('the global Reader needs no native viewer grants or secondary record identifiers',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
+ assert.equal(manifest.minimum_chrome_version,'151');
+ assert.equal(manifest.optional_permissions,undefined);
+ assert.deepEqual(manifest.optional_host_permissions,['http://*/*','https://*/*']);
+ const {identity}=await import('../src/record-store.mjs');
+ const {findTrackedRecord}=await import('../src/core.mjs');
+ const path='/api/orna/v1/pdf/'+'a'.repeat(43)+'/content';
+ const book={id:'b',kind:'pdf',url,tracked:true,cloudReader:{path}};
+ assert.deepEqual(identity(book),{id:'b',kind:'pdf',url,tracked:true});
+ assert.equal(findTrackedRecord([book],'https://swordlab.dev'+path+'?ticket=test'),undefined);
 });

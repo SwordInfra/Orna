@@ -449,8 +449,8 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
 });
 load().catch(console.error);
 
-command('refresh-native-progress').catch(()=>{});
-window.addEventListener('focus',()=>{command('refresh-native-progress').catch(()=>{});if(state.view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}});
+command('refresh-cloud-progress').catch(()=>{});
+window.addEventListener('focus',()=>{command('refresh-cloud-progress').catch(()=>{});if(state.view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}});
 
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){

@@ -3,7 +3,7 @@
   "name": "Orna",
   "version": "1.0.104",
   "description": "__MSG_extensionDescription__",
-  "minimum_chrome_version": "120",
+  "minimum_chrome_version": "151",
   "permissions": [
     "tabs",
     "storage",
@@ -25,9 +25,6 @@
     }
   },
   "options_page": "src/library.html",
-  "optional_permissions": [
-    "activeTab"
-  ],
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*"

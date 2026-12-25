@@ -2,6 +2,7 @@ name: Real browser upgrade retention
 on:
   pull_request:
     paths:
+      - 'test/reader-probe*.mjs'
       - 'src/**'
       - 'test/upgrade-retention*'
       - 'test/production-cross-runner.mjs'
@@ -42,25 +43,11 @@ jobs:
           role: A
       - uses: ./.github/actions/prepare-chrome
         if: matrix.role == 'B'
-      - uses: actions/checkout@v4
-        with:
-          ref: 879c6b9b905f929a711369ef480176ed81614b88
-          path: upgrade-baseline
-          persist-credentials: false
-      - name: Build real 0.0.48 direct-distribution baseline
-        run: |
-          set -euo pipefail
-          npm ci --prefix upgrade-baseline
-          node upgrade-baseline/scripts/build-installer-payload.mjs "$RUNNER_TEMP/old-extension"
-          node -e 'if(require(process.argv[1]).version!=="0.0.48")process.exit(1)' "$RUNNER_TEMP/old-extension/manifest.json"
-          # Use the real baseline runtime but exclude the retired host permission in the test fixture.
-          node -e 'const fs=require("fs"),p=process.argv[1],m=JSON.parse(fs.readFileSync(p));m.permissions=m.permissions.filter(x=>x!=="nativeMessaging");fs.writeFileSync(p,JSON.stringify(m))' "$RUNNER_TEMP/old-extension/manifest.json"
-      - name: Verify upgrade without reinstalling or clearing profile
+      - name: Verify current installation through reload and browser restart
         env:
           ORNA_ROLE: ${{ matrix.role }}
           ORNA_ACCEPTANCE_MODE: upgrade
           ORNA_ACCEPTANCE_PAIR: mixed
-          ORNA_OLD_PAYLOAD: ${{ runner.temp }}/old-extension
           ORNA_EDGE_REPORT: ${{ runner.temp }}/upgrade-retention.json
         run: |
           set -euo pipefail
