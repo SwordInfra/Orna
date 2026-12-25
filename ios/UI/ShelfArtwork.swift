@@ -70,19 +70,29 @@ private struct DocumentJacket: View {
 
 @MainActor
 private struct ShelfArtwork<Content: View>: View {
-    let model: MobileModel
+    @ObservedObject var model: MobileModel
     let book: Book
     @ViewBuilder var content: (UIImage?) -> Content
     @State private var cover: UIImage?
+    @State private var loadedID: String?
+
+    private var artworkID: String {
+        guard !book.sources.isEmpty else { return "unavailable" }
+        let local = model.previewVersions[book.id]?.uuidString ?? ""
+        let remote = book.row.coverVersion ?? (book.hasCover ? "cover" : "")
+        return "\(book.id)/\(book.createdAt)/\(remote)/\(book.row.fileVersion ?? "")/\(local)"
+    }
 
     var body: some View {
-        content(cover)
+        content(loadedID == artworkID ? cover : nil)
             .accessibilityHidden(true)
-            .task(id: book.hasCover ? "\(book.id)/\(book.createdAt)" : nil) {
+            .task(id: artworkID) {
+                let requested = artworkID
                 cover = nil
-                guard book.hasCover else { return }
+                guard !book.sources.isEmpty, book.hasCover || model.previewVersions[book.id] != nil else { return }
                 let image = await model.cover(book)
                 guard !Task.isCancelled else { return }
+                loadedID = requested
                 cover = image
             }
     }

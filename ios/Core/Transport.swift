@@ -26,6 +26,8 @@ struct ServiceError: Decodable, Error {
         case "pdf_storage_inactive", "pdf_storage_not_entitled", "pdf_missing": return "暂无可用的云端文件。"
         case "rate_limited": return "请求过于频繁，请稍后重试。"
         case "pdf_too_large": return "这份 PDF 超出可读取的大小。"
+        case "invalid_pdf": return "无法解析这份 PDF，请在原设备上检查文件。"
+        case "too_many_pages": return "这份 PDF 超过 20,000 页，请在原设备上打开。"
         case "source_unavailable": return "原链接无法直接读取，可能需要在原网站登录。"
         case "vault": return "无法保存设备会话，请解锁设备后重试。"
         default: return "暂时无法连接 Orna Cloud，请稍后重试。"
@@ -55,9 +57,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 final class MobileService {
     private static let prefix = "https://swordlab.dev/api/orna/v1/mobile/"
-    private let api = MobileService.isolated()
-    private let origin = MobileService.isolated()
-    private static func isolated() -> URLSession {
+    private let api = URLSession(configuration: MobileService.isolated(), delegate: NoRedirect(), delegateQueue: nil)
+    private static func isolated() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -65,9 +66,9 @@ final class MobileService {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 180
-        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        return config
     }
-    deinit { api.invalidateAndCancel(); origin.invalidateAndCancel() }
+    deinit { api.invalidateAndCancel() }
 
     static func request(_ route: String, token: String? = nil, version: Int? = nil,
                         created: Int? = nil, body: Data? = nil) throws -> URLRequest {
@@ -118,35 +119,165 @@ final class MobileService {
         return data
     }
 
-    // URLSession downloads to disk. Only pass a validated local file to the Reader.
-    func pdf(_ source: Book.Source, book: Book, session: Credential) async throws -> URL {
-        let result: (URL, URLResponse)
+    func pdf(_ source: Book.Source, book: Book, session: Credential,
+             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> URL {
+        var request: URLRequest
         switch source {
         case .cloud:
-            let r = try Self.request("pdf/\(book.id)/content", token: session.accessToken,
-                                     version: session.resetVersion, created: book.createdAt)
-            result = try await api.download(for: r)
+            request = try Self.request("pdf/\(book.id)/content", token: session.accessToken,
+                                       version: session.resetVersion, created: book.createdAt)
         case .origin(let url):
-            result = try await origin.download(for: Self.externalRequest(url))
+            request = Self.externalRequest(url)
         }
-        let (url, response) = result
-        defer { try? FileManager.default.removeItem(at: url) }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let head = try file.read(upToCount: 1024) ?? Data()
-        if source == .cloud { try verify(response, data: head) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              head.range(of: Data("%PDF-".utf8)) != nil else { throw ServiceError("source_unavailable") }
-        guard try file.seekToEnd() <= 128 * 1024 * 1024 else { throw ServiceError("pdf_too_large") }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let target = dir.appendingPathComponent(UUID().uuidString + ".pdf")
-        try FileManager.default.moveItem(at: url, to: target)
-        #if os(iOS)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
+        return try await PDFDownload.fetch(request, cloud: source == .cloud, configuration: Self.isolated(),
+                                            directory: directory, progress: progress)
+    }
+}
+
+// One isolated session per transfer. All mutable delegate state, including the
+// file handle, belongs to its serial callback queue. Cancellation touches only
+// URLSessionTask, which can be cancelled from any thread.
+final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let target: URL
+    private let cloud: Bool
+    private let limit: Int64
+    private let progress: @Sendable (Int64, Int64?) -> Void
+    private var completion: CheckedContinuation<Void, Error>?
+    private var failure: Error?
+    private var file: FileHandle?
+    private var cloudError = false
+    private var head = Data()
+    private var total: Int64?
+    private var received: Int64 = 0
+    private var reported: Int64 = 0
+
+    private init(target: URL, cloud: Bool, limit: Int64,
+                 progress: @escaping @Sendable (Int64, Int64?) -> Void) {
+        self.target = target
+        self.cloud = cloud
+        self.limit = limit
+        self.progress = progress
+    }
+
+    static func fetch(_ request: URLRequest, cloud: Bool, configuration: URLSessionConfiguration,
+                      directory: URL, limit: Int64 = 128 * 1024 * 1024,
+                      progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
+        try Task.checkCancellation()
+        let target = directory.appendingPathComponent(UUID().uuidString + ".pdf")
+        let receiver = PDFDownload(target: target, cloud: cloud, limit: limit, progress: progress)
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        // A cancellation can complete even before resume(). Install the
+        // continuation before letting any delegate callbacks run.
+        queue.isSuspended = true
+        let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: queue)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
         do {
-            try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete], ofItemAtPath: target.path)
-        } catch { try? FileManager.default.removeItem(at: target); throw error }
-        #endif
-        return target
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    receiver.completion = continuation
+                    task.resume()
+                    queue.isSuspended = false
+                }
+            } onCancel: { task.cancel() }
+            try Task.checkCancellation()
+            return target
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        do {
+            guard let http = response as? HTTPURLResponse, file == nil, !cloudError else {
+                throw ServiceError("mobile_unavailable")
+            }
+            if http.statusCode != 200 {
+                // Only the API is trusted to report session or entitlement errors.
+                guard cloud else { throw ServiceError("source_unavailable") }
+                cloudError = true
+            } else {
+                let length = http.expectedContentLength
+                guard length <= limit else { throw ServiceError("pdf_too_large") }
+                total = length > 0 ? length : nil
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                #if os(iOS)
+                try Data().write(to: target, options: [.withoutOverwriting, .completeFileProtection])
+                #else
+                try Data().write(to: target, options: .withoutOverwriting)
+                #endif
+                file = try FileHandle(forWritingTo: target)
+                progress(0, total)
+            }
+            completionHandler(.allow)
+        } catch {
+            failure = error
+            completionHandler(.cancel)
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard failure == nil else { return }
+        do {
+            if cloudError {
+                guard data.count <= 8192 - head.count else { throw ServiceError("mobile_unavailable") }
+                head.append(data)
+                return
+            }
+            guard let file else { throw ServiceError("mobile_unavailable") }
+            guard dataTask.countOfBytesReceived <= limit, Int64(data.count) <= limit - received else {
+                throw ServiceError("pdf_too_large")
+            }
+            if head.count < 1024 {
+                head.append(data.prefix(1024 - head.count))
+                if head.count == 1024 { try verifyHeader(dataTask) }
+            }
+            try file.write(contentsOf: data)
+            received += Int64(data.count)
+            if reported == 0 || received - reported >= 256 * 1024 {
+                reported = received
+                progress(received, total)
+            }
+        } catch {
+            failure = error
+            dataTask.cancel()
+        }
+    }
+
+    private func verifyHeader(_ task: URLSessionTask) throws {
+        guard head.range(of: Data("%PDF-".utf8)) != nil else {
+            // An origin may have returned a sign-in page instead of a PDF.
+            let pdf = cloud || task.response?.mimeType == "application/pdf"
+            throw ServiceError(pdf ? "invalid_pdf" : "source_unavailable")
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        do {
+            try file?.close()
+            if let issue = failure ?? error { throw issue }
+            if cloudError {
+                throw (try? Wire.decode(ServiceError.self, head)) ?? ServiceError("mobile_unavailable")
+            }
+            if head.count < 1024 { try verifyHeader(task) }
+            if reported != received { progress(received, total) }
+            completion?.resume()
+        } catch {
+            completion?.resume(throwing: error)
+        }
+        completion = nil
     }
 }

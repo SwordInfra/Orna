@@ -1,7 +1,7 @@
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
-import {getDocument, GlobalWorkerOptions, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
-import {installReaderView} from '../../src/reader/view.mjs';
+import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
 import {installReaderLoading} from '../../src/reader/loading.mjs';
 import {setLocale, resolveLanguage, getLocale, localizeStatic, t} from '../../src/i18n.mjs';
 
@@ -80,13 +80,10 @@ function installTouchControls(total,initial){
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
   });
   document.addEventListener('click',e=>{
-    if(e.target.closest('#previous,#next,.outline-link,#search-prev,#search-next'))intent();
     if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel'))idle();
   },true);
-  number.addEventListener('change',intent,true);
 
   slider.oninput=()=>{
-    intent();
     number.value=slider.value;
     number.dispatchEvent(new Event('change'));
   };
@@ -109,11 +106,9 @@ function installTouchControls(total,initial){
     },{passive:true});
   }
   el('search-input').addEventListener('input',idle);
-  el('search-input').addEventListener('keydown',event=>{if(event.key==='Enter')intent();});
-  // Keep the shared desktop fit-mode state machine, exposing just Fit Width.
-  const fit=el('fit'),cycle=fit.onclick;
+  const fit=el('fit');
   const fitWidth=()=>{
-    for(let i=0;i<3&&fit.dataset.mode!=='width';i++)cycle();
+    view.fitWidth();
     fit.title=t('适应宽度');
     fit.setAttribute('aria-label',fit.title);
   };
@@ -124,8 +119,43 @@ function installTouchControls(total,initial){
   if(getLocale()!=='en')for(const swatch of document.querySelectorAll('.swatch'))swatch.textContent='文';
 }
 
+async function renderCover(pdf){
+  try{
+    const page=await pdf.getPage(1),size=page.getViewport({scale:1});
+    if(closed)return;
+    const viewport=page.getViewport({scale:Math.min(256/size.width,384/size.height)});
+    const canvas=el('outline-cover');
+    canvas.width=Math.min(256,Math.ceil(viewport.width));
+    canvas.height=Math.min(384,Math.ceil(viewport.height));
+    await page.render({canvas,viewport}).promise;
+    if(closed)return;
+    canvas.hidden=false;
+    return canvas;
+  }catch{/* The outline and reading progress don't require a cover. */}
+}
+
+function scheduleThumbnail(cover){
+  const exportCover=async()=>{
+    if(closed)return;
+    const canvas=await cover();
+    if(!canvas||closed)return;
+    canvas.toBlob(blob=>{
+      if(closed||!blob?.size||blob.type!=='image/jpeg'||blob.size>128*1024)return;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        if(!closed)notify('thumbnail',{jpeg:reader.result.split(',')[1]});
+      };
+      reader.readAsDataURL(blob);
+    },'image/jpeg',.8);
+  };
+  requestAnimationFrame(()=>{
+    if(window.requestIdleCallback)window.requestIdleCallback(exportCover,{timeout:1500});
+    else setTimeout(exportCover,100);
+  });
+}
+
 async function open(){
-  const {title,page,palette}=await send('open');
+  const {title,page,palette,needsThumbnail}=await send('open');
   setLocale(resolveLanguage('auto',navigator.language));
   localizeStatic(document);
   el('reader-title').textContent=el('outline-title').textContent=title;
@@ -148,39 +178,59 @@ async function open(){
   worker=URL.createObjectURL(new Blob([workerBytes],{type:'text/javascript'}));
   GlobalWorkerOptions.workerSrc=worker;
   const bytes=new Uint8Array(await read('document.pdf'));
-  session=await openReaderDocument(bytes,{getDocument,resourceUrl,signal:abort.signal,onPassword:password});
-  loading.stage('render');
+  try{
+    session=await openReaderDocument(bytes,{getDocument,resourceUrl,signal:abort.signal,onPassword:password});
+  }catch(error){
+    // A cancelled password dialog, worker failure or aborted session says
+    // nothing about the validity of the user's file.
+    if(!closed&&error instanceof InvalidPDFException)notify('failure',{reason:'invalid_pdf'});
+    throw error;
+  }
+  if(closed)return;
   const pdf=session.pdf;
-  const initial=Number.isInteger(page)&&page>=1&&page<=pdf.numPages?page:1;
-  const author=await pdf.getMetadata().then(data=>data.info?.Author).catch(()=>null);
-  const name=typeof author==='string'?author.trim().slice(0,200):'';
-  await send('document',{pages:pdf.numPages,author:name});
   const count=pdf.numPages;
+  if(!Number.isInteger(count)||count<1||count>READER_MAX_PAGES){
+    const tooMany=count>READER_MAX_PAGES;
+    notify('failure',{reason:tooMany?'too_many_pages':'invalid_pdf'});
+    loading.error(t(tooMany?'暂不支持超过 20,000 页的 PDF。':'无法读取 PDF。'));
+    void session.close().catch(()=>{});
+    return;
+  }
+  loading.stage('render');
+  const initial=Number.isInteger(page)&&page>=1&&page<=count?page:1;
+  const author=await pdf.getMetadata().then(data=>data.info?.Author).catch(()=>null);
+  if(closed)return;
+  const name=typeof author==='string'?author.trim().slice(0,200):'';
+  await send('document',{pages:count,author:name});
+  if(closed)return;
   const pages=({'zh-CN':'共 '+count+' 页','zh-TW':'共 '+count+' 頁',ja:'全 '+count+' ページ',en:count+' pages'})[getLocale()];
   el('outline-credit').textContent=[name,pages].filter(Boolean).join('　·　');
-  el('outline-toggle').addEventListener('click',async()=>{
-    try{
-      const page=await pdf.getPage(1),size=page.getViewport({scale:1});
-      const viewport=page.getViewport({scale:Math.min(160/size.width,240/size.height)});
-      const canvas=el('outline-cover');
-      canvas.width=Math.ceil(viewport.width);
-      canvas.height=Math.ceil(viewport.height);
-      await page.render({canvas,viewport}).promise;
-      if(!closed)canvas.hidden=false;
-    }catch{/* A thumbnail is optional. Keep the table of contents usable. */}
-  },{once:true});
-  if(closed)return;
+  let coverTask,pendingPage;
+  const cover=()=>coverTask??=renderCover(pdf);
+  el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     onSearchHit:searchHit,
     savePalette:palette=>notify('palette',{palette}),
-    onPage(page){
+    onPage(page,{fromJump}={}){
       updateSlider(page);
-      if(painted&&!closed&&performance.now()<intentUntil)notify('page',{page});
+      // Search, outline and page controls all use the shared jump path.
+      // Only scrolling needs a time window to include inertial motion.
+      if(fromJump)intentUntil=0;
+      const deliberate=fromJump||performance.now()<intentUntil;
+      // The controls can be used while PDF.js is still painting. Defer only
+      // the latest intentional destination until it is actually visible.
+      if(!painted)pendingPage=deliberate?page:null;
+      else if(deliberate&&!closed)notify('page',{page});
     },
-    onFirstPaint(){painted=true;loading.complete();},
+    onFirstPaint(){
+      painted=true;
+      loading.complete();
+      if(pendingPage&&!closed)notify('page',{page:pendingPage});
+      if(needsThumbnail===true)scheduleThumbnail(cover);
+    },
     onError(){loading.error(t('此页面暂时无法渲染。'));},
   });
   await view.ready;
-  if(!closed)installTouchControls(pdf.numPages,initial);
+  if(!closed)installTouchControls(count,initial);
 }
 open().catch(()=>{if(!closed)loading.error(t('无法读取 PDF。'));});

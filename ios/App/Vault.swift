@@ -6,6 +6,14 @@ struct SavedSession: Codable {
     var credential: Credential
     var rotation: Rotation?
     var pending = PendingPages()
+
+    init(credential: Credential, recovering old: SavedSession? = nil) {
+        self.credential = credential
+        if let old, old.credential.user.id == credential.user.id,
+           old.credential.resetVersion == credential.resetVersion {
+            pending = old.pending
+        }
+    }
 }
 
 enum Vault {
@@ -35,7 +43,8 @@ enum Vault {
         }
         guard status == errSecSuccess else { throw ServiceError("vault") }
     }
-    static func clear() {
-        SecItemDelete(query as CFDictionary)
+    static func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw ServiceError("vault") }
     }
 }

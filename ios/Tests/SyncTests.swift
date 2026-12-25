@@ -88,13 +88,12 @@ final class SyncTests: XCTestCase {
 
 extension SyncTests {
     func testRevokeLocalPDFDuringRetry() throws {
-        var b = try sample(), q = PendingPages()
+        let b = try sample()
+        var q = PendingPages()
         let authorized = Book(b.row, plan: "pro", syncLocal: true, cloudFirst: false)
         q.capture(authorized, page: 70, at: 120)
         q.reconcile([b])
         XCTAssertTrue(q.entries.isEmpty)
-        b.sourceFailure = "文件过大"
-        XCTAssertEqual(b.unavailableReason, "文件过大")
     }
 
     func testAdmissionAndProgressResponse() throws {
@@ -137,5 +136,66 @@ extension SyncTests {
         row.createdAt += 1
         XCTAssertFalse(Book(row, plan: "plus", syncLocal: false, cloudFirst: true).canResume(before))
         XCTAssertFalse(try sample().canResume(before))
+    }
+}
+
+extension SyncTests {
+    func testFailureSurvivesProgressRefreshButNotAChangedFileOrSource() throws {
+        var row = try sample().row
+        row.source = "online_pdf"
+        row.url = "https://example.org/current.pdf"
+        row.fileVersion = "v1"
+        func current() -> Book { Book(row, plan: "pro", syncLocal: true, cloudFirst: true) }
+        var failed = current()
+        failed.author = "Qian"
+        failed.chapter = "Preface"
+        failed.sourceFailure = .init(source: .cloud, error: ServiceError("pdf_too_large"))
+        row.revision += 1
+        row.pageCount = nil
+        let refreshed = current().retainingDetails(from: failed)
+        XCTAssertEqual(refreshed.unavailableReason, "文件过大")
+        XCTAssertEqual(refreshed.sourceFailure?.kind, .tooLarge)
+        XCTAssertEqual(refreshed.author, "Qian")
+        XCTAssertEqual(refreshed.pageCount, 168)
+
+        row.fileVersion = "v2"
+        let replaced = current().retainingDetails(from: failed)
+        XCTAssertNil(replaced.sourceFailure)
+        XCTAssertNil(replaced.chapter)
+        XCTAssertNil(replaced.author)
+        XCTAssertNil(replaced.pageCount)
+
+        row.fileVersion = "v1"
+        row.stored = false
+        XCTAssertNil(current().retainingDetails(from: failed).sourceFailure)
+        var origin = current()
+        origin.sourceFailure = .init(source: try XCTUnwrap(origin.sources.first), kind: .invalidPDF)
+        XCTAssertEqual(current().retainingDetails(from: origin).sourceFailure?.kind, .invalidPDF)
+        row.url = "https://example.org/replaced.pdf"
+        XCTAssertNil(current().retainingDetails(from: origin).sourceFailure)
+        row.url = origin.row.url
+        row.createdAt += 1
+        XCTAssertNil(current().retainingDetails(from: origin).sourceFailure)
+    }
+
+    func testFailureDescribesTheActualSource() throws {
+        var row = try sample().row
+        row.source = "online_pdf"
+        var book = Book(row, plan: "plus", syncLocal: false, cloudFirst: true)
+        book.sourceFailure = .init(source: .cloud, error: ServiceError("pdf_missing"))
+        let failure = try XCTUnwrap(book.sourceFailure)
+        XCTAssertTrue(try XCTUnwrap(book.unavailableReason).contains("云端"))
+        XCTAssertEqual(failure.kind, .missing)
+        XCTAssertTrue(failure.canRetry)
+        XCTAssertFalse(failure.detail.contains("原网站"))
+        let origin = Book.Source.origin(try XCTUnwrap(URL(string: "https://example.org/doc")))
+        let blocked = Book.SourceFailure(source: origin, error: ServiceError("source_unavailable"))
+        XCTAssertTrue(blocked.title.contains("原链接"))
+        XCTAssertTrue(blocked.detail.contains("原网站"))
+        XCTAssertEqual(Book.SourceFailure(source: .cloud, error: ServiceError("invalid_pdf")).kind, .invalidPDF)
+        XCTAssertEqual(Book.SourceFailure(source: .cloud, error: ServiceError("too_many_pages")).kind, .tooManyPages)
+        XCTAssertEqual(Book.SourceFailure(source: .cloud, error: ServiceError("rate_limited")).kind, .rateLimited)
+        book.sourceFailure = nil
+        XCTAssertNil(book.unavailableReason)
     }
 }

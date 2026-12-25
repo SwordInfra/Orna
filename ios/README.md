@@ -39,22 +39,25 @@ git switch main && git pull --ff-only origin main &&
 
 ## Data and behavior
 
-- SwiftUI handles login, library, search, sort, appearance, account and explanations for inaccessible records. The library loads a paginated snapshot and checks each document again when opening. Use pull to refresh. Missing covers get a typeset title. Author search includes names available from PDFs opened during this session.
+- SwiftUI handles login, library, search, sort, appearance, account and explanations for inaccessible records. The first batch previews up to six books while loading the remaining pages. Heartbeats verify access even when the shelf version is unchanged. Pull to refresh uses a bounded delta and falls back to full pagination if the catalog and progress versions cannot explain all changes. Opening rechecks each document. Missing covers use a typeset title until a successful open supplies a small first-page preview held only in memory. Author search includes names available from PDFs opened during this session.
 - Online PDF source order follows the account preference. Only direct HTTPS origins are accepted, using a separate cookie-free client without SwordLab authorization. There is no website login fallback. Cloud copies use the scoped Orna API. Local PDFs require Pro, local file sync and an available cloud copy. Other records remain visible with the reason.
-- The packaged Orna Reader uses the shared PDF.js document and view in an ephemeral WKWebView. A private scheme serves allowlisted local resources and a single protected temporary PDF. The renderer accepts up to 128 MiB and 20,000 pages. Reader controls provide outline, page jumps, text search, selection, zoom, fit width and four paper palettes.
-- The only reading data written to the server is page progress. Device tokens, a proposed rotation and pending observations live in the device-only Keychain. A foreground heartbeat revalidates access and an expired online lease covers the UI until verification. Returning to the shelf deletes the temporary file. Explicit sign-out clears the local session and revokes the device.
+- The packaged Orna Reader uses the shared PDF.js document and view in an ephemeral WKWebView. A private scheme serves allowlisted local resources and a single protected temporary PDF. Downloads show bytes and can be cancelled. The app enforces a 128 MiB limit at the response headers and while streaming, plus a 20,000-page limit in the renderer. File diagnostics survive a refresh for the same source and generation. Reader controls provide outline, page jumps, text search, selection, zoom, fit width and four paper palettes.
+- The only reading data written to the server is page progress. Device tokens, a proposed rotation and pending observations live in the device-only Keychain. A foreground heartbeat revalidates access and an expired online lease covers the UI until verification. Returning to the shelf deletes the temporary file. A transient failure offers reconnection without replacing the saved device or pending observations. An expired refresh replay is stored before one additional rotation. Explicit sign-out warns if observations are pending, clears the local session and revokes the device.
 - A page observation includes the library key and creation time, original operation time, revision and mutation ID. Conflicts retain the newer operation, with the cloud winning ties. Loading, restoring and resizing do not record page turns. There is no offline download library or mobile reading-time reporting.
 
 ## Checks
 
 ```sh
 swift test --package-path ios
+bash ios/ModelTests/run.sh
 npx playwright install chromium webkit
 ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
 ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
 ```
 
 On macOS, run `bash ios/verify.sh` to generate the project, compile an unsigned Release build for the device SDK and check the bundled Reader resources in both builds. The script launches the Debug app on temporary iPhone and iPad simulators and runs the Orna scheme tests on each. These exercise the packaged WKWebView bridge with a generated PDF, including restore, metadata, navigation and close. No account or production data is used by tests.
+
+The model tests use the production Swift model with deterministic service and Keychain substitutes. They also type-check it against the real transport.
 
 The [Orna iOS workflow](../.github/workflows/ios.yml) runs the Chromium and WebKit checks on Linux before allocating a Mac for Xcode. It runs on relevant pull requests and can be started manually. It does not sign, upload or distribute the app.
 
