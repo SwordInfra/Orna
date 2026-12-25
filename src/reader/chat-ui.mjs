@@ -9,7 +9,7 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
   const input=$('chat-input'),send=$('chat-send'),stop=$('chat-stop'),quoteBox=$('chat-quote');
   const feedback=$('chat-feedback'),status=$('chat-status'),settings=$('chat-settings'),retry=$('chat-retry');
   const layout=installChatWindow(document,signal),history=[];
-  let pending=null,failedTurn=null,quote=null,initialized=false;
+  let pending=null,failedTurn=null,quote=null,initialized=false,markdown;
   function focus(){input.focus({preventScroll:true});}
   function feedbackText(text='',canRetry=false,canConfigure=false){
     feedback.hidden=!text;status.textContent=text;
@@ -19,8 +19,7 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
     const sending=Boolean(pending&&initialized);
     send.hidden=sending;stop.hidden=!sending;
     send.disabled=Boolean(pending)||!initialized||!input.value.trim()||quote?.text.length>12000;
-    input.style.height='auto';
-    input.style.height=Math.max(52,Math.min(input.scrollHeight,148))+'px';
+    layout.fitInput();
     empty.hidden=log.childElementCount>0;log.hidden=!empty.hidden;
   }
   function pageLabel(item){
@@ -39,7 +38,7 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
     node.textContent=text;log.append(node);
     return node;
   }
-  function startReply(turn){
+  function startReply(turn,signal){
     const question=bubble('question',turn.question);
     if(turn.quote){
       const citation=document.createElement('blockquote');
@@ -48,7 +47,24 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
     }
     const answer=bubble('answer','');
     log.hidden=false;log.scrollTop=log.scrollHeight;
-    return {question,answer};
+    let buffer='',timer;
+    const clear=()=>win.clearTimeout(timer);
+    signal.addEventListener('abort',clear,{once:true});
+    async function paint(text){
+      const render=await markdown;
+      if(signal.aborted)return;
+      const follow=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+      try{render(answer,text);}catch{answer.textContent=text;}
+      if(follow)log.scrollTop=log.scrollHeight;
+    }
+    return {question,answer,
+      append(delta){
+        buffer+=delta;
+        // Batch token-sized deltas. A split delimiter can change an earlier block.
+        if(!timer)timer=win.setTimeout(()=>{timer=null;void paint(buffer);},80);
+      },
+      finish(text){clear();return paint(text);}
+    };
   }
   function cancel(){
     if(!pending)return;
@@ -69,7 +85,7 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
     if(!initial&&(!question||turn.quote?.text.length>12000))return;
     failedTurn=null;
     const controller=new win.AbortController(),requestSignal=controller.signal;
-    const reply=initial?null:startReply(turn);
+    const reply=initial?null:startReply(turn,requestSignal);
     pending={controller,reply,turn};
     if(!initial&&(!repeat||input.value.trim()===question&&quote===turn.quote)){input.value='';setQuote(null);}
     feedbackText(t(initial?'正在读取文档…':'正在思考…'));controls();
@@ -84,13 +100,12 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
         // The first request produces a private reading note. Never render its
         // text, the source URL or automatically extracted PDF content.
         if(!reply||requestSignal.aborted)return;
-        const follow=log.scrollHeight-log.scrollTop-log.clientHeight<60;
         feedbackText();
-        reply.answer.append(delta);
-        if(follow)log.scrollTop=log.scrollHeight;
+        reply.append(delta);
       }});
       requestSignal.throwIfAborted();
-      if(reply)reply.answer.textContent=answer;
+      if(reply)await reply.finish(answer);
+      requestSignal.throwIfAborted();
       history.push({...turn,answer});
       if(history.length>10)history.shift();
       pending=null;initialized=true;
@@ -108,6 +123,8 @@ export function installChatUI({document,signal,pdf,url,getPage,getLanguage,isAct
   }
   function open(){
     if(signal.aborted)return;
+    // Keep the Markdown, math and syntax libraries off the PDF opening path.
+    markdown??=import('./chat-markdown.mjs').then(m=>m.renderAnswer,()=>((node,text)=>{node.textContent=text;}));
     beforeOpen?.();
     panel.hidden=false;toggle.setAttribute('aria-expanded','true');layout.fit();
     controls();focus();

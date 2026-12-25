@@ -423,7 +423,8 @@ try{
       return {onMessage:{addListener:fn=>{receive=fn;}},onDisconnect:{addListener(){}},disconnect(){},
         postMessage({messages}){
           window.chatCalls.push(messages);
-          receive({delta:window.chatCalls.length===1?'Private reading note':'Fixture answer'});
+          if(window.chatCalls.length===1)receive({delta:'Private reading note'});
+          else {receive({delta:'**Fixture '});receive({delta:'answer**'});}
           receive({done:true});
         }};
     };
@@ -436,10 +437,16 @@ try{
   assert.ok(await read("window.chatCalls[0][0].content.includes('Orna Reader page 3')"));
   assert.doesNotMatch(await read("document.querySelector('#chat-panel').textContent"),/Private reading note|Orna Reader page 3/);
   await read("document.querySelector('#chat-input').value='Explain this';document.querySelector('#chat-compose').requestSubmit()");
-  await wait(()=>read("document.querySelector('#chat-log').textContent.includes('Fixture answer')"),'chat answer');
+  await wait(()=>read("document.querySelector('#chat-log .chat-answer strong')?.textContent==='Fixture answer'"),'rendered Markdown answer');
   assert.ok(await read("window.chatCalls[1].at(-1).content.includes('Quoted PDF text (pages 3–3)')"));
-  await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-pin').click()");
-  assert.equal(await read("document.querySelector('#chat-panel').dataset.pinned"),'true');
+  await read("document.querySelector('#chat-pop').click()");
+  assert.deepEqual(await read(`(()=>{
+    const chat=document.querySelector('#chat-panel'),scroller=document.querySelector('#scroller');
+    scroller.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    scroller.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    scroller.dispatchEvent(new Event('scroll'));
+    return [chat.hidden,getComputedStyle(chat).position,!!document.querySelector('#chat-pin')];
+  })()`),[false,'fixed',false]);
   await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-close').click()");
   assert.equal(await read('window.chatCalls.length'),2);
   await wait(()=>read("!!document.querySelector('.pdf-page[data-page=\"3\"][data-rendered=true] .textLayer span')"),'restore text layer after chat');
