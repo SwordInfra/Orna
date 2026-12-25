@@ -25,12 +25,12 @@ try{
     ignoreDefaultArgs:['--disable-extensions']});
   const page=await context.newPage();
   await page.goto('chrome-extension://'+id+'/index.html');
-  // The same fixture must read the old shared payload, a scoped legacy
-  // library, and its authoritative post-upgrade contents without a reload.
-  assert.equal(await page.evaluate(async()=>{
+  // This isolated fixture has no worker. It must deny unscoped access
+  // before the test initializes the same account layout as the extension.
+  await assert.rejects(page.evaluate(async()=>{
     const {storage}=await import('/src/_test-library-access.mjs');
-    return await storage()===chrome.storage.local;
-  }),true);
+    await storage();
+  }),/Account library layout not initialized/);
   const result=await page.evaluate(async()=>{
     const {openLibraryDatabase,createIndexedLibrary}=await import('/src/indexeddb-library.mjs');
     const {initializeAccountLibraries,openAccountLibrary,libraryStorageKey}=await import('/src/account-library-storage.mjs');
