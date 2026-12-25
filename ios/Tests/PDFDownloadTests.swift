@@ -94,14 +94,15 @@ private struct HangingResponse {
             #endif
             var request = [UInt8](repeating: 0, count: 8192)
             guard Self.readable(client), recv(client, &request, request.count, 0) > 0 else { return }
-            let length = knownLength ? "Content-Length: 9\r\n" : ""
+            // Darwin may withhold the response callback until some bytes
+            // arrive. Supply a prefix smaller than the known-length budget
+            // and keep the connection open. Only the header can reject it.
+            let length = knownLength ? "Content-Length: 1048577\r\n" : ""
             let headers = "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nX-Content-Type-Options: nosniff\r\n" +
                           "Connection: close\r\n" + length + "\r\n"
             var response = Data(headers.utf8)
-            if !knownLength {
-                response.append(Data("%PDF-1.7".utf8))
-                response.append(Data(count: 8192))
-            }
+            response.append(Data("%PDF-1.7".utf8))
+            response.append(Data(count: 8192))
             response.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
@@ -138,14 +139,18 @@ final class PDFDownloadTests: XCTestCase {
         let base = try server?.url ?? XCTUnwrap(URL(string: "https://example.org/"))
         let request = URLRequest(url: base.appendingPathComponent(path))
         return try await PDFDownload.fetch(request, cloud: cloud, configuration: config, directory: folder,
-                                            limit: path == "cancel" ? 1_048_576 : 8, progress: progress)
+                                            limit: path == "cancel" || path == "known" ? 1_048_576 : 8, progress: progress)
     }
 
     func testStopsWithAndWithoutAnAnnouncedLength() async throws {
         for name in ["known", "unknown", "understated"] {
             let server = name == "understated" ? nil : try HangingResponse(knownLength: name == "known")
             do {
-                let transfer = Task { try await fetch(name, server: server) }
+                let transfer = Task {
+                    try await fetch(name, server: server) { _, _ in
+                        if name == "known" { XCTFail("Started writing a declared oversized file") }
+                    }
+                }
                 let timeout = Task {
                     try await Task.sleep(for: .seconds(3))
                     transfer.cancel()
