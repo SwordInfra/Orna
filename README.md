@@ -37,7 +37,11 @@ The **最近浏览** (Recently Browsed) section is intentionally deferred. Readi
 
 ## AI Chat in Orna Reader
 
-Configure a model and API key under [Reader → AI model](https://swordlab.dev/console/orna/reading/#ai-model). Translation and AI Chat share these settings. Select **AI Chat** in the toolbar to open the right panel, or select PDF text and choose **AI Chat** to attach an editable question to a removable quotation. Pop out the panel to move it within the Reader, pin its position while scrolling, or dock it again. Enter sends a question and Shift+Enter adds a line.
+Configure a model and API key under [Reader → AI model](https://swordlab.dev/console/orna/reading/#ai-model). Translation and AI Chat share these settings. Select **AI Chat** in the toolbar to open the right panel, or select PDF text and choose **AI Chat** to attach an editable question to a removable quotation. Enter sends a question and Shift+Enter adds a line.
+
+- Pop out the panel to keep it above the PDF as you scroll. Drag the title bar to move it and any edge or corner to resize it. Use the dock button to return to the sidebar.
+- In the sidebar, drag the left edge, bottom edge or bottom-left corner. The Reader remembers separate dimensions for the two layouts in the current tab. Drag the grip above the message field to change its height. Double-click the grip to restore automatic sizing or double-click a panel edge to reset its dimensions.
+- Replies display Markdown as they arrive, including headings, lists, tables, quotations, highlighted code with a copy button, and common LaTeX expressions. Your questions and selected text stay literal. Remote images show alt text only. Formatting runs locally using the packaged libraries in `vendor/chat`. To reproduce them, run `npm ci` and `node scripts/build-chat-vendor.mjs --check`.
 
 Only opening Chat starts a model request. The extension sends the provider a sanitized online source URL when available and limited page-numbered PDF.js excerpts. The initial reading note stays hidden. Follow-ups include recent turns, the question, any explicit quote and text from relevant pages, including a page named in the question. The extension never sends the PDF file, local path or cloud download link to the model. Images and scans without a text layer are not analyzed. Closing the panel stops pending work. The conversation stays in the tab until the document closes or account access ends.
 

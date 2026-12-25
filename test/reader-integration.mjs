@@ -322,7 +322,16 @@ try{
   assert.equal(await read("document.querySelector('#outline').hidden"),true);
   await wait(()=>read("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=\"true\"]')"),'outline resize keeps reading page');
 
-  await read("document.querySelector('#palette-toggle').click();document.querySelector('button[data-palette=green]').click()");
+  // The entire clickable preview, including the label, uses the actual PDF colors.
+  await read("document.querySelector('#palette-toggle').click()");
+  const tiles=await read(`[...document.querySelectorAll('#palette-grid button')].map(button=>{
+    const style=getComputedStyle(button);
+    return [button.dataset.palette,style.backgroundColor,getComputedStyle(button.lastElementChild).color,button.getAttribute('aria-pressed')];
+  })`);
+  const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
+  assert.deepEqual(tiles,Object.entries(READER_PALETTES).map(([key,colors])=>
+    [key,rgb(colors.paper),rgb(colors.pageInk),String(key===initial.palette)]));
+  await read("document.querySelector('button[data-palette=green]').click()");
   const themed=await wait(async()=>{const s=await state();return s.palette==='green'&&s.rendered&&s;},'whole page palette');
   assert.equal(themed.toolbar,initial.toolbar);
   assert.equal(await read("getComputedStyle(document.querySelector('#workspace')).backgroundColor"),'rgb(212, 226, 204)');
@@ -461,7 +470,8 @@ try{
       return {onMessage:{addListener:fn=>{receive=fn;}},onDisconnect:{addListener(){}},disconnect(){},
         postMessage({messages}){
           window.chatCalls.push(messages);
-          receive({delta:window.chatCalls.length===1?'Private reading note':'Fixture answer'});
+          if(window.chatCalls.length===1)receive({delta:'Private reading note'});
+          else {receive({delta:'**Fixture '});receive({delta:'answer**'});}
           receive({done:true});
         }};
     };
@@ -474,10 +484,16 @@ try{
   assert.ok(await read("window.chatCalls[0][0].content.includes('Orna Reader page 3')"));
   assert.doesNotMatch(await read("document.querySelector('#chat-panel').textContent"),/Private reading note|Orna Reader page 3/);
   await read("document.querySelector('#chat-input').value='Explain this';document.querySelector('#chat-compose').requestSubmit()");
-  await wait(()=>read("document.querySelector('#chat-log').textContent.includes('Fixture answer')"),'chat answer');
+  await wait(()=>read("document.querySelector('#chat-log .chat-answer strong')?.textContent==='Fixture answer'"),'rendered Markdown answer');
   assert.ok(await read("window.chatCalls[1].at(-1).content.includes('Quoted PDF text (pages 3–3)')"));
-  await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-pin').click()");
-  assert.equal(await read("document.querySelector('#chat-panel').dataset.pinned"),'true');
+  await read("document.querySelector('#chat-pop').click()");
+  assert.deepEqual(await read(`(()=>{
+    const chat=document.querySelector('#chat-panel'),scroller=document.querySelector('#scroller');
+    scroller.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    scroller.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    scroller.dispatchEvent(new Event('scroll'));
+    return [chat.hidden,getComputedStyle(chat).position,!!document.querySelector('#chat-pin')];
+  })()`),[false,'fixed',false]);
   await read("document.querySelector('#chat-pop').click();document.querySelector('#chat-close').click()");
   assert.equal(await read('window.chatCalls.length'),2);
   await wait(()=>read("!!document.querySelector('.pdf-page[data-page=\"3\"][data-rendered=true] .textLayer span')"),'restore text layer after chat');
