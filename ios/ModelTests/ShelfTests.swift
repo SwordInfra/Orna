@@ -95,3 +95,36 @@ extension ModelTests {
         await model.signOut()
     }
 }
+
+extension ModelTests {
+    static func shelfScope() async throws {
+        let server = Fixture(), model = server.model()
+        let first = "library?after=0", since = "library?after=9&since=100"
+        var snapshot = try page(100, records: [row("book")])
+        snapshot.shelfScope = "export"
+        server.pages[first] = snapshot
+        server.shelfVersion = 100
+        server.shelfScope = "library"
+        snapshot.shelfScope = "library"
+        server.pages[since + "&scope=export"] = snapshot
+        await model.start()
+        await model.heartbeat()
+        check(server.paths == [first, "heartbeat", since + "&scope=export"],
+              "an equal number in a different version scope must still refresh the shelf")
+
+        var delta = try page(101, delta: true, hints: #"[{"key":"pos-book","revision":2}]"#)
+        delta.shelfScope = "library"
+        server.pages[since + "&scope=library"] = delta
+        let lookup = "library?key=book"
+        var latest = try page(101, records: [row("book", page: 44, revision: 2)])
+        latest.shelfScope = "export"
+        server.pages[lookup] = latest
+        latest.shelfScope = "library"
+        server.pages[first] = latest
+        server.paths = []
+        await model.refresh()
+        check(server.paths == [since + "&scope=library", lookup, first],
+              "a changed scope during a progress lookup requires a fresh snapshot")
+        await model.signOut()
+    }
+}

@@ -67,13 +67,19 @@ struct AccountSheet: View {
 
     private var cloudStatus: String {
         if model.busy { return "同步中…" }
-        if model.errorMessage != nil { return "同步失败" }
+        if model.syncFailure != nil { return "进度未能同步" }
         if model.syncPending { return "进度待同步" }
+        if model.errorMessage != nil { return "请重试同步" }
         return "已同步"
     }
 
+    private var cloudIcon: String {
+        if model.syncFailure != nil || model.errorMessage != nil { return "exclamationmark.icloud" }
+        return model.syncPending ? "icloud.and.arrow.up" : "checkmark.icloud"
+    }
+
     var body: some View {
-        ShelfSheet(title: "我的账号", height: 390) {
+        ShelfSheet(title: "我的账号", height: model.syncFailure == nil ? 390 : 458) {
             if let user = model.user {
                 identity(user)
             }
@@ -82,7 +88,7 @@ struct AccountSheet: View {
                 Task { await model.refresh() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: model.syncPending ? "icloud.and.arrow.up" : "checkmark.icloud")
+                    Image(systemName: cloudIcon)
                         .foregroundStyle(OrnaStyle.purple)
                     Text("Orna Cloud")
                     Spacer()
@@ -94,7 +100,7 @@ struct AccountSheet: View {
             }
             .disabled(model.busy)
             .accessibilityHint("重新同步书架")
-            if let error = model.errorMessage {
+            if let error = model.syncFailure ?? model.errorMessage {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -150,7 +156,7 @@ struct SignOutButton: View {
 
     var body: some View {
         Button("退出登录") {
-            if model.syncPending { confirmSignOut = true } else { signOut() }
+            if model.syncPending || model.syncFailure != nil { confirmSignOut = true } else { signOut() }
         }
         .frame(minHeight: 44)
         .foregroundStyle(OrnaStyle.purple)
@@ -197,7 +203,7 @@ struct OrderSheet: View {
 
 struct BlockedBookSheet: View {
     let book: Book
-    let retry: () -> Void
+    let retry: (Book.Source) -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var status: String {
@@ -223,8 +229,10 @@ struct BlockedBookSheet: View {
     }
 
     var body: some View {
-        let canRetry = book.sourceFailure?.canRetry == true && !book.sources.isEmpty
-        ShelfSheet(title: nil, height: canRetry ? 380 : 320) {
+        let alternate = book.alternateSource
+        let current: Book.Source? = book.sourceFailure.flatMap { $0.canRetry && book.sources.contains($0.source) ? $0.source : nil }
+        let canRetry = alternate != nil || current != nil
+        ShelfSheet(title: nil, height: canRetry ? 390 : 320) {
             Image(systemName: book.local && !canRetry ? "lock" : "exclamationmark.icloud")
                 .font(.title2)
                 .foregroundStyle(OrnaStyle.purple)
@@ -241,16 +249,26 @@ struct BlockedBookSheet: View {
             .foregroundStyle(OrnaStyle.muted)
             .font(.subheadline)
             .lineSpacing(4)
-            if canRetry {
-                Button("重新尝试") {
-                    retry()
+            if let preferred = alternate ?? current {
+                let title = preferred == .cloud ? "尝试云端副本" : "尝试原链接"
+                Button(alternate == nil ? "重新尝试" : title) {
+                    retry(preferred)
                     dismiss()
                 }
                 .buttonStyle(OrnaActionStyle())
                 .padding(.top, 8)
-                Button("返回书架") { dismiss() }
-                    .foregroundStyle(OrnaStyle.purple)
-                    .frame(minHeight: 44)
+                HStack(spacing: 24) {
+                    if alternate != nil, let current {
+                        Button("重试当前来源") {
+                            retry(current)
+                            dismiss()
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    Button("返回书架") { dismiss() }
+                        .frame(minHeight: 44)
+                }
+                .foregroundStyle(OrnaStyle.purple)
             } else {
                 Button("知道了") { dismiss() }
                     .buttonStyle(OrnaActionStyle())

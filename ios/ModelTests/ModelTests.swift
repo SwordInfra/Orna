@@ -192,6 +192,15 @@ import Foundation
     }
 
     static func main() async throws {
+        await admissionFailures()
+        await staleRejection()
+        await changedFileDuringRejection()
+        await rotationDuringDownload()
+        await revokedDownload()
+        await rejectedProgress()
+        await temporaryRecoveryBoundaries()
+        await alternateSource()
+        try await shelfScope()
         try await unfinishedShelf()
         try await incrementalShelf()
         await sourceErrors()

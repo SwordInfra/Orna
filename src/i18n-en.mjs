@@ -475,7 +475,6 @@ export const EN = Object.freeze({
   "最近阅读 {0}": "Last read {0}",
   "删除「{0}」的阅读记录？这不会删除原网页或 PDF 文件。": "Delete the reading record for “{0}”? The original webpage or PDF will not be deleted.",
   "显示 {0}–{1} 条，共 {2} 条": "Showing {0}–{1} of {2}",
-  "第 {0} 页": "Page {0}",
   "封面渲染进程尚未就绪": "Cover renderer is not ready",
   "第一页封面渲染失败": "First-page cover rendering failed",
   "PDF 下载停滞超时": "PDF download stalled",

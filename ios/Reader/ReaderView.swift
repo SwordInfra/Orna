@@ -46,7 +46,8 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
-    func makeWebView(coordinator: Coordinator, handshakeTimeout: Duration = .seconds(15)) -> WKWebView {
+    func makeWebView(coordinator: Coordinator, handshakeTimeout: Duration = .seconds(15),
+                     navigationTimeout: Duration = .seconds(20)) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(coordinator, forURLScheme: "orna")
@@ -59,7 +60,7 @@ struct ReaderView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
         coordinator.host = web
-        coordinator.expectOpen(within: handshakeTimeout)
+        coordinator.expectOpen(within: handshakeTimeout, navigationTimeout: navigationTimeout)
         web.load(URLRequest(url: Coordinator.startURL))
         return web
     }
@@ -91,14 +92,28 @@ struct ReaderView: UIViewRepresentable {
         private var failed = false
         private var receivedThumbnail = false
         private var handshake: Task<Void, Never>?
+        private var bridgeTimeout: Duration?
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
 
         init(_ reader: ReaderView) { self.reader = reader }
 
-        // A successful HTML navigation doesn't guarantee reader.js installed
-        // its back button. Only time the bridge, never PDF parsing or passwords.
-        func expectOpen(within timeout: Duration) {
+        // A cold WebKit process can consume most of the launch time before
+        // reader.js gets to run. Give the bridge one bounded window after
+        // the local HTML commits. Neither deadline covers PDF parsing.
+        func expectOpen(within timeout: Duration, navigationTimeout: Duration) {
+            bridgeTimeout = timeout
+            armDeadline(navigationTimeout)
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            guard webView === host, !closed, let timeout = bridgeTimeout else { return }
+            bridgeTimeout = nil
+            armDeadline(timeout)
+        }
+
+        private func armDeadline(_ timeout: Duration) {
+            handshake?.cancel()
             handshake = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: timeout) } catch { return }
                 guard !Task.isCancelled else { return }
@@ -107,6 +122,7 @@ struct ReaderView: UIViewRepresentable {
         }
 
         private func cancelHandshake() {
+            bridgeTimeout = nil
             handshake?.cancel()
             handshake = nil
         }

@@ -42,6 +42,7 @@ final class MobileModel: ObservableObject {
     @Published private(set) var hasSavedSession = false
     @Published private(set) var document: ReadingDocument?
     @Published private(set) var syncPending = false
+    @Published private(set) var syncFailure: String?
     @Published var errorMessage: String?
     @Published var accessDenied = false
     @Published private(set) var starting = true
@@ -64,11 +65,23 @@ final class MobileModel: ObservableObject {
     private var confirmed: [String: Book] = [:]
     private var opening: Task<Void, Never>?
     private var openingSource: Book.Source?
+    private var readerPageCount: Int?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
     private var covers = NSCache<NSString, UIImage>()
     private var activeID: String? { session?.credential.deviceId }
-    private var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
+    private let clock: () -> Date
+    private var now: Int { Int(clock().timeIntervalSince1970 * 1000) }
+
+    init(clock: @escaping () -> Date = Date.init) { self.clock = clock }
+
+    private func updateSyncStatus() {
+        syncPending = session?.pending.entries.isEmpty == false
+        guard let failure = session?.latestFailure else { syncFailure = nil; return }
+        let title = confirmed[failure.change.key].map { "《\($0.title)》" } ?? ""
+        let reason = failure.countMismatch ? "文件页数与云端不符" : "云端未接受这次进度"
+        syncFailure = "\(title)第 \(failure.change.page) 页未同步。\(reason)，请核对文件后重新翻页。"
+    }
 
     func start() async {
         guard !started else { return }
@@ -87,7 +100,7 @@ final class MobileModel: ObservableObject {
             do {
                 session = try Vault.load()
                 hasSavedSession = session != nil
-                syncPending = session?.pending.entries.isEmpty == false
+                updateSyncStatus()
             } catch {
                 // An inaccessible Keychain is not an empty one. Do not let a
                 // login overwrite an account or queue we couldn't inspect.
@@ -137,7 +150,7 @@ final class MobileModel: ObservableObject {
             }
             session = saved
             hasSavedSession = true
-            syncPending = !saved.pending.entries.isEmpty
+            updateSyncStatus()
             busy = false
             await refresh()
         } catch {
@@ -149,7 +162,7 @@ final class MobileModel: ObservableObject {
         }
     }
 
-    private func lock() {
+    private func lock(keepingSession: Bool = false) {
         epoch = UUID()
         expiry?.cancel()
         checking = false
@@ -162,11 +175,11 @@ final class MobileModel: ObservableObject {
         cancelOpening()
         if let file = document?.file { try? FileManager.default.removeItem(at: file) }
         document = nil
-        session = nil
-        hasSavedSession = false
+        readerPageCount = nil
+        if !keepingSession { session = nil }
+        hasSavedSession = session != nil
         service = MobileService()
         covers.removeAllObjects()
-        syncPending = false
         user = nil
         plan = ""
         access = nil
@@ -174,6 +187,7 @@ final class MobileModel: ObservableObject {
         previewVersions.removeAll()
         initialPreview = []
         confirmed = [:]
+        updateSyncStatus()
         books = []
         busy = false
         shielded = false
@@ -201,7 +215,11 @@ final class MobileModel: ObservableObject {
         guard generation == epoch, !(error is CancellationError),
               (error as? URLError)?.code != .cancelled else { return }
         let issue = error as? ServiceError
-        if issue?.blocked == true {
+        if issue?.temporaryRestriction == true {
+            // Revoke local access and all outstanding work, but keep the
+            // scoped observations and rotation proposal for reconnection.
+            lock(keepingSession: true)
+        } else if issue?.blocked == true {
             let old = session
             let client = service
             lock()
@@ -249,8 +267,27 @@ final class MobileModel: ObservableObject {
 
     private func persist() throws {
         guard let session else { return }
-        syncPending = !session.pending.entries.isEmpty
+        updateSyncStatus()
         try Vault.store(session)
+    }
+
+    // Rotation invalidates the previous token immediately. A late denial
+    // can also come from the transaction's device check on a progress write.
+    private func authorized<T>(_ generation: UUID, _ request: (Credential) async throws -> T) async throws -> T {
+        for attempt in 0...1 {
+            let auth = try await credential(generation)
+            try Task.checkCancellation()
+            guard generation == epoch else { throw CancellationError() }
+            do {
+                return try await request(auth)
+            } catch let issue as ServiceError where issue.error == "sign_in_required" || issue.error == "record_unavailable" {
+                guard generation == epoch, let saved = session else { throw CancellationError() }
+                guard saved.credential.accessToken != auth.accessToken || saved.rotation != nil || rotation != nil ||
+                      auth.expiresAt <= now else { throw issue }
+                guard attempt == 0 else { throw CancellationError() }
+            }
+        }
+        throw CancellationError()
     }
 
     private func validate(_ page: LibraryPage, _ auth: Credential, _ generation: UUID, _ version: UUID) throws {
@@ -306,7 +343,7 @@ final class MobileModel: ObservableObject {
         guard var saved = session else { throw CancellationError() }
         let previous = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
         confirmed = results.mapValues(mergingProgress)
-        saved.pending.reconcile(Array(confirmed.values))
+        saved.reconcile(confirmed)
         session = saved
         books = confirmed.values.map {
             saved.pending.overlay($0).retainingDetails(from: previous[$0.id])
@@ -315,11 +352,12 @@ final class MobileModel: ObservableObject {
     }
 
     private func libraryPage(_ path: String, _ generation: UUID) async throws -> LibraryPage {
-        let auth = try await credential(generation)
-        let version = accessVersion
-        let page: LibraryPage = try await service.call(path, token: auth.accessToken)
-        try validate(page, auth, generation, version)
-        return page
+        try await authorized(generation) { auth in
+            let version = accessVersion
+            let page: LibraryPage = try await service.call(path, token: auth.accessToken)
+            try validate(page, auth, generation, version)
+            return page
+        }
     }
 
     private func incremental(_ page: LibraryPage, from base: ShelfCheckpoint,
@@ -334,6 +372,7 @@ final class MobileModel: ObservableObject {
             if old.row.revision == revision { continue }
             let latest = try await libraryPage("library?key=\(id)", generation)
             guard version == accessVersion, latest.shelfVersion == page.shelfVersion,
+                  latest.shelfScope == page.shelfScope,
                   let book = latest.books.first, book.id == id, book.createdAt == old.createdAt,
                   book.row.revision == revision else { return nil }
             results[id] = book
@@ -427,31 +466,33 @@ final class MobileModel: ObservableObject {
     }
 
     func cover(_ book: Book) async -> UIImage? {
-        guard let auth = session?.credential, canShowCover(book) else { return nil }
+        guard session != nil, canShowCover(book) else { return nil }
         let generation = epoch
         let version = accessVersion
         let key = coverKey(book)
         if let image = covers.object(forKey: key) { return image }
         guard book.hasCover else { return nil }
         do {
-            let token = try await credential(generation)
-            let data = try await service.cover(book, token)
+            let data = try await authorized(generation) { auth in
+                guard accessVersion == version, canShowCover(book) else { throw CancellationError() }
+                return try await service.cover(book, auth)
+            }
             guard epoch == generation, accessVersion == version, canShowCover(book),
                   !Task.isCancelled, let image = UIImage(data: data) else { return nil }
             covers.setObject(image, forKey: key, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
             return image
         } catch {
-            if session?.credential.accessToken == auth.accessToken { fail(error, generation, quiet: true) }
+            fail(error, generation, quiet: true)
             return nil
         }
     }
 
-    func open(_ book: Book) async {
+    func open(_ book: Book, preferredSource: Book.Source? = nil) async {
         guard user != nil, !busy, !shielded, foreground, openingID == nil, document == nil,
               confirmed[book.id]?.createdAt == book.createdAt else { return }
         openingID = book.id
         let generation = epoch
-        let task = Task { await performOpen(book, generation: generation) }
+        let task = Task { await performOpen(book, preferredSource: preferredSource, generation: generation) }
         opening = task
         await withTaskCancellationHandler {
             await task.value
@@ -475,36 +516,44 @@ final class MobileModel: ObservableObject {
         downloadTotal = nil
     }
 
-    private func performOpen(_ book: Book, generation: UUID) async {
+    private func installBook(_ book: Book, from page: LibraryPage) throws -> Book {
+        guard let i = books.firstIndex(where: { $0.id == book.id && $0.createdAt == book.createdAt })
+        else { throw ServiceError("record_unavailable") }
+        guard let latest = page.books.first(where: { $0.id == book.id && $0.createdAt == book.createdAt }) else {
+            books.remove(at: i)
+            confirmed.removeValue(forKey: book.id)
+            session?.discard(book.id)
+            try persist()
+            throw ServiceError("record_unavailable")
+        }
+        let accepted = mergingProgress(latest)
+        confirmed[book.id] = accepted
+        session?.reconsiderFailure(for: accepted)
+        if accepted.sources.isEmpty || session?.pending.entries[book.id]?.createdAt != accepted.createdAt {
+            session?.pending.discard(book.id)
+        } else if let p = accepted.page {
+            session?.pending.merge(book.id, remote: .init(page: p, revision: accepted.row.revision, operationAt: accepted.operationAt))
+        }
+        let current = (session?.pending.overlay(accepted) ?? accepted).retainingDetails(from: books[i])
+        books[i] = current
+        try persist()
+        return current
+    }
+
+    private func performOpen(_ book: Book, preferredSource: Book.Source?, generation: UUID) async {
         do {
             await sender?.value
             try Task.checkCancellation()
-            let auth = try await credential(generation)
-            let version = accessVersion
-            let page: LibraryPage = try await service.call("library?key=\(book.id)", token: auth.accessToken)
+            let page = try await libraryPage("library?key=\(book.id)", generation)
             try Task.checkCancellation()
-            try validate(page, auth, generation, version)
-            guard let i = books.firstIndex(where: { $0.id == book.id && $0.createdAt == book.createdAt })
-            else { throw ServiceError("record_unavailable") }
-            guard let latest = page.books.first(where: { $0.id == book.id && $0.createdAt == book.createdAt }) else {
-                books.remove(at: i)
-                confirmed.removeValue(forKey: book.id)
-                session?.pending.discard(book.id)
-                try persist()
-                throw ServiceError("record_unavailable")
-            }
-            let accepted = mergingProgress(latest)
-            confirmed[book.id] = accepted
-            if accepted.sources.isEmpty || session?.pending.entries[book.id]?.createdAt != accepted.createdAt {
-                session?.pending.discard(book.id)
-            } else if let p = accepted.page {
-                session?.pending.merge(book.id, remote: .init(page: p, revision: accepted.row.revision, operationAt: accepted.operationAt))
-            }
-            let current = (session?.pending.overlay(accepted) ?? accepted).retainingDetails(from: books[i])
-            books[i] = current
-            try persist()
+            guard generation == epoch else { return }
+            let current = try installBook(book, from: page)
             guard !current.sources.isEmpty else { errorMessage = current.unavailableReason; return }
-            for source in current.sources {
+            // A deliberate retry must never fall back to the copy that failed
+            // to parse, nor use a URL that is no longer authorized.
+            let sources = current.sources.filter { preferredSource == nil || preferredSource == $0 }
+            guard !sources.isEmpty else { throw ServiceError("record_unavailable") }
+            for source in sources {
                 try Task.checkCancellation()
                 guard foreground, !shielded, generation == epoch, confirmed[book.id]?.sources.contains(source) == true
                 else { return }
@@ -514,11 +563,16 @@ final class MobileModel: ObservableObject {
                 downloadedBytes = 0
                 downloadTotal = nil
                 do {
-                    let file = try await service.pdf(source, book: current, session: auth) { [weak self] count, total in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.downloadID == id, count >= self.downloadedBytes else { return }
-                            self.downloadedBytes = count
-                            self.downloadTotal = total
+                    let file = try await authorized(generation) { auth in
+                        guard downloadID == id, confirmed[book.id]?.sources.contains(source) == true else {
+                            throw CancellationError()
+                        }
+                        return try await service.pdf(source, book: current, session: auth) { [weak self] count, total in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.downloadID == id, count >= self.downloadedBytes else { return }
+                                self.downloadedBytes = count
+                                self.downloadTotal = total
+                            }
                         }
                     }
                     // Access and the acknowledged page may both have changed
@@ -534,10 +588,12 @@ final class MobileModel: ObservableObject {
                     return
                 } catch let error as ServiceError where error.blocked || error.error == "record_unavailable" {
                     throw error
+                } catch is CancellationError {
+                    return
                 } catch {
                     guard generation == epoch, downloadID == id, !Task.isCancelled,
                           let index = books.firstIndex(where: { $0.canResume(current) }) else { return }
-                    if source == current.sources.last {
+                    if source == sources.last {
                         let failure = Book.SourceFailure(source: source, error: error)
                         books[index].sourceFailure = failure
                         errorMessage = failure.detail
@@ -554,6 +610,7 @@ final class MobileModel: ObservableObject {
               let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }) else { return }
         books[i].author = author
         books[i].row.pageCount = pages
+        readerPageCount = pages
     }
 
     func chapter(_ title: String, page: Int, file: URL) {
@@ -565,15 +622,15 @@ final class MobileModel: ObservableObject {
 
     func observe(_ page: Int, file: URL) {
         guard foreground, !shielded, let document, document.file == file,
+              let accepted = confirmed[document.book.id],
               let index = books.firstIndex(where: {
                   $0.id == document.book.id && $0.createdAt == document.book.createdAt
               }), var saved = session else { return }
-        let book = books[index]
-        guard page != book.page else { return }
-        saved.pending.capture(book, page: page, at: now)
-        guard saved.pending.entries[book.id]?.page == page else { return }
+        var book = books[index]
+        if let readerPageCount { book.row.pageCount = readerPageCount }
+        guard saved.capture(book, page: page, at: now, confirmed: accepted) else { return }
         session = saved
-        books[index] = saved.pending.overlay(book)
+        if saved.pending.entries[book.id] != nil { books[index] = saved.pending.overlay(book) }
         do { try persist() } catch { fail(error, epoch); return }
         guard debounce == nil else { return }
         debounce = Task { [weak self] in
@@ -586,9 +643,33 @@ final class MobileModel: ObservableObject {
     func closeDocument() {
         guard let file = document?.file else { return }
         document = nil
+        readerPageCount = nil
         try? FileManager.default.removeItem(at: file)
         books.sort(by: Book.recent)
         sendPending()
+    }
+
+    private func rejectedPage(_ change: Change, code: String, generation: UUID) async throws {
+        guard let book = confirmed[change.key], book.createdAt == change.createdAt,
+              let index = books.firstIndex(where: { $0.id == change.key }) else { return }
+        // Move just this observation out of the send queue before suspending.
+        // A later page turn can supersede it even during the metadata lookup.
+        if session?.pending.entries[change.key]?.mutationId == change.mutationId {
+            let mismatch = code == "page_count_mismatch" || book.pageCount.map { change.page > $0 } == true
+            session?.reject(change, book: book, countMismatch: mismatch)
+            books[index] = book.retainingDetails(from: books[index])
+            try persist()
+        }
+        let page = try await libraryPage("library?key=\(book.id)", generation)
+        guard generation == epoch else { return }
+        let latest = page.books.first { $0.canResume(book) }
+        if latest == nil || latest?.row.fileVersion != book.row.fileVersion {
+            // A fresh identity check (not the stale error) invalidates turns
+            // made on a PDF that was removed or replaced during the write.
+            session?.discard(book.id)
+            if document?.book.id == book.id { closeDocument() }
+        }
+        _ = try installBook(book, from: page)
     }
 
     private func sendPending() {
@@ -603,9 +684,13 @@ final class MobileModel: ObservableObject {
                   let change = session?.pending.entries.values.first(where: { attempts[$0.key, default: 0] < 2 }) {
                 attempts[change.key, default: 0] += 1
                 do {
-                    let auth = try await credential(generation)
-                    let response: ProgressResult = try await service.call("progress", token: auth.accessToken,
-                        version: auth.resetVersion, body: Wire.encode(change))
+                    let response: ProgressResult = try await authorized(generation) { auth in
+                        guard session?.pending.entries[change.key]?.mutationId == change.mutationId else {
+                            throw CancellationError()
+                        }
+                        return try await service.call("progress", token: auth.accessToken,
+                            version: auth.resetVersion, body: Wire.encode(change))
+                    }
                     guard generation == epoch, let remote = response.record,
                           ["applied", "conflict"].contains(response.status),
                           let i = books.firstIndex(where: { $0.id == change.key && $0.createdAt == change.createdAt }),
@@ -621,11 +706,20 @@ final class MobileModel: ObservableObject {
                     try persist()
                 } catch {
                     guard generation == epoch else { return }
-                    let code = (error as? ServiceError)?.error
-                    if let code, ["record_unavailable", "pdf_storage_inactive", "pdf_storage_not_entitled",
-                                  "pdf_missing", "invalid_request"].contains(code) {
+                    let issue = error as? ServiceError
+                    let superseded = session?.pending.entries[change.key]?.mutationId != change.mutationId
+                    if superseded { attempts[change.key] = 0 }
+                    if let code = issue?.error, code == "invalid_request" || code == "page_count_mismatch" {
+                        do { try await rejectedPage(change, code: code, generation: generation) }
+                        catch { fail(error, generation, quiet: true); return }
+                        continue
+                    }
+                    // Admission errors still apply to the whole session.
+                    if superseded && issue?.blocked != true { continue }
+                    if let code = issue?.error, ["record_unavailable", "pdf_storage_inactive", "pdf_storage_not_entitled",
+                                                "pdf_missing"].contains(code) {
                         guard confirmed[change.key]?.createdAt == change.createdAt else { continue }
-                        session?.pending.discard(change.key)
+                        session?.discard(change.key)
                         if document?.book.id == change.key { closeDocument() }
                         if code == "record_unavailable" {
                             confirmed.removeValue(forKey: change.key)
@@ -674,15 +768,13 @@ final class MobileModel: ObservableObject {
         let generation = epoch
         defer { if generation == epoch { checking = false } }
         do {
-            let auth = try await credential(generation)
-            let version = accessVersion
             if let active = document {
-                let page: LibraryPage = try await service.call("library?key=\(active.book.id)", token: auth.accessToken)
-                try validate(page, auth, generation, version)
+                let page = try await libraryPage("library?key=\(active.book.id)", generation)
+                guard generation == epoch else { return }
                 if document?.file == active.file {
                     let latest = page.books.first { $0.canResume(active.book) }
                     if latest == nil {
-                        session?.pending.discard(active.book.id)
+                        session?.discard(active.book.id)
                         try persist()
                     }
                     if latest?.sources.contains(active.source) != true ||
@@ -691,15 +783,22 @@ final class MobileModel: ObservableObject {
                         await refresh()
                         return
                     }
+                    if session?.hasFailure(for: active.book.id) == true {
+                        _ = try installBook(active.book, from: page)
+                    }
                 }
             } else {
-                let grant: Admission = try await service.call("heartbeat", token: auth.accessToken)
+                let (auth, version, grant) = try await authorized(generation) { auth in
+                    let version = accessVersion
+                    let grant: Admission = try await service.call("heartbeat", token: auth.accessToken)
+                    return (auth, version, grant)
+                }
                 let changed = LibraryAccess(plan: grant.plan, syncLocal: grant.syncLocalPdfs,
                                             storeOnline: grant.storeOnlinePdfs ?? access?.storeOnline,
                                             cloudFirst: grant.onlinePdfPreference.map { $0 == "cloud" } ?? access?.cloudFirst ?? false)
                 try validateAccess(changed, reset: grant.resetVersion, auth: auth, generation: generation, version: version)
-                let changedShelf = grant.shelfVersion.map { $0 != checkpoint?.version }
-                    ?? (Date().timeIntervalSince(lastCatalog) >= 300)
+                let changedShelf = grant.shelfScope != checkpoint?.scope ||
+                    (grant.shelfVersion.map { $0 != checkpoint?.version } ?? (Date().timeIntervalSince(lastCatalog) >= 300))
                 if changedShelf {
                     shielded = false
                     await refresh()
