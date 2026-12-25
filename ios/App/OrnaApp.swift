@@ -12,8 +12,12 @@ struct OrnaApp: App {
             ZStack {
                 OrnaStyle.background.ignoresSafeArea()
                 Group {
-                    if model.starting {
+                    if !model.initialPreview.isEmpty {
+                        initialShelf
+                    } else if model.starting {
                         ProgressView("正在同步书架…")
+                    } else if model.user == nil && model.hasSavedSession {
+                        reconnect
                     } else if model.user == nil {
                         LoginView(model: model)
                     } else {
@@ -31,7 +35,10 @@ struct OrnaApp: App {
                                            if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
                                        },
                                        onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
-                                       onChapter: { model.chapter($0, page: $1, file: document.file) })
+                                       onChapter: { model.chapter($0, page: $1, file: document.file) },
+                                       onFailure: { model.readerFailure($0, file: document.file) },
+                                       needsThumbnail: model.needsThumbnail(document.book),
+                                       onThumbnail: { model.thumbnail($0, file: document.file) })
                                 .id(document.file)
                         }
                     }
@@ -40,17 +47,7 @@ struct OrnaApp: App {
                 .allowsHitTesting(phase == .active && !model.shielded)
                 if phase != .active || model.shielded {
                     OrnaStyle.background.ignoresSafeArea()
-                    VStack(spacing: 24) {
-                        OrnaWordmark(wide: true)
-                        if phase == .active {
-                            Text("需连接 Orna Cloud 验证设备。")
-                                .foregroundStyle(OrnaStyle.muted)
-                            Button("重新连接") { Task { await model.heartbeat() } }
-                                .buttonStyle(OrnaActionStyle())
-                            Button("退出登录") { Task { await model.signOut() } }
-                        }
-                    }
-                    .frame(maxWidth: 280)
+                    if phase == .active { reconnect } else { OrnaWordmark(wide: true) }
                 }
             }
             .tint(OrnaStyle.purple)
@@ -67,5 +64,51 @@ struct OrnaApp: App {
                 else { model.suspend() }
             }
         }
+    }
+
+    private var initialShelf: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                OrnaWordmark(wide: true)
+                ProgressView("正在同步完整书架…")
+                    .frame(maxWidth: .infinity)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 174), spacing: 22)], spacing: 24) {
+                    ForEach(model.initialPreview) { book in
+                        VStack(alignment: .leading, spacing: 10) {
+                            BookJacket(model: model, book: book)
+                            Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                            if let reason = book.unavailableReason {
+                                Text(reason).font(.caption).foregroundStyle(OrnaStyle.muted)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 900)
+        }
+        .privacySensitive()
+    }
+
+    private var reconnect: some View {
+        VStack(spacing: 22) {
+            OrnaWordmark(wide: true)
+            Text(model.errorMessage ?? "需连接 Orna Cloud 验证设备。")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(OrnaStyle.muted)
+            Button {
+                Task {
+                    if model.user == nil { await model.retrySavedSession() }
+                    else { await model.heartbeat() }
+                }
+            } label: {
+                if model.busy { ProgressView().tint(.white) }
+                else { Text("重新连接") }
+            }
+            .buttonStyle(OrnaActionStyle())
+            .disabled(model.busy)
+            SignOutButton(model: model)
+        }
+        .frame(maxWidth: 280)
     }
 }

@@ -1,0 +1,97 @@
+import Foundation
+
+extension ModelTests {
+    private static func row(_ key: String, page: Int = 42, revision: Int = 1) -> String {
+        """
+        {"key":"\(key)","progress_key":"pos-\(key)","source":"online_pdf","title":"\(key)",
+         "page":\(page),"revision":\(revision),"created_at":1,"operation_at":\(revision * 10),
+         "stored":true,"cover":false}
+        """
+    }
+
+    private static func page(_ version: Int, cursor: Int = 9, records: [String] = [], delta: Bool = false,
+                             hints: String = "[]", removed: String = "[]", changes: Int = 0,
+                             plan: String = "pro", more: Bool = false) throws -> LibraryPage {
+        try Wire.decode(LibraryPage.self, Data("""
+        {"plan":"\(plan)","sync_local_pdfs":\(plan == "pro"),"online_pdf_preference":"cloud",
+         "store_online_pdfs":true,"reset_version":1,"records":[\(records.joined(separator: ","))],
+         "next_cursor":\(cursor),"has_more":\(more),"shelf_version":\(version),"catalog_cursor":\(cursor),
+         "delta":\(delta),"catalog_changes":\(changes),"progress_hints":\(hints),"removed_keys":\(removed)}
+        """.utf8))
+    }
+
+    static func unfinishedShelf() async throws {
+        let server = Fixture(), model = server.model(pending: true)
+        server.failWrites = true
+        server.pages["library?after=0"] = try page(100, cursor: 8, records: [row("other")], more: true)
+        server.pages["library?after=8"] = try page(100, records: [row("book")])
+        server.afterSnapshot = { server.offline = true }
+        await model.start()
+        check(model.user == nil && model.initialPreview.isEmpty && Vault.saved?.pending.entries["book"]?.page == 57,
+              "an interrupted snapshot cannot remove pending pages for unseen records")
+        server.offline = false
+        server.afterSnapshot = {
+            server.afterSnapshot = {
+                check(model.initialPreview.map(\.id) == ["other"] && model.user == nil &&
+                      server.writes.isEmpty && model.syncPending, "first page is read-only while loading the rest")
+            }
+        }
+        await model.retrySavedSession()
+        check(model.initialPreview.isEmpty && model.books.count == 2 &&
+              model.books.first(where: { $0.id == "book" })?.page == 57, "publish only a reconciled complete snapshot")
+        await model.signOut()
+    }
+
+    static func incrementalShelf() async throws {
+        let server = Fixture(), model = server.model()
+        let first = "library?after=0", since100 = "library?after=9&since=100"
+        server.shelfVersion = 100
+        server.pages[first] = try page(100, records: [row("book"), row("other")])
+        server.pages[since100] = try page(100, delta: true)
+        await model.start()
+        await model.heartbeat()
+        check(server.paths == [first, "heartbeat"], "unchanged shelf still checks admission without another catalog read")
+        server.paths = []
+        await model.refresh()
+        check(server.paths == [since100] && model.books.count == 2, "unchanged pull-to-refresh retains the snapshot")
+
+        server.paths = []
+        server.shelfVersion = 101
+        server.pages[since100] = try page(101, delta: true, hints: #"[{"key":"pos-book","revision":2}]"#)
+        server.pages["library?key=book"] = try page(101, records: [row("book", page: 57, revision: 2)])
+        await model.heartbeat()
+        check(server.paths == ["heartbeat", since100, "library?key=book"] && model.books.count == 2 &&
+              model.books.first(where: { $0.id == "book" })?.page == 57,
+              "a progress-only delta looks up just the changed book")
+
+        server.paths = []
+        let remove = "library?after=9&since=101"
+        server.pages[remove] = try page(102, cursor: 10, delta: true, removed: #"["book"]"#, changes: 1)
+        await model.refresh()
+        check(server.paths == [remove] && model.books.map(\.id) == ["other"], "apply deletions without dropping unchanged rows")
+
+        server.paths = []
+        let add = "library?after=10&since=102"
+        server.pages[add] = try page(103, cursor: 11, records: [row("new")], delta: true, changes: 1)
+        await model.refresh()
+        check(server.paths == [add] && Set(model.books.map(\.id)) == ["other", "new"], "advance the catalog cursor after deletion")
+
+        server.paths = []
+        let unknown = "library?after=11&since=103"
+        server.pages[unknown] = try page(104, cursor: 11, delta: true, hints: #"[{"key":"unknown","revision":1}]"#)
+        server.pages[first] = try page(104, cursor: 11, records: [row("other", page: 31, revision: 2)])
+        await model.refresh()
+        check(server.paths == [unknown, first] && model.books.count == 1 && model.books.first?.page == 31,
+              "unaccounted changes fall back to a complete snapshot")
+
+        server.paths = []
+        server.plan = "plus"
+        server.syncLocal = false
+        server.shelfVersion = 104
+        server.pages[first] = try page(104, cursor: 11, records: [row("other", page: 31, revision: 2)], plan: "plus")
+        await model.heartbeat()
+        check(server.paths == ["heartbeat", first] && model.plan == "plus",
+              "a permission change invalidates a matching checkpoint")
+        await model.signOut()
+    }
+}

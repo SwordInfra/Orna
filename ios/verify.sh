@@ -3,7 +3,11 @@
 # or sign a distribution build. Use temporary simulators, leaving user ones alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift test --package-path ios
+# CI runs these tests in their own time-bounded step. A single worker
+# reports each test separately without competing for simulator resources.
+if [[ "${1:-}" != --app-only ]]; then
+  swift test --package-path ios --parallel --num-workers 1
+fi
 bash ios/prepare.sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
 device=''
@@ -47,15 +51,40 @@ sys.exit("Install an available simulator for " + sys.argv[1])
   read -r kind runtime <<< "$spec"
   echo "Testing $kind on $runtime"
   device=$(xcrun simctl create "Orna test $family" "$kind" "$runtime")
-  xcrun simctl bootstatus "$device" -b
-  xcrun simctl install "$device" "$app"
-  launch=$(xcrun simctl launch "$device" dev.swordlab.orna)
-  echo "$family $launch"
-  pid=${launch##*: }
-  [[ "$pid" =~ ^[0-9]+$ ]]
-  sleep 6
-  kill -0 "$pid"
-  xcrun simctl terminate "$device" dev.swordlab.orna
+  python3 - "$device" "$app" "$family" <<'PYBOOT'
+import os, subprocess, sys, time
+
+device, app, family = sys.argv[1:]
+bundle = "dev.swordlab.orna"
+
+def simctl(action, *args, timeout, capture=False):
+    print(f"{family} simctl {action} (limit {timeout}s)", flush=True)
+    return subprocess.run(["xcrun", "simctl", action, device, *args], check=True, timeout=timeout,
+                          text=True, stdout=subprocess.PIPE if capture else None)
+
+# A wedged cold simulator should not consume the whole verification job.
+# Only retry infrastructure timeouts on this temporary device. A launch
+# error, a process exit or a failed test remains a hard failure.
+for attempt in range(2):
+    try:
+        simctl("bootstatus", "-b", timeout=600 if not attempt else 240)
+        simctl("install", app, timeout=120)
+        launch = simctl("launch", bundle, timeout=90, capture=True).stdout.strip()
+        break
+    except subprocess.TimeoutExpired as failure:
+        if attempt:
+            raise
+        print(f"{failure}. Restarting temporary {family} once.", flush=True)
+        simctl("shutdown", timeout=90)
+
+print(f"{family} {launch}", flush=True)
+pid = int(launch.split(": ")[-1])
+if pid <= 0:
+    raise RuntimeError("Invalid simulator process ID")
+time.sleep(6)
+os.kill(pid, 0)
+simctl("terminate", bundle, timeout=90)
+PYBOOT
   xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO test-without-building
   xcrun simctl shutdown "$device"
