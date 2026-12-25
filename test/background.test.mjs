@@ -2,7 +2,7 @@ import {startDomainController} from './worker-controller-fixture.mjs';
 import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {directReaderUrl} from '../src/reader/route.mjs';
 
 function event() {
   const listeners = [];
@@ -19,7 +19,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   const storageWrites = [];
   const openedTabs = [];
   const focusedTabs = [], focusedWindows = [];
-  let visibleTabs;
+  let visibleTabs,liveReader;
   const renderedCovers = [];
   let offscreenOpened = false;
   let onlinePermission = false;
@@ -38,6 +38,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       session: { get: get(session), set: async patch => Object.assign(session, patch) }
     },
     alarms: { onAlarm: event(), create: async () => {} },
+    mimeHandler:{getMimeHandlerOptions:async type=>({enabled:type==='application/pdf'})},
     tabs: {
       onUpdated: event(), onActivated: event(), onRemoved: event(),
       create: async details => openedTabs.push(details),
@@ -49,6 +50,10 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
       onMessage: event(), onInstalled: event(),
       getURL: path => "chrome-extension://test/"+path,
       sendMessage: async message => {
+        if(message.namespace==='orna-reader'){
+          if(message.type==='mime-enrolled')return {accepted:message.tabId===currentTab.id};
+          if(['mime-binding','reading-sample'].includes(message.type))return liveReader?.tabId===message.tabId?liveReader:null;
+        }
         if (message.namespace === 'weblibrary-offscreen' && message.type === 'render-cover') {
           if (initialOffscreenListenerMiss) {
             initialOffscreenListenerMiss = false;
@@ -101,11 +106,15 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   await pause();
   assert.equal(local.books.length, 0, 'visiting a PDF cannot create books');
 
-  async function action(type, fields = {}) {
+  async function action(type, fields = {}, sender={}) {
     return new Promise(resolve => {
-      chrome.runtime.onMessage.emit({ namespace: 'weblibrary', type, ...fields }, {}, resolve);
+      chrome.runtime.onMessage.emit({ namespace: 'weblibrary', type, ...fields }, sender, resolve);
     });
   }
+  const readerBase=chrome.runtime.getURL('src/reader/reader.html');
+  const streamState=tab=>action('reader-state',{sourceUrl:tab.url},{url:readerBase,frameId:5,tab});
+  assert.equal((await streamState(currentTab)).tracked,false);
+  assert.equal(local.books.length,0,'an active MIME viewer does not enroll an untracked document');
   const beforeWelcome=structuredClone(local);
   chrome.runtime.onInstalled.emit({reason:'install'});
   chrome.runtime.onInstalled.emit({reason:'install'});
@@ -117,6 +126,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   let response = await action('enroll-current', { tabId: 101, shelfId: 'reading' });
   assert.equal(response.ok, true);
   assert.equal(response.added, true);
+  assert.equal(response.readerOpened,true);
+  assert.equal((await streamState(currentTab)).recordId,response.book.id);
+  assert.deepEqual(focusedTabs,[],'enrollment binds the open PDF without a new navigation');
   assert.equal(local.books.length, 1);
   assert.equal(local.books[0].type, 'local');
   assert.equal(local.books[0].tracked, true);
@@ -195,6 +207,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   Date.now = () => clock;
   try {
     currentTab.url = 'https://host.test/download.pdf?id=123';
+    const state=await streamState(currentTab);
+    assert.equal(state.recordId,local.books[0].id);
+    liveReader={tabId:currentTab.id,accessId:controller.accessId,recordId:state.recordId,createdAt:state.createdAt,period:'painted'};
     chrome.alarms.onAlarm.emit({ name: 'reading-tick' });
     await pause();
     clock += 30000;
@@ -215,6 +230,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     assert.equal(local.books[0].readSeconds, 30, 'untracked PDF must not accrue time');
     assert.equal(local['readingSummary:ALL'],undefined,'guest never collects global activity');
   } finally {
+    liveReader=undefined;
     Date.now = oldTime;
   }
 
@@ -442,71 +458,59 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
   assert.equal((await action('export-backup')).ok,false);
   assert.equal((await action('import-backup',{backup:{records:[]}})).ok,false);
   assert.deepEqual({books:local.books,shelves:local.shelves},prior);
-  // Read a fixture with the real Edge schema through the background API.
-  // An existing restored cloud page must survive an older native database sample.
-  const fixture=await readFile(new URL('./fixtures/edge-progress.sqlite',import.meta.url));
-  let sqliteReads=0;
-  const originalFetch=globalThis.fetch;
+  // Upgrades may leave an old Edge profile hint. Reader navigation, tab
+  // closure, and refresh must not inspect the profile or replace cloud state.
+  const originalFetch=globalThis.fetch,requests=[];
   const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
-  const profile='file:///tmp/Profile/';
-  const ownId='a'.repeat(32);
-  const journal=profile+'Local%20Extension%20Settings/'+ownId+'/';
-  // Migrate the old configuration only as a hint; it cannot be used before
-  // the current profile marker is verified.
-  local.nativeProgressDb=profile+'Pdf/pdfSQLite';
-  chrome.runtime.id=ownId;
+  local.nativeProgressDb='file:///tmp/Profile/Pdf/pdfSQLite';
   chrome.runtime.getPlatformInfo=async()=>({os:'linux'});
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
   try{
-    globalThis.fetch=async (url,options)=>{
-      assert.equal(options.cache,'no-store');
-      if(url===journal)return new Response('<script>addRow("000003.log","000003.log",0,100,"",0,"");</script>');
-      if(url===journal+'000003.log')return new Response(local.nativeProgressProfileMarker);
-      assert.equal(url,profile+'Pdf/pdfSQLite');
-      assert.equal(session.nativeProgressDiscovery.db,url);
-      sqliteReads++;return new Response(fixture);
-    };
+    globalThis.fetch=async url=>{requests.push(url);throw Error('Unexpected profile access');};
     const enrolled=await action('enroll-link',{url:'file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf'});
-    const id=enrolled.book.id;
-    assert.equal((await action('refresh-native-progress')).sampled,true);
-    assert.equal(local.nativeProgressDb,profile+'Pdf/pdfSQLite');
-    assert.equal(local.books.find(b=>b.id===id).progress.page,8);
-    const stored=local.books.find(b=>b.id===id);
-    const restored={...stored,progress:{...stored.progress,page:12,updatedAt:stored.progress.updatedAt+1},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
-    delete restored.nativeProgressSample;
-    await chrome.storage.local.set({['book:'+id]:restored});
+    const {id,url}=enrolled.book;
+    await waitForCover(id);
     assert.equal((await action('refresh-native-progress')).ok,true);
-    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
+    const stored=local.books.find(b=>b.id===id);
+    assert.equal(stored.progress,undefined);
+    const restored={...stored,progress:{version:2,page:12,updatedAt:Date.now()},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'};
+    await chrome.storage.local.set({['book:'+id]:restored});
     const beforeOpenCount=openedTabs.length;
-    visibleTabs=[{id:202,windowId:6,url:enrolled.book.url+'#page=3',lastAccessed:100}];
+    // The URL alone is insufficient to reuse a native or different-account tab.
+    const tab={id:202,windowId:6,url:url+'#page=3',lastAccessed:100};
+    visibleTabs=[tab];
     assert.equal((await action('open-record',{bookId:id})).ok,true);
-    assert.equal(openedTabs.length,beforeOpenCount);
+    assert.equal(openedTabs.length,beforeOpenCount+1);
+    assert.deepEqual(openedTabs.at(-1),{url});
+    assert.equal((await streamState(tab)).page,12);
+    liveReader={tabId:tab.id,accessId:controller.accessId,recordId:id,createdAt:stored.firstOpenedAt};
+    const reused=await action('open-record',{bookId:id});
+    assert.equal(reused.timings.reusedTab,true);
+    assert.equal(openedTabs.length,beforeOpenCount+1);
     assert.deepEqual(focusedTabs.at(-1),[202,{active:true}]);
     assert.deepEqual(focusedWindows.at(-1),[6,{focused:true}]);
-    // Reusing a live reader does not claim a new restore navigation.
-    assert.equal(local.books.find(b=>b.id===id).nativeProgressRestore,'pending');
+    chrome.tabs.onRemoved.emit(tab.id,{windowId:6,isWindowClosing:false});
     visibleTabs=[];
-    const now=Date.now,readsBeforeOpen=sqliteReads;
-    // A completed capture remains usable after the old 2-second TTL.
-    Date.now=()=>now()+10000;
-    try{assert.equal((await action('open-record',{bookId:id})).ok,true);}
-    finally{Date.now=now;}
-    assert.equal(sqliteReads,readsBeforeOpen,'opening with a completed capture must not reread SQLite');
-    assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
-    // A close invalidates the capture even if the queued background read
-    // has not started yet. A foreground open must collect again.
-    chrome.tabs.onRemoved.emit(202,{windowId:6,isWindowClosing:false});
-    const readsAfterClose=sqliteReads;
-    assert.equal((await action('open-record',{bookId:id})).ok,true);
-    assert.ok(sqliteReads>readsAfterClose,'unsettled tab closure must be captured');
+    liveReader=undefined;
     assert.equal((await action('refresh-native-progress')).ok,true);
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
     assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,false);
-    assert.equal(local.books.find(b=>b.id===id).progress.page,12);
-    assert.equal((await action('open-record',{bookId:id})).ok,true);
-    assert.deepEqual(openedTabs.at(-1),{url:enrolled.book.url+'#page=12'});
     assert.equal((await action('set-native-progress-db',{path:''})).ok,false);
+
+    // Without a MIME implementation the same shelf item opens a direct
+    // session-bound Reader. The page comes from storage rather than the URL.
+    delete chrome.mimeHandler;
+    assert.equal((await action('open-record',{bookId:id})).ok,true);
+    const direct=directReaderUrl(readerBase,id,controller.accessId);
+    assert.deepEqual(openedTabs.at(-1),{url:direct});
+    visibleTabs=[{...tab,id:203,url:direct}];
+    const state=await action('reader-state',{},{url:direct,frameId:0,tab:visibleTabs[0]});
+    assert.equal(state.ok,true,state.error);
+    assert.equal(state.page,12);
+    assert.equal(state.downloadUrl,url);
+    assert.equal((await action('open-record',{bookId:id})).timings.reusedTab,true);
+    assert.deepEqual(focusedTabs.at(-1),[203,{active:true}]);
+    assert.deepEqual(requests,[],'no profile discovery or SQLite fetches');
     assert.equal(local.books.find(b=>b.id===id).progress.page,12);
   }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
-
 });

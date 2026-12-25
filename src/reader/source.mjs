@@ -1,5 +1,6 @@
 import {normalizePdfUrl,recordKind} from '../core.mjs';
 import {hasFileSchemeAccess} from '../browser/identity.mjs';
+import {notifyReader,preferOriginal} from './mime.mjs';
 import {directReaderUrl} from './route.mjs';
 import {pageFromAnchor} from './model.mjs';
 
@@ -29,6 +30,11 @@ export async function switchEnrolledPdf({api,tab,book,route,allowed,assertActive
   let current;
   try{current=await api.tabs.get(tab.id);}catch{return false;}
   if(current.url!==tab.url||current.pendingUrl&&current.pendingUrl!==tab.url)return false;
+  if(await preferOriginal(api,book.url)){
+    // Attach the saved record to the already-open stream. A reload could
+    // repeat a POST or invalidate a one-use download.
+    return Boolean((await notifyReader(api.runtime,tab.id,'mime-enrolled'))?.accepted);
+  }
   const page=pageFromAnchor(tab.url,10000000);
   await assertActive();
   await api.tabs.update(tab.id,{url:directReaderUrl(route.base,book.id,route.accessId,page)});

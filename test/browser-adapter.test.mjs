@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getBrowserAdapter} from '../src/browser/index.mjs';
+import {getBrowserAdapter} from './legacy-native/browser/index.mjs';
 
 test('shared settings routing and explicit native progress capabilities', () => {
   for (const [ua,scheme,hasNativeProgress] of [

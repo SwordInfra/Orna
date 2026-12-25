@@ -1,7 +1,9 @@
-# Chrome native PDF capabilities (#86)
+# Historical Chrome native PDF investigation (#86)
 
-Orna uses Chrome's built-in PDF viewer; it does not replace it, intercept PDF
-rendering, require debugger permissions, or alter Chrome's native profile.
+This document records the original native viewer experiments. The product
+now uses [Orna Reader](orna-reader.md#integrated-reader-activation) in Chrome
+and Edge. The Reader reports page changes directly. The extension no longer
+requests all-URL access for screenshots or reads the Edge profile database.
 
 ## API and source evidence
 
@@ -29,21 +31,9 @@ and compared with the Chrome 158 Linux observations below.
 | [pdf_viewer_base.ts](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/pdf/pdf_viewer_base.ts) | `viewportChanged_()` calculates viewport geometry and sends an internal scripting message, not a durable document-page record. `updateProgress(100)` applies an instance-local last viewport position if present and parses the original URL; it does not retrieve an on-disk last-read page. |
 | [pdf_viewer_private.idl](https://chromium.googlesource.com/chromium/src/+/main/chrome/common/extensions/api/pdf_viewer_private.idl) / [permission features](https://chromium.googlesource.com/chromium/src/+/main/chrome/common/extensions/api/_permission_features.json) | The API is explicitly restricted to the built-in viewer by allowlist. Internal viewport messaging is origin constrained, contains geometry rather than a supported page-number event, and is not a general third-party extension API. |
 
-The reviewed paths show no Edge-style durable per-document reading-position
-store. This is a scoped source review, not a proof of absence across every
-Chrome version, platform, or session restoration mode. Coupled with the
-real Chrome close/reopen and restart tests, it supports the following
-product decision: **native automatic page capture is currently an Edge-only
-capability; Chrome supports resume from already known progress**. Keep
-`nativeProgress: null` for Chrome, preserve local/imported/cloud progress,
-and do not request debugger permissions, infer pages from URL fragments,
-inject into the privileged viewer, or replace it. Revisit only if a reliable
-supported data source becomes available.
-
-A PDF URL fragment is a requested starting position, not evidence that the
-user read that page. Do not infer current progress from it. Chrome's adapter
-currently exposes no native capture capability. Existing imported/cloud
-progress remains usable and cannot be overwritten by invented observations.
+The reviewed Chromium paths showed no comparable per-document store on
+the tested version. A fragment requests a starting position. It cannot
+confirm the current page after a scroll.
 
 ## Real Chrome investigation
 
@@ -75,12 +65,6 @@ passed with Google Chrome 158.0.8127.36 and Orna 0.0.20.
 This verifies installation, storage retention and resume, not automatic
 capture of current Chrome PDF pages.
 
-Workflow: [.github/workflows/linux-chrome-native.yml](../.github/workflows/linux-chrome-native.yml).
-Remaining #86 work: verify authentication and cloud/R2 workflows and
-upgrade retention in Chrome. Current-page acquisition research remains open under the pure-extension constraint. Cross-host and
-dual-browser CI gates remain tracked by #87.
-
-
 ### Further pure-extension research
 
 [Run 46593438764](https://github.com/SwordInfra/Orna/actions/runs/46593438764)
@@ -89,8 +73,7 @@ gestures. The numeric recognition prototype returned no verified page for
 all 24 samples. Screenshot recognition and selected-text reverse lookup
 are not pursued as product solutions.
 
-The user requires a pure browser extension: no local helpers, native
-messaging, OS accessibility permission, or replacement PDF viewer.
+The experiment used only the native viewer and public extension APIs.
 Chromium [commit cbc0bab](https://chromium.googlesource.com/chromium/src/+/cbc0babbd648da77206154a0677e455966278821)
 explicitly blocks extension debugger attachment to internal PDF frames.
 A test-only probe checks the public top-level tab accessibility tree,
@@ -109,33 +92,16 @@ Session restoration alone cannot serve as a page-number API.
 
 ### Initial visual adapter
 
-The product prototype uses `activeTab` (no all-host screenshot grant), an
-explicit per-tab opt-in in the popup and the existing 30-second foreground
-reading alarm. Navigation, closing or browser restart ends the session.
-Only recognized page metadata reaches the existing shared progress/sync
-pipeline. No captured image is persisted or uploaded. Edge is unchanged.
-Known glyphs were derived from synthetic Chrome 158 Linux screenshots; a
-separate 12-sample capture set passed exact matching. Unknown scales,
-themes, glyphs and hidden toolbars fail closed. macOS/Windows and HiDPI
-are not yet verified. The actual-browser acceptance measures PNG capture,
-decode, numeric recognition, and total elapsed time and RGBA buffer sizes.
+The initial prototype used `activeTab` and an explicit per-tab opt-in to
+sample the foreground toolbar at 30-second intervals. Navigation, closing
+or restarting the browser ended the session. The prototype kept images
+in memory and passed only recognized page numbers to the progress service.
+Known glyphs came from synthetic Chrome 158 Linux screenshots. A separate
+12-sample capture set passed exact matching.
 
+## Retired automatic foreground tracking
 
-## Automatic foreground tracking
-
-Chrome uses the existing content-access authorization flow for an optional
-`<all_urls>` grant, together with the browser's separate local-file toggle.
-There is no per-tab switch or tracking mode setting. The 30-second reading
-alarm selects only the focused, active, saved PDF, including authorized cloud
-PDF aliases. Observations are session-local; after restart the next sample
-re-establishes the baseline and never overwrites a newer imported/cloud page
-without observing an actual page change. Permission revocation, navigation,
-focus changes and unknown toolbar glyphs fail closed. No image is saved or
-uploaded. Earlier activeTab-only releases retain their historical permission
-declaration for upgrade compatibility; it is not requested or used by the
-automatic implementation. Existing Chrome users who lack the new grant can
-authorize through the existing Settings → Access permissions entry.
-
-This phase changes automation, not recognition compatibility: the verified
-1x dark toolbar templates remain unchanged. HiDPI and platform coverage are
-separate follow-ups.
+A later version used an optional all-URL grant and a 30-second foreground
+alarm to recognize the toolbar on saved PDFs. It kept images in memory
+and ignored ambiguous readings. Only 1× dark toolbar templates had been
+verified. HiDPI and platform coverage were separate follow-ups.

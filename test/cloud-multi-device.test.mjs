@@ -6,7 +6,7 @@ import {createCloudProgress,recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
 import {readerProgress} from '../src/reader/progress.mjs';
 import {createReaderObservations,readerInitialObservation} from '../src/reader/observations.mjs';
-import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from '../src/native-progress.mjs';
+import {applyNativeProgress,armRestore,readingUrl,edgePdfRecordId} from './legacy-native/native-progress.mjs';
 
 const PDF_URL='https://example.test/book.pdf?q=1';
 const credential=token=>({token,expiresAt:Date.now()+60000});

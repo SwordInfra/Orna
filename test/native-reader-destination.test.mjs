@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {edgePdfRecordId, sampleReaderDestination,prepareReaderHandoff,applyNativeProgress} from '../src/native-progress.mjs';
+import {edgePdfRecordId, sampleReaderDestination,prepareReaderHandoff,applyNativeProgress} from './legacy-native/native-progress.mjs';
 const book={id:'a',tracked:true,kind:'pdf',type:'local',url:'file:///tmp/source.pdf',progress:{version:2,page:7,updatedAt:1},nativeProgressRestore:'pending'};
 const signed='https://example.test/archive.pdf?X-Amz-Signature=fixture';
 const key=edgePdfRecordId(signed),source=edgePdfRecordId(book.url);

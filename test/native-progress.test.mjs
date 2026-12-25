@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
-import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,armRestore,prepareReaderHandoff,readingUrl,fetchNativeSnapshot} from '../src/native-progress.mjs';
+import {edgePdfRecordId,parseEdgeProgress,edgeDatabaseUrl,applyNativeProgress,armRestore,prepareReaderHandoff,readingUrl,fetchNativeSnapshot} from './legacy-native/native-progress.mjs';
 
 const source='file:///home/dj/wl-edge-probe.FneK6K/progress-test.pdf';
 const record={id:'a',url:source,kind:'pdf',type:'local',tracked:true,title:'Test PDF',shelfId:'reading',firstOpenedAt:1,lastOpenedAt:2,readSeconds:0,openCount:1};

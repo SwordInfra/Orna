@@ -1,3 +1,4 @@
+import {installReaderProbe} from './reader-probe.mjs';
 import {waitForRecognizedPage,confirmOptionalAccess,scrollNativePage} from './chrome-acceptance-wait.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {replaceUpgradePayload,activateUnpackedUpgrade} from './upgrade-retention-evidence.mjs';
@@ -29,7 +30,10 @@ const server=createServer((req,res)=>{
   if(req.url==='/book.pdf'){res.writeHead(200,{'content-type':'application/pdf','content-length':bytes.length,'cache-control':'no-store'});return res.end(bytes);}
   res.writeHead(200,{'content-type':'text/html'});res.end('<title>Orna web fixture</title>');
 });
-let chrome,portal;
+let chrome,portal,lib;
+// Only the historical build and the isolated public API experiment use
+// Chrome's built-in viewer. Every current-release gate runs Orna Reader.
+let useReader=!oldPayload&&!apiProbe;
 const chooserReady=join(temp,"portal-ready"),chooserReceipt=join(temp,"portal-receipt");
 async function wait(fn,label,ms=30000){
   const end=Date.now()+ms;let error;
@@ -79,6 +83,10 @@ async function newTab(url){
 const closeTab=targetId=>chrome.send('Target.closeTarget',{targetId});
 const viewerId='mhjfbmdgcfjbbpaeojofohoefgiehjai';
 async function viewer(){
+  if(useReader){
+    const state=await evaluate(lib.sessionId,'chrome.runtime.sendMessage({namespace:"orna-test-reader"}).catch(()=>null)');
+    return state?.ready&&state.rendered&&state.tracked?state:null;
+  }
   for(const t of await targets()){
     if(!t.url.startsWith('chrome-extension://'+viewerId+'/'))continue;
     let sid;
@@ -211,6 +219,29 @@ async function grantVisualAccess(id,lib){
   await closeTab(welcome.targetId);
   return automatic;
 }
+async function trackProgress(id,lib,tab,book,expected,targetPage){
+  if(!useReader)return enableVisualTracking(id,lib,tab,book,expected,targetPage);
+  await chrome.send('Page.bringToFront',{},tab.sessionId);
+  await visiblePage('Orna Reader starting page',expected);
+  await wait(async()=>(await findBook(lib,book.id)).progress?.page===expected,'Reader starting page persisted');
+  const window=execFileSync('xdotool',['search','--onlyvisible','--class','google-chrome'],{encoding:'utf8'}).trim().split(/\s+/).at(-1);
+  execFileSync('xdotool',['windowfocus','--sync',window]);
+  const turned=await scrollNativePage({
+    readPage:async()=>(await viewer())?.page,expected,targetPage,
+    scroll:async(direction,notches)=>{
+      execFileSync('xdotool',['mousemove','--window',window,'650','450','click','--repeat',String(notches),'--delay','100',direction>0?'5':'4']);
+    }
+  });
+  assert.equal(await evaluate(lib.sessionId,'chrome.idle.queryState(60)'),'active','wheel must reset browser idle state');
+  await wait(async()=>(await findBook(lib,book.id)).progress?.page===turned,'Reader scroll persisted');
+  passed('Chrome actual scroll updates shared Orna record without another gesture',{initial:expected,page:turned,viewer:'Orna Reader'});
+  await closeTab(tab.targetId);
+  await wait(async()=>!(await viewer()),'Reader closed');
+  return turned;
+}
+// Exercise the pinned baseline's real permission prompt, action and
+// screenshot path before upgrading, without granting any such access to
+// a fresh installation of the current extension.
 async function enableVisualTracking(id,lib,tab,book,expected,targetPage){
   const automatic=await grantVisualAccess(id,lib);
   await chrome.send('Page.bringToFront',{},tab.sessionId);
@@ -339,21 +370,28 @@ try{
   const origin='http://127.0.0.1:'+server.address().port,url=origin+'/book.pdf',localUrl=pathToFileURL(file).href;
   if(oldPayload){await cp(oldPayload,payload,{recursive:true});await cp(new URL('./browser-library-access.mjs',import.meta.url),join(payload,'src/_test-library-access.mjs'));}
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',oldPayload?candidate:payload,'--upgrade-fixture'],{stdio:'inherit'});
+  if(!apiProbe)await installReaderProbe(oldPayload?candidate:payload);
   if(visualAcceptance)for(const dir of oldPayload?[payload,candidate]:[payload]){
     const manifestPath=join(dir,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
     assert.ok(manifest.optional_permissions.includes('activeTab'));
     assert.ok(!manifest.permissions.includes('activeTab'));
     assert.ok(!manifest.host_permissions.includes('<all_urls>'));
-    if(!manifest.optional_host_permissions.includes('<all_urls>'))manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    if(dir===payload&&oldPayload)manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+    else{
+      assert.equal(manifest.mime_types_handler?.['application/pdf']?.can_embed,false);
+      assert.ok(!manifest.optional_host_permissions.includes('<all_urls>'));
+    }
     if(extensionIdentity)manifest.key=extensionIdentity.key;
     prepareManifest?.(manifest);
     await writeFile(manifestPath,JSON.stringify(manifest));
-    report.visualAcceptance='automatic current release; legacy action only on historical baseline; production permissions';
+    report.visualAcceptance='Orna Reader; legacy action only on historical baseline; production permissions';
   }
   if(apiProbe){
     const manifestPath=join(payload,'manifest.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    // This opt-in experiment specifically measures Chrome's own viewer.
+    delete manifest.mime_types_handler;
     manifest.permissions=[...new Set([...manifest.permissions,'debugger','scripting','webNavigation','sessions'])];
     // Limit script host access to the loopback fixture and existing file access.
     manifest.host_permissions=[...new Set([...manifest.host_permissions,'http://127.0.0.1/*'])];
@@ -374,14 +412,18 @@ try{
   await wait(()=>evaluate(setup.sessionId,'chrome.storage.local.get("welcomeIntroduced").then(s=>s.welcomeIntroduced===true)'),'fresh setup marker');
   await evaluate(setup.sessionId,'chrome.storage.local.set({welcomeAuthorizationPending:false})');
   await closeTab(setup.targetId);
-  let lib=await openLibrary(id);
+  lib=await openLibrary(id);
   assert.equal(await evaluate(lib.sessionId,'typeof chrome.pdfViewerPrivate'),'undefined');
   assert.match(await evaluate(lib.sessionId,'chrome.identity.getRedirectURL("swordlab")'),new RegExp('^https://'+id+'\\.chromiumapp\\.org/'));
   await grantFiles(id);
   await wait(()=>evaluate(lib.sessionId,'chrome.extension.isAllowedFileSchemeAccess()'),'file access');
-  if(visualAcceptance&&grantInitialVisualAccess)await grantVisualAccess(id,lib);
+  if(visualAcceptance&&oldPayload&&grantInitialVisualAccess)await grantVisualAccess(id,lib);
+  if(useReader){
+    assert.equal(await evaluate(lib.sessionId,'chrome.permissions.contains({permissions:["activeTab"]})'),false);
+    assert.equal(await evaluate(lib.sessionId,'chrome.permissions.contains({origins:["<all_urls>"]})'),false);
+  }
   if(acceptance){
-    // Reuse the same installed real browser and visual tracking used by smoke.
+    // Reuse the same installed real browser and progress tracking used by smoke.
     // Generic page operations keep browser orchestration independent of auth.
     const driver={
       id,version:await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),browser:report.browser,
@@ -413,15 +455,7 @@ try{
         await visiblePage('actual Chrome restored page',page);
         return {targetId:opened.targetId,sessionId:await attach(opened.targetId)};
       },
-      async restoredArchive(path,page){
-        const opened=await wait(async()=>(await targets()).find(t=>{
-          if(t.type!=='page')return false;
-          try{const u=new URL(t.url);return u.origin+u.pathname===path&&u.searchParams.has('X-Amz-Signature');}catch{return false;}
-        }),'signed R2 reader');
-        await visiblePage('actual Chrome R2 PDF page',page);
-        return {targetId:opened.targetId,sessionId:await attach(opened.targetId),url:opened.url};
-      },
-      async track(tab,book,from,to){return enableVisualTracking(id,lib,tab,book,from,to);},
+      async track(tab,book,from,to){return trackProgress(id,lib,tab,book,from,to);},
       async close(tab){await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'native viewer closed');},
       async upgrade(){
         assert.ok(oldPayload,'real old payload required');
@@ -455,6 +489,7 @@ try{
           });
           lib=await openLibrary(id);
           assert.equal(await evaluate(lib.sessionId,'chrome.runtime.getManifest().version'),versions.to);
+          useReader=true;
           return versions;
         }finally{await closeTab(manager.targetId).catch(()=>{});}
       },
@@ -478,7 +513,7 @@ try{
     const online=(await command(lib,'enroll-link',{url:sharedUrl,title:'Orna acceptance fixture'})).book;
     const tab=await openPdf(sharedUrl+'#page=7');
     await visiblePage('actual Chrome smoke PDF page 7',7);
-    const finalPage=await enableVisualTracking(id,lib,tab,online,7,3);
+    const finalPage=await trackProgress(id,lib,tab,online,7,3);
     assert.equal(finalPage,3);
     passed('native online PDF capture',{page:finalPage});
     report.result='passed';
@@ -491,7 +526,7 @@ try{
   passed('stable distribution installs; identity API; local/online PDF and webpage enrollment',{id,version:await evaluate(lib.sessionId,'chrome.runtime.getManifest().version')});
 
   let tab=await openPdf(url+'#page=6');
-  assert.equal((await visiblePage('online native #page=6',6)).page,6);
+  assert.equal((await visiblePage('online #page=6',6)).page,6);
   await observePageApi(lib,url,'online-page6',6);
   // The viewer may report its initial page before the compositor accepts
   // input. Retry genuine wheel input rather than calling private page setters.
@@ -503,19 +538,20 @@ try{
     await chrome.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:650,y:450,deltaX:0,deltaY:1000},tab.sessionId);
     await sleep(500);
     return false;
-  },'native scroll advances page');
+  },'scroll advances page');
   await observePageApi(lib,url,'online-after-scroll',turned.page);
   const tabState=await evaluate(lib.sessionId,'chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.startsWith('+JSON.stringify(url)+')))');
   assert.ok(tabState);assert.equal(tabState.url,url+'#page=6','tabs URL does not report scrolling');
-  const capture=await command(lib,'refresh-native-progress');
-  assert.equal(capture.sampled,false);assert.equal((await findBook(lib,online.id)).progress,undefined);
-  passed('native viewer page and extension-visible tab URL differ after scroll',{nativePage:turned.page,tabUrlFragment:'#page=6',privateApi:'unavailable'});
+  if(useReader)await wait(async()=>(await findBook(lib,online.id)).progress?.page===turned.page,'actual scroll persisted');
+  else assert.equal((await findBook(lib,online.id)).progress,undefined);
+  passed('viewer page and extension-visible tab URL differ after scroll',{page:turned.page,tabUrlFragment:'#page=6',privateApi:'unavailable'});
   await closeTab(tab.targetId);
-  await wait(async()=>!(await viewer()),'old native viewer closed');
+  await wait(async()=>!(await viewer()),'old viewer closed');
   await observeSessionRestore(lib,url+'#page=6',turned.page);
   tab=await openPdf(url);
   const reopened=await visiblePage('online reopen without fragment');
-  passed('native same-URL reopen observation',{previous:turned.page,reopened:reopened.page});
+  if(useReader)assert.equal(reopened.page,turned.page);
+  passed('same-URL reopen observation',{previous:turned.page,reopened:reopened.page});
   let sessionPage;
   if(apiProbe){
     await chrome.send('Page.bringToFront',{},tab.sessionId);
@@ -533,24 +569,25 @@ try{
   if(apiProbe)await observeSessionRestore(lib,url,sessionPage);
 
   tab=await openPdf(localUrl+'#page=4');
-  await visiblePage('local native #page=4',4);
+  await visiblePage('local #page=4',4);
   await observePageApi(lib,localUrl,'local-page4',4);
+  if(useReader)await wait(async()=>(await findBook(lib,local.id)).progress?.page===4,'local Reader progress');
   await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'local viewer closed');
-  passed('local and online #page=N restore actual native page');
+  passed('local and online #page=N restore actual page');
 
-  // Seed persisted restored progress through the disposable fixture's record
-  // store; actual native navigation and restart remain under test.
-  await evaluate(lib.sessionId,`(async()=>{
-    const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
-    const store=await records(),book=await store.get(${JSON.stringify(online.id)});
-    await store.update({...book,progress:{version:2,page:7,updatedAt:Date.now()},nativeProgressRestore:'pending',nativeProgressRestoreSource:'cloud'},book);
-  })()`);
+  if(apiProbe){report.result='passed';return;}
+  // Establish page seven through a real document navigation, then require
+  // Orna's Continue action to restore it without a synthetic URL fragment.
+  tab=await openPdf(url+'#page=7');
+  await visiblePage('explicit Reader destination',7);
+  await wait(async()=>(await findBook(lib,online.id)).progress?.page===7,'Reader page seven persisted');
+  await closeTab(tab.targetId);await wait(async()=>!(await viewer()),'Reader closed');
   await command(lib,'open-record',{bookId:online.id});
   await visiblePage('Orna Continue reading restores saved page',7);
-  const opened=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url+'#page=7'),'restored tab');
+  const opened=await wait(async()=>(await targets()).find(t=>t.type==='page'&&t.url===url),'restored original URL');
   await closeTab(opened.targetId);await wait(async()=>!(await viewer()),'restored viewer closed');
   assert.equal((await findBook(lib,online.id)).progress.page,7);
-  passed('saved progress restored by Orna and preserved without native capture');
+  passed('Orna Reader restores saved progress at original URL');
 
   await chrome.stop();chrome=undefined;
   // Inspect only names in the disposable profile, never real user files.
@@ -568,17 +605,17 @@ try{
   assert.equal((await getBooks(lib)).length,3);
   assert.equal((await findBook(lib,online.id)).progress.page,7);
   tab=await openPdf(url);
-  const restarted=await visiblePage('native reopen after restart without fragment');
-  passed('browser restart preserves Orna records and stored page',{nativePageWithoutFragment:restarted.page});
+  const restarted=await visiblePage('Reader reopen after restart without fragment',7);
+  passed('browser restart preserves Orna records and stored page',{readerPageWithoutFragment:restarted.page});
   await closeTab(tab.targetId);
   if(visualAcceptance){
     await wait(async()=>!(await viewer()),'old viewer closed');
     tab=await openPdf(localUrl+'#page=4');
     await visiblePage('local visual start',4);
-    await enableVisualTracking(id,lib,tab,local,4);
+    await trackProgress(id,lib,tab,local,4);
     tab=await openPdf(url+'#page=7');
     await visiblePage('online visual start',7);
-    await enableVisualTracking(id,lib,tab,online,7);
+    await trackProgress(id,lib,tab,online,7);
   }
   report.result='passed';
   }

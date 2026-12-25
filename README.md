@@ -2,13 +2,23 @@
 
 <img src="src/assets/icon-128.png" width="64" height="64" alt="Orna logo">
 
-**Orna** is an opt-in webpage bookmarking and PDF records extension for Microsoft Edge and Google Chrome. It adds lightweight organization to the **browser's native PDF reader**, without changing how you read.
+**Orna** brings a PDF reader and a library for saved webpages and PDFs to Google Chrome and Microsoft Edge.
+
+## Reading PDFs
+
+A standalone PDF opens in **Orna Reader** when the browser routes PDF documents to the extension. The address bar keeps the original web address or local file path. PDFs embedded in webpages keep their usual viewer.
+
+- Read without signing in. Opening a new PDF does not save it, track your progress or upload the file. Use the Orna toolbar button to add it to your library.
+- Select **Continue reading** to return to a saved PDF. Orna Reader is available to guests and to Free, Plus and Pro accounts. It records progress directly from the document.
+- If the browser cannot route standalone PDFs to extensions, open a saved PDF from the library to use Orna Reader. A cloud copy opens on a private extension page so the temporary download link stays out of the address bar.
+
+See [how Orna Reader handles PDFs](docs/orna-reader.md#integrated-reader-activation).
 
 [Orna for iPhone and iPad](ios/README.md) is a standalone, read-only client for internal testing.
 
 ## Version and support
 
-Both interfaces offer Settings in the header. Settings contains language, appearance, access permissions, and About (installed version and support information). Appearance offers System (default), Light, and Dark; changes are saved locally and applied immediately to all open Orna extension pages, including account, welcome and local documentation. Native browser PDF rendering and website content retain their own themes. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
+Both interfaces offer Settings in the header. Settings contains language, appearance, access permissions, and About (installed version and support information). Appearance offers System (default), Light, and Dark; changes are saved locally and applied immediately to all open Orna extension pages, including account, welcome and local documentation. Orna Reader has separate paper colors. Website content keeps its own theme. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
 
 - [Privacy policy (Chinese and English)](src/privacy.html)
 - [Third-party licenses](src/licenses.html)
@@ -66,17 +76,12 @@ Webpages immediately receive an offline editorial cover (domain-stable palette, 
 ## Install and update
 
 Install Orna from the [official Install page](https://swordlab.dev/products/orna/download/)
-in Microsoft Edge on macOS or Windows. Follow the system-specific authorization
-and browser installation steps. Edge manages signed CRX updates automatically;
-do not remove the extension to update it.
+in Chrome or Edge on macOS or Windows. Follow the authorization and
+installation steps for your system. The browser manages signed CRX updates
+automatically. Keep the extension installed to preserve local data.
 
-To add a local PDF, enable **Allow access to file URLs** in the extension
-details. In Edge, enable **Open PDFs to last viewed location when you reopen
-files**. Orna uses the browser's built-in PDF reader. When browsing local PDFs,
-Windows starts at the C: drive on a fresh library, or the most recent saved
-Windows PDF directory. Other platforms use their native filesystem root or a
-compatible recent directory. Paths synchronized from an incompatible operating
-system are not used as browsing starting points.
+To add a local PDF and open it from the library, enable **Allow access to
+file URLs** in the extension details.
 
 ## 安全升级与云端数据管理（重要）
 
@@ -90,9 +95,9 @@ Cloud Sync 仍为可选功能。正常原地升级保留当前账号和本地阅
 
 - Save any supported HTTP/HTTPS webpage from the toolbar or by pasting its URL. No page access permission or content fetch is required for ordinary web records. The title of an open tab is used automatically; pasted links use the domain/path as a fallback.
 - The same categories, URL deduplication, search, last visited time and reading-status detection work for both webpages and PDFs. Only explicitly saved records are tracked.
-- The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a record first activates its existing tab across browser windows (the most recently used one when several match), without reloading or changing the current reading position. Only when no matching tab exists is a new tab opened. Webpages retain their full URL including query and fragment; PDFs ignore the page fragment and continue to use the native PDF viewer.
+- The list offers **全部类型 / 网页 / 本地 PDF / 在线 PDF** filters. Opening a record first activates its existing tab across browser windows (the most recently used one when several match), without reloading or changing the current reading position. Only when no matching tab exists is a new tab opened. Webpages retain their full URL including query and fragment; a PDF page fragment selects a page without creating a separate record.
 - Webpage URLs retain query parameters and fragments, including hash-based application routes. Distinct web fragments are treated as distinct links; PDF URL fragments are stripped as before.
-- URLs with a .pdf pathname are recognized automatically. If a PDF URL lacks that suffix, explicitly select **当前链接是 PDF** or **作为 PDF 添加**; the extension does not inspect webpage content or perform MIME detection.
+- URLs with a .pdf pathname are recognized automatically. The browser can also send an `application/pdf` response to Orna Reader when the URL has no file extension.
 - Legacy PDF records have no kind field and continue to be treated as PDFs.
 
 ## PDF first-page thumbnails
@@ -102,18 +107,17 @@ Prototype version 0.4.1 fixed an offscreen-rendering deadlock: display-mode PDF.
 The bundled PDF.js CMaps, fonts, ICC profile and decoding resources are local; the extension permits packaged WebAssembly for PDF image decoding, without enabling arbitrary JavaScript eval or downloading remote scripts. Local PDF cover generation still requires **Allow access to file URLs**; online covers require optional website access.
 
 
-When an explicitly enrolled PDF is added, Orna automatically schedules a background task to create a small thumbnail of page 1 using a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0); the built-in browser reader is **never replaced**.
+When you save a PDF, Orna uses a bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) (Apache 2.0) to generate a thumbnail of page 1.
 
-- On fresh installation, Orna opens a bilingual welcome page with a short introduction, optional HTTP/HTTPS content access and a link to local file access settings. Select **授权** to trigger the browser permission prompt, or **开始使用** to skip directly to the library. Updates and browser restarts do not reopen the guide; revisit it from **设置 → 关于 → 使用引导**. Adding records never requests website access. If declined, records and local fallback covers still work. Enable later from **设置 → 访问权限** (or a PDF cover authorization button). Previously granted individual website permissions remain valid; the browser can revoke access at any time.
-- For local PDFs, the extension's **file URL access** setting is necessary.
+- On first install, the guide asks for HTTP/HTTPS website access and links to the browser’s local file permission. Complete both steps to enter the library. Updates and browser restarts do not reopen the guide. Revisit it from **Settings → About → Getting started**.
+- Use **Settings → Access permissions** to check grants. These control reading saved content from its source. Displaying a PDF stream supplied by the browser does not require an additional website grant.
 - The PDF is temporarily read in an isolated offscreen extension document for generating a thumbnail; **only a small JPEG cover is persisted** in local IndexedDB, not the PDF itself. After adding a PDF, the same background job parses its total pages and saves them as soon as they are available, independently of thumbnail rendering or reading progress. A new record displays page 1 (and the actual total when available) without storing a fabricated progress observation; existing page positions are preserved. Older cached covers missing a total are backfilled automatically. Closing the toolbar popup no longer interrupts cover generation. A background status of generating / ready / failed is visible in **我的记录**.
 - Huge PDFs (over 96 MiB), password-protected documents, restricted downloads, some sites requiring cookies or disallowing cross-origin access, and other errors may produce a generic placeholder instead. The My Records page offers **生成封面** to retry using already granted permissions.
 - Some online sources with login, redirects or restrictive access rules may still fail to generate covers. Failed covers report an error on the record row and can be retried.
-- New records are classified automatically: URL paths ending in `.pdf` (case-insensitive, ignoring query parameters and fragments) are PDFs; other HTTP(S) links are webpages. Existing record types are preserved. In the full library Local PDF tab, Browse files opens the browser’s native local directory listing, starting in the latest saved PDF folder (or filesystem root). The selected PDF is shown in a compact card with its filename and original path, with Replace and Remove actions. The Online link and Local PDF drafts remain independent. The independent category picker lists existing categories and a new-category option, even before typing a URL. Click Add or press Enter to save; the button is disabled until a source is entered or selected. A successful addition clears the active source and restores focus to the URL field or Browse files button while keeping the selected category. Addition results appear in a dismissible top-right toast: success fades after two seconds, errors show the reason, and consecutive results replace the existing toast. Invalid or duplicate links retain their input, and new-category enrollment remains atomic. No PDF copy is created. Local file access must be enabled.
 
-## Local-only privacy
+## Record privacy
 
-All records are user-selected. In Off mode metadata stays in `chrome.storage.local` (including the original URL/file path). Cover JPEGs remain local in IndexedDB. The optional Orna Cloud mode synchronizes the reading catalog after explicit consent and online PDF pages; the catalog includes local PDF source paths so they can be restored after reinstallation. PDF total pages and thumbnails are synchronized with the catalog; webpage covers remain local. It never inspects untracked PDFs. When Sync local PDFs is enabled, saved and authorized local PDFs and their reading pages are synced; after confirmed upload they remain local PDFs with a cloud-storage indicator and can also open from private cloud storage. The original source path is account-scoped catalog metadata; existing device-specific paths do not overwrite it, and local opening remains available when signed out or cloud access is unavailable. When Store online PDFs is explicitly enabled, authorized saved online PDFs may be archived in private cloud storage.
+All records are user-selected. With Cloud Sync off, record metadata stays in the local library. Cover JPEGs remain local in IndexedDB. The optional Orna Cloud mode synchronizes the reading catalog after explicit consent and online PDF pages; the catalog includes local PDF source paths so they can be restored after reinstallation. PDF total pages and thumbnails are synchronized with the catalog; webpage covers remain local. When Sync local PDFs is enabled, saved and authorized local PDFs and their reading pages are synced; after confirmed upload they remain local PDFs with a cloud-storage indicator and can also open from private cloud storage. The original source path is account-scoped catalog metadata; existing device-specific paths do not overwrite it, and local opening remains available when signed out or cloud access is unavailable. When Store online PDFs is explicitly enabled, authorized saved online PDFs may be archived in private cloud storage.
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
@@ -138,7 +142,7 @@ Selecting the current chapter again updates [Reader progress](docs/orna-reader.m
 
 [Reader search](docs/orna-reader.md#search-and-foreground-reading-329) finds phrases across text fragments and moves between individual matches, including several on the same page. Reading time starts with foreground samples after the first page is visible.
 
-In Orna Reader, select text to [highlight it](docs/orna-reader.md#pdf-highlights), change its color or remove it. Highlights save locally and sync only for PDFs already in your cloud bookshelf. The original PDF stays unchanged.
+In a saved PDF, select text to [highlight it](docs/orna-reader.md#pdf-highlights), change its color or remove it. Highlights save locally and sync only for PDFs already in your cloud bookshelf. The original PDF stays unchanged.
 
 See [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [Orna Reader development](docs/orna-reader.md). GUI verification in real Edge/Chrome is still necessary before publishing.
 
@@ -148,21 +152,11 @@ Orna supports English, Simplified Chinese, Traditional Chinese, and Japanese. By
 
 The full-page record list scrolls independently while its title, reading views, category and search controls stay visible. Very small windows use normal document scrolling to keep content reachable.
 
-## Chrome automatic PDF reading progress
+## Reading progress
 
-After granting site access and local file access, Chrome automatically recognizes the native PDF toolbar of saved foreground PDFs using the existing reading alarm. No per-tab action or tracking setting is required. Images remain in memory and are never saved or uploaded; unsupported toolbar layouts preserve the last verified page. See [Chrome native PDF capabilities](docs/chrome-native-pdf.md).
+Orna Reader restores the saved page of a library PDF. An explicit page anchor takes priority on first open. Progress updates come from the Reader view, without toolbar screenshots or access to a browser’s internal PDF database.
 
-## Edge native PDF reading progress
-
-Reading progress is captured locally and may be synchronized through Orna Cloud. No server, Microsoft account, custom reader, or new permissions are needed.
-
-1. Open a saved PDF in Edge and turn several pages. Enable **Allow access to file URLs** in extension details.
-2. Orna automatically discovers the active Edge profile after file access is granted. No manual path entry is needed. On macOS and Linux it checks conventional profile directories, verifies a fresh marker in its own extension storage journal, then reads only that profile's `Pdf/pdfSQLite` database. It never modifies the browser database or its journal/WAL; page restoration uses normal browser navigation. It retains page numbers only for explicitly saved PDFs; it does not save or export the SQLite database or profile marker.
-3. Return to My Records or wait for the existing 30-second reading alarm. The PDF row displays the observed page (or the starting page 1) and the actual total when available.
-4. Sign in and enable eligible Cloud Sync on another device to restore synchronized records. Online PDFs and accessible identical local paths can be opened via **Continue reading**. If the original path is unavailable on the current device, use its existing cloud archive when available. Otherwise the original file cannot be opened from this record.
-5. If the PDF is already open, Continue reading activates that reader without changing its current position. Otherwise it opens the native reader at `#page=N`. The receiving device automatically identifies its own Edge profile for further collection. Restored progress is protected before Continue reading is used. After opening, the expected page or a newly changed native row relative to a captured pre-open baseline can advance progress. If the database was unavailable before opening, the first nonmatching sample is treated as a baseline rather than replacing the restored page.
-
-The SQLite schema and record-ID hash are undocumented Edge internals, validated experimentally on Linux Edge 158. Only bounded, stable rollback-journal snapshots are supported; incompatible/locked/unavailable files retain previous progress. This does not guarantee a transactional SQLite snapshot. No database mutation. The first observation is timestamped locally. This version does not implement session fencing, automatic PDF interception, or fingerprint matching. Revoke local file access to stop capture. Unrecognized custom profile locations or unavailable marker journals fail closed; existing page numbers and normal browsing are preserved. A legacy configured path can serve only as a hint and is verified again. No manual debug configuration is exposed. Native resume and stale-sample protection were verified with isolated Edge-profile fixtures. See the [native PDF acceptance guidance](docs/upgrade-acceptance.md). macOS still needs real-device acceptance testing. Windows is not in the current validation scope.
+With [Cloud Sync](docs/cloud-progress.md) enabled, eligible saved progress can follow you to another device. A local PDF also needs an accessible file at the saved path or an available [cloud copy](docs/online-pdf-storage.md) to open on that device.
 
 ### Optional SwordLab account
 
@@ -207,7 +201,7 @@ without login or consuming a native update check. **Update now** requests a brow
 
 ### Web installation
 
-The [Install page](https://swordlab.dev/products/orna/download/) guides Edge through a removable configuration profile on macOS or current-user authorization on Windows, followed by browser-managed CRX installation. The page verifies the running extension identity and version.
+The [Install page](https://swordlab.dev/products/orna/download/) guides Chrome and Edge users through a removable configuration profile on macOS or current-user authorization on Windows, followed by browser-managed CRX installation. The page verifies the running extension identity and version.
 
 ### CRX distribution acceptance
 

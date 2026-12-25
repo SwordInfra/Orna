@@ -121,7 +121,7 @@ test('pausing cloud preserves restore guard against stale native snapshots',asyn
   assert.equal(s.data.books[0].nativeProgressRestore,'pending');
   s.setMode('off');
   await s.client.sync();
-  const {applyNativeProgress,edgePdfRecordId}=await import('../src/native-progress.mjs');
+  const {applyNativeProgress,edgePdfRecordId}=await import('./legacy-native/native-progress.mjs');
   const next=applyNativeProgress(s.data.books,new Map([[edgePdfRecordId(url),{page:12,stamp:1}]]));
   assert.equal(next[0].progress.page,86);
   assert.equal(next[0].nativeProgressRestore,'pending');
@@ -264,4 +264,15 @@ test('settings refresh does not reset existing progress or send retired epoch he
   s.setMode('orna_cloud');await s.client.sync();
   assert.deepEqual(s.getRemote(),remote);
   assert.ok(s.calls.every(([, ,epoch])=>epoch===undefined));
+});
+
+test('a settings refresh drops the obsolete Reader preference without resetting progress',async()=>{
+  const s=setup();
+  s.setMode('orna_cloud');await s.client.sync();
+  const old=s.data[CLOUD_KEY],known=structuredClone(old.known);
+  s.data[CLOUD_KEY]={...old,readerPolicy:{enabled:false}};
+  s.setLocalSettings({reader_enabled:true});
+  await s.client.status(undefined,{refresh:true});
+  assert.equal(Object.hasOwn(s.data[CLOUD_KEY],'readerPolicy'),false);
+  assert.deepEqual(s.data[CLOUD_KEY].known,known);
 });

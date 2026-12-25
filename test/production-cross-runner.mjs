@@ -13,13 +13,13 @@ import {createHash} from 'node:crypto';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {verifyCloudUpgrade} from './cloud-upgrade-evidence.mjs';
 import {recordKey} from '../src/cloud-progress.mjs';
-import {edgePdfRecordId,parseEdgeProgress} from '../src/native-progress.mjs';
-import {cloudReaderPath} from '../src/core.mjs';
+import {parseDirectReader} from '../src/reader/route.mjs';
+import {installReaderProbe} from './reader-probe.mjs';
 import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeNative} from './linux-chrome-native.mjs';
 import {waitEdgeCDP,startEdgeWithRetry} from './edge-startup.mjs';
 import {fixturePdf} from './native-pdf-fixture.mjs';
-import {replaceUpgradePayload,verifyUpgradeRetention,verifyNativeResume,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
+import {replaceUpgradePayload,verifyUpgradeRetention,verifyPermissionRetention} from './upgrade-retention-evidence.mjs';
 
 const executable='/usr/bin/microsoft-edge-stable';
 const role=process.env.ORNA_ROLE,mode=process.env.ORNA_ACCEPTANCE_MODE;
@@ -59,6 +59,7 @@ const wait=async(fn,label,ms=45000)=>{
   while(Date.now()<end){try{const v=await fn();if(v)return v;}catch(e){last=e.message;}await sleep(500);}
   throw Error('Timed out: '+label+(last?' ('+last+')':''));
 };
+// Preserve evidence case IDs for the existing cross-runner verifier.
 function passed(name,details={}){report.cases.push({name,...details});console.log('PASS',name,JSON.stringify(details));}
 let devices=[];
 async function launch(home,initialize=true){
@@ -128,6 +129,7 @@ async function launch(home,initialize=true){
   await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
+  d.reader=!withUpgrade||!initialize;
   d.clientId=new URL(ext.url).host;
   assert.equal(d.clientId,fixtureId,'acceptance extension identity');
   return d;
@@ -150,7 +152,13 @@ async function sync(d){
   },'in-flight cloud batch');
 }
 const book=(d,source=url)=>d.lib.evaluate(url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(x=>(x.books||[]).find(b=>b.url===url)),source);
+const probe=(d,fields={})=>d.lib.evaluate(fields=>chrome.runtime.sendMessage({namespace:'orna-test-reader',...fields}).catch(()=>null),fields);
 async function viewerPage(d){
+  if(d.reader){
+    const state=await probe(d);
+    return state?.ready&&state.rendered&&state.tracked?state.page:null;
+  }
+  // Only the pinned 0.0.48 baseline uses the Edge viewer and SQLite.
   const target=(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/'));
   if(!target)return null;
   let sid;
@@ -160,12 +168,12 @@ async function viewerPage(d){
     return Number(v.result.value)||null;
   }finally{if(sid)await d.send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}
 }
-async function turn(d,tab,delta,check){
-  await tab.bringToFront();await tab.mouse.move(600,500);await tab.mouse.wheel(0,delta);
-  return wait(async()=>{const p=await viewerPage(d);return p&&check(p)?p:null;},'native PDF page changed');
-}
 async function capture(d,p,source=url){
   const start=Date.now();
+  if(d.reader){
+    await wait(async()=>await viewerPage(d)===p&&(await book(d,source))?.progress?.page===p,'Orna Reader saved page '+p);
+    return Date.now()-start;
+  }
   await d.lib.bringToFront();
   await wait(async()=>{const result=await command(d,'refresh-native-progress');const b=await book(d,source);return result.sampled&&b?.progress?.page===p;},'native SQLite capture p'+p,150000);
   const discovered=await d.lib.evaluate(()=>chrome.storage.local.get('nativeProgressDb').then(x=>x.nativeProgressDb));
@@ -173,31 +181,46 @@ async function capture(d,p,source=url){
   assert.ok((await stat(join(d.profile,'Default','Pdf','pdfSQLite'))).size>0);
   return Date.now()-start;
 }
-async function edgeArchiveEvidence(d,source,signed){
-  const b=await book(d,source),u=new URL(signed);
-  const key=edgePdfRecordId(signed),pathKey=edgePdfRecordId(u.origin+u.pathname);
-  const result={page:b?.progress?.page??null,guard:b?.nativeProgressRestore??null,guardSource:b?.nativeProgressRestoreSource??null,samplePage:b?.nativeProgressSample?.page??null,sampleKnown:b?.nativeProgressSample!==undefined,aliasKeyMatches:b?.cloudReader?.nativeKey===key,readerKeyMatches:b?.nativeReaderKey===key};
-  try{
-    const bytes=await readFile(join(d.profile,'Default','Pdf','pdfSQLite'));
-    const rows=parseEdgeProgress(bytes,new Set([key,pathKey]));
-    result.signedRowPage=rows.get(key)?.page??null;
-    result.pathOnlyRowPage=rows.get(pathKey)?.page??null;
-  }catch{result.nativeSnapshotUnavailable=true;}
-  return result;
+// Require the actual tab URL, a painted page and the matching saved record.
+// Cloud evidence is a digest of the bytes read by Orna, never a second fetch
+// of a signed URL (which must not appear in the address bar).
+async function restoredReader(d,b,page,{archive=false,allowArchive=false}={}){
+  const base='chrome-extension://'+d.clientId+'/src/reader/reader.html';
+  const state=await wait(async()=>{
+    const active=await d.lib.evaluate(async()=>{
+      const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      return {id:t?.id,url:t?.url};
+    });
+    const direct=parseDirectReader(active.url,base)?.bookId===b.id&&!new URL(active.url).hash;
+    const matches=direct?(archive||allowArchive):!archive&&active.url===b.url;
+    if(!matches)return false;
+    const view=await probe(d,{tabId:active.id,archive:direct});
+    return view?.ready&&view.rendered&&view.tracked&&view.page===page&&{...active,direct,view};
+  },'Orna Reader restored original URL or private record route at page '+page);
+  if(state.direct){
+    assert.ok(state.view.archive?.bytes>0,'private Reader must consume R2 archive bytes');
+    assert.match(state.view.archive.sha256,/^[a-f0-9]{64}$/);
+  }
+  const tab=d.chrome?await d.chrome.restored(state.url,page):await wait(()=>d.ctx.pages().find(t=>t.url()===state.url),'Edge Reader tab');
+  return {tab,file:state.view.archive};
 }
 async function resume(d,p){
   const b=await book(d),start=Date.now();
   await command(d,'open-record',{bookId:b.id});
-  if(d.chrome)return {tab:await d.chrome.restored(url+'#page='+p,p),ms:Date.now()-start};
-  const tab=await wait(()=>d.ctx.pages().find(t=>t.url()===url+'#page='+p),'resume URL p'+p);
-  await wait(async()=>await viewerPage(d)===p,'actual Edge reader restored p'+p);
+  const {tab}=await restoredReader(d,b,p);
   return {tab,ms:Date.now()-start};
 }
 
-// Navigate through the native reader's page selector, not extension storage
-// or SQLite. CDP supplies normal keyboard input to the viewer.
+// Navigate via the actual viewer control, then wait for page rendering.
+// Keep the keyboard path for the old built-in Edge viewer.
 async function selectPage(d,tab,p){
   await tab.bringToFront();
+  if(d.reader){
+    const state=await probe(d,{goTo:p});
+    assert.ok(state?.ready&&state.tracked,'Reader page selector');
+    await wait(async()=>await viewerPage(d)===p,'Orna Reader page '+p);
+    return;
+  }
   const target=await wait(async()=>(await d.send('Target.getTargets')).targetInfos.find(t=>t.type==='webview'&&t.url.includes('/edge_pdf/')),'native viewer');
   const sid=(await d.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
   try{
@@ -211,7 +234,7 @@ async function selectPage(d,tab,p){
 }
 let session;
 async function pdfEvidence(source){
-  // Only the public fixture and its authorized archive are fetched.
+  // Only the public source fixture is fetched here.
   // Never log signed URLs or response bodies.
   try{
     const response=await fetch(source,{redirect:'error',signal:AbortSignal.timeout(30000)});
@@ -255,27 +278,17 @@ async function acceptLibraryStorage(d){
     passed(brand+' restored records without enrollment');
     await poll(()=>stored(restored.pdf.id),brand+' sees stored archive');
     await command(d,'open-record',{bookId:restored.pdf.id});
-    const alias=(await book(d)).cloudReader;
-    assert.ok(alias?.path,'cloud reader must bind R2 to original record');
-    if(d.chrome){
-      const opened=await d.chrome.restoredArchive(alias.path,1);
-      assert.ok(cloudReaderPath(opened.url)===alias.path,'native tab must use R2 signed URL');
-      report.file=await pdfEvidence(opened.url);
-      await d.chrome.close(opened);
-    }else{
-      const tab=await wait(()=>d.ctx.pages().find(t=>cloudReaderPath(t.url())===alias.path),'Edge signed R2 reader');
-      await wait(async()=>await viewerPage(d)===1,'actual Edge R2 PDF page');
-      report.file=await pdfEvidence(tab.url());
-      await tab.close();
-    }
+    const {tab,file}=await restoredReader(d,restored.pdf,1,{archive:true});
+    report.file=file;
+    if(d.chrome)await d.chrome.close(tab);else await tab.close();
     assert.equal((await book(d)).url,url,'archive must not replace source URL');
     assert.equal(await d.lib.evaluate(()=>chrome.permissions.contains({origins:['https://mozilla.github.io/*']})),false,'receiver must remain unable to independently upload source PDF');
-    passed(brand+' opened native reader from R2');
+    passed(brand+' opened native reader from R2',{viewer:'Orna Reader'});
     // Drain reader-close background work before issuing the metadata edit.
     // Validate the local mutation independently of the network round trip.
     await sync(d);
     const current=await book(d);
-    assert.equal(current.id,restored.pdf.id,'native reader must preserve record identity');
+    assert.equal(current.id,restored.pdf.id,'Reader must preserve record identity');
     await command(d,'rename-record',{bookId:current.id,title:renamed});
     assert.equal((await book(d)).title,renamed,'local rename must persist before cloud sync');
     passed(brand+' local rename persisted');
@@ -345,15 +358,11 @@ async function acceptLocalPdfStorage(d){
   const proof=r=>({page:r.page,revision:r.revision,deviceId:r.device_id});
   const remote=async b=>session.pull(await recordKey(session.userId,b));
   const resumeSource=async page=>{
-    await command(d,'open-record',{bookId:(await getBook()).id});
-    const destination=localUrl+'#page='+page;
-    const alias=(await getBook()).cloudReader;
-    // The source record may resume from its available local file or its
-    // archive. Report the actual source; missing-file receiver MUST use R2.
-    report.sourceResume=alias?.path?'r2':'local';
-    if(d.chrome)return alias?.path?d.chrome.restoredArchive(alias.path,page):d.chrome.restored(destination,page);
-    const tab=await wait(()=>d.ctx.pages().find(t=>alias?.path?cloudReaderPath(t.url())===alias.path:t.url()===destination),'native source resume URL');
-    await wait(async()=>await viewerPage(d)===page,'Edge native local record page '+page);
+    const b=await getBook();
+    await command(d,'open-record',{bookId:b.id});
+    const {tab,file}=await restoredReader(d,b,page,{allowArchive:true});
+    report.sourceResume=file?'r2':'local';
+    if(file)assert.deepEqual(file,report.file,'uploader reopened the original R2 bytes');
     return tab;
   };
   const close=tab=>d.chrome?d.chrome.close(tab):tab.close();
@@ -370,7 +379,7 @@ async function acceptLocalPdfStorage(d){
     await call(d,'orna-cloud','consent');
     const saved=await poll(async()=>{const b=await getBook();return b?.cloudLocalId&&await stored(b.id)&&b;},brand+' local archive stored');
     passed(brand+' observed local R2 stored');
-    // Real native page capture; never seed a synthetic progress row.
+    // Use real page changes on either release, never a synthetic record.
     if(d.chrome){
       const tab=await d.chrome.open(localUrl+'#page=1',1);
       assert.equal(await d.chrome.track(tab,saved,1,7),7);
@@ -389,7 +398,7 @@ async function acceptLocalPdfStorage(d){
     const reverse=await poll(async()=>{const b=await getBook(),r=await remote(saved);return r?.page===3&&r.revision>first.revision&&b?.progress?.page===3&&r;},'reverse native page 3 persisted');
     report.reverse=proof(reverse);assert.notEqual(first.device_id,reverse.device_id);
     const resumed=await resumeSource(3);await close(resumed);
-    passed(brand+' restored local native page 3');
+    passed(brand+' restored local native page 3',{viewer:'Orna Reader'});
     const updated=await poll(async()=>{const b=await getBook();return b?.title===renamed&&b;},'local reverse metadata');
     report.record=metadata(updated);passed(brand+' received '+peer+' local rename');
   }else{
@@ -408,31 +417,18 @@ async function acceptLocalPdfStorage(d){
     }
     await assert.rejects(stat(localPath),{code:'ENOENT'});
     await command(d,'open-record',{bookId:restored.id});
-    const alias=(await getBook()).cloudReader;
-    assert.ok(alias?.path,'missing local source must open signed R2 archive');
-    let tab,signed;
-    if(d.chrome){tab=await d.chrome.restoredArchive(alias.path,7);signed=tab.url;}
-    else{
-      tab=await wait(()=>d.ctx.pages().find(t=>cloudReaderPath(t.url())===alias.path),'Edge signed local archive');
-      await wait(async()=>await viewerPage(d)===7,'Edge native R2 page 7');signed=tab.url();
-    }
-    assert.equal(cloudReaderPath(signed),alias.path);
-    report.file=await pdfEvidence(signed);
-    passed(brand+' opened native R2 PDF page 7');
+    const {tab,file}=await restoredReader(d,restored,7,{archive:true});
+    report.file=file;
+    passed(brand+' opened native R2 PDF page 7',{viewer:'Orna Reader'});
     if(d.chrome)assert.equal(await d.chrome.track(tab,await getBook(),7,3),3);
     else{
       await capture(d,7,localUrl);
-      report.edgeArchive={before:await edgeArchiveEvidence(d,localUrl,signed)};
-      try{await selectPage(d,tab,3);await capture(d,3,localUrl);}
-      finally{
-        report.edgeArchive.after=await edgeArchiveEvidence(d,localUrl,signed);
-        console.log('EDGE ARCHIVE EVIDENCE',JSON.stringify(report.edgeArchive));
-      }
+      await selectPage(d,tab,3);await capture(d,3,localUrl);
       await close(tab);
     }
     const reverse=await poll(async()=>{const r=await remote(restored);return r?.page===3&&r.revision>first.revision&&r;},'receiver native page 3 persisted');
     assert.notEqual(first.device_id,reverse.device_id);report.reverse=proof(reverse);
-    passed(brand+' published native page 3');
+    passed(brand+' published native page 3',{viewer:'Orna Reader'});
     await sync(d);
     const current=await getBook();
     assert.equal(current.id,restored.id);assert.equal(current.cloudLocalId,restored.cloudLocalId);
@@ -450,6 +446,7 @@ async function activateUpgrade(d){
     await wait(async()=>!(await d.send('Target.getTargets')).targetInfos.some(t=>t.targetId===worker.targetId),'old Edge worker reloaded');
     d.lib=await d.ctx.newPage();await d.lib.goto('chrome-extension://'+d.clientId+'/src/library.html');await d.lib.waitForSelector('#category-filter .category-trigger');
   }
+  d.reader=true;
 }
 async function acceptUpgrade(d){
   if(offUpgrade){
@@ -540,8 +537,8 @@ async function acceptUpgrade(d){
   const baselineCategory=(await command(d,'create-category',{name:'Scoped upgrade baseline'})).category;
   const baselineLocal=(await command(d,'enroll-link',{url:localUrl,title:'Scoped local PDF',shelfId:baselineCategory.id})).book;
   await command(d,'set-reading-status',{bookId:baselineLocal.id,status:'reading'});
-  // Native state is independent of Orna's library; exercise normal capture
-  // and resume for the new owned record instead of unlocking legacy bytes.
+  // Exercise the new Reader through a separately owned record. The
+  // quarantined legacy bytes must remain untouched.
   if(d.chrome){
     const tab=await d.chrome.open(localUrl+'#page=1',1);
     assert.equal(await d.chrome.track(tab,baselineLocal,1,7),7);
@@ -557,31 +554,14 @@ async function acceptUpgrade(d){
   assert.deepEqual(activeAfter.books,activeBefore.books,'new scoped library survives browser restart');
   assert.deepEqual(activeAfter.shelves,activeBefore.shelves);
   verifyPermissionRetention(activeBefore.permissions,activeAfter.permissions);
-  const opened=await command(d,'open-record',{bookId:baselineLocal.id});
-  if(d.chrome){const tab=await d.chrome.restored(localUrl+'#page=7',7);await d.chrome.close(tab);}
-  else{
-    const proof={url:null,nativePage:null,storedPage:null};
-    try{
-      const tab=await wait(()=>d.ctx.pages().find(t=>{try{const u=new URL(t.url());u.hash='';return u.href===localUrl;}catch{return false;}}),'restarted Edge opened local fixture');
-      proof.url=tab.url();
-      await tab.bringToFront();
-      await wait(async()=>{proof.nativePage=await viewerPage(d);return proof.nativePage===7;},'restarted Edge restored native page 7');
-      proof.url=tab.url();
-      proof.storedPage=(await book(d,localUrl))?.progress?.page;
-      verifyNativeResume(localUrl,7,proof);
-      await tab.close();
-    }finally{
-      const b=await book(d,localUrl).catch(()=>null);
-      const targets=await d.send('Target.getTargets').catch(()=>({targetInfos:[]}));
-      let sqlitePage=null;
-      try{sqlitePage=parseEdgeProgress(await readFile(join(d.profile,'Default','Pdf','pdfSQLite')),new Set([edgePdfRecordId(localUrl)])).get(edgePdfRecordId(localUrl))?.page??null;}catch{}
-      console.log('EDGE RESTART EVIDENCE',JSON.stringify({fragment:proof.url?new URL(proof.url).hash:null,nativePage:proof.nativePage,storedPage:b?.progress?.page??null,sqlitePage,reusedTab:opened.timings?.reusedTab??false,nativeMs:opened.timings?.nativeMs??null,viewerCount:targets.targetInfos.filter(t=>t.type==='webview'&&t.url.includes('/edge_pdf/')).length,localTabCount:d.ctx.pages().filter(t=>t.url().startsWith('file:')).length}));
-    }
-  }
+  await command(d,'open-record',{bookId:baselineLocal.id});
+  const {tab}=await restoredReader(d,baselineLocal,7);
+  assert.equal((await book(d,localUrl))?.progress?.page,7,'resume must preserve persisted progress');
+  if(d.chrome)await d.chrome.close(tab);else await tab.close();
   report.upgrade={from:before.version,to:expected,stableId:true,records:3,coverRetained:true,permissionsRetained:true,restartRetained:true,page:7,legacyLocked:true,scopedRestartRetained:true};
   if(offUpgrade)report.offUpgrade={before,after,restarted};
   report.version=expected;
-  passed(brand+' restart retained native page 7');
+  passed(brand+' restart retained native page 7',{viewer:'Orna Reader'});
 }
 async function accept(d){
   if(upgrade||offUpgrade)return acceptUpgrade(d);
@@ -600,7 +580,7 @@ async function accept(d){
     assert.equal((await book(d)).progress.page,3);
     const restored=await resume(d,3);
     await d.chrome.close(restored.tab);
-    passed('native online PDF capture',{page:3});
+    passed('native online PDF capture',{viewer:'Orna Reader',page:3});
     return;
   }
   if(production){
@@ -621,12 +601,13 @@ async function accept(d){
   const getRemote=()=>session.pull(key);
   if(!production||role==='A'){
     if(production)assert.equal(await getRemote(),null,'unique run PDF must have no previous cloud record');
-    const tab=await d.ctx.newPage();await tab.goto(url,{waitUntil:'domcontentloaded'});
-    await wait(()=>viewerPage(d),'native online PDF');
-    await selectPage(d,tab,7);
     await command(d,'enroll-link',{url,title:'Orna acceptance fixture'});
+    const tab=await d.ctx.newPage();await tab.goto(url,{waitUntil:'domcontentloaded'});
+    await wait(()=>viewerPage(d),'tracked online PDF');
+    assert.equal(tab.url(),url);
+    await selectPage(d,tab,7);
     const captureMs=await capture(d,7);
-    passed('native online PDF capture',{page:7,captureMs});
+    passed('native online PDF capture',{viewer:'Orna Reader',page:7,captureMs});
     if(production){
       const started=Date.now();
       await sync(d);
@@ -650,7 +631,7 @@ async function accept(d){
     await command(d,'enroll-link',{url,title:'Orna acceptance fixture'});
     const restored=await resume(d,7);
     passed('B restores A page 7 from production',{resumeMs:restored.ms});
-    // Both drivers must observe real native page changes, never seed progress.
+    // Both drivers must observe real page changes, never seed progress.
     let captureMs;
     if(d.chrome){
       const started=Date.now();
@@ -682,6 +663,7 @@ async function setupEdge(){
   report.edge=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
   if(withUpgrade){await cp(oldPayload,payload,{recursive:true});await cp(new URL('./browser-library-access.mjs',import.meta.url),join(payload,'src/_test-library-access.mjs'));}
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',withUpgrade?join(temp,'candidate'):payload,'--upgrade-fixture'],{stdio:'inherit'});
+  await installReaderProbe(withUpgrade?join(temp,'candidate'):payload);
   const manifestPath=join(payload,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
   report.version=manifest.version;
   if(production){
@@ -707,7 +689,7 @@ try{
       oldPayload:withUpgrade?oldPayload:undefined,
       extensionIdentity:productionIdentity,
       // The archive receiver needs only R2 access, not source-site access.
-      // Other native page-capture scenarios retain the real broad grant.
+      // The pinned baseline retains its real activeTab opt-in.
       grantInitialVisualAccess:!(scenario==='library_storage'&&role!==uploader),
       prepareManifest(manifest){
         if(production&&!manifest.host_permissions.includes('https://swordlab.dev/*'))manifest.host_permissions.push('https://swordlab.dev/*');
@@ -715,7 +697,7 @@ try{
       },
       async acceptance(driver,nativeReport){
         report.browser=driver.browser;report.version=driver.version;
-        await accept({clientId:driver.id,lib:driver,chrome:driver});
+        await accept({clientId:driver.id,lib:driver,chrome:driver,reader:!withUpgrade});
         report.cases.push(...nativeReport.cases);
       }
     });

@@ -1,6 +1,6 @@
 import {isCrxDistribution,createCrxUpdateSection} from './crx-update-ui.mjs';
 import { extensionSettingsUrl } from './browser/identity.mjs';
-import { contentAccessOrigins } from './cover-authorization.mjs';
+import { COVER_ORIGINS } from './cover-authorization.mjs';
 import { CLOUD_STATUS_KEY } from './cloud-status.mjs';
 import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
@@ -80,7 +80,7 @@ export function installSettings(doc = document, language, send = message => chro
         <div class="settings-row-actions"><span id="settings-file-status" class="permission-state" role="status">正在获取…</span><button id="settings-file-access" class="outline" type="button" aria-describedby="settings-file-title">去设置</button></div>
       </div>
       <div class="settings-item settings-permission-row">
-        <div><strong id="settings-web-title">网站内容访问</strong><p>管理网站内容访问</p></div>
+        <div><strong id="settings-web-title">网站内容访问</strong><p>读取已收藏的网页和在线 PDF</p></div>
         <div class="settings-row-actions"><span id="settings-web-status" class="permission-state" role="status">正在获取…</span><button class="outline" data-cover-authorization type="button" aria-describedby="settings-web-title">去设置</button></div>
       </div>
     </div>
@@ -199,7 +199,7 @@ export function installSettings(doc = document, language, send = message => chro
     };
     await Promise.all([
       supportsFileAccess?check(fileStatus,()=>api.extension.isAllowedFileSchemeAccess()):undefined,
-      check(webStatus,()=>api?.permissions?.contains({origins:contentAccessOrigins(ua)}))
+      check(webStatus,()=>api?.permissions?.contains({origins:COVER_ORIGINS}))
     ]);
   }
   if(supportsFileAccess) {

@@ -1,0 +1,65 @@
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+// Runs only in the disposable extension, after the single-use stream has
+// been read. Use the Reader's own tab identity and page control for both
+// MIME frames and direct extension tabs. Never forward URLs or PDF data.
+async function probeReader(streamTabId,archiveBytes){
+  const tabId=streamTabId??(await chrome.tabs.getCurrent()).id;
+  let archive;
+  if(archiveBytes&&new TextDecoder().decode(archiveBytes.subarray(0,5))==='%PDF-'){
+    const bytes=archiveBytes.byteLength;
+    const hash=await crypto.subtle.digest('SHA-256',archiveBytes);
+    archive={bytes,sha256:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')};
+  }
+  chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+    if(sender.id!==chrome.runtime.id||message?.namespace!=='orna-test-reader')return false;
+    if(message.tabId===undefined?document.visibilityState!=='visible':message.tabId!==tabId)return false;
+    const input=document.getElementById('page-number');
+    const ready=document.getElementById('status').dataset.stage==='ready'&&!input.disabled;
+    if(ready&&Number.isSafeInteger(message.goTo)&&message.goTo>0){
+      input.value=String(message.goTo);
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    const page=Number(input.value);
+    const canvas=document.querySelector('.pdf-page[data-page="'+page+'"][data-rendered="true"] canvas');
+    const bounds=canvas?.getBoundingClientRect();
+    const rendered=Boolean(canvas?.width&&canvas.height&&bounds.bottom>0&&bounds.top<innerHeight);
+    const tracked=!document.getElementById('selection-highlight').hidden;
+    reply({page,ready,rendered,tracked,...(message.archive?{archive}:{})});
+    return false;
+  });
+}
+
+// Redirect just the two imports, including in a minified acceptance build.
+// Observe the return values without another getStreamInfo() or fetch().
+export async function installReaderProbe(payload){
+  const dir=join(payload,'src/reader'),entry=join(dir,'entry.mjs');
+  let source=await readFile(entry,'utf8');
+  if(source.includes('./_test-reader.mjs'))return;
+  for(const name of ['mime','loading']){
+    const path='./'+name+'.mjs';
+    if(!source.includes(path))throw Error('Missing Reader probe import: '+path);
+    source=source.replace(path,'./_test-reader.mjs');
+  }
+  await writeFile(join(dir,'_test-reader.mjs'),`
+export * from './mime.mjs';
+export * from './loading.mjs';
+import {pdfStream as stream} from './mime.mjs';
+import {readReaderBytes as read} from './loading.mjs';
+import {cloudReaderPath} from '../core.mjs';
+${probeReader.toString()}
+let streamTabId;
+export async function pdfStream(...args){
+  const info=await stream(...args);
+  streamTabId=info.tabId;
+  return info;
+}
+export async function readReaderBytes(response,...args){
+  const bytes=await read(response,...args);
+  await probeReader(streamTabId,cloudReaderPath(response.url)?bytes:null);
+  return bytes;
+}
+`);
+  await writeFile(entry,source);
+}

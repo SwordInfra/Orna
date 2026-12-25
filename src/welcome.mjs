@@ -1,7 +1,7 @@
 import {createRecordStore} from './record-store.mjs';
-import { contentAccessOrigins, requestContentAccess } from './cover-authorization.mjs';
+import { COVER_ORIGINS, requestContentAccess } from './cover-authorization.mjs';
 import { t } from './i18n.mjs';
-import { extensionSettingsUrl, hasFileSchemeAccess, supportsVisualProgress } from './browser/identity.mjs';
+import { extensionSettingsUrl, hasFileSchemeAccess } from './browser/identity.mjs';
 export { extensionSettingsUrl };
 
 // onInstalled is distinct from startup and upgrade; existing installations
@@ -31,12 +31,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
   const filesStatus = doc.querySelector('#welcome-files-status');
   const win = doc.defaultView;
   const ua=win.navigator.userAgent;
-  const supported=supportsVisualProgress(ua);
   const settingsUrl=extensionSettingsUrl(api.runtime.id,ua);
-  if(supported){
-    doc.querySelector('#welcome-access-description').textContent=t('授权所有网站访问后，Orna 自动记录已收藏且位于前台的 PDF 页码。截图仅在内存处理，不保存或上传。');
-    doc.querySelector('#welcome-files-description').textContent=t('允许 Orna 读取已收藏的本地 PDF 内容。需在浏览器扩展设置中开启「允许访问文件网址」。');
-  }
   let busy = false, generation = 0;
   function status(element, message) {
     element.textContent = message;
@@ -45,7 +40,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
   async function refresh() {
     const revision = ++generation;
     const [web, local] = await Promise.allSettled([
-      api.permissions.contains({origins:contentAccessOrigins(ua)}),
+      api.permissions.contains({origins:COVER_ORIGINS}),
       hasFileSchemeAccess(api)
     ]);
     if (revision !== generation) return false;
@@ -70,7 +65,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     status(accessStatus,'');
     try {
       // Start the browser permission request directly in the click gesture.
-      if (!await requestContentAccess(api,ua)) status(accessStatus,t('未授权，请完成授权后继续。'));
+      if (!await requestContentAccess(api)) status(accessStatus,t('未授权，请完成授权后继续。'));
     } catch {
       status(accessStatus,t('授权失败，请重试。'));
     } finally {

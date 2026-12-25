@@ -7,7 +7,7 @@ import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
 import {createPdfCloudIcon,createRecordUrlGroup,pdfStorageUiChanged} from '../src/pdf-storage-ui.mjs';
 import {findTrackedRecord,describeRecordUrl} from '../src/core.mjs';
-import {edgePdfRecordId,progressKeys,applyNativeProgress} from '../src/native-progress.mjs';
+import {edgePdfRecordId,progressKeys,applyNativeProgress} from './legacy-native/native-progress.mjs';
 
 const book={id:'book',title:'My PDF',url:'https://example.test/a.pdf',kind:'pdf',type:'online',tracked:true};
 const payload={kind:'record',source:'online_pdf',url:book.url,title:book.title};

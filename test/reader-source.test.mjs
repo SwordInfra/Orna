@@ -36,8 +36,8 @@ test('current PDF switches the same tab, preserving explicit anchor and rejectin
  assert.equal(updates.length,1);
 });
 
-test('production manifest no longer registers global PDF handling',async()=>{
+test('production manifest handles standalone PDFs on installation',async()=>{
  const {readFile}=await import('node:fs/promises');
  const manifest=JSON.parse(await readFile('manifest.json','utf8'));
- assert.equal(Object.hasOwn(manifest,'mime_types_handler'),false);
+ assert.deepEqual(manifest.mime_types_handler,{'application/pdf':{handler_url:'src/reader/reader.html',can_embed:false}});
 });

@@ -3,7 +3,7 @@ import {fixtureStorage} from './record-storage-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {inflateSync} from 'node:zlib';
-import {recognizeChromePage} from '../src/browser/chrome-visual-progress.mjs';
+import {recognizeChromePage} from './legacy-native/browser/chrome-visual-progress.mjs';
 const fixtures=JSON.parse(readFileSync(new URL('./fixtures/chrome-toolbar/held-out.json',import.meta.url)));
 function image(f){
   const gray=inflateSync(Buffer.from(f.gray,'base64'));
@@ -21,7 +21,7 @@ test('blank, incomplete and ordinary webpage images fail closed',()=>{
   f.data.fill(255);assert.equal(recognizeChromePage(f),null);
 });
 
-import {applyVisualPage,matchVisualBook,createChromeVisualProgress,VISUAL_SESSIONS} from '../src/browser/chrome-visual-progress.mjs';
+import {applyVisualPage,matchVisualBook,createChromeVisualProgress,VISUAL_SESSIONS} from './legacy-native/browser/chrome-visual-progress.mjs';
 const tracked={id:'a',url:'https://example.org/book.pdf',kind:'pdf',type:'online',tracked:true};
 test('cloud revision guard requires a new observed page and preserves backward reading',()=>{
   const b={...tracked,progress:{version:2,page:10,updatedAt:100},nativeProgressRestore:'pending'};

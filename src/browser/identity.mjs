@@ -8,11 +8,5 @@ export function extensionSettingsUrl(id,userAgent=globalThis.navigator?.userAgen
   return kind+'://extensions/?id='+encodeURIComponent(id);
 }
 
-// Declaring this optional permission does not grant access to any tab.
-export function supportsVisualProgress(userAgent=globalThis.navigator?.userAgent||''){
-  return browserKind(userAgent)==='chrome'&&/\bChrome\//.test(userAgent);
-}
-export const hasVisualPermission=api=>api.permissions.contains({origins:['<all_urls>']});
-
 // Never assume file access without a confirmed permission.
 export const hasFileSchemeAccess=async api=>Boolean(await api.extension?.isAllowedFileSchemeAccess?.());

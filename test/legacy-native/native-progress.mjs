@@ -1,5 +1,5 @@
-import {recordKind} from './core.mjs';
-import {MAX_PDF_PAGE,validPage,pageProgress} from './pdf-progress.mjs';
+import {recordKind} from '../../src/core.mjs';
+import {MAX_PDF_PAGE,validPage,pageProgress} from '../../src/pdf-progress.mjs';
 
 // Observed on Edge 158, not a public/stable browser API. Use the escaped URL
 // host/path/query, Chromium PersistentHash and padded Base32 of decimal hash.

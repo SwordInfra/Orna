@@ -167,7 +167,7 @@ try{
   await assert.rejects(page.evaluate(()=>globalThis.beforeCutover.get('0')),/scope changed/);
 
   // Exercise the actual application-facing service and page adapters,
-  // including Reader policy and committed change delivery, not only the core.
+  // including Reader access and committed change delivery, not only the core.
   await page.evaluate(async()=>{
     const {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient}=await import('/src/account-client.mjs');
     const {createAccountLibraryServices}=await import('/src/account-library-services.mjs');
@@ -190,7 +190,7 @@ try{
     const {services,book}=globalThis.appFixture;
     await services.lease.migrate();
     await services.records.update({...book,title:'Committed app'},book,{
-      ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',readerPolicy:{enabled:true,validUntil:Date.now()+600000}}
+      ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',mode:'orna_cloud'}
     });
   });
   await second.waitForFunction(()=>globalThis.appPage.events.some(e=>e['book:app']?.newValue?.title==='Committed app'));
@@ -199,7 +199,7 @@ try{
     const {createRecordStore}=await import('/src/record-store.mjs');
     const {readerAccess}=await import('/src/reader/runtime.mjs');
     const book=await createRecordStore(pageLibrary.api.storage.local).get('app');
-    const grant=await readerAccess(chrome,'edge');
+    const grant=await readerAccess(chrome);
     return {title:book.title,reader:grant.allowed,
       reset:events.some(e=>e.libraryReset===true),
       metadata:events.some(e=>e.ornaCloudProgressV1?.newValue?.userId==='D')};
@@ -207,9 +207,9 @@ try{
   assert.deepEqual(application,{title:'Committed app',reader:true,reset:true,metadata:true});
   await page.evaluate(async()=>{
     const {services,client}=globalThis.appFixture;
-    await services.storage.set({ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',readerPolicy:{enabled:false,validUntil:Date.now()+600000}}});
+    await services.storage.set({ornaCloudProgressV1:{userId:'D',settingsScope:'device:D',mode:'off'}});
     const {readerAccess}=await import('/src/reader/runtime.mjs');
-    if((await readerAccess(chrome,'edge')).allowed)throw Error('Reader policy update not visible');
+    if((await readerAccess(chrome)).accessId!==services.lease.accessId)throw Error('Reader lost its session while sync was off');
     const {createCloudProgress}=await import('/src/cloud-progress.mjs');
     const cutoff=Date.now();
     await services.records.replace([await services.records.get('app'),

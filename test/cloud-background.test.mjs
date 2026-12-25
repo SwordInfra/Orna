@@ -5,7 +5,22 @@ import assert from 'node:assert/strict';
 import {recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {edgePdfRecordId,applyNativeProgress} from '../src/native-progress.mjs';
+import {directReaderUrl} from '../src/reader/route.mjs';
+
+const readerBase=()=>chrome.runtime.getURL('src/reader/reader.html');
+const directUrl=book=>directReaderUrl(readerBase(),book.id,'domain-fixture');
+const mimeHandler={getMimeHandlerOptions:async type=>({enabled:type==='application/pdf'})};
+async function readerState(url){
+  const tab={id:17,url},direct=url.startsWith(readerBase()+'?');
+  chrome.tabs.get=async id=>{assert.equal(id,tab.id);return tab;};
+  const state=await new Promise(resolve=>chrome.runtime.onMessage.emit(
+    {namespace:'weblibrary',type:'reader-state',...(!direct?{sourceUrl:url}:{})},
+    {url:direct?url:readerBase(),frameId:direct?0:2,tab},resolve));
+  assert.equal(state.ok,true,state.error);
+  assert.equal(state.tracked,true);
+  return state;
+}
+
 function event(){
   const listeners=[];
   return {addListener:fn=>listeners.push(fn),emit:(...args)=>listeners.forEach(fn=>fn(...args))};
@@ -13,13 +28,11 @@ function event(){
 test('continue reading pulls selected online PDF before opening, but remains local-first offline',async()=>{
   const online={id:'online',tracked:true,kind:'pdf',type:'online',url:'https://example.test/a.pdf',progress:{version:2,page:5,updatedAt:1}};
   const local={...online,id:'local',type:'local',url:'file:///tmp/a.pdf'};
-  const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const order=[];
   let offline=false,preference='source',signingDelay=0,remotePage=86,remoteRevision=1,mode='orna_cloud',pullGate=null;
   const alarms=new Map();
   const originalFetch=globalThis.fetch;
-  const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
-  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Edg/158.0'}});
   const key=await recordKey('user',online);
   const cloudKey=await libraryKey('user',{kind:'record',source:'online_pdf',url:online.url});
   const cloudURL='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+cloudKey+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64);
@@ -62,61 +75,64 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(alarms.get('orna-cloud-settings')?.periodInMinutes,0.5);
     assert.equal(alarms.get('orna-cloud-progress')?.periodInMinutes,2);
     order.length=0;
+    chrome.mimeHandler=mimeHandler;
+    chrome.extension.isAllowedFileSchemeAccess=async()=>true;
     data[CLOUD_KEY].settingsCheckedAt=Date.now()-600000;
     assert.equal((await open('online')).ok,true);
-    assert.deepEqual(order,['pull','https://example.test/a.pdf#page=86']);
+    assert.deepEqual(order,['pull',online.url]);
+    assert.equal((await readerState(order.at(-1))).page,86);
     assert.equal(data.books[0].progress.page,86);
     order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.deepEqual(order,['pull','https://example.test/a.pdf#page=86']);
+    assert.deepEqual(order,['pull',online.url]);
     order.length=0;
     assert.equal((await open('local')).ok,true);
-    assert.deepEqual(order,['file:///tmp/a.pdf#page=5']);
+    assert.deepEqual(order,[local.url]);
+    assert.equal((await readerState(order.at(-1))).page,5);
     order.length=0;offline=true;
     assert.equal((await open('online')).ok,true);
-    assert.deepEqual(order,['https://example.test/a.pdf#page=86']);
+    assert.deepEqual(order,[online.url]);
+    assert.equal((await readerState(order.at(-1))).page,86);
     order.length=0;offline=false;preference='cloud';await refresh();order.length=0;signingDelay=1200;
     let release;const promise=new Promise(r=>release=r);pullGate={promise,resolve:release};
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),cloudURL+'#page=86');
+    assert.equal(order.at(-1),directUrl(online));
     assert.ok(order.includes('pull')&&order.includes('open-direct'));
     assert.equal(data.books[0].progress.page,86);
     pullGate=null;signingDelay=0;
     assert.equal(data.books[0].url,online.url);
-    assert.equal(data.books[0].cloudReader.path,new URL(cloudURL).origin+new URL(cloudURL).pathname);
-    assert.equal(data.books[0].nativeProgressRestoreSource,'url-handoff');
-    assert.equal(data.books[0].nativeReaderKey,edgePdfRecordId(cloudURL));
-    data.books=applyNativeProgress(data.books,new Map([[edgePdfRecordId(cloudURL),{page:1,stamp:1}]]));
-    assert.equal(data.books[0].progress.page,86);
-    // A new signed URL must receive the retained page even if initialization
-    // has not yet confirmed the previous restore.
+    assert.equal(data.books[0].cloudReader,undefined);
+    assert.equal(data.books[0].nativeReaderKey,undefined);
+    const cloud=await readerState(order.at(-1));
+    assert.equal(cloud.downloadUrl,cloudURL);
+    assert.equal(cloud.page,86);
+    assert.equal(order.filter(x=>x==='open-direct').length,1,'Reader uses the handed-off ticket');
+    assert.ok(!JSON.stringify(data.books).includes('X-Amz-Signature'));
     order.length=0;preference='source';await refresh();order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),'https://example.test/a.pdf#page=86');
-    assert.equal(data.books[0].nativeReaderKey,edgePdfRecordId(online.url));
-    assert.equal(data.books[0].cloudReader,undefined);
-    // Chrome can still restore the canonical page without inventing an Edge
-    // native database identity on an unsupported browser.
-    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'Chrome/158.0'}});
+    assert.equal(order.at(-1),online.url);
+    assert.equal((await readerState(order.at(-1))).page,86);
+    assert.ok(!order.includes('open-direct'));
     order.length=0;preference='cloud';await refresh();order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),cloudURL+'#page=86');
-    assert.equal(data.books[0].cloudReader.nativeKey,undefined);
+    assert.equal(order.at(-1),directUrl(online));
+    assert.equal((await readerState(order.at(-1))).page,86);
     // Another device can move backward immediately after our last pull.
     // Fresh configuration must never make cached progress authoritative.
     remotePage=2;remoteRevision=2;order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),cloudURL+'#page=2');
+    assert.equal(order.at(-1),directUrl(online));
+    assert.equal((await readerState(order.at(-1))).page,2);
     assert.equal(data.books[0].progress.page,2);
     assert.ok(order.includes('pull'));
     assert.ok(!order.includes('settings'));
     assert.ok(order.includes('open-direct'),'fresh signing for every new cloud reader');
     order.length=0;mode='off';
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),online.url+'#page=2','discard signed cloud URL if pull reports inactive mode');
+    assert.equal(order.at(-1),online.url,'discard signed cloud URL if pull reports inactive mode');
     for(let i=0;i<100&&data[CLOUD_KEY].mode!=='off';i++)await new Promise(r=>setTimeout(r,10));
     assert.equal(data[CLOUD_KEY].mode,'off','mode denial triggers background settings refresh');
-  }finally{globalThis.fetch=originalFetch;Object.defineProperty(globalThis,'navigator',navigatorDescriptor);}
+  }finally{globalThis.fetch=originalFetch;}
 });
 
 test('background exposes automatic and manual sync outcomes without duplicate requests',async()=>{
@@ -236,7 +252,7 @@ test('fresh signed-in storage restores cloud catalog before pulling the PDF page
 
 test('continue reading preempts an in-flight background full sync without waiting for its network request',async()=>{
   const book={id:'book',tracked:true,kind:'pdf',type:'online',url:'https://example.test/book.pdf',progress:{version:2,page:45,updatedAt:1}};
-  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const key=await recordKey('user',book);
   const urls=[],calls=[];let entered,blocked=false,aborted=false;
   const waiting=new Promise(r=>entered=r),originalFetch=globalThis.fetch;
@@ -266,7 +282,8 @@ test('continue reading preempts an in-flight background full sync without waitin
     const start=performance.now();
     const result=await Promise.race([send('open-record',{bookId:book.id}),new Promise(resolve=>setTimeout(()=>resolve({timeout:true}),500))]);
     assert.equal(result.ok,true);assert.equal(aborted,true);
-    assert.deepEqual(urls,[book.url+'#page=45']);
+    assert.deepEqual(urls,[directUrl(book)]);
+    assert.equal(data.books[0].progress.page,45);
     assert.ok(performance.now()-start<500);
     assert.ok(result.timings.totalMs<500);
     await refresh;
@@ -275,7 +292,7 @@ test('continue reading preempts an in-flight background full sync without waitin
 
 test('a stale cached page uses a bounded pull and opens locally if the API is slow',async()=>{
   const book={id:'slow',tracked:true,kind:'pdf',type:'online',url:'https://example.test/slow.pdf',progress:{version:2,page:45,updatedAt:1}};
-  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const key=await recordKey('user',book);
   const urls=[];let slow=false,aborted=false;
   const originalFetch=globalThis.fetch;
@@ -303,7 +320,8 @@ test('a stale cached page uses a bounded pull and opens locally if the API is sl
     const guard=setTimeout(()=>{},1800);
     let result;try{result=await send('open-record',{bookId:book.id});}finally{clearTimeout(guard);}
     assert.equal(result.ok,true);assert.equal(aborted,true);
-    assert.deepEqual(urls,[book.url+'#page=45']);
+    assert.deepEqual(urls,[directUrl(book)]);
+    assert.equal(data.books[0].progress.page,45);
     assert.ok(result.timings.totalMs<1500);
     // Let the deferred dirty-page retry complete under this fixture.
     slow=false;await new Promise(resolve=>setTimeout(resolve,2100));
@@ -326,22 +344,32 @@ test('domain controller: guest-local PDFs open without cloud configuration or pr
   try{
     await startDomainController().ready;
     const send=(bookId)=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId},{},resolve));
-    for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
-      data[ACCOUNT_KEY]=credential;reads.length=0;requests.length=0;
-      assert.equal((await send(online.id)).ok,true);
-      assert.equal(urls.at(-1),online.url+'#page=45');
-      assert.equal((await send(local.id)).ok,true);
-      assert.equal(urls.at(-1),local.url+'#page=45');
-      assert.deepEqual(requests,[]);
-      assert.ok(!reads.includes(CLOUD_KEY),'signed-out open must skip settings and progress state');
-      assert.ok(!reads.includes('ornaPdfStorageV1'),'signed-out open must skip cloud storage state');
+    reads.length=0;requests.length=0;
+    for(const book of [online,local]){
+      assert.equal((await send(book.id)).ok,true);
+      assert.equal(urls.at(-1),directUrl(book));
     }
+    assert.deepEqual(requests,[]);
+    assert.ok(!reads.includes(CLOUD_KEY),'signed-out open must skip settings and progress state');
+    assert.ok(!reads.includes('ornaPdfStorageV1'),'signed-out open must skip cloud storage state');
+    chrome.mimeHandler=mimeHandler;
+    chrome.extension.isAllowedFileSchemeAccess=async()=>true;
+    for(const book of [online,local]){
+      assert.equal((await send(book.id)).ok,true);
+      assert.equal(urls.at(-1),book.url);
+      assert.equal((await readerState(book.url)).page,45);
+    }
+    // Invalid account credentials cannot be treated as a guest session.
+    data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()-1,user:{id:'old'}};
+    for(const book of [online,local])assert.equal((await send(book.id)).ok,false);
+    assert.equal(urls.length,4);
+    assert.deepEqual(requests,[]);
   }finally{globalThis.fetch=originalFetch;}
 });
 
 test('settings alarm refreshes independently; stale cached off never runs progress or signing',async()=>{
   const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/off.pdf',progress:{page:7}};
-  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:stable',expiresAt:Date.now()+1e6}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'u'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),deviceId:'device',scope:'device:stable',expiresAt:Date.now()+1e6}};
   const calls=[],opened=[],alarms=new Map();
   let mode='off';const original=globalThis.fetch;
   globalThis.fetch=async url=>{calls.push(url.split('/').at(-1));if(url.endsWith('/settings'))return Response.json({user_id:'u',sync_mode:mode,updated_at:mode==='off'?1:2});if(url.endsWith('/pull'))return Response.json({records:[]});assert.fail('unexpected '+url);};
@@ -354,7 +382,8 @@ test('settings alarm refreshes independently; stale cached off never runs progre
     assert.equal(alarms.get('orna-cloud-settings').periodInMinutes,0.5);
     data[CLOUD_KEY].settingsCheckedAt=0;calls.length=0;
     assert.equal((await open()).ok,true);assert.deepEqual(calls,[]);
-    assert.equal(opened.at(-1),book.url+'#page=7');
+    assert.equal(opened.at(-1),directUrl(book));
+    assert.equal((await readerState(opened.at(-1))).page,7);
     mode='orna_cloud';chrome.alarms.onAlarm.emit({name:'orna-cloud-settings'});
     for(let i=0;i<100&&data[CLOUD_KEY].mode!=='orna_cloud';i++)await new Promise(r=>setTimeout(r,10));
     assert.deepEqual(calls,['settings']);assert.equal(data[CLOUD_KEY].mode,'orna_cloud');
@@ -365,7 +394,7 @@ test('settings alarm refreshes independently; stale cached off never runs progre
 
 test('missing account settings opens locally without waiting for a blocked settings service',async()=>{
   const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/initial.pdf',progress:{version:2,page:9,updatedAt:1}};
-  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'u'},token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
   const opened=[],calls=[];let release;
   const gate=new Promise(r=>release=r),original=globalThis.fetch;
   globalThis.fetch=async(url)=>{calls.push(url);assert.ok(url.endsWith('/settings'));await gate;return Response.json({user_id:'u',sync_mode:'off',updated_at:1});};
@@ -374,17 +403,17 @@ test('missing account settings opens locally without waiting for a blocked setti
     startDomainController();
     const open=new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
     const result=await Promise.race([open,new Promise(resolve=>setTimeout(()=>resolve({timeout:true}),500))]);
-    assert.equal(result.ok,true);assert.deepEqual(opened,[book.url+'#page=9']);
+    assert.equal(result.ok,true);assert.deepEqual(opened,[directUrl(book)]);assert.equal(data.books[0].progress.page,9);
     release();
     for(let i=0;i<100&&data[CLOUD_KEY]?.mode!=='off';i++)await new Promise(r=>setTimeout(r,10));
     assert.equal(data[CLOUD_KEY].mode,'off');assert.equal(calls.length,1);
   }finally{release();globalThis.fetch=original;}
 });
 
-test('first open on a new device restores remote progress before native viewer when settings are not cached',async()=>{
+test('first open on a new device restores remote progress before Reader when settings are not cached',async()=>{
   const book={id:'b',tracked:true,kind:'pdf',type:'online',url:'https://example.test/new-device.pdf'};
   const key=await recordKey('u',book);
-  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],coverStatuses:{b:{state:'ready'}},[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
+  const data={books:[book],shelves:[{id:'reading',name:'未分类'}],coverStatuses:{b:{state:'ready'}},[ACCOUNT_KEY]:{user:{id:'u'},token:'a'.repeat(43),expiresAt:Date.now()+1e6}};
   const calls=[],opened=[],original=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
     calls.push(url.split('/').at(-1));
@@ -397,7 +426,8 @@ test('first open on a new device restores remote progress before native viewer w
     startDomainController();
     const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:'b'},{},resolve));
     assert.equal((await open()).ok,true);
-    assert.equal(opened.at(-1),book.url+'#page=7');
+    assert.equal(opened.at(-1),directUrl(book));
+    assert.equal((await readerState(opened.at(-1))).page,7);
     assert.equal(data.books[0].progress.page,7);
     assert.deepEqual(calls,['settings','pull']);
     calls.length=0;
@@ -412,7 +442,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
   const row={key:await libraryKey('user',payload),payload,revision:1,sequence:1,mutation_id:crypto.randomUUID(),updated_at:100};
   const key=await recordKey('user',{kind:'pdf',type:'local',tracked:true,cloudLocalId:localId,url:''});
   const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+row.key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/local.pdf?X-Amz-Signature='+'b'.repeat(64);
-  const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{token:'a'.repeat(43),expiresAt:Date.now()+100000}};
+  const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const urls=[],originalFetch=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,sync_local_pdfs:true,store_online_pdfs:false});
@@ -436,29 +466,37 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].progress.page,86);
     const result=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
     assert.equal(result.ok,true,result.error);
-    assert.equal(urls.at(-1),signed+'#page=86');
+    assert.equal(urls.at(-1),directUrl(data.books[0]));
+    const state=await readerState(urls.at(-1));
+    assert.equal(state.downloadUrl,signed);
+    assert.equal(state.sourceKind,'cloud');
+    assert.equal(state.page,86);
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
-    assert.ok(data.books[0].cloudReader.path);
-    const credentialBefore=data[ACCOUNT_KEY];
+    assert.equal(data.books[0].cloudReader,undefined);
+    assert.ok(!JSON.stringify(data.books).includes('X-Amz-Signature'));
     delete data[ACCOUNT_KEY];
     const missing=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
     assert.equal(missing.ok,false);
     assert.equal(missing.error,'本地源路径和云端 PDF 均不可用。');
     assert.equal(urls.length,1);
-    data[ACCOUNT_KEY]=credentialBefore;
     // This flat domain fixture tests source fallback only. The actual
     // worker must lock account-owned records on logout (scoped acceptance).
     const originalPath='file:///tmp/original.pdf';
     data.books[0].url=originalPath;
-    for(const credential of [undefined,{token:'a'.repeat(43),expiresAt:Date.now()-1}]){
-      data[ACCOUNT_KEY]=credential;
-      globalThis.fetch=async()=>assert.fail('signed-out local read must not request cloud services');
-      const opened=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
-      assert.equal(opened.ok,true,opened.error);
-      assert.equal(urls.at(-1),originalPath+'#page=86');
-      assert.equal(data.books[0].type,'local');
-      assert.equal(data.books[0].cloudLocalId,localId);
-    }
+    globalThis.fetch=async()=>assert.fail('signed-out local read must not request cloud services');
+    chrome.extension.isAllowedFileSchemeAccess=async()=>true;
+    const open=()=>new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+    assert.equal((await open()).ok,true);
+    assert.equal(urls.at(-1),directUrl(data.books[0]));
+    const guest=await readerState(urls.at(-1));
+    assert.equal(guest.page,86);
+    assert.equal(guest.downloadUrl,originalPath);
+    assert.equal(guest.sourceKind,'local');
+    assert.equal(data.books[0].type,'local');
+    assert.equal(data.books[0].cloudLocalId,localId);
+    data[ACCOUNT_KEY]={token:'a'.repeat(43),expiresAt:Date.now()-1,user:{id:'user'}};
+    assert.equal((await open()).ok,false);
+    assert.equal(urls.length,2);
   }finally{globalThis.fetch=originalFetch;}
 });
 

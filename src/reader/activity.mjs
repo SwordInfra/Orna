@@ -1,9 +1,9 @@
 // The worker can restart at any time. Ask the live extension page at each
 // sample, so no persisted "ready" flag can survive a reload or a failed open.
-export async function listenForReadingSamples({browser,doc,signal,accessId,record}){
+export async function listenForReadingSamples({browser,doc,signal,accessId,record,streamTabId}){
   const win=doc.defaultView;
-  if(win.top!==win||signal.aborted)return;
-  const tabId=(await browser.tabs.getCurrent())?.id;
+  if(signal.aborted||win.top!==win&&streamTabId===undefined)return;
+  const tabId=streamTabId??(await browser.tabs.getCurrent())?.id;
   if(!Number.isInteger(tabId)||signal.aborted)return;
   let period=crypto.randomUUID();
   const interrupt=()=>{period=crypto.randomUUID();};

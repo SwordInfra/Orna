@@ -1,11 +1,11 @@
 import {hasVisualPermission} from './identity.mjs';
 // Conservative recognition of the native PDF toolbar. No OCR engine or
 // image storage. Only known glyphs and the page/total control are accepted.
-import {createRecordStore} from '../record-store.mjs';
+import {createRecordStore} from '../../../src/record-store.mjs';
 import {DIGITS} from './chrome-digit-templates.mjs';
-import {matchTrackedPdfTab,cloudReaderPath} from '../core.mjs';
-import {pageProgress,validPage} from '../pdf-progress.mjs';
-import {promoteReadingStatus} from '../reading-status.mjs';
+import {matchTrackedPdfTab,cloudReaderPath} from '../../../src/core.mjs';
+import {pageProgress,validPage} from '../../../src/pdf-progress.mjs';
+import {promoteReadingStatus} from '../../../src/reading-status.mjs';
 
 function runs(start,end,predicate){
   const result=[];let left=-1;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findEdgeProfile,resolveEdgeProgressDb,parseDirectoryListing} from '../src/edge-profile.mjs';
+import {findEdgeProfile,resolveEdgeProgressDb,parseDirectoryListing} from './legacy-native/edge-profile.mjs';
 
 const id='a'.repeat(32), marker='wl-profile-test-marker';
 const root='file:///Users/dj/Library/Application%20Support/Microsoft%20Edge/';

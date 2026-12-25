@@ -13,7 +13,7 @@ native local PDF reader to page 7, and wait for the generated 12-page metadata
 and cover. Compare the record IDs, URLs, titles, statuses, category, local PDF
 page, total pages, cover SHA-256, extension ID and permissions before and after
 the file replacement and automatic runtime reload. Restart the browser without
-reinstalling and verify that the native reader resumes at page 7.
+reinstalling and verify that Orna Reader resumes at page 7.
 
 Both jobs must pass. Reports are available as workflow artifacts. The
 file replacement harness tests the browser activation and persistence boundary;

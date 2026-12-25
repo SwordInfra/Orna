@@ -1,3 +1,4 @@
+import {normalizePdfUrl} from '../core.mjs';
 // The top-level page never carries a signed URL or a caller-controlled source.
 // The record is resolved inside the existing authenticated library controller.
 export function directReaderUrl(base,bookId,accessId,page){
@@ -26,4 +27,16 @@ export function createCloudReaderHandoffs(now=Date.now){
     put(id,access,source){prune();if(pending.size>=32)pending.delete(pending.keys().next().value);pending.set(key(id,access),{source,expires:now()+30000});},
     take(id,access){prune();const k=key(id,access),value=pending.get(k);pending.delete(k);return value?.source??null;}
   };
+}
+
+// Chromium hosts a public MIME handler in an extension frame. It has no
+// record/session query string, even when the top-level URL has a fragment.
+export function isMimeSender(sender,browser){
+  return sender?.id===browser.runtime.id&&sender.url===browser.runtime.getURL('src/reader/reader.html')&&
+    Number.isInteger(sender.frameId)&&sender.frameId>=0&&Number.isInteger(sender.tab?.id)&&sender.tab.id>=0;
+}
+export function mimeRecordUrl(tab,source){
+  const canonical=url=>normalizePdfUrl(url,{allowSuffixlessOnline:true});
+  const url=canonical(source);
+  return url&&canonical(tab?.url)===url&&(!tab.pendingUrl||canonical(tab.pendingUrl)===url)?url:null;
 }

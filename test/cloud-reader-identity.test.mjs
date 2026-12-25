@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {matchTrackedPdfTab,cloudReaderPath} from '../src/core.mjs';
-import {matchVisualBook} from '../src/browser/chrome-visual-progress.mjs';
+import {matchVisualBook} from './legacy-native/browser/chrome-visual-progress.mjs';
 const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+'b'.repeat(43)+'/12345678-1234-1234-1234-123456789abc/book.pdf?X-Amz-Signature='+'c'.repeat(64);
 const book={id:'a',tracked:true,kind:'pdf',type:'online',url:'https://example.test/book.pdf',cloudReader:{path:cloudReaderPath(signed),scope:'account-a'},progress:{version:2,page:8,updatedAt:100}};
 const tab={id:7,url:signed+'#page=8',active:true,status:'complete'};

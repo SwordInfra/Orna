@@ -44,3 +44,15 @@ test('a stalled renderer cannot hold the alarm open or publish a late sample',as
   pending.resolve({tabId:7,accessId:'a',recordId:'book',createdAt:0,period:'too-late'});
   assert.equal(await sample,null);
 });
+
+test('an authenticated standalone MIME frame uses its browser-supplied tab id for foreground samples',async()=>{
+ const win=new EventTarget(),doc=new EventTarget(),abort=new AbortController();
+ win.top={};doc.defaultView=win;doc.visibilityState='visible';doc.hasFocus=()=>true;
+ let listener,reply;
+ const runtime={id:'orna',onMessage:{addListener:f=>listener=f,removeListener:()=>listener=null}};
+ await listenForReadingSamples({browser:{runtime},doc,signal:abort.signal,accessId:'scope',record:{recordId:'book',createdAt:1},streamTabId:8});
+ assert.ok(listener);
+ listener({namespace:'orna-reader',type:'reading-sample',tabId:8},{id:'orna'},x=>reply=x);
+ assert.equal(reply.tabId,8);
+ abort.abort();assert.equal(listener,null);
+});

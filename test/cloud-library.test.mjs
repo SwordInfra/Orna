@@ -99,7 +99,7 @@ test('restored local source paths and existing device associations do not overwr
   const f=fixture(),local=book('file:///a/private.pdf',{type:'local'}),a=f.device({books:[local],shelves:base().shelves}),b=f.device();
   await a.sync({consent:true});await b.sync();
   const placeholder=b.data.books[0];
-  const {applyNativeProgress}=await import('../src/native-progress.mjs');
+  const {applyNativeProgress}=await import('./legacy-native/native-progress.mjs');
   assert.equal(placeholder.url,local.url);assert.equal(placeholder.cloudLocalId,local.id);assert.deepEqual(applyNativeProgress([placeholder],new Map()),[placeholder]);
   // A preexisting device-specific association from an earlier installation.
   b.data.books=[{...placeholder,url:'file:///b/private.pdf'}];
