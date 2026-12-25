@@ -212,7 +212,7 @@ async function loadAdd(version) {
   }
   const [{shelves,existing},target] = await Promise.all([
     readAddTarget(store, {url:tab?.url,reader,bookId}),
-    describeCurrentTab(chrome,tab,libraryApi.storage.local.accessId)
+    tab?.url && describeCurrentTab(chrome,tab,libraryApi.storage.local.accessId)
   ]);
   await pageLibrary.assertActive();
   if (version !== loadVersion) return;

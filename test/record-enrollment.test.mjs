@@ -11,7 +11,7 @@ async function fixture(t,status){
   const data={books:[],shelves:[{id:'reading',name:'未分类'}]};
   const storage=fixtureStorage(data,{onRead:keys=>reads.push(...keys),onWrite:keys=>writes.push(keys)});
   const browser={
-    storage:{local:storage},permissions:{contains:async()=>false},alarms:{},tabs:{get:async()=>tab},
+    storage:{local:storage},permissions:{contains:async()=>false},alarms:{},tabs:{get:async()=>tab,update:async(id,patch)=>({...tab,id,...patch})},
     runtime:{id:'test',onInstalled:{addListener:fn=>installed.push(fn)},getURL:path=>'chrome-extension://test/'+path,onMessage:{addListener:fn=>listeners.push(fn)}}
   };
   const controller=createLibraryController({

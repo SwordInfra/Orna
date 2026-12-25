@@ -416,8 +416,8 @@ async function currentEnrollment(message,invalid){
   const tab=await chrome.tabs.get(message.tabId);
   const target=await describeCurrentTab(chrome,tab,readerRoute.accessId);
   if(!target)throw new Error(invalid);
-  if(message.expectedUrl!==undefined&&message.expectedUrl!==target.url||
-     message.expectedKind!==undefined&&message.expectedKind!==target.kind)throw new Error('页面已变化，请刷新后重试。');
+  if((message.expectedUrl!==undefined&&message.expectedUrl!==target.url)||
+     (message.expectedKind!==undefined&&message.expectedKind!==target.kind))throw new Error('页面已变化，请刷新后重试。');
   if(target.kind==='pdf'&&!normalizePdfUrl(target.url)){
     // The tab may have navigated while waiting for the live MIME frame.
     await assertActive();
