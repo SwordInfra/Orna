@@ -112,6 +112,7 @@ globalThis.fetch=(url,options)=>{
   await writeFile(colorModule,await instrumentReaderColors(colorSource,await readFile(colorModule,'utf8'),compile));
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+  manifest.permissions.push('scripting');
   manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
   await writeFile(manifestPath,JSON.stringify(manifest));
   proc=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+join(root,'profile'),'--window-size=1280,900','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
@@ -551,6 +552,8 @@ globalThis.fetch=(url,options)=>{
   assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
   await ctl("chrome.tabs.remove("+originalTab.id+")");
+  const shelfTitle='在云边 · 第一章';
+  assert.equal((await action('rename-record',{bookId:enroll.book.id,title:shelfTitle})).ok,true);
   const openSaved=await action('open-record',{bookId:enroll.book.id});
   assert.equal(openSaved.ok,true,JSON.stringify(openSaved));
   const ordinary=await nativeTab(url);
@@ -559,6 +562,17 @@ globalThis.fetch=(url,options)=>{
   assert.equal((await action('open-record',{bookId:enroll.book.id})).timings?.reusedTab,true);
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
+  const outerTitle=await ctl('chrome.tabs.get('+ordinary.id+').then(t=>t.title)');
+  console.log('Before title:',outerTitle);
+  const report=await resumed(`chrome.scripting?.executeScript({target:{tabId:${ordinary.id},frameIds:[0]},func:()=>{
+    const host=document.body,root=chrome.dom?.openOrClosedShadowRoot?.(host);
+    document.title='Orna title probe';
+    return {mime:document.contentType,body:host?.outerHTML.slice(0,220),shadow:root?.innerHTML.slice(0,220),title:document.title}
+  }}).catch(e=>String(e))`);
+  console.log('Title probe:',JSON.stringify(report));
+  await sleep(200);
+  console.log('After title:',await ctl('chrome.tabs.get('+ordinary.id+').then(t=>t.title)'));
+  assert.equal(outerTitle,shelfTitle,'the browser tab displays the saved book name');
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
   assert.equal(persisted.fill,recolored.fill);
