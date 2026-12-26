@@ -67,5 +67,43 @@ jobs:
       - name: Verify Swift package on macOS
         timeout-minutes: 8
         run: swift test --package-path ios --parallel --num-workers 1
+      - name: Build the unsigned iPhone and iPad package for local signing
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/ios-personal-f12b4222-f2788f'
+        env:
+          ORNA_PUBLIC_RECIPIENT: "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVNVENDQXBtZ0F3SUJBZ0lVUG5zb0hSVGcrSkJJQXFKVjh0R3F2Z3k2RUVjd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0tERW1NQ1FHQTFVRUF3d2RUM0p1WVNCdmJtVWdkR2x0WlNCaWRXbHNaQ0IwY21GdWMzQnZjblF3SGhjTgpNall4TWpJMk1UTXhOREkwV2hjTk1qY3dNVEF5TVRNeE5ESTBXakFvTVNZd0pBWURWUVFEREIxUGNtNWhJRzl1ClpTQjBhVzFsSUdKMWFXeGtJSFJ5WVc1emNHOXlkRENDQWFJd0RRWUpLb1pJaHZjTkFRRUJCUUFEZ2dHUEFEQ0MKQVlvQ2dnR0JBS2ovWXlSMEw4eHp4ZU5zandkSS9FZ0lXakxPdkhlQUR0OStIc04vTkUxN3F2SGlDbFM5TGRVTgo5dG1iVkYwV01ZQ2VFQVNJTmdtQWowUVVnSGtja284SXMyWDczWVhLR0pXU1pCYTVGeUtDQmRwTGRWdFJDN0ErClFHdVVleHlTN1ZoY25NVFFCd3ZOVmpPNjNya01sa0M2SjBMSEpyYkdWMjBxSUpKSmphZWhsQTFoZU5oVy95eUMKVGhDSWs1WXN0dEUxOWF5TjcxUjBIaEU0WEVMbnN1SllaSWQ2MDIwYS84SFZwUmloZWJVV1ZXS2ExenVBQUhvMApEZWIwY3JSZ2VMSXJtTmdSaVNRZjN5YmNXRVJsMUt6MjF4dEpwUHNDOG9QTyszRmN2MkVxeUplUDBjekVIRmRaCk1jczR4Qll0R2Q3RUJJK1NEeURmbE9GMmM3dCtMbU5ubmU3NXl6K05wRm1nU1pOeXVsbmhvTHFMUW5pNFpBbGMKL3dxaUlVTDIrdUF5RGRTeStZSU42YXpmZ0pqM3kzcGcyNUZxMGdmNURkWU8wTU0zMHpVazkyN3dhNVFWQlFQeQpza2pNcE04c1lPZi9UUGlrK1AwRm9QL00wWHRIRUZMSWhid2Q2NEsrSXVXNHJGT0ZjbWxqRFA4cThEc0VDN1VoCmVDQXBBZXA2d1FJREFRQUJvMU13VVRBZEJnTlZIUTRFRmdRVVlNRkEvbjRad3ZCRmxCdEJ5ZjNIWExUSmpJRXcKSHdZRFZSMGpCQmd3Rm9BVVlNRkEvbjRad3ZCRmxCdEJ5ZjNIWExUSmpJRXdEd1lEVlIwVEFRSC9CQVV3QXdFQgovekFOQmdrcWhraUc5dzBCQVFzRkFBT0NBWUVBZFB4dTdidlpLL0pudDFEaGtuZVM3Zkt2Mlh4M0FmVlZ3UVdiCmYra0hpcitPWC8vVENzVUdJeXBpcEdwaXQzMHYyL2poek9OU0lwWlZKcmN0bmp6am1qeVVydXpxVnBJWnd0MTIKVHJia0NmM3FVenoxUklmLzRUaWZFdm1xd3NTWFk2MmNmMk00bm9wbnFjTGVGM3RhS3lreTZybmRRc2l2dG51bwpSamFOK3hmWDdUQ3B5WnBQNkpkVVM2RGtrT3M3RW12TkFoUzB2eGMvUjFBeE1DZVBWM0ZwcEVLNTBCZnQ5TE42ClUvT0FqdDcyZ2N5aGcrSDkxVHJ5ajM1SUp4ZFUxZTdtdWtOQWFxc0RwZlhIeXpvVTdQSVlBQkIwQUozQjJCbXkKOWlETjlWRllwM011SEJBdmhXNnpxRHdxMWFLKzJlcmdsY1AwSytvdDhtL0dIYVV1VWExRU9rUmtmTnFRcWZRcAppZ3JnU09ROVhaWHJOWElDcVRPb1N4L1A1SlN4Y0M5aGRqR0FuTkYwNXVrQkUyZEdsdE44bWl6YkI0R2FncVZoCmVhU3FTbzViU1hGbzRlSS9scVYzVUtUdGZwMkZZNE5QQ29rTWlKSVVNZkR1aGtNWmdxWmdlVnRPZW12d0U1dnoKbHRvc2hxZXBWV1MxSjh3ZUZiTU84WTVmSE95UgotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg=="
+        run: |
+          set -euo pipefail
+          bash ios/prepare.sh
+          build="$RUNNER_TEMP/OrnaDevice"
+          folder="$RUNNER_TEMP/OrnaPackage"
+          mkdir -p "$folder/Payload"
+          xcodebuild -quiet -project ios/Orna.xcodeproj -scheme Orna -derivedDataPath "$build" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+          app="$build/Build/Products/Release-iphoneos/Orna.app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = dev.swordlab.orna
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          test -x "$app/Orna"
+          xcrun lipo -verify_arch arm64 "$app/Orna"
+          for file in index.html reader.js mobile.css reader/view.css vendor/pdf.worker.mjs vendor/cmaps/Adobe-GB1-UCS2.bcmap vendor/standard_fonts/FoxitSerif.pfb vendor/LICENSE; do
+            test -s "$app/OrnaReader/$file"
+          done
+          ditto --norsrc "$app" "$folder/Payload/Orna.app"
+          cd "$folder"
+          ditto -c -k --norsrc --keepParent Payload Orna.ipa
+          unzip -tq Orna.ipa
+          shasum -a 256 Orna.ipa > Orna.sha256
+          cat Orna.sha256
+          printf '%s' "$ORNA_PUBLIC_RECIPIENT" | base64 -D > recipient.pem
+          openssl smime -encrypt -binary -aes256 -in Orna.ipa -outform DER -out Orna.p7m recipient.pem
+      - name: Return encrypted device build only
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/ios-personal-f12b4222-f2788f'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orna-personal-device
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/OrnaPackage/Orna.p7m
+            ${{ runner.temp }}/OrnaPackage/Orna.sha256
       - name: Compile for devices and verify the app on iPhone and iPad simulators
         run: bash ios/verify.sh --app-only
