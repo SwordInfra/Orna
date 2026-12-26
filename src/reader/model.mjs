@@ -1,3 +1,5 @@
+import {deriveBookTitle} from '../core.mjs';
+
 // The view owns presentation only. Neither source access nor account state is
 // inferred from document contents or from the browser used to visit Console.
 export const READER_PALETTES=Object.freeze({
@@ -114,11 +116,7 @@ export function fitReaderScale(pageWidth,availableWidth){
   return Math.min(8,Math.max(.1,(availableWidth-READER_PAGE_GUTTER)/pageWidth));
 }
 export function readerDocumentTitle(source,recordTitle){
-  if(typeof recordTitle==='string'&&recordTitle.trim())return recordTitle.trim();
-  try{
-    const name=decodeURIComponent(new URL(source).pathname.split('/').pop()||'').replace(/\.pdf$/i,'').replace(/\s+/g,' ').trim();
-    return name||'PDF';
-  }catch{return 'PDF';}
+  return deriveBookTitle(null,source,{savedTitle:recordTitle,placeholder:'PDF'});
 }
 
 // 1 PDF point = 96/72 CSS pixels at nominal 100%. Automatic reading

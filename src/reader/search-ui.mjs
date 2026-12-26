@@ -31,11 +31,16 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     if(!pendingScroll)return;
     pendingScroll=false;
     const viewport=scroller.getBoundingClientRect();
-    const top=Math.max(viewport.top,document.getElementById('toolbar').getBoundingClientRect().bottom);
+    let top=Math.max(viewport.top,document.getElementById('toolbar').getBoundingClientRect().bottom);
     const bottom=viewport.top+scroller.clientHeight,right=viewport.left+scroller.clientWidth;
     let box=range.getBoundingClientRect();
     if(box.width>scroller.clientWidth||box.height>bottom-top)box=range.getClientRects()[0];
     if(!box)return;
+    const panel=el('panel');
+    if(!panel.hidden){
+      const bar=panel.getBoundingClientRect();
+      if(box.right>bar.left&&box.left<bar.right&&bar.bottom<bottom-box.height)top=Math.max(top,bar.bottom);
+    }
     if(box.top<top)scroller.scrollTop+=box.top-top-8;
     else if(box.bottom>bottom)scroller.scrollTop+=box.top-top-Math.max(0,(bottom-top-box.height)/2);
     if(box.left<viewport.left||box.right>right){
@@ -85,7 +90,7 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     el('clear').hidden=!input.value;
     el('caption').hidden=true;el('prev').disabled=el('next').disabled=true;
     counter.setAttribute('aria-busy','false');
-    counter.textContent=input.value.trim()?'…':'';
+    counter.textContent='';
     onSearchHit?.(null);
   }
   function clear(){input.value='';reset();}
@@ -132,10 +137,12 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
   }
   el('panel').addEventListener('submit',event=>{event.preventDefault();submit(1);},{signal});
   el('prev').addEventListener('click',()=>move(-1),{signal});
-  input.addEventListener('input',()=>{
+  function queue(event){
     reset();
-    if(input.value.trim())timer=setTimeout(search,220);
-  },{signal});
+    if(!event.isComposing&&input.value.trim())timer=setTimeout(search,220);
+  }
+  input.addEventListener('input',queue,{signal});
+  input.addEventListener('compositionend',queue,{signal});
   el('clear').addEventListener('click',()=>{clear();input.focus();},{signal});
   input.addEventListener('keydown',event=>{
     if(event.key!=='Enter'||event.isComposing)return;

@@ -123,7 +123,14 @@ ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
 resize the scroll viewport. Initial zoom uses a comfortable automatic reading width (see below).
 
-The Reader uses the saved title with a decoded filename fallback. AI Chat
+The Reader uses the saved book title or a decoded filename. With access to
+the site or local file, it uses the scripting API to set the browser tab
+title on the top-level PDF wrapper. It checks the stream URL and PDF frame,
+then binds updates to the same document. Library renames update the tab
+without navigation. Withheld access leaves the browser title unchanged.
+Cloud copies require a verified library record before displaying a title.
+
+AI Chat
 uses the current paper and ink colors both docked and floating.
 Cloud copies use `https://swordlab.dev/orna/pdf/<library-key>.pdf`. The
 public response is a one-page locked document notice. No private data is
@@ -169,7 +176,9 @@ gets its own position in the counter. Only mounted pages retain DOM ranges,
 which are recreated after zoom or remount. Search leaves PDF text and saved
 annotations intact.
 
-The extension moves to the first match as soon as it is available. On iOS,
+In the extension, Ctrl+F or ⌘F opens a single search bar in the paper
+palette. The Reader waits for input method composition to finish, then
+moves to the first available match. Esc closes the bar. On iOS,
 typing shows excerpts and selecting one moves to that occurrence. Enter
 and Shift+Enter move between matches. Clearing or closing search cancels
 the scan and releases the highlights. Selecting an iOS excerpt folds the

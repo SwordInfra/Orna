@@ -136,3 +136,48 @@ test('the UI replaces an in-flight search, navigates occurrences, and restores o
   controller.abort();
   assert.equal(highlights.size,0);
 });
+
+test('the desktop search bar keeps the input, status and navigation together and labels every action',()=>{
+  const {window}=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'));
+  const {document}=window,panel=document.getElementById('search-panel');
+  assert.equal(panel.getAttribute('aria-label'),'文档搜索');
+  assert.equal(document.getElementById('search-toggle').getAttribute('aria-controls'),panel.id);
+  assert.equal(panel.querySelector('.panel-heading'),null);
+  for(const id of ['clear','close','prev','next']){
+    const button=panel.querySelector('#search-'+id);
+    assert.ok(button.getAttribute('aria-label')&&button.querySelector('svg[aria-hidden="true"]'));
+  }
+  window.close();
+});
+
+test('composition does not jump to partial input and a match beneath the search bar is brought into view',async t=>{
+  const {window}=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'));
+  const {document}=window,$=id=>document.getElementById(id),input=$('search-input'),panel=$('search-panel');
+  const controller=new window.AbortController(),scroller=$('scroller'),jumps=[];
+  t.after(()=>{controller.abort();window.close();});
+  panel.hidden=false;
+  panel.getBoundingClientRect=()=>({left:300,right:690,top:58,bottom:110});
+  $('toolbar').getBoundingClientRect=()=>({bottom:48});
+  window.Range.prototype.getBoundingClientRect=()=>({left:390,right:440,top:80,bottom:98,width:50,height:18});
+  Object.defineProperties(scroller,{clientHeight:{value:500},clientWidth:{value:700}});
+  const span=document.createElement('span');span.textContent='紫色书签';
+  const layer={textContentItemsStr:[span.textContent],textDivs:[span]};
+  const active=new Map([[1,{done:true,layer}]]);
+  installReaderSearch({document,pdf:{numPages:1},scroller,active,signal:controller.signal,jump:n=>jumps.push(n)});
+  input.value='紫';
+  input.dispatchEvent(new window.InputEvent('input',{isComposing:true}));
+  await new Promise(resolve=>setTimeout(resolve,270));
+  assert.deepEqual(jumps,[]);
+  input.value='紫色';input.dispatchEvent(new window.InputEvent('input'));
+  scroller.scrollTop=250;
+  panel.requestSubmit();
+  assert.deepEqual(jumps,[1]);
+  assert.ok(scroller.scrollTop<=212);
+  input.value='无命中';panel.requestSubmit();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal($('search-prev').disabled,true);
+  assert.equal($('search-count').textContent,'未找到匹配项');
+  $('search-clear').click();
+  assert.equal(document.activeElement,input);
+  assert.equal($('search-count').textContent,'');
+});

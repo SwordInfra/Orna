@@ -310,6 +310,10 @@ try{
   await command(A,'enroll-link',{url,title:'Orna CI fixture'});
   const aTab=await A.ctx.newPage();await aTab.goto(url,{waitUntil:'domcontentloaded'});
   await wait(()=>viewerPage(A),'A Orna Reader');
+  // Only the fixture's loopback origin is granted. Inspect the actual tab,
+  // since the MIME handler's inner document has a separate title.
+  await wait(()=>A.lib.evaluate(source=>chrome.tabs.query({}).then(tabs=>
+    tabs.some(tab=>tab.url===source&&tab.title==='Orna CI fixture')),url),'saved title on the Edge PDF tab');
   const first=await turn(A,aTab,6800,p=>p>=5&&p<18);
   const captureMs=await capture(A,first),syncStart=Date.now();
   assert.equal((await sync(A)).syncState,'success');

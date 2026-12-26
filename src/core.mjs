@@ -73,14 +73,22 @@ export function classifyPdfUrl(url) {
   return new URL(url).protocol === 'file:' ? 'local' : 'online';
 }
 
-export function deriveBookTitle(tab, url) {
-  let filename = '';
-  try { filename = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); }
-  catch { /* filename fallback below */ }
-  const fallback = filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
-  const title = (tab?.title || '').trim();
-  if (!title || title.toLowerCase() === 'pdf' || /^file:\/\//i.test(title)) return fallback;
-  return title;
+export function deriveBookTitle(tab, url, { savedTitle, placeholder = 'Untitled PDF' } = {}) {
+  const candidate = savedTitle ?? tab?.title;
+  const title = typeof candidate === 'string' ? candidate.trim() : '';
+  let source, filename = '';
+  try {
+    source = new URL(url);
+    filename = decodeURIComponent(source.pathname.split('/').pop());
+  } catch { /* A cloud copy can have a title without a device path. */ }
+  // While the viewer loads, the tab may show the address, sometimes without
+  // its scheme or with a signed query appended to the filename.
+  const address = /^(?:https?|file):\/\//i.test(title) ||
+    (source?.host && title.startsWith(source.host + '/')) ||
+    /^[^\s/?#]+\.[^\s/?#]+\/.*\.pdf$/i.test(title) ||
+    /\.pdf[?#]\S|\?[^\s?#=&]+=/i.test(title);
+  if (title && (savedTitle || title.toLowerCase() !== 'pdf') && !address) return title;
+  return filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || placeholder;
 }
 
 export function enrollBook(books, input, now, shelfId) {

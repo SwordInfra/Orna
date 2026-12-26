@@ -1,0 +1,45 @@
+{
+  "version": "1.0.107",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "Search the PDF in a compact bar with a live match counter and purple highlights. Press Enter or Shift+Enter to step through matches, and Esc to close."
+      ],
+      "fixes": [
+        "With site or file access, PDF tabs now show the book name from your library and follow renames without changing the address.",
+        "Choosing a word with an input method no longer causes the Reader to jump to partial matches."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "文档搜索改为单行浮动搜索栏，实时显示匹配位置，并以紫色高亮正文。按 Enter 跳到下一处，Shift+Enter 回到上一处，Esc 关闭。"
+      ],
+      "fixes": [
+        "已授权访问的网站和本地 PDF，浏览器标签页会显示书架里的书名。改名后标签同步更新，地址栏保留原网址或文件路径。",
+        "使用输入法选字时，不再因尚未输入完整的内容跳页。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "文件搜尋改用單行浮動搜尋列，即時顯示符合項目的位置，並以紫色標示內文。按 Enter 跳到下一處，Shift+Enter 回到上一處，Esc 關閉。"
+      ],
+      "fixes": [
+        "已授權存取的網站與本機 PDF，瀏覽器分頁會顯示書架上的書名。改名後分頁標題會同步更新，網址列保留原網址或檔案路徑。",
+        "使用輸入法選字時，不再因尚未輸入完整的內容跳頁。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "文書内検索をコンパクトなバーにまとめました。検索結果の位置を表示し、該当箇所を紫色で強調します。Enter で次へ、Shift+Enter で前へ移動し、Esc で閉じます。"
+      ],
+      "fixes": [
+        "アクセスを許可したサイトやローカル PDF のタブには、本棚の書名が表示されます。書名の変更もタブに反映され、アドレスはそのままです。",
+        "入力中の文字が確定する前に検索でページが移動する問題を修正しました。"
+      ]
+    }
+  }
+}

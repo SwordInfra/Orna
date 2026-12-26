@@ -112,7 +112,6 @@ globalThis.fetch=(url,options)=>{
   await writeFile(colorModule,await instrumentReaderColors(colorSource,await readFile(colorModule,'utf8'),compile));
   const manifestPath=join(payload,'manifest.json');
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-  manifest.permissions.push('scripting');
   manifest.host_permissions.push('http://127.0.0.1/*','<all_urls>'); // disposable profile only: capture visible native PDF evidence
   await writeFile(manifestPath,JSON.stringify(manifest));
   proc=spawn(executable,['--ozone-platform=x11','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+join(root,'profile'),'--window-size=1280,900','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
@@ -149,6 +148,13 @@ globalThis.fetch=(url,options)=>{
   const extension=await send('Extensions.loadUnpacked',{path:payload});
   const control=await send('Target.createTarget',{url:'chrome-extension://'+extension.id+'/src/privacy.html'});
   const ctl=await attach(control.targetId);
+  async function checkTabTitle(id,source,title){
+    const tab=await wait(async()=>{
+      const t=await ctl('chrome.tabs.get('+id+').then(({title,url})=>({title,url}))');
+      return t.title===title&&t;
+    },'browser tab title: '+title,6500);
+    assert.equal(tab.url,source,'naming the tab preserves the exact address');
+  }
   await wait(()=>ctl("chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}).then(x=>x.ok)"),'schema ready');
   const allowed=()=>ctl("import(chrome.runtime.getURL('src/reader/runtime.mjs')).then(m=>m.readerAccess(chrome)).then(x=>x.allowed)");
   const action=(type,params={})=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send("+JSON.stringify({namespace:'weblibrary',type,...params})+"))");
@@ -392,6 +398,15 @@ globalThis.fetch=(url,options)=>{
     document.querySelector('#search-panel').requestSubmit();
   })()`);
   await wait(()=>read("document.querySelector('#search-count').textContent==='1 / 2'"),'two matches on the same page');
+  assert.equal(await read(`(()=>{
+    const el=id=>document.getElementById('search-'+id);
+    const p=el('panel').getBoundingClientRect();
+    return p.height<=60&&p.width<innerWidth&&p.right<=innerWidth&&p.left>=0&&
+      ['input','count','prev','next','clear','close'].every(id=>{
+        const r=el(id).getBoundingClientRect();
+        return r.width>0&&Math.abs(r.top+r.height/2-p.top-p.height/2)<3;
+      });
+  })()`),true,'search controls stay in one compact row');
   const searchRanges=name=>read(`Array.from(CSS.highlights.get(${JSON.stringify(name)})??[],range=>
     [range.startContainer.textContent,range.toString(),range.endContainer.textContent])`);
   const first=['First search','searchphrase','phrase here.'],second=['Second search','searchphrase','phrase there.'];
@@ -562,17 +577,9 @@ globalThis.fetch=(url,options)=>{
   assert.equal((await action('open-record',{bookId:enroll.book.id})).timings?.reusedTab,true);
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
-  const outerTitle=await ctl('chrome.tabs.get('+ordinary.id+').then(t=>t.title)');
-  console.log('Before title:',outerTitle);
-  const report=await resumed(`chrome.scripting?.executeScript({target:{tabId:${ordinary.id},frameIds:[0]},func:()=>{
-    const host=document.body,root=chrome.dom?.openOrClosedShadowRoot?.(host);
-    document.title='Orna title probe';
-    return {mime:document.contentType,body:host?.outerHTML.slice(0,220),shadow:root?.innerHTML.slice(0,220),title:document.title}
-  }}).catch(e=>String(e))`);
-  console.log('Title probe:',JSON.stringify(report));
-  await sleep(200);
-  console.log('After title:',await ctl('chrome.tabs.get('+ordinary.id+').then(t=>t.title)'));
-  assert.equal(outerTitle,shelfTitle,'the browser tab displays the saved book name');
+  await checkTabTitle(ordinary.id,url,shelfTitle);
+  assert.equal((await action('rename-record',{bookId:enroll.book.id,title:'书架改名 · 读书笔记'})).ok,true);
+  await checkTabTitle(ordinary.id,url,'书架改名 · 读书笔记');
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
   assert.equal(persisted.fill,recolored.fill);
@@ -626,6 +633,7 @@ globalThis.fetch=(url,options)=>{
       document.querySelector('#status').hidden && document.getElementById('page-number').value==='${page}' &&
       document.querySelector('[data-page="${page}"][data-rendered=true] .textLayer')?.textContent.includes('Orna archive page ${page}')`),'private archive content at page '+page);
     assert.equal(await view.evaluate('document.title'),cloudName);
+    await checkTabTitle(view.tab.id,cloudUrl,cloudName);
     assert.equal(await ctl('chrome.tabs.get('+view.tab.id+').then(t=>t.url)'),cloudUrl);
   }
   await openCloud();

@@ -281,8 +281,8 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('fit').onclick=()=>changeFit(nextMode());
   scroller.addEventListener('scroll',schedule,{passive:true,signal:controller.signal});
   document.addEventListener('keydown',event=>{
-    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();}
-    if(event.key==='Escape'){toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();el('search-input').select();}
+    if(event.key==='Escape'&&!event.isComposing){if(!el('search-panel').hidden)el('search-toggle').focus();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}
   },{signal:controller.signal});
   const ready=(async()=>{
     if(pdf.numPages>READER_MAX_PAGES)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
