@@ -5,16 +5,14 @@ import assert from 'node:assert/strict';
 import {recordKey,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
-import {directReaderUrl} from '../src/reader/route.mjs';
 
 const readerBase=()=>chrome.runtime.getURL('src/reader/reader.html');
-const directUrl=book=>directReaderUrl(readerBase(),book.id,'domain-fixture');
 async function readerState(url){
-  const tab={id:17,url},direct=url.startsWith(readerBase()+'?');
+  const tab={id:17,url};
   chrome.tabs.get=async id=>{assert.equal(id,tab.id);return tab;};
   const state=await new Promise(resolve=>chrome.runtime.onMessage.emit(
-    {namespace:'weblibrary',type:'reader-state',...(!direct?{sourceUrl:url}:{})},
-    {url:direct?url:readerBase(),frameId:direct?0:2,tab},resolve));
+    {namespace:'weblibrary',type:'reader-state',sourceUrl:url},
+    {url:readerBase(),frameId:2,tab},resolve));
   assert.equal(state.ok,true,state.error);
   assert.equal(state.tracked,true);
   return state;
@@ -34,6 +32,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
   const originalFetch=globalThis.fetch;
   const key=await recordKey('user',online);
   const cloudKey=await libraryKey('user',{kind:'record',source:'online_pdf',url:online.url});
+  const address='https://swordlab.dev/orna/pdf/'+cloudKey+'.pdf';
   const cloudURL='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+cloudKey+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/a.pdf?X-Amz-Signature='+'b'.repeat(64);
   globalThis.fetch=async(url,options)=>{
     if(offline)throw Error('offline');
@@ -94,7 +93,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     order.length=0;offline=false;preference='cloud';await refresh();order.length=0;signingDelay=1200;
     let release;const promise=new Promise(r=>release=r);pullGate={promise,resolve:release};
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),directUrl(online));
+    assert.equal(order.at(-1),address);
     assert.ok(order.includes('pull')&&order.includes('open-direct'));
     assert.equal(data.books[0].progress.page,86);
     pullGate=null;signingDelay=0;
@@ -105,20 +104,26 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     assert.equal(cloud.page,86);
     assert.equal(order.filter(x=>x==='open-direct').length,1,'Reader uses the handed-off ticket');
     assert.ok(!JSON.stringify(data.books).includes('X-Amz-Signature'));
+    // A cloud tab must not win after switching back to the original address.
+    const savedTab={id:17,windowId:1,url:address};
+    chrome.tabs.query=async()=>[savedTab];chrome.tabs.get=async()=>savedTab;
+    chrome.runtime.sendMessage=async()=>({recordId:online.id,accessId:'domain-fixture',createdAt:0});
+    chrome.tabs.update=async()=>{throw Error('stale cloud tab activated');};
     order.length=0;preference='source';await refresh();order.length=0;
     assert.equal((await open('online')).ok,true);
     assert.equal(order.at(-1),online.url);
     assert.equal((await readerState(order.at(-1))).page,86);
     assert.ok(!order.includes('open-direct'));
+    chrome.tabs.query=async()=>[];
     order.length=0;preference='cloud';await refresh();order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),directUrl(online));
+    assert.equal(order.at(-1),address);
     assert.equal((await readerState(order.at(-1))).page,86);
     // Another device can move backward immediately after our last pull.
     // Fresh configuration must never make cached progress authoritative.
     remotePage=2;remoteRevision=2;order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),directUrl(online));
+    assert.equal(order.at(-1),address);
     assert.equal((await readerState(order.at(-1))).page,2);
     assert.equal(data.books[0].progress.page,2);
     assert.ok(order.includes('pull'));
@@ -463,7 +468,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].progress.page,86);
     const result=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
     assert.equal(result.ok,true,result.error);
-    assert.equal(urls.at(-1),directUrl(data.books[0]));
+    assert.equal(urls.at(-1),'https://swordlab.dev/orna/pdf/'+row.key+'.pdf');
     const state=await readerState(urls.at(-1));
     assert.equal(state.recordId,data.books[0].id);
     assert.equal(state.downloadUrl,signed);

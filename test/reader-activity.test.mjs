@@ -2,19 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {listenForReadingSamples,readerForegroundPeriod} from '../src/reader/activity.mjs';
 
-test('the painted Reader answers only for its visible top-level tab and invalidates the period on blur, hide or teardown',async()=>{
+test('a visible MIME Reader reports its tab before a click and invalidates the period on blur, hide or teardown',()=>{
   const win=new EventTarget(),doc=new EventTarget(),abort=new AbortController();
-  win.top=win;doc.defaultView=win;doc.visibilityState='visible';doc.hasFocus=()=>true;
+  win.top={};doc.defaultView=win;doc.visibilityState='visible';doc.hasFocus=()=>false;
   let listener;
   const runtime={id:'orna',onMessage:{addListener:fn=>listener=fn,removeListener:fn=>{assert.equal(listener,fn);listener=null;}}};
-  const browser={runtime,tabs:{getCurrent:async()=>({id:7})}};
-  const options={browser,doc,signal:abort.signal,accessId:'scope',record:{recordId:'book',createdAt:123}};
+  const options={browser:{runtime},streamTabId:7,doc,signal:abort.signal,accessId:'scope',record:{recordId:'book',createdAt:123}};
   const sample=(tabId=7,id='orna')=>{
     let result;
     listener?.({namespace:'orna-reader',type:'reading-sample',tabId},{id},value=>result=value);
     return result;
   };
-  await listenForReadingSamples(options);
+  listenForReadingSamples(options);
   const first=sample();
   assert.ok(first.period);
   assert.deepEqual(first,{period:first.period,accessId:'scope',recordId:'book',createdAt:123,tabId:7});
@@ -29,11 +28,8 @@ test('the painted Reader answers only for its visible top-level tab and invalida
   win.dispatchEvent(new Event('blur'));
   assert.notEqual(sample().period,next.period);
   abort.abort();assert.equal(listener,null);
-  await listenForReadingSamples(options);
-  assert.equal(listener,null,'a late tab lookup must not revive an errored or closed document');
-  win.top={};
-  await listenForReadingSamples({...options,signal:new AbortController().signal});
-  assert.equal(listener,null,'no subframes');
+  listenForReadingSamples(options);
+  assert.equal(listener,null,'a closed document cannot restart sampling');
 });
 
 test('a stalled renderer cannot hold the alarm open or publish a late sample',async t=>{
@@ -45,14 +41,11 @@ test('a stalled renderer cannot hold the alarm open or publish a late sample',as
   assert.equal(await sample,null);
 });
 
-test('an authenticated standalone MIME frame uses its browser-supplied tab id for foreground samples',async()=>{
- const win=new EventTarget(),doc=new EventTarget(),abort=new AbortController();
- win.top={};doc.defaultView=win;doc.visibilityState='visible';doc.hasFocus=()=>true;
- let listener,reply;
- const runtime={id:'orna',onMessage:{addListener:f=>listener=f,removeListener:()=>listener=null}};
- await listenForReadingSamples({browser:{runtime},doc,signal:abort.signal,accessId:'scope',record:{recordId:'book',createdAt:1},streamTabId:8});
- assert.ok(listener);
- listener({namespace:'orna-reader',type:'reading-sample',tabId:8},{id:'orna'},x=>reply=x);
- assert.equal(reply.tabId,8);
- abort.abort();assert.equal(listener,null);
+test('a page without a valid MIME tab cannot sample activity',()=>{
+  const doc=new EventTarget();doc.defaultView=new EventTarget();
+  doc.defaultView.top=doc.defaultView;
+  const browser={runtime:{onMessage:{addListener:()=>assert.fail('unexpected sampling')}},tabs:{getCurrent:()=>assert.fail('unexpected tab lookup')}};
+  for(const streamTabId of [undefined,null,-1,1.5]){
+    listenForReadingSamples({browser,doc,streamTabId,signal:new AbortController().signal});
+  }
 });

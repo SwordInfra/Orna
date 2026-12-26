@@ -62,21 +62,23 @@ test('closed or navigated tabs are skipped; focus failure on a still matching ta
   await assert.rejects(focusOpenRecord(web,api),/Cannot focus/);
 });
 
-test('direct Reader reuses only a top-level tab of the same record and account session',async()=>{
-  const base='chrome-extension://test/src/reader/reader.html',book={...pdf,id:'record'};
-  const route={base,accessId:'current'};
-  const {api,calls}=browser([
-    {id:1,windowId:1,url:base+'?record=record&session=old',lastAccessed:100},
-    {id:2,windowId:1,url:base+'?record=record&session=current',lastAccessed:10},
-    {id:3,windowId:1,url:base+'?record=other&session=current',lastAccessed:200}
-  ]);
-  assert.equal(await focusOpenRecord(book,api,undefined,route),true);
-  assert.deepEqual(calls,[['tab',2,{active:true}],['window',1,{focused:true}]]);
-  assert.equal(await focusOpenRecord(book,api),false,'a session is required to focus a direct Reader route');
+test('reuse a cloud PDF only when the preferred URL, live record, and account all match',async()=>{
+ const book={...pdf,id:'record'},cloudKey='k'.repeat(43),route={cloudKey,accessId:'current'};
+ const url='https://swordlab.dev/orna/pdf/'+cloudKey+'.pdf';
+ const {api,calls}=browser([
+   {id:1,windowId:1,url:url.replace(cloudKey,'b'.repeat(43)),lastAccessed:100},
+   {id:2,windowId:1,url:url+'#page=7',lastAccessed:10}
+ ]);
+ const binding={accessId:'current',recordId:'record',createdAt:0};
+ api.runtime={sendMessage:async m=>m.tabId===2?binding:null};
+ assert.equal(await focusOpenRecord(book,api,undefined,{accessId:'current'}),false);
+ assert.equal(await focusOpenRecord(book,api,undefined,{...route,accessId:'other'}),false);
+ assert.equal(await focusOpenRecord(book,api,undefined,route),true);
+ assert.deepEqual(calls,[['tab',2,{active:true}],['window',1,{focused:true}]]);
 });
 
 test('eligible PDF continue reading does not reuse an ordinary native PDF tab',async()=>{
- const book={...pdf,id:'record'},route={base:'chrome-extension://test/src/reader/reader.html',accessId:'current'};
+ const book={...pdf,id:'record'},route={accessId:'current'};
  const {api,calls}=browser([{id:1,windowId:1,url:pdf.url+'#page=2'}]);
  assert.equal(await focusOpenRecord(book,api,undefined,route),false);
  assert.deepEqual(calls,[]);
@@ -90,7 +92,7 @@ test('a PDF tab navigating to another document is never reused',async()=>{
 });
 
 test('reuse only a live MIME reader for the exact account and record, never a replacement at the same URL',async()=>{
- const book={...pdf,id:'record',firstOpenedAt:10},route={base:'chrome-extension://test/src/reader/reader.html',accessId:'a'};
+ const book={...pdf,id:'record',firstOpenedAt:10},route={accessId:'a'};
  const {api,calls}=browser([{id:1,windowId:1,url:pdf.url}]);
  let binding={accessId:'a',recordId:'record',createdAt:9};
  api.runtime={sendMessage:async m=>{assert.equal(m.tabId,1);return binding;}};

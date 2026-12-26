@@ -1,36 +1,39 @@
-import {normalizePdfUrl} from '../core.mjs';
-// The top-level page never carries a signed URL or a caller-controlled source.
-// The record is resolved inside the existing authenticated library controller.
-export function directReaderUrl(base,bookId,accessId,page){
-  const url=new URL(base);
-  url.searchParams.set('record',bookId);
-  url.searchParams.set('session',accessId);
-  if(Number.isSafeInteger(page)&&page>0)url.hash='page='+page;
-  return url.href;
+import {CLOUD_READER_BASE,normalizePdfUrl} from '../core.mjs';
+
+// A library key locates a PDF. It never grants access to its contents.
+const validKey=key=>typeof key==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(key);
+export function cloudReaderUrl(key){
+  if(!validKey(key))throw Error('Invalid PDF key');
+  return CLOUD_READER_BASE+key+'.pdf';
 }
-export function parseDirectReader(raw,base){
-  try{
-    const u=new URL(raw),b=new URL(base);
-    if(u.protocol!==b.protocol||u.host!==b.host||u.pathname!==b.pathname||u.username||u.password||u.port||
-       [...u.searchParams.keys()].length!==2||u.searchParams.getAll('record').length!==1||u.searchParams.getAll('session').length!==1)return null;
-    const bookId=u.searchParams.get('record'),accessId=u.searchParams.get('session');
-    return /^[A-Za-z0-9_-]{1,128}$/.test(bookId)&&/^[A-Za-z0-9_-]{1,128}$/.test(accessId)?{bookId,accessId}:null;
-  }catch{return null;}
+export function cloudReaderKey(raw){
+  if(typeof raw!=='string'||!raw.startsWith(CLOUD_READER_BASE))return null;
+  const path=raw.slice(CLOUD_READER_BASE.length).split('#',1)[0];
+  return path.endsWith('.pdf')&&validKey(path.slice(0,-4))?path.slice(0,-4):null;
 }
-export const readerPage=(raw,base)=>Boolean(parseDirectReader(raw,base));
+
+// Owned by a single library session. Retain a bounded lookup for active
+// documents, but give each short-lived download URL to the reader only once.
 export function createCloudReaderHandoffs(now=Date.now){
-  const pending=new Map();
-  const prune=()=>{for(const [key,value] of pending)if(value.expires<=now())pending.delete(key);};
-  const key=(id,access)=>JSON.stringify([id,access]);
+  const entries=new Map();
   return {
-    clear(){pending.clear();},
-    put(id,access,source){prune();if(pending.size>=32)pending.delete(pending.keys().next().value);pending.set(key(id,access),{source,expires:now()+30000});},
-    take(id,access){prune();const k=key(id,access),value=pending.get(k);pending.delete(k);return value?.source??null;}
+    clear(){entries.clear();},
+    put(key,book,source){
+      entries.delete(key);
+      if(entries.size>=32)entries.delete(entries.keys().next().value);
+      entries.set(key,{id:book.id,createdAt:book.firstOpenedAt??0,source,expires:now()+30000});
+    },
+    id(key){return entries.get(key)?.id;},
+    take(key,book){
+      const entry=entries.get(key);
+      if(!entry||entry.id!==book.id||entry.createdAt!==(book.firstOpenedAt??0))return null;
+      const source=entry.source;
+      delete entry.source;
+      return entry.expires>now()?source??null:null;
+    }
   };
 }
 
-// Chromium hosts a public MIME handler in an extension frame. It has no
-// record/session query string, even when the top-level URL has a fragment.
 export function isMimeSender(sender,browser){
   return sender?.id===browser.runtime.id&&sender.url===browser.runtime.getURL('src/reader/reader.html')&&
     Number.isInteger(sender.frameId)&&sender.frameId>=0&&Number.isInteger(sender.tab?.id)&&sender.tab.id>=0;

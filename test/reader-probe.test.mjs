@@ -25,7 +25,7 @@ async function fixture(t){
   const {document,Event,innerHeight}=dom.window;
   document.querySelector('canvas').getBoundingClientRect=()=>({top:40,bottom:640});
   let listener;
-  const chrome={tabs:{getCurrent:async()=>({id:42})},runtime:{id:'fixture',onMessage:{addListener:fn=>{listener=fn;}}}};
+  const chrome={runtime:{id:'fixture',onMessage:{addListener:fn=>{listener=fn;}}}};
   const globals={document,Event,innerHeight,chrome};
   for(const [name,value] of Object.entries(globals)){
     const prior=Object.getOwnPropertyDescriptor(globalThis,name);
@@ -70,11 +70,17 @@ test('fixture observes one MIME read and exercises the real page control on the 
 });
 
 test('fixture reports only the hash and length of the actual private Reader response',async t=>{
-  const {read,readReaderBytes}=await fixture(t);
+  const {read,pdfStream,readReaderBytes}=await fixture(t);
+  await pdfStream({getStreamInfo:()=>({tabId:42})});
   const response=new Response('%PDF-');
   Object.defineProperty(response,'url',{value:'https://swordlab.dev/api/orna/v1/pdf/'+'a'.repeat(43)+'/content?ticket=private'});
   await readReaderBytes(response);
   assert.equal(read({tabId:7}),undefined);
   assert.ok(!('archive' in read()));
   assert.deepEqual(read({tabId:42,archive:true}).archive,{bytes:5,sha256:createHash('sha256').update('%PDF-').digest('hex')});
+});
+
+test('fixture cannot sample a private response without a MIME tab',async t=>{
+  const {readReaderBytes}=await fixture(t);
+  await assert.rejects(readReaderBytes(new Response('%PDF-')),/Missing MIME tab/);
 });

@@ -347,6 +347,21 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     start(false).catch(()=>{});
     return {accepted:true};
   }
+  // Look up a cold reader after a worker restart through the existing catalog.
+  // Recompute the account-scoped key before using any candidate record.
+  async function readerBook(key,id){
+    if(!id)id=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY]?.known?.[key]?.bookId;
+    if(!id)return null;
+    const book=await recordStore.get(id),d=descriptor(book);
+    const user=(await credential())?.user?.id;
+    return user&&d&&await libraryKey(user,d)===key?book:null;
+  }
+  async function preferredKey(book){
+    const d=descriptor(book);
+    if(!d)return null;
+    const state=await rawSnapshot();
+    return enabledFor(state,book)&&(localPdf(book)||state.preference==='cloud')?libraryKey(state.userId,d):null;
+  }
   async function open(book,{signal,forCover=false}={}){
     const c=await credential();
     if(!c||!descriptor(book))return null;
@@ -360,8 +375,8 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||!sameCredential(await credential(),c)||
          latest.scope!==state.scope||latest.resetVersion!==state.resetVersion||!usable(latest))return null;
-      return {url:u.href,scope:state.scope};
+      return {url:u.href,scope:state.scope,key};
     }catch(error){if(['pdf_storage_inactive','sync_mode_inactive'].includes(error?.code))onSettingsInvalidated();return null;}
   }
-  return {configure,invalidateForReset,snapshot,sync,retry,open,sessionScope};
+  return {configure,invalidateForReset,snapshot,sync,retry,open,sessionScope,readerBook,preferredKey};
 }

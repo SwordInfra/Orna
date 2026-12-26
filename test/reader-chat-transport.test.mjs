@@ -12,13 +12,14 @@ function event(){
   const listeners=new Set();
   return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),emit:(...args)=>[...listeners].map(f=>f(...args)),listeners};
 }
+const mimeSender={frameId:7,tab:{id:17,url:'https://example.test/a.pdf'},url:'chrome-extension://ext/src/reader/reader.html'};
 // Exercise both ends of a fresh extension port, including sender verification.
 function setup({sender={},permission=true,settings=async()=>Response.json(config),answer=async()=>new Response(chunk({content:'yes'})+end)}={}){
   const credential={token:'t'.repeat(43),expiresAt:Date.now()+60000,user:{id:'reader'},scope:'device:reader'};
   const state={credential,accessId:'access1',configs:[],posts:[],replies:[],changes:event()};
   const runtime={id:'ext',getURL:path=>'chrome-extension://ext/'+path,onConnect:event(),onMessage:event(),connect({name}){
     const client={onMessage:event(),onDisconnect:event()};
-    const worker={name,onMessage:event(),onDisconnect:event(),sender:{id:runtime.id,frameId:0,url:runtime.getURL('src/reader/reader.html?record=book&session=access1'),...sender}};
+    const worker={name,onMessage:event(),onDisconnect:event(),sender:{id:runtime.id,...mimeSender,...sender}};
     client.postMessage=data=>queueMicrotask(()=>worker.onMessage.emit(data));
     worker.postMessage=data=>{state.replies.push(data);queueMicrotask(()=>client.onMessage.emit(data));};
     worker.disconnect=()=>queueMicrotask(()=>client.onDisconnect.emit());
@@ -37,12 +38,12 @@ function setup({sender={},permission=true,settings=async()=>Response.json(config
     openLibrary:async()=>({accessId:state.accessId,assertActive:async()=>{}}),
     fetcher:async(url,options)=>{state.posts.push({url,options});return answer(state,options.signal);}
   });
-  state.ask=(messages=[question],options={})=>chatCompletion(messages,options,runtime);
+  state.ask=(messages=[question],options={})=>chatCompletion(messages,{accessId:'access1',...options},runtime);
   state.connect=()=>runtime.connect({name:'orna-reader-chat'});
   const request=payload=>new Promise((resolve,reject)=>{
     const handled=runtime.onMessage.emit(
       {namespace:'orna-reader',...payload},
-      {id:runtime.id,frameId:0,url:runtime.getURL('src/reader/reader.html?record=book&session=access1'),...sender},resolve);
+      {id:runtime.id,...mimeSender,...sender},resolve);
     if(!handled.includes(true))reject(Error('Unhandled Reader message'));
   });
   state.translate=accessId=>request({type:'translate',text:'Now',target:'zh-CN',accessId});
@@ -85,8 +86,8 @@ test('Chat and translation share a fixed BYOK endpoint, streaming only visible d
   assert.equal(state.changes.listeners.size,0);
 });
 test('An invalid sender, stale session, blocked account or denied permission never reads the key',async()=>{
-  for(const sender of [{frameId:1},{id:'other'},{url:'chrome-extension://ext/src/library.html'},
-    {url:'chrome-extension://ext/src/reader/reader.html?record=book&session=old'}]){
+  for(const sender of [{frameId:-1},{id:'other'},{tab:null},{url:'chrome-extension://ext/src/library.html'},
+    {url:mimeSender.url+'?source=untrusted'}]){
     const state=setup({sender});await assert.rejects(state.ask());assert.equal(state.configs.length,0);
   }
   const blocked=setup();blocked.credential.onlineLeaseBlocked=true;
@@ -113,7 +114,7 @@ test('Each turn reloads the shared model without changing the non-streaming tran
     if(state.posts.length===1)return Response.json({choices:[{finish_reason:'stop',message:{content:'现在'}}]});
     return new Response(chunk({content:'yes'})+end.trimEnd());
   }});
-  assert.deepEqual(await state.translate(),{ok:true,text:'现在'});
+  assert.deepEqual(await state.translate('access1'),{ok:true,text:'现在'});
   model='deepseek-v4-pro';
   assert.equal(await state.ask(),'yes');
   assert.equal(state.configs.length,2);
@@ -161,9 +162,8 @@ test('User cancellation and account revocation both abort a live provider reques
   }
 });
 
-const mimeSender={frameId:7,tab:{id:17,url:'https://example.test/a.pdf'},url:'chrome-extension://ext/src/reader/reader.html'};
 test('the MIME Reader binds translation and chat to its authorized library session',async()=>{
-  const state=setup({sender:mimeSender,answer:async state=>state.posts.length===1
+  const state=setup({answer:async state=>state.posts.length===1
     ?Response.json({choices:[{finish_reason:'stop',message:{content:'现在'}}]})
     :new Response(chunk({content:'yes'})+end)});
   const grant=await state.authorize();
@@ -181,7 +181,7 @@ test('the MIME Reader binds translation and chat to its authorized library sessi
 });
 
 test('a guest may read but cannot use account AI, even with a valid Reader session',async()=>{
-  const state=setup({sender:mimeSender});
+  const state=setup();
   state.credential=undefined;
   const grant=await state.authorize();
   assert.equal(grant.allowed,true);
@@ -191,9 +191,23 @@ test('a guest may read but cannot use account AI, even with a valid Reader sessi
   assert.equal(state.configs.length,0);assert.equal(state.posts.length,0);
 });
 
-test('a stale direct Reader URL cannot request a new session or override its session for chat',async()=>{
-  const state=setup({sender:{url:'chrome-extension://ext/src/reader/reader.html?record=book&session=old'}});
-  assert.deepEqual(await state.authorize(),{ok:true,allowed:false});
-  await assert.rejects(state.ask(undefined,{accessId:state.accessId}));
+test('an extension page outside the handler cannot authorize or call a model with a copied grant',async()=>{
+  const state=setup({sender:{frameId:0,tab:{id:22},url:mimeSender.url+'?view=untrusted'}});
+  await assert.rejects(state.authorize(),/Unhandled/);
+  await assert.rejects(state.translate(state.accessId),/Unhandled/);
+  await assert.rejects(state.ask());
   assert.equal(state.configs.length,0);
+});
+
+test('a cloud MIME tab still requires the original grant for every AI request',async()=>{
+  const key='k'.repeat(43),source='https://swordlab.dev/orna/pdf/'+key+'.pdf';
+  const state=setup({sender:{tab:{id:7,url:source}}});
+  const grant=await state.authorize();
+  for(const accessId of [undefined,'','other']){
+    await assert.rejects(state.ask(undefined,{accessId}));
+    assert.deepEqual(await state.translate(accessId),{ok:false,error:'translation_unavailable'});
+  }
+  assert.equal(state.configs.length,0);
+  assert.equal(await state.ask(undefined,{accessId:grant.accessId}),'yes');
+  assert.ok(!state.posts[0].options.body.includes(key));
 });

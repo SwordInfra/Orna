@@ -1,0 +1,45 @@
+{
+  "version": "1.0.106",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "AI Chat follows your Reader paper and text colors, both docked and floating."
+      ],
+      "fixes": [
+        "Opening a cloud PDF from the library now shows a SwordLab HTTPS address. The link alone cannot grant access. Without Orna, the browser shows a protected document notice.",
+        "Switching back to the source URL no longer reopens an existing cloud tab."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "AI Chat 的面板、消息和输入框会随阅读器的纸张和文字配色一起变化，停靠和浮窗模式均生效。"
+      ],
+      "fixes": [
+        "从书架打开云端 PDF 时，地址栏显示 SwordLab HTTPS 网址。仅凭链接无法访问正文，未安装 Orna 时只会看到受保护文档提示。",
+        "将首选 PDF URL 切回源网址后，继续阅读不再跳回旧的云端标签页。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "AI Chat 的面板、訊息和輸入框會跟著閱讀器的紙張和文字配色變化，停駐和浮動視窗模式均適用。"
+      ],
+      "fixes": [
+        "從書架開啟雲端 PDF 時，網址列會顯示 SwordLab HTTPS 網址。僅憑連結無法存取內文，未安裝 Orna 時只會看到文件受保護的提示。",
+        "將首選 PDF URL 切回來源網址後，繼續閱讀時不再跳回先前的雲端分頁。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "AI Chat のパネル、メッセージ、入力欄がリーダーの用紙と文字の配色に連動します。固定表示とフローティング表示の両方に対応しています。"
+      ],
+      "fixes": [
+        "本棚からクラウド PDF を開くと、アドレスバーに SwordLab の HTTPS アドレスが表示されます。リンクだけでは本文を開けません。Orna がない場合は保護された文書であることを示す案内が表示されます。",
+        "優先する PDF の URL を元の URL に戻した後で、以前のクラウドタブに移動してしまう問題を修正しました。"
+      ]
+    }
+  }
+}

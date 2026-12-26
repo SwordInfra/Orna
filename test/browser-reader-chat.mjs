@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import {READER_PALETTES} from '../src/reader/model.mjs';
 
 const browser=await chromium.launch({headless:true,channel:'chromium',executablePath:process.env.WEBLIBRARY_CHROME});
 try{
@@ -63,6 +64,31 @@ try{
   assert.equal((await page.evaluate(()=>window.copied)).trim(),code);
   assert.ok(await answer.locator('pre code').isVisible());
 
+  async function checkPalettes(){
+    const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(n=>parseInt(n,16)).join(', ')+')';
+    const tints=new Set();
+    for(const [name,colors] of Object.entries(READER_PALETTES)){
+      const style=await panel.evaluate((panel,{name,colors})=>{
+        const root=document.documentElement;
+        root.dataset.palette=name;
+        for(const [key,value] of Object.entries(colors))root.style.setProperty('--'+key,value);
+        const css=selector=>getComputedStyle(panel.querySelector(selector));
+        return {panel:getComputedStyle(panel).backgroundColor,compose:css('#chat-compose').backgroundColor,
+          border:css('#chat-heading').borderBottomColor,input:css('#chat-input').color,
+          answer:css('.chat-answer').color,question:css('.chat-question').backgroundColor,quote:css('#chat-quote').backgroundColor};
+      },{name,colors});
+      assert.equal(style.panel,rgb(colors.paper),name+' chat follows the paper');
+      assert.equal(style.compose,style.panel);
+      assert.equal(style.border,rgb(colors.line));
+      assert.equal(style.input,rgb(colors.ink));
+      assert.equal(style.answer,style.input);
+      assert.equal(style.question,style.quote);
+      assert.notEqual(style.question,style.panel);
+      tints.add(style.question);
+    }
+    assert.equal(tints.size,Object.keys(READER_PALETTES).length,'message tint follows each palette');
+  }
+  await checkPalettes();
   const dock=await box(panel);
   await drag(panel.locator('[data-chat-resize=w]'),-70,0);
   await drag(panel.locator('[data-chat-resize=s]'),0,-80);
@@ -87,7 +113,7 @@ try{
   assert.deepEqual(await box(panel),adjusted,'docking restores the previous size');
   await $('chat-pop').click();
   assert.deepEqual(await box(panel),resized);
-  await page.evaluate(()=>{document.documentElement.dataset.palette='night';});
+  await checkPalettes();
   await page.setViewportSize({width:360,height:520});
   await page.waitForFunction(()=>{
     const r=document.querySelector('#chat-panel').getBoundingClientRect();

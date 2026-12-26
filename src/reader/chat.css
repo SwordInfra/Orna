@@ -6,8 +6,14 @@
   position:relative; display:flex; flex-direction:column; flex:0 0 auto; width:min(376px,36vw);
   min-width:0; min-height:0; padding:0; gap:0; overflow:hidden;
   margin:58px 12px 12px 0; box-shadow:0 2px 12px #3328460b;
-  --chat-tint:color-mix(in srgb,var(--panel-accent) 9%,var(--panel));
+  /* Keep the reading palette scoped to chat, including its floating state. */
+  --panel:var(--paper); --panel-text:var(--ink); --panel-border:var(--line);
+  --panel-muted:color-mix(in srgb,var(--ink) 86%,var(--paper));
+  --panel-hover:color-mix(in srgb,var(--selection) 55%,var(--paper));
+  --chat-tint:var(--panel-hover);
 }
+:root:not([data-palette=night]) #chat-panel { --panel-accent:color-mix(in srgb,var(--brand) 65%,var(--ink)); }
+:root[data-palette=night] #chat-panel { color-scheme:dark; }
 #chat-panel[data-floating=false] { align-self:flex-start; height:calc(100% - 70px); max-height:calc(100% - 70px); max-width:calc(100% - 240px); }
 #outline:not([hidden]) ~ #chat-panel[data-floating=false] { max-width:max(276px,calc(100% - 540px)); }
 #chat-panel[data-floating=true] {
