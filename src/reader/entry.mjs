@@ -8,6 +8,8 @@ import {cloudReaderKey} from './route.mjs';
 import {createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
+import {bookKey} from '../record-store.mjs';
+import {createReaderTabTitle} from './tab-title.mjs';
 import {mimeApi,pdfStream,streamAnchor} from './mime.mjs';
 import {cloudReaderPath,normalizePdfUrl} from '../core.mjs';
 import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
@@ -16,7 +18,7 @@ import {chatSource} from './chat-context.mjs';
 import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
 const abort=new AbortController(),activity=new AbortController();
-let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength;
+let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength,setTitle;
 let closing=false,painted=false;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
@@ -35,12 +37,40 @@ function sampleActivity(){
   if(!painted||!record?.tracked)return;
   listenForReadingSamples({browser:chrome,doc:document,signal:activity.signal,accessId,record,streamTabId:stream.tabId});
 }
+async function followBookTitle(){
+  const lease=libraryLease??await openApplicationLibrary(chrome.storage.local);
+  if(closing||lease.accessId!==accessId){
+    lease.dispose();
+    if(!closing)await checkAccess();
+    return;
+  }
+  libraryLease=lease;
+  const key=bookKey(record.recordId);
+  let version=0;
+  async function refresh(){
+    const current=++version,book=(await lease.get(key))[key];
+    if(closing||version!==current)return;
+    const matches=book?.tracked&&book.id===record.recordId&&(book.firstOpenedAt??0)===record.createdAt&&
+      book.kind!=='web'&&(cloudSource||book.url===normalizePdfUrl(stream.source,{allowSuffixlessOnline:true}));
+    const title=readerDocumentTitle(cloudSource?'':stream.source,matches?book.title:undefined);
+    if(document.title!==title)setTitle(title);
+  }
+  // A notification is only an invalidation. Read the committed name from
+  // the same account and record, without reopening or signing the PDF.
+  lease.onChanged.addListener(changes=>{
+    const {oldValue,newValue}=changes[key]??{};
+    if(changes.libraryReset||oldValue?.title!==newValue?.title||oldValue?.firstOpenedAt!==newValue?.firstOpenedAt)
+      void refresh().catch(()=>{});
+  });
+  await refresh();
+}
 async function bindSavedRecord(){
   const next=await command('reader-state');
   if(closing||record?.tracked||!next?.ok||!next.tracked)return;
   record=next;
-  document.title=readerDocumentTitle(stream.source,record.title);
+  setTitle(readerDocumentTitle(stream.source,record.title));
   if(!view)return;
+  void followBookTitle().catch(()=>{});
   openingAnchor=rememberAnchor();
   view.attachHighlights(annotations());
   sampleActivity();
@@ -96,7 +126,7 @@ function stop(){
 async function checkAccess(){
   const grant=await authorize().catch(()=>null);
   if(grant?.allowed&&grant.accessId===accessId&&(!cloudSource||grant.signedIn))return;
-  stop();document.title='Orna Reader';record=null;error(t('Orna Reader 已关闭。'),false);
+  stop();setTitle();record=null;error(t('Orna Reader 已关闭。'),false);
 }
 addEventListener('pagehide',()=>{observations.close({flush:true});stop();},{once:true});
 try{
@@ -118,6 +148,7 @@ try{
   for(const [key,color] of Object.entries(READER_PALETTES[palette]))document.documentElement.style.setProperty('--'+key,color);
   loading.stage('opening');
   stream=await pdfStream(chrome);
+  setTitle=createReaderTabTitle(chrome,document,stream,abort.signal);
   cloudSource=Boolean(cloudReaderPath(stream.source));
   const key=cloudReaderKey(stream.source);
   if(cloudSource&&!key)throw Error(t('无法读取 PDF。'));
@@ -150,8 +181,7 @@ try{
   }
   abort.signal.throwIfAborted();
   if(cloudSource&&(record?.sourceKind!=='cloud'||!matchesCloudDownload(downloadUrl,key)))throw Error(t('无法读取 PDF。'));
-  const title=readerDocumentTitle(cloudSource?'':stream.source,record?.title);
-  document.title=title;
+  setTitle(readerDocumentTitle(cloudSource?'':stream.source,record?.title));
   loading.stage('download');
   const response=cloudSource?
     await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
@@ -165,14 +195,17 @@ try{
   session=await openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
-  if(record?.tracked)openingAnchor=rememberAnchor();
+  if(record?.tracked){
+    openingAnchor=rememberAnchor();
+    void followBookTitle().catch(()=>{});
+  }
   const source=openingAnchor?.source??stream.source;
   const chatUrl=cloudSource?'':chatSource({sourceKind:'online',downloadUrl:normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})});
   const requestPermission=()=>chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]});
   const useAI=authorized&&grant.signedIn===true;
   document.getElementById('chat-toggle').hidden=!useAI;
   view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:(messages,options)=>chatCompletion(messages,{...options,accessId})},
-    pdf:session.pdf,highlights:annotations(),source,title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
+    pdf:session.pdf,highlights:annotations(),source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
     targetLanguage,translate:useAI&&(async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
       if(!await requestPermission())return {ok:false,error:'translation_permission'};
@@ -185,4 +218,10 @@ try{
       sampleActivity();
     },onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
-}catch(e){if(!closing){stop();error(t(cloudSource?'无法读取 PDF。':e?.message||'无法读取 PDF。'));}}
+}catch(e){
+  if(!closing){
+    stop();
+    if(record?.tracked)setTitle();
+    error(t(cloudSource?'无法读取 PDF。':e?.message||'无法读取 PDF。'));
+  }
+}

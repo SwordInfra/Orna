@@ -148,6 +148,13 @@ globalThis.fetch=(url,options)=>{
   const extension=await send('Extensions.loadUnpacked',{path:payload});
   const control=await send('Target.createTarget',{url:'chrome-extension://'+extension.id+'/src/privacy.html'});
   const ctl=await attach(control.targetId);
+  async function checkTabTitle(id,source,title){
+    const tab=await wait(async()=>{
+      const t=await ctl('chrome.tabs.get('+id+').then(({title,url})=>({title,url}))');
+      return t.title===title&&t;
+    },'browser tab title: '+title,6500);
+    assert.equal(tab.url,source,'naming the tab preserves the exact address');
+  }
   await wait(()=>ctl("chrome.runtime.sendMessage({namespace:'orna-schema',type:'ready'}).then(x=>x.ok)"),'schema ready');
   const allowed=()=>ctl("import(chrome.runtime.getURL('src/reader/runtime.mjs')).then(m=>m.readerAccess(chrome)).then(x=>x.allowed)");
   const action=(type,params={})=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send("+JSON.stringify({namespace:'weblibrary',type,...params})+"))");
@@ -159,10 +166,12 @@ globalThis.fetch=(url,options)=>{
   assert.equal(await allowed(),true,'guest reading is available');
   // The server identifies this PDF by MIME type alone.
   const guestUrl=origin+'/download?guest=1';
-  await send('Target.createTarget',{url:guestUrl+'#page=4'});
+  const guestTarget=await send('Target.createTarget',{url:guestUrl+'#page=4'});
   const guestTab=await nativeTab(guestUrl+'#page=4');
   const guestFrame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url==='chrome-extension://'+extension.id+'/src/reader/reader.html'),'guest MIME target');
   const guestRead=await attach(guestFrame.targetId);
+  // The install guide can take focus while the first PDF is opening.
+  await send('Target.activateTarget',{targetId:guestTarget.targetId});
   await wait(()=>guestRead(`document.querySelector('#page-number')?.value==='4' && !!document.querySelector('[data-page="4"][data-rendered=true] canvas')`),'guest MIME paint at original URL');
   assert.equal(bookDownloads,1,'the browser stream must not be fetched twice');
   const guestBook=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(r=>r.books.find(b=>b.url==="+JSON.stringify(guestUrl)+"))");
@@ -391,6 +400,15 @@ globalThis.fetch=(url,options)=>{
     document.querySelector('#search-panel').requestSubmit();
   })()`);
   await wait(()=>read("document.querySelector('#search-count').textContent==='1 / 2'"),'two matches on the same page');
+  assert.equal(await read(`(()=>{
+    const el=id=>document.getElementById('search-'+id);
+    const p=el('panel').getBoundingClientRect();
+    return p.height<=60&&p.width<innerWidth&&p.right<=innerWidth&&p.left>=0&&
+      ['input','count','prev','next','clear','close'].every(id=>{
+        const r=el(id).getBoundingClientRect();
+        return r.width>0&&Math.abs(r.top+r.height/2-p.top-p.height/2)<3;
+      });
+  })()`),true,'search controls stay in one compact row');
   const searchRanges=name=>read(`Array.from(CSS.highlights.get(${JSON.stringify(name)})??[],range=>
     [range.startContainer.textContent,range.toString(),range.endContainer.textContent])`);
   const first=['First search','searchphrase','phrase here.'],second=['Second search','searchphrase','phrase there.'];
@@ -551,6 +569,8 @@ globalThis.fetch=(url,options)=>{
   assert.equal(reloadedMark.id,added.id,'same-tab reload restores the saved highlight on the resumed page');
   // Opening the original URL without a fragment must restore the durable page.
   await ctl("chrome.tabs.remove("+originalTab.id+")");
+  const shelfTitle='在云边 · 第一章';
+  assert.equal((await action('rename-record',{bookId:enroll.book.id,title:shelfTitle})).ok,true);
   const openSaved=await action('open-record',{bookId:enroll.book.id});
   assert.equal(openSaved.ok,true,JSON.stringify(openSaved));
   const ordinary=await nativeTab(url);
@@ -559,6 +579,9 @@ globalThis.fetch=(url,options)=>{
   assert.equal((await action('open-record',{bookId:enroll.book.id})).timings?.reusedTab,true);
   assert.equal(await ctl("chrome.tabs.get("+ordinary.id+").then(t=>t.url)"),url);
   await wait(()=>resumed("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'durable resume without anchor');
+  await checkTabTitle(ordinary.id,url,shelfTitle);
+  assert.equal((await action('rename-record',{bookId:enroll.book.id,title:'书架改名 · 读书笔记'})).ok,true);
+  await checkTabTitle(ordinary.id,url,'书架改名 · 读书笔记');
   const persisted=await markGeometry(resumed,2);
   assert.equal(persisted.id,added.id,'reopening the record restores the same colored highlight');
   assert.equal(persisted.fill,recolored.fill);
@@ -612,6 +635,7 @@ globalThis.fetch=(url,options)=>{
       document.querySelector('#status').hidden && document.getElementById('page-number').value==='${page}' &&
       document.querySelector('[data-page="${page}"][data-rendered=true] .textLayer')?.textContent.includes('Orna archive page ${page}')`),'private archive content at page '+page);
     assert.equal(await view.evaluate('document.title'),cloudName);
+    await checkTabTitle(view.tab.id,cloudUrl,cloudName);
     assert.equal(await ctl('chrome.tabs.get('+view.tab.id+').then(t=>t.url)'),cloudUrl);
   }
   await openCloud();
@@ -743,6 +767,13 @@ globalThis.fetch=(url,options)=>{
     }
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
     await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:760,deviceScaleFactor:1,mobile:false},dpiSession);
+    await dpiRead("document.getElementById('search-toggle').click()");
+    await wait(()=>dpiRead(`(()=>{
+      const bar=document.getElementById('search-panel'),toolbar=document.getElementById('toolbar');
+      return innerWidth===390&&!bar.hidden&&bar.offsetTop>=toolbar.offsetHeight+8&&
+        bar.offsetLeft>=0&&bar.offsetLeft+bar.offsetWidth<=innerWidth;
+    })()`),'search bar below both rows of the narrow toolbar',3500);
   }finally{
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
     await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});

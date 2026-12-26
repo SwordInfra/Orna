@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {registerHooks} from 'node:module';
+import {runInNewContext} from 'node:vm';
 import {JSDOM} from 'jsdom';
 import {ACCOUNT_EPOCH_KEY} from '../src/account-client.mjs';
 
@@ -18,14 +19,29 @@ const event=()=>{
 
 // Load the real page bootstrap with a disposable DOM. Stub PDF.js, the canvas
 // view and account storage only. Neither an account nor a server is contacted.
-async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false}={}){
+async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false,
+  permitted=true,outerUrl=source,wrapper=true}={}){
   const entry=new URL('../src/reader/entry.mjs',import.meta.url);
   const dom=new JSDOM(await readFile(new URL('./reader.html',entry),'utf8'),{url:'https://reader.test/',pretendToBeVisual:true});
   const {window}=dom,{document}=window;
   const changes=event(),messages=event(),requests=[],commands=[];
-  const result={document,requests,commands,changes,grant,streamCalls:0,leaseChanges:event()};
+  const outer=new JSDOM('<body></body>',{url:outerUrl}).window;
+  const root=wrapper?outer.document.body.attachShadow({mode:'closed'}):null;
+  if(root)root.innerHTML='<iframe type="application/pdf" internalid="browser"></iframe>';
+  const book={id:'book',firstOpenedAt:10,tracked:true,url:source.split('#')[0],title:state.title};
+  const result={document,requests,commands,changes,grant,streamCalls:0,leaseChanges:event(),state,book,outer,injections:[],prompts:0};
   const streamUrl='blob:one-use-stream';
   const chrome={
+    permissions:{contains:async()=>permitted,request(){result.prompts++;}},
+    extension:{isAllowedFileSchemeAccess:async()=>permitted},
+    scripting:{async executeScript(options){
+      const {func,args}=options;
+      result.injections.push(options);
+      // Like scripting.executeScript, run a copy with no access to the Reader's closure.
+      const dom={openOrClosedShadowRoot:host=>host===outer.document.body?root:null};
+      const run=runInNewContext('('+func+')',{document:outer.document,location:outer.location,window:outer,chrome:{dom}});
+      return [{frameId:0,documentId:'outer-pdf',result:run(...args)}];
+    }},
     mimeHandler:{getStreamInfo:async()=>{
       result.streamCalls++;
       return {tabId:7,mimeType:'application/pdf',originalUrl:source,streamUrl,embedded:false};
@@ -36,7 +52,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
       sendMessage:async message=>{
         commands.push(message);
         if(message.type==='authorize')return result.grant;
-        if(message.type==='reader-state')return state;
+        if(message.type==='reader-state')return result.state;
         return {ok:true,items:[]};
       }}
   };
@@ -45,7 +61,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     messages.emit({namespace:'orna-reader',type,tabId},{id:chrome.runtime.id},value=>{response=value;});
     return response;
   };
-  result.lease={accessId:leaseAccess,onChanged:result.leaseChanges,dispose(){result.disposed=true;}};
+  result.lease={accessId:leaseAccess,onChanged:result.leaseChanges,get:async()=>({'book:book':result.book}),dispose(){result.disposed=true;}};
   result.openDocument=async bytes=>{
     result.bytes=new TextDecoder().decode(bytes);
     return {pdf:{numPages:9,fingerprints:['fixture']},async close(){result.closed=true;}};
@@ -53,7 +69,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
   result.installView=options=>{
     result.view=options;
     options.onFirstPaint();
-    return {ready:Promise.resolve(),close(){}};
+    return {ready:Promise.resolve(),close(){},attachHighlights(){}};
   };
   const fetch=async(url,options)=>{
     requests.push({url,options});
@@ -77,12 +93,106 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
   const previous=Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis,globals);
   t.after(()=>{
-    window.dispatchEvent(new window.Event('pagehide'));window.close();hooks.deregister();
+    window.dispatchEvent(new window.Event('pagehide'));window.close();outer.close();hooks.deregister();
     for(const name of Object.keys(globals))if(previous[name])Object.defineProperty(globalThis,name,previous[name]);else delete globalThis[name];
   });
   await import(entry.href+'?fixture='+crypto.randomUUID());
   return result;
 }
+
+const settled=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('the Reader can script an authorized document without a blanket host grant',async()=>{
+  const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
+  assert.ok(manifest.permissions.includes('scripting'));
+  assert.ok(!manifest.host_permissions.some(pattern=>['<all_urls>','*://*/*','http://*/*','https://*/*'].includes(pattern)));
+});
+
+test('only the authorized MIME document receives a private shelf title and later renames',async t=>{
+  const f=await open(t);
+  await settled();
+  assert.equal(f.outer.document.title,record.title);
+  assert.equal(f.outer.location.href,cloud);
+  const first=f.injections[0];
+  assert.deepEqual(first.target,{tabId:7,frameIds:[0]});
+  assert.equal(first.world,'ISOLATED');
+  assert.equal(first.injectImmediately,true);
+  f.book.title='新书名';
+  f.leaseChanges.emit({'book:book':{newValue:{...f.book,title:'untrusted notification'}}});
+  await settled();
+  assert.equal(f.outer.document.title,f.book.title);
+  assert.equal(f.document.title,f.book.title);
+  assert.deepEqual(f.injections[1].target,{tabId:7,documentIds:['outer-pdf']});
+  assert.equal(f.requests.length,1);
+  assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);
+  assert.ok(!JSON.stringify(f.commands).includes(f.book.title));
+  assert.ok(!JSON.stringify(f.injections).includes(signed));
+  f.grant={...account,accessId:'new-session'};
+  f.changes.emit({[ACCOUNT_EPOCH_KEY]:{}},'local');
+  await settled();
+  assert.equal(f.outer.document.title,'Orna Reader');
+  assert.equal(f.document.title,'Orna Reader');
+  assert.equal(f.prompts,0);
+});
+
+test('a pending shelf lookup cannot republish a title after the account changed',async t=>{
+  const f=await open(t);
+  await settled();
+  let release;
+  f.lease.get=()=>new Promise(resolve=>{release=resolve;});
+  f.leaseChanges.emit({'book:book':{newValue:{...f.book,title:'Stale title'}}});
+  f.grant={allowed:false};
+  f.changes.emit({[ACCOUNT_EPOCH_KEY]:{}},'local');
+  await settled();
+  release({'book:book':{...f.book,title:'Stale title'}});
+  await settled();
+  assert.equal(f.outer.document.title,'Orna Reader');
+  assert.ok(!JSON.stringify(f.injections).includes('Stale title'));
+});
+
+test('an authorized temporary PDF follows enrollment without a reload and never adopts a replacement record',async t=>{
+  const source='https://example.test/Manual.pdf?token=private#page=3';
+  const f=await open(t,{source,state:{ok:true,tracked:false}});
+  await settled();
+  assert.equal(f.outer.document.title,'Manual');
+  f.book.title='Selected title';
+  f.state={ok:true,tracked:true,recordId:f.book.id,createdAt:f.book.firstOpenedAt,title:f.book.title};
+  assert.deepEqual(f.probe('mime-enrolled'),{accepted:true});
+  await settled();
+  assert.equal(f.outer.document.title,f.book.title);
+  assert.equal(f.requests.length,1);
+  f.book={...f.book,firstOpenedAt:25,title:'Replacement'};
+  f.leaseChanges.emit({'book:book':{newValue:f.book}});
+  await settled();
+  assert.equal(f.outer.document.title,'Manual');
+  assert.equal(f.outer.location.href,source);
+});
+
+test('an authorized file uses its saved name and follows a library rename',async t=>{
+  const source='file:///home/user/Some%20file.pdf#page=4';
+  const f=await open(t,{source,grant:{...account,signedIn:false},state:{...record,downloadUrl:undefined,sourceKind:undefined}});
+  await settled();
+  assert.equal(f.outer.document.title,record.title);
+  f.book.title='New local name';
+  f.leaseChanges.emit({'book:book':{newValue:f.book}});
+  await settled();
+  assert.equal(f.outer.document.title,f.book.title);
+  assert.equal(f.outer.location.href,source);
+});
+
+for(const [scenario,options] of [
+  ['without site access',{permitted:false}],
+  ['without file access',{source:'file:///book.pdf',permitted:false}],
+  ['on a new address',{outerUrl:'https://example.test/elsewhere'}],
+  ['on an ordinary same-URL HTML page',{wrapper:false}]
+])test('tab title is untouched '+scenario,async t=>{
+  const f=await open(t,options);
+  await settled();
+  assert.equal(f.outer.document.title,'');
+  if(options.permitted===false)assert.equal(f.injections.length,0);
+  assert.ok(f.view);
+  assert.equal(f.prompts,0);
+});
 
 test('the cloud MIME frame renders only the authorized document and answers for its own tab',async t=>{
   const f=await open(t);
@@ -160,6 +270,9 @@ for(const [scenario,options] of [
   assert.equal(f.document.querySelector('#status button'),null);
   assert.doesNotMatch(f.document.documentElement.textContent,/one\.use\.only|kkkkkkkk/);
   assert.equal(f.probe('mime-binding'),undefined);
+  await settled();
+  if(!options.failDownload)assert.equal(f.injections.length,0);
+  assert.notEqual(f.outer.document.title,record.title);
 });
 
 test('ordinary browser stream errors still offer the native viewer',async t=>{

@@ -16,6 +16,19 @@ test('book title wins; filename is decoded without exposing the signed query or 
   assert.equal(readerDocumentTitle('https://example.test/'), 'PDF');
   assert.equal(readerDocumentTitle(url,'  '), '安阳 纪念版');
 });
+test('Reader strips URL placeholders from saved books and keeps names without a source path',()=>{
+  const url='https://example.test/books/Book%20One.pdf?ticket=private';
+  for(const title of [url+'#page=2',url.slice(8),'example.test/books/Book One.pdf','Book One.pdf?ticket=private']){
+    assert.equal(readerDocumentTitle(url,title),'Book One');
+  }
+  assert.equal(readerDocumentTitle('',url),'PDF');
+  assert.equal(readerDocumentTitle('','example.test/download?ticket=private'),'PDF');
+  assert.equal(readerDocumentTitle('','example.test/book/file.pdf'),'PDF');
+  assert.equal(readerDocumentTitle(url,'PDF'),'PDF');
+  assert.equal(readerDocumentTitle('','HTTP/3 与 Node.js'),'HTTP/3 与 Node.js');
+  assert.equal(readerDocumentTitle('',' 个人书目 · 第 1 册 '),'个人书目 · 第 1 册');
+  assert.equal(readerDocumentTitle('file:///tmp/source.pdf','修订版_一-二'),'修订版_一-二');
+});
 test('toolbar hides after inactivity, reveals near the top, stays while interacting and cancels on dispose',()=>{
   let held=false,visible,job;const changes=[];
   const bar=createToolbarVisibility({setVisible:v=>{visible=v;changes.push(v)},isHeld:()=>held,schedule:fn=>{job=()=>{job=undefined;fn();};return 1},cancel:()=>{job=undefined}});

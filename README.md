@@ -8,6 +8,8 @@
 
 A standalone PDF opens in **Orna Reader** when the browser routes PDF documents to the extension. The address bar keeps the original web address or local file path. PDFs embedded in webpages keep their usual viewer.
 
+- With site or file access, the tab follows the title in your library, including renames. For an unsaved PDF, the tab shows its filename without the extension.
+- Press **Ctrl+F** or **⌘F** to search. Use **Enter** and **Shift+Enter** to move between matches and **Esc** to return to the document.
 - Read without signing in. Opening a new PDF does not save it, track your progress or upload the file. Use the Orna toolbar button to add it to your library.
 - Select **Continue reading** to return to a saved PDF. Orna Reader is available to guests and to Free, Plus and Pro accounts. It records progress directly from the document.
 - Orna requires the public PDF handler in Chromium 151 or later. Enable file URL access for local files. A cloud copy has a SwordLab HTTPS address. Only Orna with access to that library can read the document. Opening the link without Orna shows a locked document notice.

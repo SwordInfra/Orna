@@ -52,6 +52,16 @@ test('title fallback for local path and online PDF', () => {
   assert.equal(deriveBookTitle({ title: '' }, online), 'Guide');
 });
 
+test('enrolling a PDF never saves the browser address as its book title', () => {
+  const url='https://example.org:8443/papers/%E5%8E%9F%E7%90%86_2026.PDF?signature=private#page=7';
+  for (const title of [url, url.slice(8), 'example.org:8443/papers/原理_2026.PDF', '原理_2026.PDF?signature=private']) {
+    assert.equal(deriveBookTitle({title},url),'原理 2026');
+  }
+  assert.equal(deriveBookTitle({title:local},local),'My Book');
+  assert.equal(deriveBookTitle({title:'download?token=private'},'https://example.org/download?token=private'),'download');
+  assert.equal(deriveBookTitle({title:' HTTP/3 与 PDF '},url),'HTTP/3 与 PDF');
+});
+
 
 test('explicitly added suffixless online PDFs can still be tracked on revisit', () => {
   const url = 'https://example.org/download?id=42#page=3';

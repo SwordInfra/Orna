@@ -13,6 +13,7 @@ let context;
 try{
   await mkdir(extension);
   await mkdir(join(extension,'src'));
+  await cp('src/core.mjs',join(extension,'src/core.mjs'));
   await cp('src/reader',join(extension,'src/reader'),{recursive:true});
   await cp('vendor',join(extension,'vendor'),{recursive:true});
   await writeFile(join(extension,'manifest.json'),JSON.stringify({
