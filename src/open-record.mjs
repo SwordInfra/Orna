@@ -1,12 +1,11 @@
 import {findTrackedRecord} from './core.mjs';
 import {notifyReader} from './reader/mime.mjs';
-import {parseDirectReader} from './reader/route.mjs';
+import {cloudReaderKey} from './reader/route.mjs';
 
 function matches(book,tab,route){
-  const direct=route&&parseDirectReader(tab?.pendingUrl||tab?.url,route.base);
-  if(direct)return direct.accessId===route.accessId&&direct.bookId===book.id&&Number.isInteger(tab.id)&&Number.isInteger(tab.windowId);
-  return Number.isInteger(tab?.id)&&Number.isInteger(tab.windowId)&&
-    Boolean(findTrackedRecord([book],tab.pendingUrl||tab.url));
+  if(!Number.isInteger(tab?.id)||!Number.isInteger(tab.windowId))return false;
+  const url=tab.pendingUrl||tab.url,key=cloudReaderKey(url);
+  return key?key===route?.cloudKey:Boolean(findTrackedRecord([book],url));
 }
 
 // Activate a matching tab without navigating or reloading it. A tab may
@@ -19,7 +18,7 @@ export async function focusOpenRecord(book,api=chrome,assertActive=()=>Promise.r
     let tab;
     try{tab=await api.tabs.get(candidate.id);}catch{continue;}
     if(!matches(book,tab,route))continue;
-    if(route&&!parseDirectReader(tab.pendingUrl||tab.url,route.base)){
+    if(route){
       const live=await notifyReader(api.runtime,tab.id,'mime-binding');
       if(live?.accessId!==route.accessId||live.recordId!==book.id||live.createdAt!==(book.firstOpenedAt??0))continue;
     }

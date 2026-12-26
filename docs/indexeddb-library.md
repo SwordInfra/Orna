@@ -9,7 +9,7 @@ page remains available for recovery if one owner's data cannot be opened.
 
 The compound address index uses the owner, tracked flag, source, original
 address and membership ordinal. Private download URLs are never indexed.
-A direct Reader route uses its scoped record ID. Web links keep exact
+The HTTPS cloud address resolves through the account catalog key. Web links keep exact
 fragments. PDFs use the normalized address without a page fragment.
 Local paths use file URLs. The first enrolled match wins in the same order
 as before. A stale lease cannot read or write through a different owner.

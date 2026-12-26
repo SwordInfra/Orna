@@ -1,4 +1,4 @@
-// Exercise the actual Orna payload, worker, account settings and explicit record reader in
+// Exercise the actual Orna payload, worker, account settings and MIME reader in
 // real branded browsers. The temporary fixture points the account API at a
 // local contract server; no production credentials or standalone reader.
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import {transform} from 'esbuild';
 import {fixturePdf} from './native-pdf-fixture.mjs';
 import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
+import {cloudReaderUrl,cloudReaderKey} from '../src/reader/route.mjs';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {readerScale,PDF_CSS_SCALE,READER_PALETTES} from '../src/reader/model.mjs';
 import {smallTextCrop,instrumentReaderColors,measureSmallText} from './reader-raster-evidence.mjs';
@@ -25,19 +26,27 @@ const edge=version.startsWith('Microsoft Edge');
 const root=await mkdtemp(join(tmpdir(),'orna-reader-integration-'));
 const payload=join(root,'extension');
 const pdf=fixturePdf('Orna Reader',{outline:true,visualMarker:true,smallText:true,searchRuns:true});
+const locked=fixturePdf('Locked',{pages:1}),archive=fixturePdf('Orna archive');
+const downloads=[];
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let cloudEnabled=false,bookDownloads=0,signedUrl,cloudDownloads=0,finishCloudDownload;
+let cloudEnabled=false,bookDownloads=0,signedUrl,cloudPath,finishCloudDownload;
 let annotationRequests=0;
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return json({});
-  if(req.url==='/cloud-fixture.pdf'){
-    cloudDownloads++;assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined);
-    res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});
-    const half=Math.floor(pdf.length/2);res.write(pdf.subarray(0,half));
-    finishCloudDownload=()=>res.end(pdf.subarray(half));return;
+  if(req.url===cloudPath){
+    assert.equal(req.headers.authorization,undefined);
+    res.writeHead(200,{'content-type':'application/pdf','content-disposition':'inline','content-length':locked.length,'cache-control':'no-store'});
+    return res.end(locked);
+  }
+  if(req.url.startsWith('/cloud-fixture.pdf?')){
+    downloads.push(req.url.split('?')[1]);
+    assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined);
+    res.writeHead(200,{'content-type':'application/pdf','content-length':archive.length,'cache-control':'no-store'});
+    const half=Math.floor(archive.length/2);res.write(archive.subarray(0,half));
+    finishCloudDownload=()=>res.end(archive.subarray(half));return;
   }
   if(req.url.startsWith('/book.pdf')||req.url==='/download?guest=1'){bookDownloads++;res.writeHead(200,{'content-type':'application/pdf','content-length':pdf.length,'cache-control':'no-store'});return res.end(pdf);}
   if(req.url.startsWith('/api/orna/v1/annotations/'))annotationRequests++;
@@ -59,6 +68,14 @@ try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',payload,'--upgrade-fixture'],{stdio:'inherit'});
   await configureCloudFixtureOrigin(payload,origin);
   const key=await libraryKey(user.id,{kind:'record',source:'online_pdf',url});
+  const canonical=cloudReaderUrl(key);
+  assert.equal(canonical,'https://swordlab.dev/orna/pdf/'+key+'.pdf');
+  assert.equal(cloudReaderKey(canonical),key);
+  cloudPath=new URL(canonical).pathname;
+  const cloudUrl=origin+cloudPath,core=join(payload,'src/core.mjs');
+  const built=await readFile(core,'utf8'),prefix=JSON.stringify('https://swordlab.dev/orna/pdf/');
+  assert.equal(built.split(prefix).length,2,'unique cloud reader prefix in the built fixture');
+  await writeFile(core,built.replace(prefix,JSON.stringify(origin+'/orna/pdf/')));
   signedUrl='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/'+user.id+'/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/'+encodeURIComponent(cloudName)+'.pdf?X-Amz-Signature='+'b'.repeat(64);
   const externalTicket='https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=eyJhbGciOiJIUzI1NiJ9.e30.c2ln';
   // Only the disposable payload uses the local contract server for PDF bytes.
@@ -69,7 +86,22 @@ try{
   await writeFile(pdfModule,pdfSource.replace('https://swordlab.dev/api/orna/v1/pdf/',origin+'/api/orna/v1/pdf/'));
   const readerEntry=join(payload,'src/reader/entry.mjs');
   const originalEntry=await readFile(readerEntry,'utf8');
-  await writeFile(readerEntry,'const fixtureFetch=globalThis.fetch.bind(globalThis);globalThis.fetch=(url,options)=>{if('+JSON.stringify([signedUrl,externalTicket])+'.includes(url)){if(options.credentials!==\"omit\"||options.redirect!==\"error\")throw Error(\"Unsafe cloud read\");return fixtureFetch('+JSON.stringify(origin+'/cloud-fixture.pdf')+',options);}return fixtureFetch(url,options);};\n'+originalEntry);
+  await writeFile(readerEntry,`const fixtureFetch=globalThis.fetch.bind(globalThis);
+globalThis.fetch=(url,options)=>{
+  const provider=url===${JSON.stringify(signedUrl)}?'r2':url===${JSON.stringify(externalTicket)}?'external':null;
+  if(!provider)return fixtureFetch(url,options);
+  if(options.credentials!=='omit'||options.redirect!=='error'||options.referrerPolicy!=='no-referrer')throw Error('Unsafe cloud read');
+  return fixtureFetch(${JSON.stringify(origin+'/cloud-fixture.pdf?')}+provider,options);
+};
+`+originalEntry);
+  // CDP can change DPR only for the top-level target. Keep the renderer
+  // test separate from MIME routing and load the exact same packaged view.
+  const readerDir=join(payload,'src/reader');
+  const html=await readFile(join(readerDir,'reader.html'),'utf8');
+  const script='<script type="module" src="entry.mjs"></script>';
+  assert.ok(html.includes(script));
+  await writeFile(join(readerDir,'_raster.html'),html.replace(script,''));
+  await writeFile(join(readerDir,'_raster.pdf'),pdf);
   // Observe the actual unmodified getImageData strips in the disposable
   // payload, before the production mapper writes them back. Independent
   // PDF.js/canvas renders can differ (e.g. browser font rasterization), even
@@ -102,7 +134,7 @@ try{
   async function wait(fn,label,ms=45000){
     const end=Date.now()+ms;let last;
     while(Date.now()<end){try{const result=await fn();if(result)return result;}catch(e){last=e.message;}await sleep(200);}
-    throw Error('Timed out '+label+' '+(last??'')+' targets '+JSON.stringify((await send('Target.getTargets',{filter:[{}]})).targetInfos.map(t=>({url:t.url,type:t.type}))));
+    throw Error('Timed out '+label+' '+(last??'')+' targets '+JSON.stringify((await send('Target.getTargets',{filter:[{}]})).targetInfos.map(t=>({url:t.url.split(/[?#]/)[0],type:t.type}))));
   }
   async function attach(targetId){
     const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
@@ -120,7 +152,7 @@ try{
   const allowed=()=>ctl("import(chrome.runtime.getURL('src/reader/runtime.mjs')).then(m=>m.readerAccess(chrome)).then(x=>x.allowed)");
   const action=(type,params={})=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send("+JSON.stringify({namespace:'weblibrary',type,...params})+"))");
   const refresh=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
-  const readerTabs=()=>ctl("chrome.tabs.query({}).then(t=>t.filter(x=>x.url?.includes('/src/reader/reader.html?record=')))");
+  const readerTabs=()=>ctl("chrome.tabs.query({}).then(t=>t.filter(x=>x.url?.startsWith(chrome.runtime.getURL('src/reader/reader.html'))))");
   const nativeTab=async source=>wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==="+JSON.stringify(source)+"&&t.status==='complete'))"),'native PDF tab');
   const handler='(chrome.mimeHandler??globalThis.browser?.mimeHandler)';
   assert.equal(await ctl(handler+".getMimeHandlerOptions('application/pdf').then(o=>o.enabled!==false)"),true,'PDF handling is active after install');
@@ -551,75 +583,105 @@ try{
   assert.equal(replacementOpen.ok,true,JSON.stringify(replacementOpen));
   assert.notEqual(replacementOpen.timings?.reusedTab,true,'never reuse a removed record');
   await wait(()=>ctl('chrome.tabs.query({}).then(ts=>ts.filter(t=>t.url==='+JSON.stringify(url)+').length===2)'),'distinct Reader for the replacement record');
-  // Open the actual cloud-backed record via the library, not a fake title
-  // inside the MIME iframe. Assert the outer browser Tab.title.
+  // The public address serves only the locked notice. The actual PDF must
+  // come from the signed download, wholly inside the authenticated Reader.
   assert.equal(await ctl('('+closeFixtureTabs.toString()+')(chrome.tabs,'+JSON.stringify(url)+')'),true);
+  const noReaderFrame=async()=>!(await send('Target.getTargets',{filter:[{}]})).targetInfos.some(t=>t.url===frameUrl);
+  await wait(noReaderFrame,'source Reader closed');
   cloudEnabled=true;
-  await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'rename-record',bookId:"+JSON.stringify(reenroll.book.id)+",title:"+JSON.stringify(cloudName)+"}))");
-  await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'orna-cloud',type:'sync'}))");
-  const cloudOpen=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
-  assert.equal(cloudOpen.ok,true,JSON.stringify(cloudOpen));
-  const top=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record=')),'cloud Reader top-level page');
-  const cloudRead=await attach(top.targetId);
+  await action('rename-record',{bookId:reenroll.book.id,title:cloudName});
+  await refresh();
+  const openCloud=async()=>{
+    const opened=await action('open-record',{bookId:reenroll.book.id});
+    assert.equal(opened.ok,true,JSON.stringify(opened));
+    return opened;
+  };
+  async function cloudView(downloadNumber){
+    await wait(()=>downloads.length===downloadNumber,'signed cloud download '+downloadNumber);
+    const top=await wait(async()=>(await send('Target.getTargets')).targetInfos.find(t=>t.type==='page'&&t.url===cloudUrl),'stable cloud PDF address');
+    const tab=await wait(()=>ctl('chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==='+JSON.stringify(cloudUrl)+'))'),'cloud PDF tab');
+    const frame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url===frameUrl),'cloud PDF MIME frame');
+    const evaluate=await attach(frame.targetId);
+    assert.equal((await readerTabs()).length,0,'no top-level extension reader');
+    assert.equal(await ctl("chrome.tabs.query({}).then(ts=>ts.some(t=>[t.url,t.pendingUrl].some(u=>/X-Amz-|[?&](ticket|session|record)=/.test(u))))"),false,'no signed or session URL in a browser tab');
+    return {top,tab,evaluate};
+  }
+  async function finishArchive(view,page){
+    finishCloudDownload();
+    await wait(()=>view.evaluate(`document.querySelector('#status').dataset.stage==='ready' &&
+      document.querySelector('#status').hidden && document.getElementById('page-number').value==='${page}' &&
+      document.querySelector('[data-page="${page}"][data-rendered=true] .textLayer')?.textContent.includes('Orna archive page ${page}')`),'private archive content at page '+page);
+    assert.equal(await view.evaluate('document.title'),cloudName);
+    assert.equal(await ctl('chrome.tabs.get('+view.tab.id+').then(t=>t.url)'),cloudUrl);
+  }
+  await openCloud();
+  const firstCloud=await cloudView(1);
+  const {top,evaluate:cloudRead,tab:{id:cloudTabId}}=firstCloud;
   const loading=await wait(async()=>{const state=await cloudRead("({stage:document.querySelector('#status')?.dataset.stage,visible:!document.querySelector('#status')?.hidden,progress:parseInt(document.querySelector('#loading-detail')?.textContent),logo:document.querySelector('#loading-logo')?.complete,animation:getComputedStyle(document.querySelector('#loading-logo')).animationName,painted:!!document.querySelector('.pdf-page[data-painted=true]')})");return state.stage==='download'&&state.logo&&state.progress>0&&state.progress<100&&state;},'real download progress before first page');
   assert.ok(loading.visible&&!loading.painted);
   assert.equal(loading.animation,'orna-breathe');
-  assert.equal(loading.progress,Math.floor(100*Math.floor(pdf.length/2)/pdf.length));
+  assert.equal(loading.progress,Math.floor(100*Math.floor(archive.length/2)/archive.length));
   // The top-level tab already exists during the controlled download. Its
   // document must only answer after the visible canvas has been painted.
-  const cloudTabId=await cloudRead('chrome.tabs.getCurrent().then(t=>t.id)');
   const probe=()=>ctl(`chrome.runtime.sendMessage({namespace:'orna-reader',type:'reading-sample',tabId:${cloudTabId}}).then(r=>r??null,()=>null)`);
   assert.equal(await probe(),null);
-  finishCloudDownload();
-  await wait(()=>cloudRead("!!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'cloud PDF rendered');
+  await finishArchive(firstCloud,1);
   await send('Target.activateTarget',{targetId:top.targetId});
   const painted=await wait(probe,'painted Reader answers the foreground sample');
   assert.equal(painted.tabId,cloudTabId);
   assert.equal(painted.recordId,reenroll.book.id);
-  assert.equal(painted.accessId,new URL(top.url).searchParams.get('session'));
+  assert.equal(painted.accessId,await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.storage()).then(s=>s.accessId)"));
   assert.ok(painted.period);
   await send('Target.activateTarget',{targetId:control.targetId});
   await wait(()=>cloudRead('document.hidden'),'Reader is in the background');
   assert.equal(await probe(),null);
-  await send('Target.activateTarget',{targetId:top.targetId});
+  assert.equal((await openCloud()).timings?.reusedTab,true,'reuse the existing cloud MIME tab');
   assert.notEqual((await wait(probe,'Reader returned to foreground')).period,painted.period);
-  assert.equal(await cloudRead('document.title'),cloudName);
-  assert.equal(await cloudRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready'"),true);
-  const browserTab=await wait(()=>ctl("chrome.tabs.query({}).then(ts=>ts.find(t=>t.url?.includes('/src/reader/reader.html?record=')&&t.title==="+JSON.stringify(cloudName)+"))"),'actual browser tab book title');
-  assert.ok(!browserTab.url.includes('X-Amz-'));
-  assert.equal(cloudDownloads,1);
-  const reopened=await ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.send({namespace:'weblibrary',type:'open-record',bookId:"+JSON.stringify(reenroll.book.id)+"}))");
-  assert.equal(reopened.timings?.reusedTab,true,'reuse actual cloud reader tab');
-  assert.equal(cloudDownloads,1);
-  // Changing the default is not required for a historical external PDF.
-  // The same real Reader path must consume a fresh SwordLab ticket, not a
-  // provider credential or the original source. Only fixture I/O is mocked.
-  await ctl("chrome.tabs.remove("+browserTab.id+")");
-  await wait(async()=>!(await readerTabs()).length,'R2 reader closed');
-  signedUrl=externalTicket;
-  const externalOpen=await action('open-record',{bookId:reenroll.book.id});
-  assert.equal(externalOpen.ok,true,JSON.stringify(externalOpen));
-  const externalTop=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.type==='page'&&t.url.includes(extension.id+'/src/reader/reader.html?record='+reenroll.book.id)),'external Reader top-level page');
-  assert.ok(!externalTop.url.includes('ticket='));
-  const externalRead=await attach(externalTop.targetId);
-  await wait(()=>cloudDownloads===2,'external ticket download');
-  finishCloudDownload();
-  await wait(()=>externalRead("document.querySelector('#status').hidden && document.querySelector('#status').dataset.stage==='ready' && !!document.querySelector('[data-page=\"1\"][data-rendered=\"true\"]')"),'external PDF rendered');
-  assert.equal(await externalRead('document.title'),cloudName);
-  assert.equal((await action('open-record',{bookId:reenroll.book.id})).timings?.reusedTab,true);
-  assert.equal(cloudDownloads,2);
-  // Chromium applies CDP density emulation only to the top-level target.
-  // Exercise the shared renderer in the private Reader tab at both densities.
-  await externalRead(`(()=>{
-    document.querySelector('button[data-palette=original]').click();
+  assert.equal(await ctl('chrome.tabs.get('+cloudTabId+').then(t=>t.active)'),true);
+  assert.deepEqual(downloads,['r2']);
+  const firstLoad=await cloudRead('performance.timeOrigin');
+  await cloudRead(`(()=>{
     const input=document.getElementById('page-number');
     input.value='7';input.dispatchEvent(new Event('change'));
   })()`);
-  await wait(()=>externalRead("document.querySelector('#page-number').value==='7' && !!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'high-DPI fixture page');
-  // Real rendering at fractional high-DPI. Use a stable CSS viewport and
-  // measure the backing store, not a model-only approximation.
-  const dpiSession=(await send('Target.attachToTarget',{targetId:externalTop.targetId,flatten:true})).sessionId;
-  const dpiRead=externalRead;
+  await wait(()=>savedPage(7),'cloud progress saved against the original URL');
+  await ctl('chrome.tabs.reload('+cloudTabId+')');
+  const reloadedCloud=await cloudView(2);
+  assert.equal(reloadedCloud.tab.id,cloudTabId);
+  await finishArchive(reloadedCloud,7);
+  assert.notEqual(await reloadedCloud.evaluate('performance.timeOrigin'),firstLoad);
+  assert.deepEqual(downloads,['r2','r2'],'reload obtains the archive without a handoff');
+  // A third-party archive uses exactly the same browser address, with the
+  // temporary read ticket confined to the authenticated download.
+  await ctl('chrome.tabs.remove('+cloudTabId+')');
+  await wait(noReaderFrame,'R2 reader closed');
+  signedUrl=externalTicket;
+  await openCloud();
+  const external=await cloudView(3),externalRead=external.evaluate;
+  await finishArchive(external,7);
+  assert.equal((await openCloud()).timings?.reusedTab,true);
+  assert.deepEqual(downloads,['r2','r2','external']);
+
+  // Chromium applies CDP density emulation only to a top-level target.
+  // Exercise the packaged Reader on the local raster fixture at both DPRs.
+  const dpiTarget=await send('Target.createTarget',{url:'chrome-extension://'+extension.id+'/src/reader/_raster.html'});
+  const dpiRead=await attach(dpiTarget.targetId);
+  await wait(()=>dpiRead("document.readyState==='complete'&&!!document.getElementById('scroller')"),'raster fixture layout');
+  await dpiRead(`(async()=>{
+    const {getDocument,GlobalWorkerOptions,TextLayer}=await import(chrome.runtime.getURL('vendor/pdf.mjs'));
+    const {openReaderDocument}=await import(chrome.runtime.getURL('src/reader/document.mjs'));
+    const {installReaderView}=await import(chrome.runtime.getURL('src/reader/view.mjs'));
+    const {installReaderLoading}=await import(chrome.runtime.getURL('src/reader/loading.mjs'));
+    const loading=installReaderLoading(document,s=>s);
+    const resourceUrl=path=>chrome.runtime.getURL(path),source=resourceUrl('src/reader/_raster.pdf');
+    GlobalWorkerOptions.workerSrc=resourceUrl('vendor/pdf.worker.mjs');
+    const bytes=new Uint8Array(await (await fetch(source)).arrayBuffer());
+    const session=await openReaderDocument(bytes,{getDocument,resourceUrl});
+    const view=installReaderView({pdf:session.pdf,title:'Raster fixture',source,TextLayer,initialPage:7,onFirstPaint:()=>loading.complete()});
+    await view.ready;
+  })()`);
+  await wait(()=>dpiRead("document.getElementById('status').dataset.stage==='ready' && !!document.querySelector('[data-page=\"7\"][data-rendered=true] canvas')"),'high-DPI fixture page');
+  const dpiSession=(await send('Target.attachToTarget',{targetId:dpiTarget.targetId,flatten:true})).sessionId;
   const raster=()=>dpiRead(`(()=>{const c=document.querySelector('[data-page="7"][data-rendered=true] canvas');const r=c?.getBoundingClientRect();return {width:c?.width,height:c?.height,cssWidth:r?.width,cssHeight:r?.height,left:r?.left,top:r?.top,dpr:devicePixelRatio,page:document.querySelector('#page-number').value,viewport:innerWidth,mode:document.querySelector('#fit').dataset.mode,palette:document.documentElement.dataset.palette,status:document.querySelector('#status').dataset.stage,scroll:document.querySelector('#scroller').scrollTop};})()`);
   async function verifySmallText(dpr,palette='original'){
     if(palette==='original'){
@@ -684,8 +746,10 @@ try{
   }finally{
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
     await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
+    await send('Target.closeTarget',{targetId:dpiTarget.targetId});
   }
 
+  await send('Target.activateTarget',{targetId:external.top.targetId});
   // Credential loss invalidates the previous session without disabling the viewer.
   await ctl("chrome.storage.local.remove('swordlabAccountCredential')");
   await wait(()=>externalRead("document.getElementById('status').dataset.stage==='error' && !document.querySelector('.pdf-page')"),'logout revokes access to the private document');

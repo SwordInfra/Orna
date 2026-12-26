@@ -14,8 +14,8 @@ Chrome and Edge use the same extension, distribution payload, business logic,
 storage schema and cloud protocol. `src/browser/identity.mjs` provides the
 browser-specific settings URL. The manifest registers one
 `application/pdf` handler. Its MIME stream is an input to the same packaged
-PDF.js reader that opens authorized records from the library. Public links and local files open at their original addresses. Only a
-private cloud copy uses an internal extension page.
+PDF.js reader that opens authorized records from the library. Public links and local files open at their original addresses. Cloud copies use a SwordLab HTTPS address and the same MIME handler.
+Only the signed-in extension resolves the private download.
 The background owns serialization and cloud synchronization.
 
 `src/pdf-progress.mjs` validates progress from Reader observations and cloud

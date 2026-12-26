@@ -5,7 +5,7 @@
 Reading Activity requires a signed-in Orna account, on Free, Plus or Pro. Guests do not see the activity navigation and do not collect new global summaries; their record progress and reading-status evidence continue locally. Only explicitly saved PDFs and webpages accrue time, using the idle-aware foreground alarm. Consecutive samples must match account epoch, tab and record, and be 2–35 seconds apart; longer gaps establish a new baseline. These identifiers are temporary session evidence only. Existing cumulative duration is not assigned to fabricated dates. The foreground estimate is not proof of attention.
 
 For Orna Reader, the worker checks the active tab with a live message.
-Only a focused, visible top-level Reader that has painted the current page
+Only a focused, visible PDF reader that has painted the current page
 can respond. It supplies its account epoch, record ID, creation time, tab
 ID and an opaque foreground period. A reload, blur or visibility change
 breaks the period even between samples. Authorization, download, password

@@ -1,6 +1,6 @@
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,cloudCredential,sameCredential} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
-import {isMimeSender,parseDirectReader} from './route.mjs';
+import {isMimeSender} from './route.mjs';
 import {translationRequest} from './translation.mjs';
 import {AI_CONFIG_URL,DEEPSEEK_ORIGIN,chatRequest,safeModelError} from './ai-transport.mjs';
 import {CHAT_PORT} from './chat-client.mjs';
@@ -29,14 +29,11 @@ export async function readerAccess(browser,{openLibrary=openApplicationLibrary}=
 }
 export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fetcher}={}){
   const access=()=>Promise.resolve(ready).then(()=>readerAccess(browser,{openLibrary})).catch(()=>({allowed:false}));
-  // The MIME handler has no session in its URL. Its AI requests must
-  // carry the grant issued when this document was opened.
-  const senderRoute=sender=>isMimeSender(sender,browser)?{}:sender?.id===browser.runtime.id&&sender.frameId===0&&
-    parseDirectReader(sender.url,browser.runtime.getURL('src/reader/reader.html'));
   const current=async()=>validCredential((await browser.storage.local.get(ACCOUNT_KEY))[ACCOUNT_KEY]);
-  async function runModel(route,accessId=route.accessId,controller,request){
+  // Each request must present the library grant issued to this Reader.
+  async function runModel(accessId,controller,request){
     const {signal}=controller;
-    if(!accessId||route.accessId&&route.accessId!==accessId)throw Error('translation_unavailable');
+    if(typeof accessId!=='string'||!accessId)throw Error('translation_unavailable');
     await ready;
     const expected=await current();
     if(!expected)throw Error('translation_unavailable');
@@ -49,7 +46,7 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
     };
     const assertActive=async()=>{
       const grant=await access();
-      if(!grant.allowed||grant.accessId!==accessId||!matches(await current()))throw Error('translation_unavailable');
+      if(!grant.allowed||!grant.signedIn||grant.accessId!==accessId||!matches(await current()))throw Error('translation_unavailable');
       signal.throwIfAborted();
     };
     const credential=async()=>{
@@ -67,8 +64,7 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
   }
   browser.runtime.onConnect?.addListener(port=>{
     if(port.name!==CHAT_PORT)return;
-    const route=senderRoute(port.sender);
-    if(!accountClient||!route){port.disconnect();return;}
+    if(!accountClient||!isMimeSender(port.sender,browser)){port.disconnect();return;}
     const controller=new AbortController();
     let connected=true;
     port.onDisconnect.addListener(()=>{connected=false;controller.abort();});
@@ -78,22 +74,21 @@ export function installReaderRuntime(browser,ready,accountClient,{openLibrary,fe
     }
     function start(message){
       port.onMessage.removeListener(start);
-      void runModel(route,message?.accessId,controller,deps=>chatRequest(message?.messages,{...deps,onDelta:delta=>send({delta})}))
+      void runModel(message?.accessId,controller,deps=>chatRequest(message?.messages,{...deps,onDelta:delta=>send({delta})}))
         .then(()=>send({done:true}),error=>send({error:safeModelError(error)}));
     }
     port.onMessage.addListener(start);
   });
   browser.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.namespace!=='orna-reader'||!['authorize','translate'].includes(message.type))return false;
-    const route=senderRoute(sender);
-    if(!route)return false;
+    if(!isMimeSender(sender,browser))return false;
     if(message.type==='translate'){
       if(!accountClient)return false;
-      void runModel(route,message.accessId,new AbortController(),deps=>translationRequest(message,deps))
+      void runModel(message.accessId,new AbortController(),deps=>translationRequest(message,deps))
         .then(text=>reply({ok:true,text}),error=>reply({ok:false,error:safeModelError(error)}));
       return true;
     }
-    access().then(value=>reply({ok:true,...(!route.accessId||value.accessId===route.accessId?value:{allowed:false})}),()=>reply({ok:false,allowed:false}));
+    access().then(value=>reply({ok:true,...value}));
     return true;
   });
 }

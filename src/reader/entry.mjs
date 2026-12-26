@@ -4,24 +4,23 @@ import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {createAnnotationBridge} from './annotation-bridge.mjs';
 import {installReaderView} from './view.mjs';
-import {parseDirectReader} from './route.mjs';
-import {createOpeningAnchor,createReaderObservations} from './observations.mjs';
+import {cloudReaderKey} from './route.mjs';
+import {createReaderObservations} from './observations.mjs';
 import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY} from '../account-client.mjs';
 import {openApplicationLibrary} from '../application-library.mjs';
 import {mimeApi,pdfStream,streamAnchor} from './mime.mjs';
-import {normalizePdfUrl} from '../core.mjs';
+import {cloudReaderPath,normalizePdfUrl} from '../core.mjs';
 import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
 import {DEEPSEEK_ORIGIN} from './ai-transport.mjs';
 import {chatSource} from './chat-context.mjs';
 import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
-const direct=parseDirectReader(location.href,chrome.runtime.getURL('src/reader/reader.html'));
 const abort=new AbortController(),activity=new AbortController();
-let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,byteLength;
+let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength;
 let closing=false,painted=false;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
-const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,accessId,...(stream?{sourceUrl:stream.source}:{}),...fields});
+const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,...fields,accessId,sourceUrl:stream.source});
 const observations=createReaderObservations({send:async sample=>{
   if(!record?.tracked)return;
   const result=await command('reader-progress',{...sample,recordId:record.recordId,createdAt:record.createdAt});
@@ -34,7 +33,7 @@ function annotations(){
 }
 function sampleActivity(){
   if(!painted||!record?.tracked)return;
-  void listenForReadingSamples({browser:chrome,doc:document,signal:activity.signal,accessId,record,streamTabId:stream?.tabId}).catch(()=>{});
+  listenForReadingSamples({browser:chrome,doc:document,signal:activity.signal,accessId,record,streamTabId:stream.tabId});
 }
 async function bindSavedRecord(){
   const next=await command('reader-state');
@@ -51,15 +50,21 @@ async function bindSavedRecord(){
 function rememberAnchor(){
   try{return streamAnchor(stream.source,accessId,record,sessionStorage);}catch{return null;}
 }
+function matchesCloudDownload(url,key){
+  const path=cloudReaderPath(url);
+  // The worker validates the signed URL. Bind its ticket or R2 object to
+  // this exact document before requesting bytes, excluding the lock page.
+  return path==='/api/orna/v1/pdf/'+key+'/content'||path?.startsWith('https://')&&path.split('/').at(-3)===key;
+}
 function listenForEnrollment(){
   function respond(message,sender,reply){
     if(sender.id!==chrome.runtime.id||message?.namespace!=='orna-reader'||message.tabId!==stream.tabId)return false;
-    if(message.type==='mime-source'){
+    if(message.type==='mime-binding'&&record?.tracked){
+      reply({accessId,recordId:record.recordId,createdAt:record.createdAt});
+    }else if(!cloudSource&&message.type==='mime-source'){
       const sourceUrl=normalizePdfUrl(stream.source,{allowSuffixlessOnline:true});
       if(sourceUrl)reply({tabId:stream.tabId,accessId,sourceUrl});
-    }else if(message.type==='mime-binding'&&record?.tracked){
-      reply({accessId,recordId:record.recordId,createdAt:record.createdAt});
-    }else if(message.type==='mime-enrolled'){
+    }else if(!cloudSource&&message.type==='mime-enrolled'){
       // Reply before requesting state. The worker serializes library writes.
       reply({accepted:true});
       if(!record?.tracked)void bindSavedRecord().catch(()=>{});
@@ -73,7 +78,7 @@ function error(message,allowFallback=true){
   activity.abort();
   loading.error(message);
   status.querySelectorAll('button').forEach(button=>button.remove());
-  if(!allowFallback||!stream)return;
+  if(!allowFallback||!stream||cloudSource)return;
   const button=document.createElement('button');
   button.textContent=t('返回原生阅读器');
   button.onclick=async()=>{
@@ -90,7 +95,7 @@ function stop(){
 }
 async function checkAccess(){
   const grant=await authorize().catch(()=>null);
-  if(grant?.allowed&&grant.accessId===accessId)return;
+  if(grant?.allowed&&grant.accessId===accessId&&(!cloudSource||grant.signedIn))return;
   stop();document.title='Orna Reader';record=null;error(t('Orna Reader 已关闭。'),false);
 }
 addEventListener('pagehide',()=>{observations.close({flush:true});stop();},{once:true});
@@ -112,14 +117,19 @@ try{
   const palette=normalizePalette(stored.readerPalette);document.documentElement.dataset.palette=palette;
   for(const [key,color] of Object.entries(READER_PALETTES[palette]))document.documentElement.style.setProperty('--'+key,color);
   loading.stage('opening');
-  if(!direct)stream=await pdfStream(chrome);
+  stream=await pdfStream(chrome);
+  cloudSource=Boolean(cloudReaderPath(stream.source));
+  const key=cloudReaderKey(stream.source);
+  if(cloudSource&&!key)throw Error(t('无法读取 PDF。'));
   const grant=await authorize().catch(()=>null);
-  // A browser-provided PDF can be displayed even when account storage
-  // is unavailable. A direct route always needs its original session.
-  if(!grant?.allowed&&!stream)throw Error(t('Orna Reader 已关闭。'));
-  if(grant?.allowed){
+  // The cloud entry stream is only a lock notice. Never render or replay it
+  // in place of the private document, even if the account cannot be opened.
+  const authorized=grant?.allowed&&typeof grant.accessId==='string'&&grant.accessId.length>0;
+  if(cloudSource&&(!authorized||grant.signedIn!==true))throw Error(t('Orna Reader 已关闭。'));
+  let downloadUrl;
+  if(authorized){
     accessId=grant.accessId;
-    if(direct){
+    if(cloudSource){
       libraryLease=await openApplicationLibrary(chrome.storage.local);
       if(libraryLease.accessId!==accessId)throw Error(t('Orna Reader 已关闭。'));
       libraryLease.onChanged.addListener(changes=>{if(changes.libraryReset)void checkAccess();});
@@ -132,20 +142,20 @@ try{
     monitor=setInterval(()=>{void checkAccess();},30000);
     addEventListener('focus',()=>{void checkAccess();},{signal:abort.signal});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')observations.flush();},{signal:abort.signal});
-    if(stream)listenForEnrollment();
-    if(direct||normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})){
+    listenForEnrollment();
+    if(cloudSource||normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})){
       const state=await command('reader-state').catch(()=>null);
-      if(!record?.tracked&&state?.ok&&state.tracked)record=state;
+      if(!record?.tracked&&state?.ok&&state.tracked)({downloadUrl,...record}=state);
     }
   }
   abort.signal.throwIfAborted();
-  if(!stream&&!record?.tracked)throw Error(t('无法读取 PDF。'));
-  const title=readerDocumentTitle(stream?.source??record.downloadUrl??record.nativeUrl,record?.title);
+  if(cloudSource&&(record?.sourceKind!=='cloud'||!matchesCloudDownload(downloadUrl,key)))throw Error(t('无法读取 PDF。'));
+  const title=readerDocumentTitle(cloudSource?'':stream.source,record?.title);
   document.title=title;
-  if(!stream&&!record.downloadUrl)throw Error(t('无法读取 PDF。'));
   loading.stage('download');
-  const response=stream?await fetch(stream.streamUrl,{signal:abort.signal}):
-    await fetch(record.downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
+  const response=cloudSource?
+    await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
+    await fetch(stream.streamUrl,{signal:abort.signal});
   const bytes=await readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
   loading.stage('parse');
   abort.signal.throwIfAborted();
@@ -155,12 +165,11 @@ try{
   session=await openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
-  if(stream&&record?.tracked)openingAnchor=rememberAnchor();
-  const source=openingAnchor?.source??stream?.source??location.href;
-  if(direct)openingAnchor=createOpeningAnchor(source,session.pdf.numPages,record?.page);
-  const chatUrl=stream?chatSource({sourceKind:'online',downloadUrl:normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})}):chatSource(record);
+  if(record?.tracked)openingAnchor=rememberAnchor();
+  const source=openingAnchor?.source??stream.source;
+  const chatUrl=cloudSource?'':chatSource({sourceKind:'online',downloadUrl:normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})});
   const requestPermission=()=>chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]});
-  const useAI=grant?.signedIn===true;
+  const useAI=authorized&&grant.signedIn===true;
   document.getElementById('chat-toggle').hidden=!useAI;
   view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:(messages,options)=>chatCompletion(messages,{...options,accessId})},
     pdf:session.pdf,highlights:annotations(),source,title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
@@ -176,4 +185,4 @@ try{
       sampleActivity();
     },onError:()=>error(t('此页面暂时无法渲染。'))});
   await view.ready;
-}catch(e){if(!closing){stop();error(t(e?.message||'无法读取 PDF。'));}}
+}catch(e){if(!closing){stop();error(t(cloudSource?'无法读取 PDF。':e?.message||'无法读取 PDF。'));}}

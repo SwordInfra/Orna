@@ -60,7 +60,7 @@ async function run({name,count=1,loggedIn=true,local=false,cloud=false,delay=0,c
    if(!cloud)assert.equal(opened,target.url);
    assert.equal(metrics.settingsCount||0,0,'foreground never refreshes settings');
    assert.equal(metrics.pullCount||0,loggedIn&&!local?1:0);
-   if(cloud){assert.equal(new URL(opened).searchParams.get('record'),target.id);assert.ok(!opened.includes('X-Amz-'));assert.equal(metrics.signCount||0,1,'every new cloud viewer obtains a fresh signature');}
+   if(cloud){assert.equal(opened,'https://swordlab.dev/orna/pdf/'+lk+'.pdf');assert.ok(!opened.includes('X-Amz-'));assert.equal(metrics.signCount||0,1,'every new cloud viewer obtains a fresh signature');}
    assert.ok((metrics.recordReads||0)<=5,'single resume must not load the catalog records');
    if(i>=5)rows.push({...metrics,...result.timings});
    metrics=null;

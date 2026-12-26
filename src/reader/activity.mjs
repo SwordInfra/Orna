@@ -1,17 +1,16 @@
 // The worker can restart at any time. Ask the live extension page at each
 // sample, so no persisted "ready" flag can survive a reload or a failed open.
-export async function listenForReadingSamples({browser,doc,signal,accessId,record,streamTabId}){
-  const win=doc.defaultView;
-  if(signal.aborted||win.top!==win&&streamTabId===undefined)return;
-  const tabId=streamTabId??(await browser.tabs.getCurrent())?.id;
-  if(!Number.isInteger(tabId)||signal.aborted)return;
+export function listenForReadingSamples({browser,doc,signal,accessId,record,streamTabId:tabId}){
+  if(signal.aborted||!Number.isInteger(tabId)||tabId<0)return;
   let period=crypto.randomUUID();
   const interrupt=()=>{period=crypto.randomUUID();};
-  win.addEventListener('blur',interrupt,{signal});
+  doc.defaultView.addEventListener('blur',interrupt,{signal});
   doc.addEventListener('visibilitychange',interrupt,{signal});
+  // The worker checks the focused window and active tab. A visible MIME
+  // frame can lack keyboard focus until the first click on the PDF.
   const respond=(message,sender,reply)=>{
     if(sender.id!==browser.runtime.id||message?.namespace!=='orna-reader'||message.type!=='reading-sample'||
-        message.tabId!==tabId||doc.visibilityState!=='visible'||!doc.hasFocus())return false;
+        message.tabId!==tabId||doc.visibilityState!=='visible')return false;
     reply({tabId,period,accessId,recordId:record.recordId,createdAt:record.createdAt});
     return false;
   };

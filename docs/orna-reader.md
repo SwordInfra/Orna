@@ -123,11 +123,14 @@ ends and appears when the pointer moves into the upper edge. Keyboard focus,
 text input and open search/palette popovers hold it visible. Hiding does not
 resize the scroll viewport. Initial zoom uses a comfortable automatic reading width (see below).
 
-The independent extension tab uses the saved record title, with a decoded
-filename fallback. Its address contains only the record ID and session fence.
-A short-lived one-use in-memory handoff reuses freshly signed URLs from
-continue-reading; after worker restart/reload, request a fresh URL.
-The signed URL is never persisted in the custom Reader address.
+The Reader uses the saved title with a decoded filename fallback. AI Chat
+uses the current paper and ink colors both docked and floating.
+Cloud copies use `https://swordlab.dev/orna/pdf/<library-key>.pdf`. The
+public response is a one-page locked document notice. No private data is
+in that response. Orna validates the active library and tab before fetching
+the document using a short-lived download URL. A one-use handoff avoids
+a second signing request. After a reload the Reader obtains a fresh grant.
+The browser address never contains a session, provider ticket or signed URL.
 
 ## Reading layout and opening feedback
 

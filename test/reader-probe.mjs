@@ -2,10 +2,10 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 // Runs only in the disposable extension, after the single-use stream has
-// been read. Use the Reader's own tab identity and page control for both
-// MIME frames and direct extension tabs. Never forward URLs or PDF data.
-async function probeReader(streamTabId,archiveBytes){
-  const tabId=streamTabId??(await chrome.tabs.getCurrent()).id;
+// been read. Bind to the MIME tab for both public and private PDFs.
+// Never forward URLs or PDF data.
+async function probeReader(tabId,archiveBytes){
+  if(!Number.isInteger(tabId)||tabId<0)throw Error('Missing MIME tab');
   let archive;
   if(archiveBytes&&new TextDecoder().decode(archiveBytes.subarray(0,5))==='%PDF-'){
     const bytes=archiveBytes.byteLength;

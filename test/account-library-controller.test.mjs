@@ -13,7 +13,6 @@ import {validateCoverJob} from '../src/cover-job-access.mjs';
 import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
 async function coverJobAccess(f,message,{cache}={}){const lease=await f.openLibrary(f.raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
-import {directReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
 function lockManager(){
@@ -258,7 +257,7 @@ test('only a continuous foreground interval after Reader paint counts toward act
   };
   const a=await f.open();t.after(()=>a.dispose());
   const {book}=await f.send(a,'create-category-and-enroll',{url:'file:///tmp/slow.pdf',title:'Slow',name:'Books'});
-  const {accessId}=a,tab={id:7,status:'complete',url:directReaderUrl(f.browser.runtime.getURL('src/reader/reader.html'),book.id,accessId)};
+  const {accessId}=a,tab={id:7,status:'complete',url:book.url};
   const tick=async(ms=30000)=>{
     now+=ms;
     await Promise.all(f.browser.alarms.onAlarm.emit({name:'reading-tick'}));

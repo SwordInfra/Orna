@@ -2,7 +2,6 @@ import {startDomainController} from './worker-controller-fixture.mjs';
 import {fixtureStorage} from './record-storage-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {directReaderUrl} from '../src/reader/route.mjs';
 
 function event() {
   const listeners = [];
@@ -492,9 +491,9 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     assert.equal((await action('relink-local-pdf',{bookId:id,path:'/tmp/same-book.pdf'})).ok,false);
 
     // Private Reader routes must never grant access to a local file.
-    const direct=directReaderUrl(readerBase,id,controller.accessId);
+    const direct='https://swordlab.dev/orna/pdf/'+'A'.repeat(43)+'.pdf';
     visibleTabs=[{...tab,id:203,url:direct}];
-    const state=await action('reader-state',{},{url:direct,frameId:0,tab:visibleTabs[0]});
+    const state=await action('reader-state',{sourceUrl:direct},{url:readerBase,frameId:2,tab:visibleTabs[0]});
     assert.equal(state.downloadUrl,undefined);
     assert.equal(state.ok,false);
     assert.deepEqual(requests,[]);

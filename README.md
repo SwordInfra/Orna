@@ -10,7 +10,7 @@ A standalone PDF opens in **Orna Reader** when the browser routes PDF documents 
 
 - Read without signing in. Opening a new PDF does not save it, track your progress or upload the file. Use the Orna toolbar button to add it to your library.
 - Select **Continue reading** to return to a saved PDF. Orna Reader is available to guests and to Free, Plus and Pro accounts. It records progress directly from the document.
-- Orna requires the public PDF handler in Chromium 151 or later. Enable file URL access for local files. A cloud copy opens on a private extension page so the temporary download link stays out of the address bar.
+- Orna requires the public PDF handler in Chromium 151 or later. Enable file URL access for local files. A cloud copy has a SwordLab HTTPS address. Only Orna with access to that library can read the document. Opening the link without Orna shows a locked document notice.
 
 See [how Orna Reader handles PDFs](docs/orna-reader.md#integrated-reader-activation).
 

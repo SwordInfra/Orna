@@ -13,7 +13,7 @@ import {createHash} from 'node:crypto';
 import {libraryKey} from '../src/cloud-library.mjs';
 import {verifyCloudUpgrade} from './cloud-upgrade-evidence.mjs';
 import {recordKey} from '../src/cloud-progress.mjs';
-import {parseDirectReader} from '../src/reader/route.mjs';
+import {cloudReaderUrl} from '../src/reader/route.mjs';
 import {installReaderProbe} from './reader-probe.mjs';
 import {openProductionSession,assertScenarioSettings,productionAcceptanceIdentity} from './production-cloud-auth.mjs';
 import {runChromeReader} from './linux-chrome-native.mjs';
@@ -161,19 +161,19 @@ async function capture(d,p,source=url){
 // Cloud evidence is a digest of the bytes read by Orna, never a second fetch
 // of a signed URL (which must not appear in the address bar).
 async function restoredReader(d,b,page,{archive=false,allowArchive=false}={}){
-  const base='chrome-extension://'+d.clientId+'/src/reader/reader.html';
+  const cloudUrl=archive||allowArchive?cloudReaderUrl(await libraryKey(session.userId,b.cloudLocalId?
+    {kind:'record',source:'local_pdf',local_id:b.cloudLocalId}:{kind:'record',source:'online_pdf',url:b.url})):null;
   const state=await wait(async()=>{
     const active=await d.lib.evaluate(async()=>{
       const [t]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
       return {id:t?.id,url:t?.url};
     });
-    const direct=parseDirectReader(active.url,base)?.bookId===b.id&&!new URL(active.url).hash;
-    const matches=direct?(archive||allowArchive):!archive&&active.url===b.url;
-    if(!matches)return false;
-    const view=await probe(d,{tabId:active.id,archive:direct});
-    return view?.ready&&view.rendered&&view.tracked&&view.page===page&&{...active,direct,view};
-  },'Orna Reader restored original URL or private record route at page '+page);
-  if(state.direct){
+    const cloud=cloudUrl!==null&&active.url===cloudUrl;
+    if(!cloud&&(archive||!b.url||active.url!==b.url))return false;
+    const view=await probe(d,{tabId:active.id,archive:cloud});
+    return view?.ready&&view.rendered&&view.tracked&&view.page===page&&{...active,cloud,view};
+  },'Orna Reader restored original or cloud PDF URL at page '+page);
+  if(state.cloud){
     assert.ok(state.view.archive?.bytes>0,'private Reader must consume R2 archive bytes');
     assert.match(state.view.archive.sha256,/^[a-f0-9]{64}$/);
   }
