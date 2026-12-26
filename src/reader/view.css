@@ -160,7 +160,7 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
   .find-bar .find-status { max-width:32%; }
   .find-actions::before { margin:0 3px; }
 }
-@media(max-width:360px){ #search-panel.find-bar { top:90px; } }
+@media(max-width:420px){ #search-panel.find-bar { top:90px; } }
 
 .selection-surface{position:fixed;z-index:6;max-width:calc(100vw - 16px)}
 #selection-toolbar,#highlight-toolbar{display:flex;align-items:center;gap:4px;padding:5px;background:var(--panel);color:var(--panel-text);border:1px solid var(--panel-border);border-radius:11px;box-shadow:var(--panel-shadow)}

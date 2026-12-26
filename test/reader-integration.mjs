@@ -166,10 +166,12 @@ globalThis.fetch=(url,options)=>{
   assert.equal(await allowed(),true,'guest reading is available');
   // The server identifies this PDF by MIME type alone.
   const guestUrl=origin+'/download?guest=1';
-  await send('Target.createTarget',{url:guestUrl+'#page=4'});
+  const guestTarget=await send('Target.createTarget',{url:guestUrl+'#page=4'});
   const guestTab=await nativeTab(guestUrl+'#page=4');
   const guestFrame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url==='chrome-extension://'+extension.id+'/src/reader/reader.html'),'guest MIME target');
   const guestRead=await attach(guestFrame.targetId);
+  // The install guide can take focus while the first PDF is opening.
+  await send('Target.activateTarget',{targetId:guestTarget.targetId});
   await wait(()=>guestRead(`document.querySelector('#page-number')?.value==='4' && !!document.querySelector('[data-page="4"][data-rendered=true] canvas')`),'guest MIME paint at original URL');
   assert.equal(bookDownloads,1,'the browser stream must not be fetched twice');
   const guestBook=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(r=>r.books.find(b=>b.url==="+JSON.stringify(guestUrl)+"))");
@@ -765,6 +767,13 @@ globalThis.fetch=(url,options)=>{
     }
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession);
     await wait(async()=>{const r=await raster();return r&&r.dpr!==2.5&&Math.abs(r.width-r.cssWidth*r.dpr)<.15&&r.page==='7';},'restore real screen density and page').catch(async error=>{throw Error(error.message+' actual '+JSON.stringify(await raster()));});
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:760,deviceScaleFactor:1,mobile:false},dpiSession);
+    await dpiRead("document.getElementById('search-toggle').click()");
+    await wait(()=>dpiRead(`(()=>{
+      const bar=document.getElementById('search-panel'),toolbar=document.getElementById('toolbar');
+      return innerWidth===390&&!bar.hidden&&bar.offsetTop>=toolbar.offsetHeight+8&&
+        bar.offsetLeft>=0&&bar.offsetLeft+bar.offsetWidth<=innerWidth;
+    })()`),'search bar below both rows of the narrow toolbar',3500);
   }finally{
     await send('Emulation.clearDeviceMetricsOverride',{},dpiSession).catch(()=>{});
     await send('Target.detachFromTarget',{sessionId:dpiSession}).catch(()=>{});
