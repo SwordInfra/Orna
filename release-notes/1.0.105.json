@@ -1,0 +1,61 @@
+{
+  "version": "1.0.105",
+  "locales": {
+    "en": {
+      "features": [
+        "When you open a PDF in its own tab in Chrome or Edge 151 or later, Orna Reader opens automatically and keeps the original address. Local PDFs require access to file URLs.",
+        "AI Chat now streams formatted Markdown replies. You can resize the floating panel and keep it open as you read."
+      ],
+      "improvements": [
+        "Read without signing in. Opening a PDF alone won’t add it to your library or upload it. Save it to start tracking progress.",
+        "Find text across paragraphs and see each match highlighted separately. Reading time starts when the first page is ready to read.",
+        "Cloud Sync skips unchanged catalogs and refreshes the open library as records change."
+      ],
+      "fixes": [
+        "If you jump back to the same page while offline, Orna keeps that progress when you reconnect. Color previews now reflect the selected palette."
+      ]
+    },
+    "zh-CN": {
+      "features": [
+        "在 Chrome 和 Edge 151 及以上版本中，单独打开 PDF 即可使用 Orna 阅读器，地址栏保留原始网址或文件路径。阅读本地 PDF 需允许扩展访问文件网址。",
+        "AI Chat 支持流式显示 Markdown 回复，浮窗可调整大小并在阅读时保持打开。"
+      ],
+      "improvements": [
+        "无需登录即可阅读。仅打开 PDF 不会自动加入书架或上传文件，加入书架后才记录进度。",
+        "支持跨段搜索，逐处高亮匹配内容。首屏可读后才开始计算阅读时长。",
+        "云同步会跳过未变化的书架，书架打开时只刷新有变动的记录。"
+      ],
+      "fixes": [
+        "离线时主动跳回同一页，恢复联网后会保留这次进度。修复阅读配色预览与实际效果不一致的问题。"
+      ]
+    },
+    "zh-TW": {
+      "features": [
+        "在 Chrome 和 Edge 151 以上版本中，單獨開啟 PDF 即可使用 Orna 閱讀器，網址列會保留原始網址或檔案路徑。閱讀本機 PDF 需允許擴充功能存取檔案網址。",
+        "AI Chat 支援串流顯示 Markdown 回覆，浮動視窗可調整大小並在閱讀時保持開啟。"
+      ],
+      "improvements": [
+        "無須登入即可閱讀。僅開啟 PDF 不會自動加入書架或上傳檔案，加入書架後才會記錄進度。",
+        "支援跨段落搜尋，逐一醒目標示符合的文字。畫面可供閱讀後才開始計算閱讀時間。",
+        "雲端同步會略過未變更的書架，書架開啟時只更新有變動的記錄。"
+      ],
+      "fixes": [
+        "離線時主動跳回同一頁，重新連線後會保留這次進度。修正閱讀配色預覽與實際效果不一致的問題。"
+      ]
+    },
+    "ja": {
+      "features": [
+        "Chrome と Edge のバージョン 151 以降では、PDF を単独のタブで開くと元の URL やファイルパスのまま Orna リーダーが起動します。ローカル PDF を読むには、拡張機能にファイル URL へのアクセスを許可してください。",
+        "AI Chat が Markdown 形式の回答を順次表示するようになりました。フローティングウィンドウはサイズを変更でき、読書中も開いたままにできます。"
+      ],
+      "improvements": [
+        "ログインせずに読めます。PDF を開くだけで本棚への追加やアップロードが行われることはありません。本棚に追加すると読書の進捗が記録されます。",
+        "段落をまたいで検索し、一致した箇所を個別に強調表示できます。最初の画面が読めるようになってから読書時間を計測します。",
+        "クラウド同期では変更のない本棚をスキップし、開いている本棚では変更のあった記録だけを更新します。"
+      ],
+      "fixes": [
+        "オフラインで同じページに戻った場合も、再接続後に進捗が保持されます。配色のプレビューが実際の表示と異なる問題を修正しました。"
+      ]
+    }
+  }
+}
