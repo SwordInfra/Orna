@@ -90,7 +90,8 @@
 .o-lettering {position:absolute;inset:11% 5% auto 8%;font:600 11.8cqw/1.45 var(--o-serif);text-align:center;color:#fff8e3;letter-spacing:.08em;text-shadow:0 1px 6px #1e132860;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .o-cover[data-art="0"] .o-lettering{color:#2c2824;text-shadow:none;top:8%;font-size:13cqw;font-weight:700}
 
-.o-cover[data-art="5"] .o-lettering {display:block;writing-mode:vertical-rl;inset:9% 12% 8% auto;font-size:16cqw;letter-spacing:.19em;white-space:nowrap;text-overflow:ellipsis;text-align:left}
+/* A single character per line also works with fonts lacking vertical metrics. */
+.o-cover[data-art="5"] .o-lettering.is-stacked {display:block;inset:9% 12% auto auto;width:1.1em;font-size:16cqw;letter-spacing:0;line-height:1.25;word-break:break-all}
 .o-book-name{font-size:clamp(13px,1.42vw,16px);font-weight:600;display:block;line-height:1.4;margin-top:13px;padding-bottom:1px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .o-book-detail{font-variant-numeric:tabular-nums;color:var(--o-sub);font-size:clamp(11px,1.17vw,13px);line-height:1.55;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:4px}
 .o-book-detail i{display:inline-block;vertical-align:middle;margin-inline:5px;width:2.5px;height:2.5px;border-radius:50%;background:currentColor;opacity:.7}

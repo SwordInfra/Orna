@@ -106,7 +106,9 @@ export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpe
       const key=JSON.stringify([book.url,book.cloudPdfMetadata?.coverId,status,title]);
       if(!cover||coverKeys.get(cover)!==key){
         cover=span('o-cover');cover.setAttribute('aria-hidden','true');
-        cover.append(span('o-lettering',title));
+        const lettering=span('o-lettering',title);
+        if(/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,5}$/u.test(title))lettering.classList.add('is-stacked');
+        cover.append(lettering);
         coverKeys.set(cover,key);
         if(loadCover)void displayCover(root,cover,book,loadCover).catch(()=>{});
       }

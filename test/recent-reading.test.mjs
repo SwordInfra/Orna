@@ -105,3 +105,17 @@ test('one click opens the selected record, concurrent clicks are ignored, and fa
   tile.click();
   assert.equal(calls.length,2);
 });
+
+test('short CJK fallback titles can stack without relying on vertical font metrics',()=>{
+  const area=root();
+  const rows=[book('a',1),book('b',2),book('c',3),book('d',4,{title:'瓦尔登湖'})];
+  renderRecentReading(area,rows,{now});
+  const caption=()=>area.querySelector('.o-cover[data-art="5"] .o-lettering');
+  assert.equal(caption().textContent,'瓦尔登湖');
+  assert.ok(caption().classList.contains('is-stacked'));
+  for(const title of ['Walden','一次很长很长的旅行']){
+    renderRecentReading(area,[...rows.slice(0,3),{...rows[3],title}],{now});
+    assert.equal(caption().textContent,title);
+    assert.ok(!caption().classList.contains('is-stacked'));
+  }
+});
