@@ -183,7 +183,8 @@ try{
  await popup.locator('.top-tab[data-view="records"]').click();
  const popupCount=await page.evaluate(()=>chrome.tabs.query({}).then(t=>t.length));
  const compact=popup.locator('.compact-record').filter({hasText:webBook.title});
- assert.equal(await compact.locator('.compact-open').textContent(),'Read');
+ await compact.locator('.record-more-menu summary').click();
+ assert.equal(await compact.locator('.compact-open').textContent(),'Continue reading');
  await compact.locator('.compact-open').click();
  await assertActive(page,webTab,webUrl);
  await popup.bringToFront();

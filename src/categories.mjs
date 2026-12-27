@@ -172,7 +172,7 @@ export function createCategoryPicker(mount, { getCategories, createCategory, onS
 }
 
 /** Shared visual language for non-editable filters, such as PDF source. */
-export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction, displayName } = {}) {
+export function createOptionPicker(mount, { options = [], initialValue, onSelect, footerAction, displayName, optionIcon } = {}) {
   const document = mount.ownerDocument;
   let value = initialValue ?? options[0]?.id;
   const root = document.createElement('div');
@@ -231,6 +231,7 @@ export function createOptionPicker(mount, { options = [], initialValue, onSelect
       const name = document.createElement('span');
       name.className = 'category-option-name';
       name.textContent = option.name;
+      if (optionIcon) item.append(optionIcon.cloneNode(true));
       item.append(name);
       if (Number.isInteger(option.count)) {
         item.classList.add('with-count');

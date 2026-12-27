@@ -56,5 +56,8 @@ test('all visible extension pages load the same theme bootstrap and dark palette
   }
   const css=await readFile('src/styles.css','utf8');
   assert.match(css, /:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark/);
-  assert.match(css, /\.compact-category-row \.category-trigger[^}]*\{/);
+  const popup=await readFile('src/popup.css','utf8');
+  assert.match(await readFile('src/popup.html','utf8'),/<link rel="stylesheet" href="popup\.css">/);
+  assert.match(popup, /\.compact-category-row \.category-trigger[^}]*\{/);
+  assert.match(popup, /\[data-theme="dark"\] \.popup\s*\{[^}]*--pop-bg:/);
 });

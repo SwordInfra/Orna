@@ -167,11 +167,21 @@ export function positionReadingMenu(details) {
   const rect = trigger.getBoundingClientRect();
   const clip = trigger.closest('.records-scroll')?.getBoundingClientRect();
   if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom)) { details.open = false; return; }
+  const body = details.ownerDocument.body;
+  const popup = body.classList.contains('popup');
+  const bottom = popup && body.clientHeight ? Math.min(body.clientHeight,viewport.innerHeight) : viewport.innerHeight;
+  const gap = popup ? 6 : 5;
+  if (popup) {
+    // Leave the trigger visible and let only the category options scroll
+    // when a short toolbar popup cannot fit the full menu above or below.
+    const room = Math.max(rect.top, bottom - rect.bottom);
+    panel.style.maxHeight = Math.max(0, Math.min(275, room - 16)) + 'px';
+  }
   const height = panel.offsetHeight;
   const width = panel.offsetWidth;
   panel.style.left = Math.max(4, Math.min(rect.right - width, viewport.innerWidth - width - 4)) + 'px';
-  panel.style.top = Math.max(4, Math.min(viewport.innerHeight - height - 4,
-    rect.bottom + 5 + height <= viewport.innerHeight - 4 ? rect.bottom + 5 : rect.top - height - 5)) + 'px';
+  panel.style.top = Math.max(4, Math.min(bottom - height - 4,
+    rect.bottom + gap + height <= bottom - 4 ? rect.bottom + gap : rect.top - height - gap)) + 'px';
 }
 // Scroll events may arrive after the trigger is clicked (including automatic
 // scrolling to a record). Reposition rather than closing the user's menu.

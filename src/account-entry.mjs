@@ -16,11 +16,13 @@ export function installAccountEntry(doc=document,browser=chrome){
     clearTimeout(expiry);
     const name=value?.state==='signed-in'&&!value.error?value.displayName||'':'';
     profile.hidden=!name;
-    profile.querySelector('strong').textContent=name;
+    const label=profile.querySelector('strong');
+    if(label)label.textContent=name;
     const words=name.split(/\s+/);
     const initials=words.length>1?[words[0],words.at(-1)]:words;
     profile.querySelector('.activity-initials').textContent=initials.map(s=>Array.from(s)[0]).join('').toUpperCase();
     const badge=profile.querySelector('.activity-plan');
+    if(!badge)return;
     const remaining=value?.planExpiresAt-Date.now();
     badge.hidden=!name||!['plus','pro'].includes(value.plan)||!(remaining>0);
     badge.textContent=badge.hidden?'':value.plan.toUpperCase();

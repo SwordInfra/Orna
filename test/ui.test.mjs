@@ -136,7 +136,8 @@ test('web bookmarks share record navigation and never require PDF cover renderin
     ['src/popup.html', 'src/library.html', 'src/popup.js', 'src/library.js'].map(path => readFile(path, 'utf8'))
   );
   for (const html of [popup, library]) {
-    assert.equal(html.includes('网页 / PDF 链接'),html===popup);
+    const label=new JSDOM(html).window.document.querySelector('label[for="online-url"]');
+    assert.equal(label?.textContent,html===popup?'网页或 PDF 链接':undefined);
     assert.doesNotMatch(html,/id="link-(?:is-pdf|kind)"/);
   }
   assert.ok(libraryJs.includes("name: t('网页')"));

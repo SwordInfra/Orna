@@ -21,7 +21,7 @@ export function coalesceRefresh(read) {
 // list while mounting only nearby groups. Once visited, keep the measured
 // height (a long translated label can wrap onto a second line).
 const GROUP_SIZE = 10;
-const ROW_HEIGHT = 73; // 50px cover, 2 * 11px padding and the divider.
+const ROW_HEIGHT = 71; // Matches .popup .compact-record in popup-records.css.
 
 export function mountPopupRecords(list, books, buildRow, releaseRow) {
   const doc = list.ownerDocument;

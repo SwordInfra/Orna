@@ -10,7 +10,10 @@ test('default popup hides other-link form and has exactly one primary add button
   assert.equal(doc.querySelector('#current-file').hidden,false);
   assert.equal(doc.querySelector('#link-fields').hidden,true);
   assert.equal(doc.querySelectorAll('#view-add .primary').length,1);
-  assert.equal(doc.querySelector('#new-category-name').hidden,true);
+  assert.ok(doc.querySelector('#new-category-name').closest('[hidden]'));
+  assert.equal(doc.querySelector('#category-label').textContent.trim(),'分类书架');
+  assert.equal(doc.querySelector('#confirm-category').type,'button');
+  assert.equal(doc.querySelector('#add-current').textContent.trim(),'添加到书架');
   assert.equal(doc.querySelector('#add-mode-toggle').textContent.trim(),'添加其他链接');
   assert.equal(doc.querySelector('#current-kind').tagName,'SPAN');
   assert.equal(doc.querySelector('#link-kind'),null);
