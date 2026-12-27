@@ -164,6 +164,14 @@
   .o-cta {margin-top:18px}
   .activity-value {font-size:12px}
 }
+/* Allow for the longer English tab without changing the CJK layout. */
+@media(min-width:711px) and (max-width:1180px) {
+  html[lang=en] .reading-home .library-main {--rail:clamp(158px,18vw,203px)}
+  html[lang=en] .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:9px;gap:7px;letter-spacing:normal;font-size:13px}
+}
+@media(min-width:711px) and (max-width:915px) {
+  html[lang=en] .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:6px;font-size:12px}
+}
 @media(max-width:710px) {
   .library.reading-home:has(#view-activity) > .site-header {padding:11px 16px}
   .library.reading-home:has(#view-activity) .library-main {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}

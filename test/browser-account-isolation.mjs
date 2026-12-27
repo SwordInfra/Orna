@@ -224,34 +224,63 @@ try{
   assert.equal((await books()).length,0);
   // Account B is offline. Load real scoped records and ensure the first paint
   // can resume from the library even when statistics cannot reach the server.
+  const titles=['山河之书','月亮与六便士','设计中的设计','瓦尔登湖','古都'];
   const reads=[1,2,3,4,5].map(i=>{
     const at=Date.now()-i*3600000,url=apiOrigin+'/reading-'+i+'.pdf';
-    const record=createEnrolledBook({url,title:'Book '+i},at-60000,'reading');
+    const record=createEnrolledBook({url,title:titles[i-1]},at-60000,'reading');
     return {...record,lastOpenedAt:at,progress:pageProgress(null,10-i,at),pdfMetadata:{url,pageCount:12}};
   });
   // The newest enrollment has never been read. It belongs at the end of
   // View All, and should not displace a read title on the activity page.
   const unread=createEnrolledBook({url:apiOrigin+'/reading-6.pdf',title:'Added today'},Date.now(),'reading');
   await control.evaluate(async rows=>{
-    const {records}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    const {records,storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
     await (await records()).replace(rows);
+    // A varied, local-only reading history exercises all five heatmap levels.
+    const {readingDate,activityKey,periodsForDay}=await import(chrome.runtime.getURL('src/reading-activity.mjs'));
+    const history={};
+    for(let i=0;i<30;i++){
+      const date=new Date();date.setDate(date.getDate()-i);
+      const minutes=(i*37+45)%83;
+      if(!minutes||i%7===4)continue;
+      for(const period of periodsForDay(readingDate(date))){
+        const row=history[activityKey(period)]??={seconds:0,activeDays:0};
+        row.seconds+=60*minutes;row.activeDays++;
+      }
+    }
+    await (await storage()).set(history);
   },[...reads,unread].reverse());
   const home=await context.newPage();
   await home.setViewportSize({width:1024,height:1050});
   await home.goto(origin+'/src/library.html');
   const recent=home.locator('#activity-recent');
   await recent.locator('.o-mini').nth(2).waitFor();
-  assert.equal(await recent.locator('.o-feature-name').textContent(),'Book 1');
+  assert.equal(await recent.locator('.o-feature-name').textContent(),titles[0]);
   assert.match(await recent.locator('.o-pages').textContent(),/9 \/ 12.*75%/);
-  assert.deepEqual(await recent.locator('.o-book-name').allTextContents(),['Book 2','Book 3','Book 4']);
+  assert.deepEqual(await recent.locator('.o-book-name').allTextContents(),titles.slice(1,4));
   await home.locator('[data-period=month][aria-pressed=true]').waitFor();
+  assert.ok(await home.locator('.library-tabs .top-tab.active').evaluate(button=>{
+    const range=document.createRange();range.selectNodeContents(button.lastChild);
+    return range.getClientRects().length===1&&button.scrollWidth<=button.clientWidth;
+  }),'Reading Activity fits the English sidebar at 1024px');
+  assert.ok(await home.locator('.activity-bar[data-nonzero]').count()>20);
   if(process.env.ORNA_UI_SCREENSHOTS){
+    await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-en.png'),animations:'disabled'});
+    await control.evaluate(()=>chrome.storage.local.set({uiLanguage:'zh-CN'}));
+    await home.locator('html[lang=zh-CN] #activity-recent .o-mini').nth(2).waitFor();
+    await home.locator('[data-period=month][aria-pressed=true]').waitFor();
+    assert.equal(await home.locator('#activity-all').textContent(),'查看全部');
     for(const colorScheme of ['light','dark']){
       await home.emulateMedia({colorScheme});
       await home.waitForFunction(mode=>document.documentElement.dataset.theme===mode,colorScheme);
       await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-'+colorScheme+'.png'),animations:'disabled'});
     }
+    await control.evaluate(()=>chrome.storage.local.remove('uiLanguage'));
+    await home.locator('html[lang=en] #activity-recent .o-mini').nth(2).waitFor();
   }
+  await home.locator('#activity-settings').click();
+  await home.locator('#exit-settings').click();
+  await home.locator('#view-activity').waitFor();
   await home.locator('[data-period=year]').click();
   await home.locator('[data-period=year][aria-pressed=true]').waitFor();
   assert.equal(await recent.locator('.o-lead').getAttribute('data-book'),reads[0].id);
