@@ -98,7 +98,8 @@
 #current-source span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .popup #current-source svg { width:13px; height:13px; }
 #link-fields { gap:8px; }
-#online-url { height:39px; }
+.compact-add-form input::placeholder { color:var(--muted); }
+#online-url { line-height:1.5; }
 #link-hint { margin-top:-1px; }
 #link-fields label, #new-category-panel label { font-size:13px; font-weight:620; }
 #link-fields small { color:var(--muted); font-size:11px; }

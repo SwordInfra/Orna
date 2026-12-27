@@ -1294,6 +1294,8 @@ try {
         listOverflow:getComputedStyle(document.querySelector('#recent-records')).overflowY,
         headerBottom:header.getBoundingClientRect().bottom,viewport:innerHeight,mainRect:main.getBoundingClientRect().toJSON()};
     });
+    assert.equal(metrics.viewport,height);
+    assert.equal(metrics.mainRect.height,height-105);
     assert.equal(metrics.rootOverflow,'hidden');
     assert.equal(metrics.rootBar,'none');
     assert.ok(metrics.bodyScroll<=1,JSON.stringify(metrics));
@@ -1376,8 +1378,14 @@ try {
     }
     assert.fail('Native popup did not settle: '+JSON.stringify(last));
   }
-  const nativeMetrics=`(()=>{const main=document.querySelector('main'),header=document.querySelector('header');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,headerBottom:header.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
-  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height===512&&m.mainHeight>=150&&m.title==='Plain Article'&&m.headerBottom<=m.height+2);
+  const nativeMetrics=`(()=>{const main=document.querySelector('main'),header=document.querySelector('header');return {width:innerWidth,height:innerHeight,preferred:document.documentElement.offsetHeight,body:document.body.offsetHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,headerBottom:header.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
+  // The headless toolbar can grant 510px of the requested 512. Check the
+  // intrinsic size and the actual client area independently, then require
+  // identical dimensions through both tab transitions, without a tolerance.
+  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.preferred===512&&m.height>=510&&m.height<=512&&m.title==='Plain Article');
+  assert.equal(initial.body,initial.height);
+  assert.equal(initial.mainHeight,initial.height-105);
+  assert.equal(initial.scroll,0);
   assert.ok(initial.headerBottom<=initial.height+2,JSON.stringify(initial));
   assert.equal(initial.bar,'none');
   // Use a real mouse event against the visible toolbar popup.
@@ -1392,7 +1400,7 @@ try {
   assert.deepEqual(await nativeEval('('+categoryMenuLayout.toString()+')()'),{visible:true,above:true,clickable:true});
   await nativeClick('#add-category-picker .category-trigger');
   await nativeClick('[data-view="records"]');
-  const recordsSize=await nativeWait(nativeMetrics,m=>m.width===initial.width&&m.height===initial.height&&m.scroll>0&&m.headerBottom<=m.height+2);
+  const recordsSize=await nativeWait(nativeMetrics,m=>m.preferred===initial.preferred&&m.width===initial.width&&m.height===initial.height&&m.body===initial.body&&m.scroll>0&&m.headerBottom<=m.height+2);
   assert.equal(recordsSize.mainHeight,initial.mainHeight);
   const wheelPoint=await nativeEval("(()=>{const r=document.querySelector('main').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await nativeCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:10000});
@@ -1408,11 +1416,11 @@ try {
   await nativeClick('#settings-dialog .about-close');
   await nativeClick('[data-view="add"]');
   await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
-  await nativeWait(nativeMetrics,m=>m.width===initial.width&&m.height===initial.height&&m.mainHeight===initial.mainHeight);
+  await nativeWait(nativeMetrics,m=>m.preferred===initial.preferred&&m.width===initial.width&&m.height===initial.height&&m.body===initial.body&&m.mainHeight===initial.mainHeight);
   await client.send('Target.detachFromTarget',{sessionId});
   await client.detach();
   await activePage.close();
-  console.log('PASS native toolbar popup: equal 420 × 512 tabs and unobstructed category menu');
+  console.log('PASS native toolbar popup: equal tabs and unobstructed category menu',initial);
   // Saving from either interface, on an ungranted origin, is still a real
   // local mutation. No browser permission request should be triggered.
   const noAccess=await context.newPage();
