@@ -19,6 +19,18 @@ function preview(books){
 export function installCategoryShelves(root){
   const doc=root.ownerDocument;
   let groups=[],options,expanded=false,selected=null,page=1;
+  // An expanded category list may contain hundreds of shelves. Read covers
+  // for the initial row and for additional stacks as they approach the viewport.
+  const pending=new Map();
+  const Observer=doc.defaultView.IntersectionObserver;
+  const observer=Observer&&new Observer(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting||!pending.has(target))continue;
+      observer.unobserve(target);
+      pending.get(target)();
+      pending.delete(target);
+    }
+  },{rootMargin:'180px 0px'});
   function el(tag,cls='',label=''){
     const node=doc.createElement(tag);
     node.className=cls;
@@ -55,13 +67,21 @@ export function installCategoryShelves(root){
       stack.dataset.shelf=id;
       stack.title=name;
       const fan=el('span','shelf-fan'),meta=el('span','shelf-meta');
-      const art=[3,5,0,4];
-      // Back covers come first in paint order.
-      for(const [j,book] of preview(books).entries()){
-        const cover=homeCover(root,book,art[(i+j)%art.length],options,covers.get(book.id));
-        cover.dataset.coverId=book.id;
-        fan.insertBefore(cover,fan.lastChild);
+      const top=preview(books);
+      function mount(){
+        const art=[3,5,0,4],start=i%art.length;
+        const available=[...art.slice(start),...art.slice(0,start)]
+          .filter(a=>!top.some(b=>options.coverArt?.get(b.id)===a));
+        // Back covers come first in paint order.
+        for(const book of top){
+          const fallback=options.coverArt?.get(book.id)??available.shift();
+          const cover=homeCover(root,book,fallback,options,covers.get(book.id));
+          cover.dataset.coverId=book.id;
+          fan.insertBefore(cover,fan.lastChild);
+        }
       }
+      if(i<4||!observer||top.some(b=>covers.has(b.id)))mount();
+      else{pending.set(fan,mount);observer.observe(fan);}
       meta.append(el('strong','',name),el('span','',t('{0} 本',books.length)));
       stack.append(fan,meta);grid.append(stack);
     });
@@ -108,6 +128,8 @@ export function installCategoryShelves(root){
     renderHomeBooks(body,result.items.map(book=>({book})),options);
   }
   function render(){
+    observer?.disconnect();
+    pending.clear();
     const header=el('div','activity-header');
     const group=groups.find(g=>g.id===selected);
     if(group){showBooks(header,group);return;}
@@ -118,6 +140,8 @@ export function installCategoryShelves(root){
     else showStacks(header);
   }
   return (categories,records,bookOptions={})=>{
+    const focused=doc.activeElement;
+    const keepFocus=root.contains(focused);
     options=bookOptions;
     const byId=new Map(categories.map(c=>[c.id,{id:c.id,name:categoryDisplayName(c),books:[]}]));
     for(const book of records){
@@ -125,5 +149,11 @@ export function installCategoryShelves(root){
     }
     groups=[...byId.values()].filter(g=>g.books.length);
     render();
+    if(keepFocus&&doc.activeElement!==focused){
+      const same=[...root.querySelectorAll('button:enabled')].find(b=>
+        b.dataset.shelf===focused.dataset.shelf&&b.dataset.book===focused.dataset.book&&
+        b.className===focused.className&&b.getAttribute('aria-label')===focused.getAttribute('aria-label'));
+      same?.focus({preventScroll:true});
+    }
   };
 }

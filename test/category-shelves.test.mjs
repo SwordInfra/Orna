@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {setLocale} from '../src/i18n.mjs';
 import {installCategoryShelves} from '../src/category-shelves.mjs';
+import {renderRecentReading} from '../src/recent-reading.mjs';
 
-function fixture(){
+function fixture(Observer){
   const doc=new JSDOM('<section hidden></section>').window.document,root=doc.querySelector('section');
+  if(Observer)doc.defaultView.IntersectionObserver=Observer;
   return {root,update:installCategoryShelves(root),find:q=>root.querySelector(q),list:q=>[...root.querySelectorAll(q)]};
 }
 const categories=['reading','science','art','empty','history','code'].map(id=>({id,name:id}));
@@ -121,4 +123,59 @@ test('shelf labels and expand/collapse actions follow the interface language',()
       assert.equal(find('.shelf-all').textContent,less);
     }
   }finally{setLocale('zh-CN');}
+});
+
+test('offscreen stacks defer cache reads and stale visibility events cannot resurrect a removed category',()=>{
+  let notify;
+  const observed=new Set(),loads=[];
+  class Observer{
+    constructor(callback){notify=callback;}
+    observe(target){observed.add(target);}
+    unobserve(target){observed.delete(target);}
+    disconnect(){observed.clear();}
+  }
+  const {update,find}=fixture(Observer);
+  const shelves=Array.from({length:100},(_,i)=>({id:String(i),name:'Shelf '+i}));
+  const records=shelves.flatMap(({id})=>[1,2,3].map(i=>book(id,id+'-'+i)));
+  update(shelves,records,{loadCover:async b=>{loads.push(b.id);return null;}});
+  find('.shelf-all').click();
+  assert.equal(loads.length,12);
+  const [nearby,removed]=observed;
+  notify([{target:nearby,isIntersecting:true}]);
+  assert.equal(loads.length,15);
+  assert.ok(!observed.has(nearby));
+  find('.shelf-all').click();
+  assert.equal(observed.size,0);
+  notify([{target:removed,isIntersecting:true}]);
+  assert.equal(loads.length,15);
+});
+
+test('an incoming snapshot preserves keyboard focus on the same shelf, navigation control or book',()=>{
+  const {root,find,update}=fixture();
+  const records=[...sample,...[1,2,3,4].map(n=>book('science','more'+n))];
+  update(categories,records);
+  function checkFocus(selector){
+    find(selector).focus();
+    update(categories,[...records]);
+    assert.equal(root.ownerDocument.activeElement,find(selector));
+  }
+  checkFocus('.shelf-all');
+  checkFocus('[data-shelf=science]');
+  find('[data-shelf=science]').click();
+  checkFocus('.shelf-breadcrumb button');
+  checkFocus('.shelf-pager button:last-child');
+  checkFocus('.shelf-books button');
+});
+
+test('a fallback cover remains recognizable in recently read, its category stack and the opened shelf',()=>{
+  const {root,find,update}=fixture();
+  const recent=root.ownerDocument.createElement('div');
+  const books=[book('science','latest',{lastOpenedAt:100}),book('science','earlier',{lastOpenedAt:50})];
+  const options={coverArt:new Map()};
+  renderRecentReading(recent,books,options);
+  const art=recent.querySelector('.o-cover').dataset.art;
+  update(categories,books,options);
+  assert.equal(find('[data-cover-id=earlier]').dataset.art,art);
+  find('.shelf-stack').click();
+  assert.equal(find('[data-book=earlier] .o-cover').dataset.art,art);
 });

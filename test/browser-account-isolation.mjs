@@ -304,6 +304,8 @@ try{
   await shelf.locator('.shelf-all').click();
   const research=shelf.locator('[data-shelf=research]');
   assert.equal(await stacks.count(),5);
+  await research.scrollIntoViewIfNeeded();
+  await research.locator('.o-cover').first().waitFor();
   assert.equal(await research.locator('.o-cover').count(),1,'the lone unread record still has a cover');
   assert.ok(await fits(),'expanded shelves with a long category name fit a narrow window');
   await research.click();

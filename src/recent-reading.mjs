@@ -55,7 +55,7 @@ async function displayCover(root,cover,book,loadCover){
 
 // The shelf stacks and both sets of book buttons share the same thumbnail
 // lifetime. Only reuse a mounted image when its record and cache key match.
-export function homeCover(root,book,art,{coverStatuses={},loadCover},cover){
+export function homeCover(root,book,art,{coverStatuses={},loadCover,coverArt},cover){
   const doc=root.ownerDocument,status=coverStatuses[book.id],title=book.title||t(recordLabel(book));
   const key=JSON.stringify([book.id,book.url,book.cloudPdfMetadata?.coverId,status,title]);
   if(!cover||coverKeys.get(cover)!==key){
@@ -67,6 +67,9 @@ export function homeCover(root,book,art,{coverStatuses={},loadCover},cover){
     coverKeys.set(cover,key);
     if(loadCover)void displayCover(root,cover,book,loadCover).catch(()=>{});
   }
+  // Reuse the same fallback illustration everywhere this record appears.
+  art=coverArt?.get(book.id)??art;
+  coverArt?.set(book.id,art);
   cover.dataset.art=String(art);
   cover.style.setProperty('--x',art%3*50+'%');
   cover.style.setProperty('--y',art<3?'0%':'100%');

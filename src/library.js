@@ -110,6 +110,7 @@ async function command(type, params = {}) {
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function renderHome(){
   const options={
+    coverArt:new Map(),
     coverStatuses:state.coverStatuses,
     loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),
     onOpen:book=>command('open-record',{bookId:book.id}),
