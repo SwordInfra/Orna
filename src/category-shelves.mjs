@@ -43,6 +43,12 @@ export function installCategoryShelves(root){
     node.onclick=action;
     return node;
   }
+  function openShelf(event){
+    selected=event.currentTarget.dataset.shelf;
+    page=1;
+    render();
+    root.querySelector('.shelf-breadcrumb button').focus();
+  }
   function showStacks(header){
     header.append(el('h2','',t('分类书架')));
     if(groups.length>4){
@@ -56,14 +62,12 @@ export function installCategoryShelves(root){
       header.append(more);
     }
     const covers=new Map([...root.querySelectorAll('.shelf-fan .o-cover')].map(c=>[c.dataset.coverId,c]));
-    const grid=el('div','shelf-grid');
+    // Keep the scroll and pointer target attached across background refreshes.
+    const grid=root.querySelector('.shelf-grid')||el('div','shelf-grid');
+    const stacks=new Map([...grid.children].map(b=>[b.dataset.shelf,b]));
     const visible=expanded?groups:groups.slice(0,4);
     visible.forEach(({id,name,books},i)=>{
-      const stack=button('shelf-stack',()=>{
-        selected=id;page=1;
-        render();
-        root.querySelector('.shelf-breadcrumb button').focus();
-      });
+      const stack=stacks.get(id)||button('shelf-stack',openShelf);
       stack.dataset.shelf=id;
       stack.title=name;
       const fan=el('span','shelf-fan'),meta=el('span','shelf-meta');
@@ -83,9 +87,12 @@ export function installCategoryShelves(root){
       if(i<4||!observer||top.some(b=>covers.has(b.id)))mount();
       else{pending.set(fan,mount);observer.observe(fan);}
       meta.append(el('strong','',name),el('span','',t('{0} 本',books.length)));
-      stack.append(fan,meta);grid.append(stack);
+      stack.replaceChildren(fan,meta);
+      if(grid.children[i]!==stack)grid.insertBefore(stack,grid.children.item(i));
     });
-    root.replaceChildren(header,grid);
+    while(grid.childElementCount>visible.length)grid.lastElementChild.remove();
+    if(grid.parentNode===root)root.firstElementChild.replaceWith(header);
+    else root.replaceChildren(header,grid);
   }
   function showBooks(header,group){
     const breadcrumb=el('div','shelf-breadcrumb');

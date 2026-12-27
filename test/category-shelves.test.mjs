@@ -160,7 +160,9 @@ test('an incoming snapshot preserves keyboard focus on the same shelf, navigatio
     assert.equal(root.ownerDocument.activeElement,find(selector));
   }
   checkFocus('.shelf-all');
+  const target=find('[data-shelf=science]');
   checkFocus('[data-shelf=science]');
+  assert.equal(find('[data-shelf=science]'),target,'a refresh must not detach a pending pointer or scroll target');
   find('[data-shelf=science]').click();
   checkFocus('.shelf-breadcrumb button');
   checkFocus('.shelf-pager button:last-child');
