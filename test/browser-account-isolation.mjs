@@ -2,12 +2,16 @@ import {commercialFixture} from './commercial-ui-fixture.mjs';
 import {testCommercialUI} from './browser-commercial-ui.mjs';
 import {waitForAsync} from './browser-wait.mjs';
 import {setFixtureCredential} from './browser-fixture-login.mjs';
+import {fixturePdf} from './native-pdf-fixture.mjs';
+import {installReaderProbe} from './reader-probe.mjs';
 // Real MV3 acceptance of the shipped scoped worker and library pages.
 // Only the disposable fixture account API is mocked; no production credentials.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {libraryKey} from '../src/cloud-library.mjs';
+import {createEnrolledBook} from '../src/core.mjs';
+import {pageProgress} from '../src/pdf-progress.mjs';
 import {periodsForDay} from '../src/reading-activity.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {mkdtemp,writeFile,readFile,rm,mkdir} from 'node:fs/promises';
@@ -26,6 +30,10 @@ const server=createServer(async(req,res)=>{
   requests.push({path:req.url,user});
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type,x-orna-reset-version','access-control-allow-methods':'GET,POST,OPTIONS'});res.end(JSON.stringify(body));};
   if(req.method==='OPTIONS')return json({});
+  if(/^\/reading-\d\.pdf$/.test(req.url)){
+    res.writeHead(200,{'content-type':'application/pdf'});
+    return res.end(fixturePdf('Test'));
+  }
   if(commercial&&await commercial.handle(req,json,user))return;
   if(!online)return json({error:'offline'},503);
   if(!user)return json({error:'sign_in_required'},401);
@@ -56,6 +64,7 @@ const apiOrigin='http://127.0.0.1:'+server.address().port;
 
 try{
   execFileSync(process.execPath,['scripts/build-extension-payload.mjs',extension,'--upgrade-fixture'],{stdio:'inherit'});
+  await installReaderProbe(extension);
   await configureCloudFixtureOrigin(extension,apiOrigin);
   const pdfStoragePath=join(extension,'src/cloud-pdf-storage.mjs');
   const pdfSource=await readFile(pdfStoragePath,'utf8');
@@ -117,20 +126,18 @@ try{
     return (await storage()).accessId;
   });
   const library=await context.newPage();await library.goto(origin+'/src/library.html');
-  const second=await context.newPage();await second.goto(origin+'/src/library.html');
-  for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
+  const second=await context.newPage();await second.goto(origin+'/src/library.html#records');
   {
     const page=library;
     await page.setViewportSize({width:1280,height:720});
-    // Activity is a signed-in peer library page: the navigation remains on the left,
+    // Activity is the signed-in landing page: the navigation remains on the left,
     // the dashboard alone scrolls, and My Records retains its existing layout.
-    assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['records','activity']);
+    await page.locator('#activity-metrics .activity-value').first().filter({hasText:'2 min'}).waitFor({timeout:20000});
+    assert.deepEqual(await page.locator('.library-tabs .top-tab').evaluateAll(tabs=>tabs.map(tab=>tab.dataset.view)),['activity','records']);
     assert.ok(await page.evaluate(()=>{
       const tabs=[...document.querySelectorAll('.library-tabs .top-tab:not([hidden])')].map(el=>el.getBoundingClientRect());
       return tabs.length===2&&tabs.every(tab=>tab.width>0&&tab.height>0)&&tabs[0].bottom<=tabs[1].top&&tabs[0].left===tabs[1].left&&tabs[0].right===tabs[1].right;
     }),'signed-in tabs are aligned vertically');
-    await page.locator('[data-view="activity"]').click();
-    await page.locator('#activity-metrics .activity-value').nth(3).filter({hasText:'2 min'}).waitFor({timeout:20000});
     assert.ok(requests.some(r=>r.path==='/api/orna/v1/reading-activity/sync'&&r.user==='A'));
     await page.locator('#activity-metrics .activity-metric').nth(3).waitFor();
     assert.equal(await page.locator('#view-records').isVisible(),false);
@@ -141,7 +148,7 @@ try{
       const grid=document.querySelector('#activity-calendar'),scroll=grid.parentElement;
       const cells=[...grid.querySelectorAll('.activity-cell')],rects=cells.map(cell=>cell.getBoundingClientRect());
       const gridRect=grid.getBoundingClientRect(),scrollRect=scroll.getBoundingClientRect();
-      return Math.abs(gridRect.right-(scrollRect.right-3))<3
+      return Math.abs(gridRect.right-scrollRect.right)<=4
         && Math.abs(Math.max(...rects.map(rect=>rect.right))-gridRect.right)<2
         && rects.every(rect=>Math.abs(rect.width-rect.height)<1);
     }),'desktop calendar fills available width with square day cells');
@@ -185,6 +192,7 @@ try{
     assert.equal(await page.locator('#view-activity').isVisible(),false);
     console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
   }
+  for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
   // Token expiry alone must not clear the two open views.
   await control.evaluate(async()=>{
     const {swordlabAccountCredential:c}=await chrome.storage.local.get('swordlabAccountCredential');
@@ -214,7 +222,88 @@ try{
   await probe.close();
   await library.getByText('Guest record',{exact:true}).first().waitFor({state:'detached'});
   assert.equal((await books()).length,0);
+  // Account B is offline. Load real scoped records and ensure the first paint
+  // can resume from the library even when statistics cannot reach the server.
+  const titles=['山河之书','月亮与六便士','设计中的设计','瓦尔登湖','古都'];
+  const reads=[1,2,3,4,5].map(i=>{
+    const at=Date.now()-i*3600000,url=apiOrigin+'/reading-'+i+'.pdf';
+    const record=createEnrolledBook({url,title:titles[i-1]},at-60000,'reading');
+    return {...record,lastOpenedAt:at,progress:pageProgress(null,10-i,at),pdfMetadata:{url,pageCount:12}};
+  });
+  // The newest enrollment has never been read. It belongs at the end of
+  // View All, and should not displace a read title on the activity page.
+  const unread=createEnrolledBook({url:apiOrigin+'/reading-6.pdf',title:'Added today'},Date.now(),'reading');
+  await control.evaluate(async rows=>{
+    const {records,storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
+    await (await records()).replace(rows);
+    // A varied, local-only reading history exercises all five heatmap levels.
+    const {readingDate,activityKey,periodsForDay}=await import(chrome.runtime.getURL('src/reading-activity.mjs'));
+    const history={};
+    for(let i=0;i<30;i++){
+      const date=new Date();date.setDate(date.getDate()-i);
+      const minutes=(i*37+45)%83;
+      if(!minutes||i%7===4)continue;
+      for(const period of periodsForDay(readingDate(date))){
+        const row=history[activityKey(period)]??={seconds:0,activeDays:0};
+        row.seconds+=60*minutes;row.activeDays++;
+      }
+    }
+    await (await storage()).set(history);
+  },[...reads,unread].reverse());
+  const home=await context.newPage();
+  await home.setViewportSize({width:1024,height:1050});
+  await home.goto(origin+'/src/library.html');
+  const recent=home.locator('#activity-recent');
+  await recent.locator('.o-mini').nth(2).waitFor();
+  assert.equal(await recent.locator('.o-feature-name').textContent(),titles[0]);
+  assert.match(await recent.locator('.o-pages').textContent(),/9 \/ 12.*75%/);
+  assert.deepEqual(await recent.locator('.o-book-name').allTextContents(),titles.slice(1,4));
+  await home.locator('[data-period=month][aria-pressed=true]').waitFor();
+  assert.ok(await home.locator('.library-tabs .top-tab.active').evaluate(button=>{
+    const range=document.createRange();range.selectNodeContents(button.lastChild);
+    return range.getClientRects().length===1&&button.scrollWidth<=button.clientWidth;
+  }),'Reading Activity fits the English sidebar at 1024px');
+  assert.ok(await home.locator('.activity-bar[data-nonzero]').count()>20);
+  if(process.env.ORNA_UI_SCREENSHOTS){
+    await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-en.png'),animations:'disabled'});
+    await control.evaluate(()=>chrome.storage.local.set({uiLanguage:'zh-CN'}));
+    await home.locator('html[lang=zh-CN] #activity-recent .o-mini').nth(2).waitFor();
+    await home.locator('[data-period=month][aria-pressed=true]').waitFor();
+    assert.equal(await home.locator('#activity-all').textContent(),'查看全部');
+    for(const colorScheme of ['light','dark']){
+      await home.emulateMedia({colorScheme});
+      await home.waitForFunction(mode=>document.documentElement.dataset.theme===mode,colorScheme);
+      await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-'+colorScheme+'.png'),animations:'disabled'});
+    }
+    await control.evaluate(()=>chrome.storage.local.remove('uiLanguage'));
+    await home.locator('html[lang=en] #activity-recent .o-mini').nth(2).waitFor();
+  }
+  await home.locator('#activity-settings').click();
+  await home.locator('#exit-settings').click();
+  await home.locator('#view-activity').waitFor();
+  await home.locator('[data-period=year]').click();
+  await home.locator('[data-period=year][aria-pressed=true]').waitFor();
+  assert.equal(await recent.locator('.o-lead').getAttribute('data-book'),reads[0].id);
+  await home.locator('#activity-all').click();
+  await home.locator('#view-records .record-row').nth(5).waitFor();
+  assert.deepEqual(await home.locator('.record-row .record-title').allTextContents(),[...reads,unread].map(b=>b.title));
+  await home.locator('[data-view=activity]').click();
+  for(const [selector,book] of [['.o-lead',reads[0]],['.o-mini',reads[1]]]){
+    await recent.locator(selector).first().click();
+    const tab=await waitForAsync(control,async ({url,page})=>{
+      const current=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
+      if(!current)return false;
+      const view=await chrome.runtime.sendMessage({namespace:'orna-test-reader',tabId:current.id,fixturePage:true}).catch(()=>null);
+      return view?.ready&&view.rendered&&view.tracked&&view.fixturePage===page&&current;
+    },{url:book.url,page:book.progress.page});
+    await control.evaluate(id=>chrome.tabs.remove(id),tab.id);
+    await home.bringToFront();
+  }
+  console.log('PASS signed-in activity home: four recent reads, full list and both shortcuts resume on the saved PDF page');
   await login('A','a2');
+  await home.locator('#activity-recent .o-empty').waitFor();
+  assert.equal(await recent.locator('[data-book]').count(),0,'no previous-account titles after re-authentication');
+  await home.close();
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor();
   assert.equal((await books())[0].title,'A secret');
   assert.equal((await send('remove-book',{accessId:stale,bookId:created.book.id})).ok,false);

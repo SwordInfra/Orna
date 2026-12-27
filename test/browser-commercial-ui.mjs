@@ -96,7 +96,7 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
  assert.equal(await account.locator('#account-subscription').isVisible(),false);
  fixture.flags={enabled:true,mode:'orna_cloud',quota:'none'};fixture.setPlan('plus','admin_grant','active');
  await account.close();
- const library=await context.newPage();await library.goto(url('library'));
+ const library=await context.newPage();await library.goto(url('library')+'#records');
  await library.locator('#category-filter .category-trigger').waitFor();
  await syncReady();
  fixture.flags={quota:'records'};

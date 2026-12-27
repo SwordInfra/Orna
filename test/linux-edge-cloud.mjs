@@ -376,7 +376,7 @@ try{
   passed('offline Edge restart, expired credential, durable renewal replay and automatic two-device sync',{page:finalPage});
 
   await command(B,'refresh-cloud-progress');await sync(B);
-  await A.lib.goto(new URL('/src/library.html',A.lib.url()).href);
+  await A.lib.goto(new URL('/src/library.html#records',A.lib.url()).href);
   await A.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(rows.get(key).page,finalPage,'idle B cannot overwrite A');
   passed('API outage, later offline reading wins concurrent revision and idle stale snapshot guard',{page:finalPage,competing});

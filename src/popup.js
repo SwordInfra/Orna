@@ -139,11 +139,14 @@ async function command(type, params = {}) {
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
   return response;
 }
-function openLibrary(view = 'records') {
-  chrome.runtime.openOptionsPage(() => {
-    // options UI defaults to records; popup closes after opening it
-    window.close();
-  });
+async function openLibrary() {
+  const url=chrome.runtime.getURL('src/library.html');
+  const tabs=await chrome.tabs.query({currentWindow:true});
+  const existing=tabs.find(tab=>tab.url?.split('#')[0]===url);
+  // Return to the shelf landing page even if the open tab is in Settings or My Records.
+  if(existing)await chrome.tabs.update(existing.id,{active:true,url});
+  else await chrome.runtime.openOptionsPage();
+  window.close();
 }
 $('#expand').addEventListener('click', () => openLibrary());
 $('#open-all').addEventListener('click', () => openLibrary());

@@ -1,0 +1,41 @@
+{
+  "version": "1.0.108",
+  "locales": {
+    "en": {
+      "features": [
+        "When you’re signed in, the library opens on Reading Activity. Recently read shows up to four saved items. Click a cover to resume or select View all to open My records."
+      ],
+      "improvements": [
+        "Reading overview shows reading time, days read, books read and books finished for this week, month or year. The 30-day trend now includes your daily average."
+      ],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [
+        "登录后打开书架，默认进入「阅读足迹」。「最近阅读」最多展示 4 条记录，点击封面即可续读，点击「查看全部」可进入「我的记录」。"
+      ],
+      "improvements": [
+        "「阅读概览」支持按本周、本月或今年查看阅读时长、阅读天数、读过和读完的本数。近 30 天的趋势图新增日均阅读时长。"
+      ],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [
+        "登入後開啟書架，預設進入「閱讀足跡」。「最近閱讀」最多顯示 4 筆記錄，點選封面即可接續閱讀，點選「查看全部」可進入「我的記錄」。"
+      ],
+      "improvements": [
+        "「閱讀概覽」可依本週、本月或今年查看閱讀時長、閱讀天數、讀過和讀完的本數。近 30 天的趨勢圖新增每日平均閱讀時間。"
+      ],
+      "fixes": []
+    },
+    "ja": {
+      "features": [
+        "ログイン中は本棚を開くと「読書の記録」が表示されます。最近読んだ PDF やウェブページを最大 4 件まで表示し、ワンクリックで続きから読めます。「すべて見る」でマイレコードを開けます。"
+      ],
+      "improvements": [
+        "「読書の概要」で今週、今月、今年の読書時間、読書日数、読んだ冊数、読了した冊数を確認できます。過去 30 日間のグラフに 1 日あたりの平均読書時間を追加しました。"
+      ],
+      "fixes": []
+    }
+  }
+}

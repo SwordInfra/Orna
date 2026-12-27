@@ -612,7 +612,7 @@ try {
   await assertCentered();
   const cardGeometry=selector=>page.locator(selector).evaluate(el=>{
     const card=el.getBoundingClientRect();
-    const nav=document.querySelector('.library-tabs .top-tab').getBoundingClientRect();
+    const nav=document.querySelector('.library-tabs .top-tab:not([hidden])').getBoundingClientRect();
     return {left:card.left,right:card.right,top:card.top,navTop:nav.top};
   });
   for(const width of [1600,1024,760,600,420]){

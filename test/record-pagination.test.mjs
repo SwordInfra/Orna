@@ -39,3 +39,9 @@ test('pagination controls expose range, current page and navigation',()=>{
   renderPagination(root,paginateRecords([],1),()=>{});
   assert.equal(root.hidden,true);
 });
+
+test('view all can rank recent reading ahead of newer untouched enrollments',()=>{
+  const list=[{id:'new',lastOpenedAt:200},{id:'reading',lastOpenedAt:100,position:300}];
+  assert.equal(paginateRecords(list,1,10,book=>book.position||0).items[0].id,'reading');
+  assert.equal(paginateRecords(list).items[0].id,'new');
+});

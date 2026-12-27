@@ -6,6 +6,7 @@ export const ACCOUNT_KEY='swordlabAccountCredential';
 export const ACCOUNT_EPOCH_KEY='ornaAccountAccessEpoch';
 export const REVOCATIONS_KEY='ornaPendingDeviceRevocations';
 export const ACCOUNT_AUTH_KEY='swordlabAccountAuthorization';
+export const ACCOUNT_BADGE_KEY='ornaAccountBadge';
 const AUTH_TTL=2*60*60*1000;
 const ORIGIN='https://swordlab.dev';
 const API=ORIGIN+'/api/orna/v1/account/';
@@ -118,9 +119,13 @@ export function createAccountClient(browser,fetcher=fetch,{locks=globalThis.navi
       previous?.deviceId&&previous.deviceId!==data.device_id||previous?.user&&previous.user.id!==data.user.id)throw accountError('invalid_response');
     return {token:data.access_token,expiresAt:data.expires_at,refreshToken:data.refresh_token,deviceId:data.device_id,user:data.user,scope:previous?.scope||'device:'+data.device_id};
   }
+  async function removeCredential(){
+    await storage.remove(ACCOUNT_KEY);
+    await session?.remove(ACCOUNT_BADGE_KEY).catch(()=>{});
+  }
   async function clearCredential(){
     await storage.set({[ACCOUNT_KEY]:{signedOut:true},[ACCOUNT_EPOCH_KEY]:random()});
-    await storage.remove(ACCOUNT_KEY);
+    await removeCredential();
   }
   async function enqueueRevocation(c,{clear=false}={}){
     if(!c){if(clear)await clearCredential();return;}
@@ -130,7 +135,7 @@ export function createAccountClient(browser,fetcher=fetch,{locks=globalThis.navi
     const old=(await storage.get(REVOCATIONS_KEY))[REVOCATIONS_KEY]||[];
     const queue=[...new Map([...old,...items].map(item=>[item.refreshToken||item.token,item])).values()];
     await storage.set({[REVOCATIONS_KEY]:queue,...(clear?{[ACCOUNT_KEY]:{signedOut:true},[ACCOUNT_EPOCH_KEY]:random()}:{})});
-    if(clear)await storage.remove(ACCOUNT_KEY);
+    if(clear)await removeCredential();
   }
   function drainRevocations(){
     if(revoking)return revoking;
@@ -305,13 +310,31 @@ export function createAccountClient(browser,fetcher=fetch,{locks=globalThis.navi
     if(!response.ok)throw await responseError(response);
     return billingView(await readJSON(response));
   }
+  // Decoration only. Reuse the account page's existing verified response,
+  // without granting access or putting credentials in the session cache.
+  let badgeGeneration=0;
   async function billingStatus(expectedUserId){
     const saved=await serial(credential);
     checkActivation(saved,false);
-    if(!(await billingConfig()).enabled)return {enabled:false};
-    if(expectedUserId!==undefined&&saved?.user?.id!==expectedUserId)throw accountError('access_denied');
-    if(!saved)return {enabled:true,signed_out:true};
-    return trialRequest(saved);
+    const matches=expectedUserId===undefined||saved?.user?.id===expectedUserId;
+    const generation=matches?++badgeGeneration:null;
+    let result;
+    try{
+      if(!(await billingConfig()).enabled)return {enabled:false};
+      if(!matches)throw accountError('access_denied');
+      if(!saved)return {enabled:true,signed_out:true};
+      result=await trialRequest(saved);
+      return result;
+    }finally{
+      if(session&&matches&&saved?.user?.id)await serial(async()=>{
+        const current=await credential();
+        if(generation!==badgeGeneration||!sameCredential(saved,current)||current.user?.id!==saved.user.id)return;
+        const plan=result?.effective_plan,expiresAt=result?.ends_at;
+        if(!['plus','pro'].includes(plan)||result.source==='free'||(result.source==='trial'&&result.trial.status!=='active')||
+          !Number.isSafeInteger(expiresAt)||expiresAt<=Date.now())return session.remove(ACCOUNT_BADGE_KEY);
+        await session.set({[ACCOUNT_BADGE_KEY]:{userId:saved.user.id,scope:await credentialScope(current),plan,expiresAt}});
+      }).catch(()=>{}); // A display-cache failure must not break the account page.
+    }
   }
   const blockedStatus=c=>({state:'activation-required',...(validUser(c?.user)?{user:c.user}:{}),error:'orna_activation_required'});
   async function status(retry=false){
@@ -447,6 +470,21 @@ export function createAccountClient(browser,fetcher=fetch,{locks=globalThis.navi
     });
     return {state:'signed-out',revoked:await drainRevocations()};
   }
-  const localStatus=async()=>{const c=await serial(credential);return {state:c?'signed-in':'signed-out',...(c?.activationRequired?{error:'orna_activation_required'}:c?.onlineLeaseBlocked?{error:'device_limit_reached'}:{})};};
+  const localStatus=()=>serial(async()=>{
+    const c=await credential();
+    if(!c)return {state:'signed-out'};
+    const state='signed-in';
+    if(c.activationRequired||c.onlineLeaseBlocked)return {state,error:c.activationRequired?'orna_activation_required':'device_limit_reached'};
+    const name=validUser(c.user)?c.user.name.trim():'';
+    if(!name||name.includes('@')||name.includes(c.token)||c.refreshToken&&name.includes(c.refreshToken))return {state};
+    const status={state,displayName:name};
+    const badge=(await session?.get(ACCOUNT_BADGE_KEY).catch(()=>null))?.[ACCOUNT_BADGE_KEY];
+    if(badge?.userId===c.user.id&&['plus','pro'].includes(badge.plan)&&Number.isSafeInteger(badge.expiresAt)&&
+      badge.expiresAt>Date.now()&&badge.scope===await credentialScope(c)){
+      status.plan=badge.plan;
+      status.planExpiresAt=badge.expiresAt;
+    }
+    return status;
+  });
   return {status,retryStatus:()=>status(true),localStatus,signIn,signOut,completeSignIn,cancelSignIn,ensureAccess,maintain,heartbeat,authorizedFetch,billingConfig,billingStatus};
 }

@@ -122,7 +122,7 @@ async function launch(home,initialize=true){
   await waitForAsync(d.lib,async()=>(await chrome.storage.local.get('welcomeIntroduced')).welcomeIntroduced===true);
   await d.lib.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
   }
-  await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html');
+  await d.lib.goto('chrome-extension://'+new URL(ext.url).host+'/src/library.html#records');
   await d.lib.waitForSelector('#category-filter .category-trigger');
   assert.equal(await d.lib.evaluate(()=>chrome.extension.isAllowedFileSchemeAccess()),true,'file URL access required');
   d.clientId=new URL(ext.url).host;
@@ -406,7 +406,7 @@ async function activateUpgrade(d){
     await manager.waitForFunction(()=>typeof chrome.developerPrivate?.getExtensionsInfo==='function');
     const version=await activateUnpackedUpgrade({payload,lib:d.lib,manager,wait});
     d.lib=await d.ctx.newPage();
-    await d.lib.goto('chrome-extension://'+d.clientId+'/src/library.html');
+    await d.lib.goto('chrome-extension://'+d.clientId+'/src/library.html#records');
     await d.lib.waitForSelector('#category-filter .category-trigger');
     assert.equal(await d.lib.evaluate(()=>chrome.runtime.getManifest().version),version);
     return version;

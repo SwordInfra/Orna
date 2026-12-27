@@ -10,6 +10,8 @@ const paths={
   globe:'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c4 4 4 14 0 18 M12 3c-4 4-4 14 0 18',
   eye:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7v5l3 2',
+  history:"M3 12a9 9 0 1 1 3 6.7 M3 4v8h7 M12 7v5l3 2",
+  calendar:"M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 14h.1 M12 14h.1 M16 14h.1 M8 17h.1 M12 17h.1",
   book:'M3 4h5a4 4 0 0 1 4 3 4 4 0 0 1 4-3h5v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3H3z M12 7v14',
   finished:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M8 12l3 3 5-6',
   folder:'M3 7V5h7l2 3h9v12H3V7 M7 13h9 M13 10l3 3-3 3',
@@ -33,7 +35,7 @@ function lastOpened(time,now){
   return date.toDateString()===new Date(now).toDateString()?t('今天 {0}',clock):date.toLocaleDateString(getLocale())+' '+clock;
 }
 // The first page is the starting position, not a recorded reading event.
-function pdfPageInfo(book,coverStatus={}){
+export function pdfPageInfo(book,coverStatus={}){
   const observed=Number.isSafeInteger(book.progress?.page)&&book.progress.page>0;
   const page=observed?book.progress.page:1;
   const total=[book.pdfMetadata?.url===book.url?book.pdfMetadata.pageCount:undefined,
