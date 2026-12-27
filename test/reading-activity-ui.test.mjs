@@ -49,6 +49,11 @@ test('activity dashboard defaults to month and keeps global time, calendar and r
     dom.window.dispatchEvent(new dom.window.Event('scroll'));
     assert.equal(tooltip.hidden,false,'scrolling repositions a hovered tooltip rather than dismissing it');
     assert.equal(mean.textContent,tooltip.textContent);
+    root.getBoundingClientRect=()=>({top:62,bottom:540,height:478});
+    column.getBoundingClientRect=()=>({top:25,bottom:56,width:20,height:31,left:400,right:420});
+    root.dispatchEvent(new dom.window.Event('scroll'));
+    assert.equal(tooltip.hidden,true,'a scrolled-out target cannot leave its tooltip over the header');
+    assert.equal(mean.textContent,original);
     column.dispatchEvent(new dom.window.MouseEvent('mouseleave'));
     assert.equal(mean.textContent,original);
     assert.match(root.querySelector('.activity-axis').textContent,/0 sec/);

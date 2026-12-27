@@ -181,3 +181,32 @@ test('a fallback cover remains recognizable in recently read, its category stack
   find('.shelf-stack').click();
   assert.equal(find('[data-book=earlier] .o-cover').dataset.art,art);
 });
+
+test('refreshing an open category preserves fallback artwork for books without cached covers',()=>{
+  const {find,list,update}=fixture();
+  const books=[book('reading','r'),book('science','a'),book('science','b'),book('science','c')];
+  const refresh=()=>update(categories,books,{coverArt:new Map()});
+  refresh();
+  find('[data-shelf=science]').click();
+  const art=()=>list('.shelf-books .o-cover').map(c=>c.dataset.art);
+  const before=art();
+  refresh();
+  assert.deepEqual(art(),before);
+});
+
+test('the same book can only open once across recent reading and a category until the request completes',async()=>{
+  const {root,find,update}=fixture(),doc=root.ownerDocument;
+  const recent=doc.body.appendChild(doc.createElement('div'));
+  const books=[book('science','shared',{lastOpenedAt:100})];
+  const calls=[];
+  const options={opening:new Set(),onOpen:async b=>calls.push(b.id)};
+  renderRecentReading(recent,books,options);
+  update(categories,books,options);
+  find('.shelf-stack').click();
+  recent.querySelector('button').click();
+  find('[data-book]').click();
+  assert.deepEqual(calls,['shared']);
+  await Promise.resolve();
+  find('[data-book]').click();
+  assert.deepEqual(calls,['shared','shared']);
+});

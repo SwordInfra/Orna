@@ -81,6 +81,21 @@ test('cover reads ignore stale results, release object URLs and recover after a 
   assert.deepEqual(revoked,['blob:old','blob:current']);
 });
 
+test('a sync reorder keeps keyboard focus on the same book without taking focus from other controls',()=>{
+  const area=root(),doc=area.ownerDocument;
+  const update=minutes=>renderRecentReading(area,[book('one',1),book('two',minutes)],{now});
+  update(2);
+  const tile=area.querySelector('.o-mini');
+  tile.focus();
+  update(0);
+  assert.equal(doc.activeElement,tile);
+  assert.ok(tile.classList.contains('o-lead'));
+  const other=doc.body.appendChild(doc.createElement('button'));
+  other.focus();
+  update(2);
+  assert.equal(doc.activeElement,other);
+});
+
 test('one click opens the selected record, concurrent clicks are ignored, and failed opens can retry',async()=>{
   const area=root(),calls=[],errors=[];
   let fail;

@@ -176,21 +176,36 @@ try{
     const activityBefore=await activityBounds();
     assert.equal(activityBefore.sidebar,true);
     assert.equal(activityBefore.scrollable,true);
+    assert.equal(await page.locator('#view-activity').evaluate(view=>getComputedStyle(view).scrollbarWidth),'none');
     const activityPane=await page.locator('#view-activity').boundingBox();
     await page.mouse.move(activityPane.x+activityPane.width/2,activityPane.y+activityPane.height/2);
     await page.mouse.wheel(0,10000);
-    await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
+    await page.waitForFunction(()=>{
+      const view=document.querySelector('#view-activity');
+      return view.scrollTop>0&&view.scrollTop+view.clientHeight>=view.scrollHeight-1;
+    });
     assert.deepEqual(await activityBounds(),activityBefore);
     assert.equal(await page.evaluate(()=>window.scrollY),0);
+    await page.locator('#view-activity').press('Home');
+    await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop===0);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(()=>document.querySelector('#view-activity').scrollTop>0);
     await page.setViewportSize({width:600,height:680});
     assert.ok(await page.evaluate(()=>{
       const nav=document.querySelector('.library-tabs').getBoundingClientRect();
       const view=document.querySelector('#view-activity').getBoundingClientRect();
-      return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth;
+      return nav.bottom<=view.top&&document.documentElement.scrollWidth<=window.innerWidth&&
+        getComputedStyle(document.scrollingElement).scrollbarWidth==='none';
     }));
+    await page.mouse.move(300,340);
+    await page.mouse.wheel(0,10000);
+    await page.waitForFunction(()=>window.scrollY>0&&window.scrollY+innerHeight>=document.scrollingElement.scrollHeight-1);
+    await page.mouse.wheel(0,-10000);
+    await page.waitForFunction(()=>window.scrollY===0);
     await page.setViewportSize({width:1280,height:720});
     await page.locator('[data-view="records"]').click();
     assert.equal(await page.locator('#view-activity').isVisible(),false);
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.scrollingElement).scrollbarWidth),'auto');
     console.log('PASS activity navigation, dashboard scrolling, responsive layout and return to records');
   }
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor({timeout:15000});
@@ -230,7 +245,7 @@ try{
     {id:'nature',name:'自然科学'},{id:'history',name:'历史人文'},
     {id:'research',name:'DistributedSystemsResearchAndEngineering'}
   ];
-  const titles=['山河之书','月亮与六便士','设计中的设计','瓦尔登湖','古都','配色手册','自然笔记','乡土中国','历史笔记'];
+  const titles=['山河笔记 I (上卷).pdf','月亮与六便士','设计中的设计','瓦尔登湖','古都','配色手册','自然笔记','乡土中国','历史笔记'];
   const reads=['books','books','design','nature','books','design','nature','history','history'].map((shelfId,index)=>{
     const i=index+1;
     const at=Date.now()-i*3600000,url=apiOrigin+'/reading-'+i+'.pdf';
@@ -277,13 +292,30 @@ try{
     return before.bottom<=rect.top&&rect.bottom<=after.top;
   }),'shelves sit between recent reading and the overview');
   await home.locator('[data-period=month][aria-pressed=true]').waitFor();
-  assert.ok(await home.locator('.library-tabs .top-tab.active').evaluate(button=>{
+  const labelsFit=()=>home.locator('.library-tabs .top-tab').evaluateAll(buttons=>buttons.every(button=>{
     const range=document.createRange();range.selectNodeContents(button.lastChild);
     return range.getClientRects().length===1&&button.scrollWidth<=button.clientWidth;
-  }),'Reading Activity fits the English sidebar at 1024px');
+  }));
+  assert.ok(await labelsFit(),'English tabs fit the sidebar at 1024px');
+  await home.setViewportSize({width:711,height:800});
+  assert.ok(await recent.locator('.o-mini .o-book-detail').first().evaluate(detail=>{
+    const time=detail.firstElementChild,progress=detail.lastElementChild;
+    const original=time.textContent;
+    time.textContent='365 days ago';
+    const fits=time.scrollWidth>time.clientWidth&&progress.textContent.includes('%')&&
+      progress.scrollWidth<=progress.clientWidth&&detail.scrollWidth<=detail.clientWidth;
+    time.textContent=original;
+    return fits;
+  }),'a long timestamp shrinks before the reading percentage');
+  await home.setViewportSize(desktop);
   assert.ok(await home.locator('.activity-bar[data-nonzero]').count()>20);
   if(process.env.ORNA_UI_SCREENSHOTS){
     await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-en.png'),animations:'disabled'});
+    await home.setViewportSize({width:768,height:900});
+    await control.evaluate(()=>chrome.storage.local.set({uiLanguage:'ja'}));
+    await home.locator('html[lang=ja] #activity-recent .o-mini').nth(2).waitFor();
+    assert.ok(await labelsFit(),'Japanese tabs fit the sidebar at 768px');
+    await home.setViewportSize(desktop);
     await control.evaluate(()=>chrome.storage.local.set({uiLanguage:'zh-CN'}));
     await home.locator('html[lang=zh-CN] #activity-recent .o-mini').nth(2).waitFor();
     await home.locator('[data-period=month][aria-pressed=true]').waitFor();

@@ -1,0 +1,49 @@
+{
+  "version": "1.0.110",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "Reading Activity hides the right scrollbar. You can still scroll with a mouse wheel, trackpad or keyboard.",
+        "Long book titles wrap more evenly. Narrow windows keep reading progress visible and give Japanese navigation labels more room."
+      ],
+      "fixes": [
+        "Refreshing the bookshelf keeps keyboard focus on the same book and preserves fallback covers. Selecting the same book from two places while it opens no longer sends a second request.",
+        "Calendar and chart tooltips now disappear when their data scrolls out of view."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "「阅读足迹」隐藏右侧滚动条，仍可用鼠标滚轮、触控板或键盘上下滚动。",
+        "长书名换行更自然，窄窗口下优先显示阅读进度，日语侧栏文字不再挤成两行。"
+      ],
+      "fixes": [
+        "书架刷新后，键盘焦点和默认书封保持稳定。从两个入口连续点击同一本书时，只发起一次打开请求。",
+        "阅读日历和时长趋势图中的数据滚出可见区域后，对应提示会自动收起。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "「閱讀足跡」隱藏右側捲軸，仍可用滑鼠滾輪、觸控板或鍵盤上下捲動。",
+        "長書名換行更自然，窄視窗下優先顯示閱讀進度，日文側邊欄文字不再擠成兩行。"
+      ],
+      "fixes": [
+        "書架重新整理後，鍵盤焦點和預設書封保持穩定。從兩個入口連續點選同一本書時，只會送出一次開啟請求。",
+        "閱讀日曆和時長趨勢圖中的資料捲出可見範圍後，對應的提示會自動收起。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "「読書の記録」の右側のスクロールバーを非表示にしました。マウスホイール、トラックパッド、キーボードで引き続きスクロールできます。",
+        "長い書名の改行を調整しました。狭いウィンドウでも読書の進捗が見やすくなり、サイドバーの項目が1行に収まります。"
+      ],
+      "fixes": [
+        "本棚の更新後もキーボードのフォーカスと代替の表紙が変わらなくなりました。同じ本を別の場所から続けて選んでも、開く処理が重複しません。",
+        "カレンダーやグラフの項目が画面外に移動すると、ツールチップが閉じるようになりました。"
+      ]
+    }
+  }
+}

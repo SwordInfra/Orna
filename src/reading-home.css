@@ -47,7 +47,10 @@
 .reading-home .o-lead .record-icon {color:inherit}
 .activity-tools {display:flex;flex-direction:column;margin-top:auto;padding-top:38px;gap:2px}
 .library.reading-home:has(#view-activity) .activity-tools button {font-size:13px;color:var(--o-sub);height:40px}
-.reading-home #view-activity {padding:25px min(3vw,35px) 28px min(2.35vw,28px);scrollbar-width:thin}
+.reading-home #view-activity {padding:25px min(3vw,35px) 28px min(2.35vw,28px)}
+/* In small windows the document scrolls instead of the activity pane. */
+html:has(> body.library.reading-home),.reading-home #view-activity {scrollbar-width:none}
+.reading-home #view-activity:focus-visible {outline:2px solid var(--accent-focus);outline-offset:-2px}
 .activity-header,.activity-panel-heading,.activity-panel-heading>div {display:flex;align-items:center;gap:10px}
 .activity-header,.activity-panel-heading {justify-content:space-between}
 .activity-header h2 {font-size:clamp(17px,1.83vw,21px);line-height:1.4;font-weight:650;letter-spacing:.02em;margin:0}
@@ -72,7 +75,7 @@
 .o-lead:hover .o-cta{background:#6740b4;box-shadow:0 5px 15px #4a218832}
 .o-time{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:light-dark(#68547e,#ddcee9);font-weight:500}
 .o-time svg{width:15px;height:15px}
-.o-feature-name{font-size:clamp(24px,2.85vw,36px);font-weight:700;line-height:1.34;margin:10px 0 16px;max-width:79%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-family:var(--o-serif);letter-spacing:.045em;color:light-dark(#2f2248,#faf5ff)}
+.o-feature-name{font-size:clamp(24px,2.85vw,36px);font-weight:700;line-height:1.34;margin:10px 0 16px;max-width:79%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:balance;font-family:var(--o-serif);letter-spacing:.045em;color:light-dark(#2f2248,#faf5ff)}
 .o-feature-progress{display:flex;flex-direction:column;gap:8px;width:48%;max-width:200px;min-width:140px;line-height:1.3}
 .o-pages{display:flex;justify-content:space-between;gap:10px;color:light-dark(#564867,#efe3fa);font-size:12px;align-items:baseline;font-variant-numeric:tabular-nums}
 .o-pages b{color:light-dark(#6740ae,#e4d2fc);font-size:12px;font-weight:650}
@@ -96,7 +99,10 @@
 .o-cover[data-art="5"] .o-lettering.is-stacked {display:block;inset:9% 12% auto auto;width:1.1em;font-size:16cqw;letter-spacing:0;line-height:1.25;word-break:break-all}
 .o-book-name{font-size:clamp(13px,1.42vw,16px);font-weight:600;display:block;line-height:1.4;margin-top:13px;padding-bottom:1px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .o-book-detail{font-variant-numeric:tabular-nums;color:var(--o-sub);font-size:clamp(11px,1.17vw,13px);line-height:1.55;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:4px}
-.o-book-detail i{display:inline-block;vertical-align:middle;margin-inline:5px;width:2.5px;height:2.5px;border-radius:50%;background:currentColor;opacity:.7}
+.o-mini .o-book-detail{display:flex;align-items:center}
+.o-book-time,.o-book-progress{overflow:hidden;text-overflow:ellipsis}
+.o-book-progress{flex:none;max-width:70%}
+.o-book-detail i{flex:none;margin-inline:5px;width:2.5px;height:2.5px;border-radius:50%;background:currentColor;opacity:.7}
 .o-tile:hover .o-cover,.o-tile:focus-visible .o-cover{transform:translateY(-4px);box-shadow:0 6px 12px #20133922,0 12px 20px #28194414}
 .o-tile:hover .o-book-name{color:var(--o-brand)}
 
@@ -230,13 +236,13 @@
   #activity-shelves {margin-top:19px}
   .activity-value {font-size:12px}
 }
-/* Allow for the longer English tab without changing the CJK layout. */
+/* Allow for longer English and Japanese tab labels. */
 @media(min-width:711px) and (max-width:1180px) {
-  html[lang=en] .reading-home .library-main {--rail:clamp(158px,18vw,203px)}
-  html[lang=en] .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:9px;gap:7px;letter-spacing:normal;font-size:13px}
+  html:is([lang=en],[lang=ja]) .reading-home .library-main {--rail:clamp(158px,18vw,203px)}
+  html:is([lang=en],[lang=ja]) .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:9px;gap:7px;letter-spacing:normal;font-size:13px}
 }
 @media(min-width:711px) and (max-width:915px) {
-  html[lang=en] .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:6px;font-size:12px}
+  html:is([lang=en],[lang=ja]) .reading-home:has(#view-activity) .library-tabs .top-tab {padding-inline:6px;font-size:12px}
 }
 @media(max-width:710px) {
   .library.reading-home:has(#view-activity) > .site-header {padding:11px 16px}
