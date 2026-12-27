@@ -26,6 +26,8 @@ Signed-in users open the full library on Reading Activity. Guests open My record
 
 The first item offers **Continue reading**. The other covers open their records through the same action. An existing tab keeps its position. When opening a new PDF tab, Orna uses the saved page if available. **View all** opens My records.
 
+**Bookshelves** sits between Recently read and Reading overview. It uses the active library snapshot, including saved items you have yet to open. The first four nonempty categories appear in library order. **View all** expands the remaining categories in place. The stack previews the first three books in reading order, with the most recent in front. Select a category to browse four books per page. Moving or removing records updates the counts, covers and current page. An empty library hides the section.
+
 ## Bounded dashboard reads
 
 The overview defaults to the current month. The week starts on Monday. Time and active days come from the selected precomputed period. Book counts use the current library snapshot, so the dashboard needs no additional record query or per-document activity log.

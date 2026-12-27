@@ -105,6 +105,7 @@ try{
   let firstLogin=await context.newPage();await firstLogin.goto(origin+'/src/library.html');
   await firstLogin.locator('#category-filter .category-trigger').waitFor();
   assert.equal(await firstLogin.locator('[data-view=activity]').isVisible(),false);
+  assert.equal(await firstLogin.locator('#activity-shelves').isVisible(),false);
   firstLogin=await setFixtureCredential(firstLogin,{user:{id:'A',name:'A',email:'A@test.invalid'},token:'a'.repeat(43),refreshToken:'r'.repeat(43),scope:'device:A',expiresAt:Date.now()+3600000});
   const status=await waitForAsync(firstLogin,async()=>{
     const {send}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
@@ -224,18 +225,24 @@ try{
   assert.equal((await books()).length,0);
   // Account B is offline. Load real scoped records and ensure the first paint
   // can resume from the library even when statistics cannot reach the server.
-  const titles=['山河之书','月亮与六便士','设计中的设计','瓦尔登湖','古都'];
-  const reads=[1,2,3,4,5].map(i=>{
+  const shelves=[
+    {id:'reading',name:'未分类'},{id:'books',name:'文学随笔'},{id:'design',name:'设计艺术'},
+    {id:'nature',name:'自然科学'},{id:'history',name:'历史人文'},
+    {id:'research',name:'DistributedSystemsResearchAndEngineering'}
+  ];
+  const titles=['山河之书','月亮与六便士','设计中的设计','瓦尔登湖','古都','配色手册','自然笔记','乡土中国','历史笔记'];
+  const reads=['books','books','design','nature','books','design','nature','history','history'].map((shelfId,index)=>{
+    const i=index+1;
     const at=Date.now()-i*3600000,url=apiOrigin+'/reading-'+i+'.pdf';
-    const record=createEnrolledBook({url,title:titles[i-1]},at-60000,'reading');
+    const record=createEnrolledBook({url,title:titles[index]},at-60000,shelfId);
     return {...record,lastOpenedAt:at,progress:pageProgress(null,10-i,at),pdfMetadata:{url,pageCount:12}};
   });
   // The newest enrollment has never been read. It belongs at the end of
   // View All, and should not displace a read title on the activity page.
-  const unread=createEnrolledBook({url:apiOrigin+'/reading-6.pdf',title:'Added today'},Date.now(),'reading');
-  await control.evaluate(async rows=>{
+  const unread=createEnrolledBook({url:apiOrigin+'/reading-10.pdf',title:'Added today'},Date.now(),'research');
+  await control.evaluate(async ({rows,shelves})=>{
     const {records,storage}=await import(chrome.runtime.getURL('src/_test-library-access.mjs'));
-    await (await records()).replace(rows);
+    await (await records()).replace(rows,{shelves});
     // A varied, local-only reading history exercises all five heatmap levels.
     const {readingDate,activityKey,periodsForDay}=await import(chrome.runtime.getURL('src/reading-activity.mjs'));
     const history={};
@@ -249,15 +256,26 @@ try{
       }
     }
     await (await storage()).set(history);
-  },[...reads,unread].reverse());
+  },{rows:[...reads,unread].reverse(),shelves});
   const home=await context.newPage();
-  await home.setViewportSize({width:1024,height:1050});
+  const desktop={width:1024,height:1280};
+  await home.setViewportSize(desktop);
   await home.goto(origin+'/src/library.html');
   const recent=home.locator('#activity-recent');
   await recent.locator('.o-mini').nth(2).waitFor();
   assert.equal(await recent.locator('.o-feature-name').textContent(),titles[0]);
   assert.match(await recent.locator('.o-pages').textContent(),/9 \/ 12.*75%/);
   assert.deepEqual(await recent.locator('.o-book-name').allTextContents(),titles.slice(1,4));
+  const shelf=home.locator('#activity-shelves'),stacks=shelf.locator('.shelf-stack');
+  await stacks.nth(3).waitFor();
+  assert.deepEqual(await stacks.evaluateAll(nodes=>nodes.map(node=>node.dataset.shelf)),['books','design','nature','history']);
+  assert.equal(await shelf.locator('[data-shelf=books] .o-cover').count(),3);
+  assert.ok(await shelf.evaluate(node=>{
+    const before=document.querySelector('#activity-recent').getBoundingClientRect();
+    const after=document.querySelector('.activity-overview').getBoundingClientRect();
+    const rect=node.getBoundingClientRect();
+    return before.bottom<=rect.top&&rect.bottom<=after.top;
+  }),'shelves sit between recent reading and the overview');
   await home.locator('[data-period=month][aria-pressed=true]').waitFor();
   assert.ok(await home.locator('.library-tabs .top-tab.active').evaluate(button=>{
     const range=document.createRange();range.selectNodeContents(button.lastChild);
@@ -274,10 +292,30 @@ try{
       await home.emulateMedia({colorScheme});
       await home.waitForFunction(mode=>document.documentElement.dataset.theme===mode,colorScheme);
       await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-'+colorScheme+'.png'),animations:'disabled'});
+      await home.setViewportSize({width:390,height:960});
+      await home.screenshot({path:join(process.env.ORNA_UI_SCREENSHOTS,'reading-home-narrow-'+colorScheme+'.png'),animations:'disabled'});
+      await home.setViewportSize(desktop);
     }
     await control.evaluate(()=>chrome.storage.local.remove('uiLanguage'));
     await home.locator('html[lang=en] #activity-recent .o-mini').nth(2).waitFor();
   }
+  await home.setViewportSize({width:360,height:800});
+  const fits=()=>shelf.evaluate(node=>node.scrollWidth<=node.clientWidth&&document.documentElement.scrollWidth<=window.innerWidth);
+  await shelf.locator('.shelf-all').click();
+  const research=shelf.locator('[data-shelf=research]');
+  assert.equal(await stacks.count(),5);
+  await research.scrollIntoViewIfNeeded();
+  await research.locator('.o-cover').first().waitFor();
+  assert.equal(await research.locator('.o-cover').count(),1,'the lone unread record still has a cover');
+  assert.ok(await fits(),'expanded shelves with a long category name fit a narrow window');
+  await research.click();
+  assert.equal(await shelf.locator('.shelf-books [data-book]').getAttribute('data-book'),unread.id);
+  assert.ok(await fits(),'the category title and back button fit a narrow window');
+  await shelf.locator('.shelf-breadcrumb button').click();
+  assert.equal(await stacks.count(),5);
+  await shelf.locator('.shelf-all').click();
+  assert.equal(await stacks.count(),4);
+  await home.setViewportSize(desktop);
   await home.locator('#activity-settings').click();
   await home.locator('#exit-settings').click();
   await home.locator('#view-activity').waitFor();
@@ -285,11 +323,11 @@ try{
   await home.locator('[data-period=year][aria-pressed=true]').waitFor();
   assert.equal(await recent.locator('.o-lead').getAttribute('data-book'),reads[0].id);
   await home.locator('#activity-all').click();
-  await home.locator('#view-records .record-row').nth(5).waitFor();
+  await home.locator('#view-records .record-row').nth(reads.length).waitFor();
   assert.deepEqual(await home.locator('.record-row .record-title').allTextContents(),[...reads,unread].map(b=>b.title));
   await home.locator('[data-view=activity]').click();
-  for(const [selector,book] of [['.o-lead',reads[0]],['.o-mini',reads[1]]]){
-    await recent.locator(selector).first().click();
+  const resume=async(shortcut,book)=>{
+    await shortcut.click();
     const tab=await waitForAsync(control,async ({url,page})=>{
       const current=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
       if(!current)return false;
@@ -298,11 +336,16 @@ try{
     },{url:book.url,page:book.progress.page});
     await control.evaluate(id=>chrome.tabs.remove(id),tab.id);
     await home.bringToFront();
-  }
-  console.log('PASS signed-in activity home: four recent reads, full list and both shortcuts resume on the saved PDF page');
+  };
+  await resume(recent.locator('.o-lead'),reads[0]);
+  await resume(recent.locator('.o-mini').first(),reads[1]);
+  await shelf.locator('[data-shelf=design]').click();
+  await resume(shelf.locator('.shelf-books [data-book="'+reads[2].id+'"]'),reads[2]);
+  console.log('PASS signed-in activity home: four recent reads, category shelves, full list and resume on the saved PDF page');
   await login('A','a2');
   await home.locator('#activity-recent .o-empty').waitFor();
   assert.equal(await recent.locator('[data-book]').count(),0,'no previous-account titles after re-authentication');
+  assert.equal(await shelf.locator('[data-shelf=design], [data-book]').count(),0,'no previous-account shelf or detail after re-authentication');
   await home.close();
   for(const page of [library,second])await page.getByText('A secret',{exact:true}).first().waitFor();
   assert.equal((await books())[0].title,'A secret');

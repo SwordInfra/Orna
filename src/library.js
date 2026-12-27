@@ -1,6 +1,7 @@
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
 import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
 import {recentReadingAt,renderRecentReading} from './recent-reading.mjs';
+import {installCategoryShelves} from './category-shelves.mjs';
 import {createPageLibrary,createViewRefresh} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
@@ -67,6 +68,7 @@ const state = {
   categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
 const activityAvailable=configureReadingActivityTab($('[data-view=activity]'),pageLibrary.signedIn);
+const updateShelves=activityAvailable?installCategoryShelves($('#activity-shelves')):null;
 const activityView=activityAvailable?installReadingActivity($('#view-activity'),{
   async loadSummary(period,now){
     const value=await readReadingActivity(libraryApi.storage.local,period,now);
@@ -107,12 +109,15 @@ async function command(type, params = {}) {
 }
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 function renderHome(){
-  renderRecentReading($('#activity-recent'),state.records,{
+  const options={
+    coverArt:new Map(),
     coverStatuses:state.coverStatuses,
     loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),
     onOpen:book=>command('open-record',{bookId:book.id}),
     onError:message=>addToast.error(message)
-  });
+  };
+  renderRecentReading($('#activity-recent'),state.records,options);
+  updateShelves(state.categories,state.records,options);
   void activityView.refresh(state.records);
 }
 function show(view) {

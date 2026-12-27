@@ -212,7 +212,9 @@ test('library starts with a gated activity home above the period and calendar co
   assert.ok(doc.querySelector('#view-records').hidden);
   assert.ok(root.hidden);
   assert.equal(root.querySelector('#activity-all').textContent.trim(),'查看全部');
-  assert.deepEqual([...root.querySelectorAll('h2,h3')].map(h=>h.textContent),['最近阅读','阅读概览','阅读日历','阅读时长趋势']);
-  assert.ok(root.querySelector('#activity-recent').compareDocumentPosition(root.querySelector('#activity-periods'))&4);
+  assert.deepEqual([...root.querySelectorAll('h2,h3')].map(h=>h.textContent),['最近阅读','分类书架','阅读概览','阅读日历','阅读时长趋势']);
+  const shelves=root.querySelector('#activity-recent + #activity-shelves');
+  assert.ok(shelves.hidden);
+  assert.ok(shelves.nextElementSibling.classList.contains('activity-overview'));
   for(const id of ['activity-average','activity-theme','activity-sync','activity-settings','activity-about'])assert.ok(doc.getElementById(id),id);
 });

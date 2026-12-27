@@ -1,4 +1,5 @@
 import {recordKind,recordLabel} from './core.mjs';
+import {getReadingStatus,READING_LABELS} from './reading-status.mjs';
 import {getLocale,t,translateError} from './i18n.mjs';
 import {validPage,validOperationTime} from './pdf-progress.mjs';
 import {pdfPageInfo,pdfPageLabel,recordIcon} from './record-presentation.mjs';
@@ -52,7 +53,35 @@ async function displayCover(root,cover,book,loadCover){
   cover.replaceChildren(image);
 }
 
-export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpen,onError,now=Date.now()}={}){
+// The shelf stacks and both sets of book buttons share the same thumbnail
+// lifetime. Only reuse a mounted image when its record and cache key match.
+export function homeCover(root,book,art,{coverStatuses={},loadCover,coverArt},cover){
+  const doc=root.ownerDocument,status=coverStatuses[book.id],title=book.title||t(recordLabel(book));
+  const key=JSON.stringify([book.id,book.url,book.cloudPdfMetadata?.coverId,status,title]);
+  if(!cover||coverKeys.get(cover)!==key){
+    cover=doc.createElement('span');cover.className='o-cover';cover.setAttribute('aria-hidden','true');
+    const lettering=doc.createElement('span');
+    lettering.className='o-lettering';lettering.textContent=title;
+    if(/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,5}$/u.test(title))lettering.classList.add('is-stacked');
+    cover.append(lettering);
+    coverKeys.set(cover,key);
+    if(loadCover)void displayCover(root,cover,book,loadCover).catch(()=>{});
+  }
+  // Reuse the same fallback illustration everywhere this record appears.
+  art=coverArt?.get(book.id)??art;
+  coverArt?.set(book.id,art);
+  cover.dataset.art=String(art);
+  cover.style.setProperty('--x',art%3*50+'%');
+  cover.style.setProperty('--y',art<3?'0%':'100%');
+  return cover;
+}
+
+export function renderRecentReading(root,books,options={}){
+  renderHomeBooks(root,recentBooks(books),options);
+}
+
+export function renderHomeBooks(root,entries,options){
+  const {coverStatuses={},onOpen,onError,now=Date.now()}=options;
   const doc=root.ownerDocument;
   function span(className,text){
     const node=doc.createElement('span');
@@ -62,7 +91,7 @@ export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpe
   }
   // Preserve a pending open when cloud progress changes the order of the cards.
   const previous=new Map([...root.querySelectorAll('button[data-book]')].map(node=>[node.dataset.book,node]));
-  const buttons=recentBooks(books).map(({book,at},index)=>{
+  const buttons=entries.map(({book,at},index)=>{
     const button=previous.get(book.id)||doc.createElement('button'),status=coverStatuses[book.id];
     let cover=button.querySelector('.o-cover');
     button.replaceChildren();
@@ -70,9 +99,9 @@ export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpe
     const label=pdf?pdfPageLabel(book,status):'';
     const {total,page,observed}=pdf?pdfPageInfo(book,status):{};
     const percent=total?Math.round((observed?page:0)/total*100)+'%':'';
-    const when=relativeTime(at,now);
+    const lead=at!==undefined&&index===0;
     button.type='button';
-    button.className=index?'o-tile o-mini':'o-lead';
+    button.className=lead?'o-lead':at!==undefined?'o-tile o-mini':'o-tile';
     button.dataset.book=book.id;
     button.title=[title,label].filter(Boolean).join(' · ');
     button.setAttribute('aria-label',t('继续阅读')+' · '+button.title);
@@ -84,9 +113,9 @@ export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpe
       finally{button.disabled=false;}
     };
 
-    if(!index){
+    if(lead){
       const time=span('o-time'),cta=span('o-cta');
-      time.append(recordIcon(doc,'history'),when);
+      time.append(recordIcon(doc,'history'),relativeTime(at,now));
       cta.append(recordIcon(doc,'book'),t('继续阅读'));
       button.append(time,span('o-feature-name',title));
       if(pdf){
@@ -101,23 +130,17 @@ export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpe
       }
       button.append(cta);
     }else{
-      // Cache only the three mounted thumbnails, including pending reads.
-      const art=[3,0,5][index-1];
-      const key=JSON.stringify([book.url,book.cloudPdfMetadata?.coverId,status,title]);
-      if(!cover||coverKeys.get(cover)!==key){
-        cover=span('o-cover');cover.setAttribute('aria-hidden','true');
-        const lettering=span('o-lettering',title);
-        if(/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,5}$/u.test(title))lettering.classList.add('is-stacked');
-        cover.append(lettering);
-        coverKeys.set(cover,key);
-        if(loadCover)void displayCover(root,cover,book,loadCover).catch(()=>{});
+      const art=[3,0,5,4][at===undefined?index:index-1];
+      cover=homeCover(root,book,art,options,cover);
+      const detail=span('o-book-detail');
+      if(at===undefined){
+        const state=getReadingStatus(book);
+        detail.textContent=state==='finished'?t('已读完'):state==='unread'?t('待读'):percent||label||t(READING_LABELS[state]);
+      }else{
+        detail.textContent=relativeTime(at,now);
+        const caption=book.readingStatus==='finished'?t('已读完'):percent||label;
+        if(caption)detail.append(doc.createElement('i'),caption);
       }
-      cover.dataset.art=String(art);
-      cover.style.setProperty('--x',art%3*50+'%');
-      cover.style.setProperty('--y',art<3?'0%':'100%');
-      const detail=span('o-book-detail',when);
-      const caption=book.readingStatus==='finished'?t('已读完'):percent||label;
-      if(caption)detail.append(doc.createElement('i'),caption);
       button.append(cover,span('o-book-name',title),detail);
     }
     return button;
