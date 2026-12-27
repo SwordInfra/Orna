@@ -55,7 +55,7 @@ This is logical startup work, not a measured elapsed-time or physical disk-I/O c
 
 ## Popup PDF enrollment
 
-[Orna #280](https://github.com/SwordInfra/Orna/issues/280) covers popup startup. To isolate the time a user waits for **Add current record**, run the following from the repository root after installing dependencies and Chromium as above.
+[Orna #280](https://github.com/SwordInfra/Orna/issues/280) covers popup startup. To isolate the time a user waits for **Add to bookshelf**, run the following from the repository root after installing dependencies and Chromium as above.
 
 ```sh
 BENCH_RECORDS=100,1000,10000 BENCH_SAMPLES=5 BENCH_CACHE=warm,cold BENCH_TIMEOUT_MS=60000 \

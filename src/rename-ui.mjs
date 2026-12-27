@@ -1,9 +1,9 @@
 import { t, translateError } from './i18n.mjs';
 import { MAX_RECORD_TITLE_LENGTH } from './core.mjs';
 
-// One unobtrusive icon; the editor replaces the title in its existing row.
+// Edit in place in the library, or in a supplied form in the popup.
 // Storage refreshes are deferred until editing ends (see createMenuSafeRender).
-export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='',onOpen}={}) {
+export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='',onOpen,editorForm}={}) {
   const root=doc.createElement('span');
   root.className='inline-title-editor';
   const title=doc.createElement(onOpen?'button':'strong');
@@ -39,6 +39,7 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
   function finish({focus=false,blur=false}={}) {
     if(root.dataset.editing!=='true')return;
     delete root.dataset.editing;
+    if(editorForm)editorForm.hidden=true;
     input.hidden=true;
     input.disabled=false;
     input.setCustomValidity('');
@@ -52,20 +53,32 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
     root.dataset.editing='true';
     input.value=current;
     input.setCustomValidity('');
-    title.hidden=true;pencil.hidden=true;input.hidden=false;
+    if(editorForm)editorForm.hidden=false;
+    title.hidden=!editorForm;pencil.hidden=true;input.hidden=false;
     input.focus({preventScroll:true});input.select();
   }
   pencil.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();startEditing();});
   input.addEventListener('click',event=>event.stopPropagation());
   input.addEventListener('input',()=>input.setCustomValidity(''));
-  input.addEventListener('blur',()=>{if(!busy)finish({blur:true});});
-  input.addEventListener('keydown',async event=>{
+  if(editorForm){
+    editorForm.hidden=true;
+    editorForm.append(input);
+    editorForm.addEventListener('focusout',event=>{
+      if(!busy&&!editorForm.contains(event.relatedTarget))finish({blur:true});
+    });
+    editorForm.addEventListener('submit',event=>{event.preventDefault();save();});
+  }else input.addEventListener('blur',()=>{if(!busy)finish({blur:true});});
+  input.addEventListener('keydown',event=>{
     // Enter during Chinese/Japanese input composition must not commit.
     if(event.isComposing||event.keyCode===229)return;
     if(event.key!=='Enter'&&event.key!=='Escape')return;
     event.preventDefault();event.stopPropagation();
     if(busy)return;
     if(event.key==='Escape'){finish({focus:true});return;}
+    save();
+  });
+  async function save(){
+    if(busy||root.dataset.editing!=='true')return;
     const value=input.value.trim();
     if(!value||value.length>MAX_RECORD_TITLE_LENGTH){
       input.setCustomValidity(t('请输入 1–1024 个字符的标题。'));
@@ -90,7 +103,8 @@ export function createEditableTitle(doc,book,{onSave,onError=()=>{},titleClass='
       busy=false;input.readOnly=false;
       root.removeAttribute('aria-busy');
     }
-  });
-  root.append(title,pencil,input);
+  }
+  root.append(title,pencil);
+  if(!editorForm)root.append(input);
   return root;
 }

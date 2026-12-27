@@ -29,7 +29,7 @@ function recentBooks(books){
   return recent;
 }
 
-function relativeTime(at,now){
+export function relativeTime(at,now){
   const minutes=Math.floor((now-at)/60000);
   if(minutes<1)return t('刚刚');
   const midnight=time=>new Date(time).setHours(0,0,0,0);

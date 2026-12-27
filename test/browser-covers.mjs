@@ -72,6 +72,22 @@ async function waitPopupReady(popup) {
   await popup.locator('#view-add[aria-busy="false"]').waitFor({state:'attached'});
 }
 
+// Run in both a toolbar popup (CDP) and a popup-sized extension page.
+function categoryMenuLayout() {
+  const picker=document.querySelector('#add-category-picker');
+  const content=picker.closest('main').getBoundingClientRect();
+  const menu=picker.querySelector('.category-popover').getBoundingClientRect();
+  const trigger=picker.querySelector('.category-trigger').getBoundingClientRect();
+  const submit=document.querySelector('#add-current').getBoundingClientRect();
+  const footer=picker.querySelector('.category-footer-action');
+  const rect=footer.getBoundingClientRect();
+  return {
+    visible:menu.height>0&&menu.top>=content.top&&menu.bottom<=content.bottom&&menu.left>=content.left&&menu.right<=content.right,
+    above:menu.bottom<=trigger.top&&trigger.bottom<=submit.top,
+    clickable:footer.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))
+  };
+}
+
 try {
   await mkdir(extension);
   for (const path of ['src', 'vendor', '_locales', 'manifest.json']) {
@@ -488,7 +504,7 @@ try {
   await popup.locator('[data-reading-view="finished"]').click();
   const popupRow = popup.locator('.compact-record').filter({hasText:'Article with image'});
   await popupRow.waitFor();
-  await popupRow.locator('summary').click();
+  await popupRow.locator('.record-status-menu summary').click();
   await popupRow.locator('[data-reading-status="reading"]').click();
   await popup.locator('.compact-record').waitFor({state:'detached'});
   await popup.locator('[data-reading-view="reading"]').click();
@@ -763,9 +779,12 @@ try {
   await addPopup.locator('#current-title').filter({hasText:'Plain Article'}).waitFor({timeout:10000});
   assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
   assert.equal(await addPopup.locator('#view-add .primary').count(),1);
-  assert.equal(await addPopup.locator('#add-category-picker .category-trigger #category-label').textContent(),'类别');
+  assert.equal(await addPopup.locator('#add-category-picker .category-trigger #category-label').textContent(),'分类书架');
   assert.equal(await addPopup.locator('header #open-about').count(),0);
-  assert.equal(await addPopup.locator('.current-file-icon .web-cover-art').count(),1);
+  assert.equal(await addPopup.locator('#current-kind').innerText(),'网页');
+  assert.equal(await addPopup.locator('#current-source').innerText(),new URL(origin).hostname);
+  assert.match(await addPopup.locator('#current-file').evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/activity-landscape\.webp/);
+  assert.equal(await addPopup.locator('#add-current').textContent(),'添加到书架');
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#current-file').isVisible(),false);
   await addPopup.locator('#online-url').fill(origin + '/suffixless-pdf');
@@ -773,24 +792,40 @@ try {
   await addPopup.locator('#add-mode-toggle').click();
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
-  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-current:disabled').filter({hasText:'已添加到书架'}).waitFor();
+  await addPopup.locator('#add-category-picker .category-trigger').click();
+  await addPopup.locator('#add-category-picker [data-option-id="'+category.category.id+'"]').click();
+  await addPopup.locator('#add-current').filter({hasText:'移动到所选分类'}).click();
+  await addPopup.locator('#add-current:disabled').filter({hasText:'已添加到书架'}).waitFor();
+  await waitForAsync(addPopup,async ({url,shelfId})=>{
+    const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
+    const matches=books.filter(b=>b.url===url);
+    return matches.length===1&&matches[0].shelfId===shelfId;
+  },{url:origin+'/plain-current',shelfId:category.category.id});
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
   assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-category-picker .category-trigger').click();
-  await addPopup.locator('#add-category-picker .category-option').filter({hasText:'新建类别'}).click();
+  await addPopup.locator('#add-category-picker .category-footer-action[data-option-id="__new_category__"]').click();
   await addPopup.locator('#new-category-name').fill('Compact popup test');
+  await addPopup.locator('#confirm-category').click();
+  await addPopup.locator('#add-category-picker .category-trigger').filter({hasText:'Compact popup test'}).waitFor();
+  const pending=await addPopup.evaluate(async url=>{
+    const {books,shelves}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves']));
+    return {added:books.some(b=>b.url===url),created:shelves.some(c=>c.name==='Compact popup test')};
+  },origin+'/suffixless-pdf');
+  assert.deepEqual(pending,{added:false,created:false});
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])).then(s=>{
     const cat=s.shelves.find(c=>c.name==='Compact popup test');
     return cat && s.books.some(b=>b.url===url && b.kind==='web' && b.shelfId===cat.id);
   }),origin+'/suffixless-pdf');
-  await addPopup.locator('#add-current').filter({hasText:'已添加'}).waitFor();
+  await addPopup.locator('#add-current:disabled').filter({hasText:'已添加到书架'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#link-fields').isVisible(),false);
   await addPopup.close();
   await currentTab.close();
-  console.log('PASS compact add popup: one target, mode switch, automatic URL type and atomic category enrollment');
+  console.log('PASS compact add popup: one target, move without duplication, mode switch, automatic URL type and atomic category enrollment');
   // The full-page add view has only online links and local PDF modes.
   const tabA=await context.newPage();
   await tabA.goto(origin+'/plain-full-a');
@@ -809,6 +844,7 @@ try {
   const linkTrigger=linkPopup.locator('#add-category-picker .category-trigger');
   const linkInput=linkPopup.locator('#online-url');
   const linkSubmit=linkPopup.locator('#add-current');
+  assert.equal(await linkSubmit.textContent(),'添加链接');
   await linkTrigger.click();
   await linkPopup.locator('#add-category-picker [data-option-id="'+category.category.id+'"]').click();
   assert.equal(await linkSubmit.isDisabled(),true);
@@ -825,8 +861,10 @@ try {
   await linkSubmit.filter({hasText:'已添加'}).waitFor();
   await waitForAsync(page,async ({url,shelfId})=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.some(b=>b.url===url&&b.kind==='web'&&b.shelfId===shelfId),{url:origin+'/plain-consecutive-link',shelfId:category.category.id});
   await linkTrigger.click();
-  await linkPopup.locator('#add-category-picker [data-option-id="__new_category__"]').click();
+  await linkPopup.locator('#add-category-picker .category-footer-action[data-option-id="__new_category__"]').click();
   await linkPopup.locator('#new-category-name').fill('Link form category');
+  await linkPopup.locator('#confirm-category').click();
+  await linkTrigger.filter({hasText:'Link form category'}).waitFor();
   await linkInput.fill(origin+'/plain-new-link-category');
   await linkSubmit.click();
   await linkSubmit.filter({hasText:'已添加'}).waitFor();
@@ -907,12 +945,20 @@ try {
   const compact=renamePopup.locator('.compact-record').filter({hasText:'Renamed Full Article'});
   await compact.waitFor();
   const tabCount=await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length);
-  await compact.locator('.title-edit-button').click();
+  await compact.locator('.record-more-menu summary').click();
+  await compact.locator('.record-more-menu [data-menu-action="rename"]').click();
   await compact.locator('.inline-title-input').fill('Popup renamed article');
   await compact.locator('.inline-title-input').press('Enter');
   await compact.locator('.inline-title-input').waitFor({state:'hidden'});
   assert.equal(await renamePopup.evaluate(async()=> (await chrome.tabs.query({})).length),tabCount);
-  await renamePopup.locator('.compact-record').filter({hasText:'Popup renamed article'}).waitFor();
+  const renamedMenu=renamePopup.locator('.compact-record').filter({hasText:'Popup renamed article'}).locator('.record-more-menu');
+  await renamedMenu.locator('summary').click();
+  await renamedMenu.locator('[data-move-category]').click();
+  await renamedMenu.locator('.category-option[data-option-id="reading"]').click();
+  await waitForAsync(page,async id=>{
+    const book=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.get(id));
+    return book?.title==='Popup renamed article'&&book.shelfId==='reading';
+  },before.id);
   await page.locator('#search').fill('Popup renamed article');
   await page.locator('.record-title').filter({hasText:'Popup renamed article'}).waitFor();
   await renamePopup.close(); await tabA.close();
@@ -1014,7 +1060,7 @@ try {
   await page.locator('#exit-settings').click();
   assert.equal(await page.locator('#view-records').isVisible(),true);
   const aboutPopup=await context.newPage();
-  await aboutPopup.setViewportSize({width:420,height:550});
+  await aboutPopup.setViewportSize({width:420,height:512});
   await aboutPopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(aboutPopup);
   assert.ok(await aboutPopup.locator('#expand').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
@@ -1172,17 +1218,21 @@ try {
   const themePopup=await context.newPage();
   await themePopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(themePopup);
-  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 243, 248)');
-  assert.equal(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(121, 82, 200)');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+  await themePopup.locator('#add-mode-toggle').click();
+  await themePopup.locator('#online-url').fill(origin+'/plain-theme');
+  await themePopup.locator('#add-current:enabled').waitFor();
+  await themePopup.waitForFunction(()=>getComputedStyle(document.querySelector('#add-current')).backgroundColor==='rgb(121, 82, 200)');
+  assert.match(await themePopup.locator('#add-current').evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient\(108deg, rgb\(123, 88, 202\), rgb\(103, 69, 184\)\)/);
   await themePopup.locator('[data-view="records"]').click();
   await themePopup.locator('#view-records').waitFor({state:'visible'});
-  assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(240, 234, 251)');
+  assert.equal(await themePopup.locator('.reading-view.active').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 237, 252)');
   // A real settings selection propagates to already-open pages and new documents.
   await themePopup.locator('#open-settings').click();
   await themePopup.locator('#ui-theme .category-trigger').click();
   await themePopup.locator('#ui-theme [data-option-id="dark"]').click();
   await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
-  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(29, 24, 41)');
+  assert.equal(await themePopup.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(36, 33, 46)');
   assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 19, 33)');
   await assertLayeredRecords('dark');
   // Verify the packaged transparent logo composites onto the dark header.
@@ -1225,7 +1275,7 @@ try {
   // No nested document scrollbar; real wheel events reach the entire list
   // at both normal and constrained popup heights, with the header visible.
   const scrollPopup=await context.newPage();
-  await scrollPopup.setViewportSize({width:420,height:550});
+  await scrollPopup.setViewportSize({width:420,height:512});
   await scrollPopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(scrollPopup);
   assert.equal(await scrollPopup.locator('.compact-record').count(),0);
@@ -1234,7 +1284,7 @@ try {
   await scrollPopup.locator('#view-records').waitFor({state:'visible'});
   assert.equal(await scrollPopup.locator('[data-view="records"]').getAttribute('aria-selected'),'true');
   assert.equal(await scrollPopup.locator('#view-add').isVisible(),false);
-  for(const height of [550,360]){
+  for(const height of [512,360]){
     await scrollPopup.setViewportSize({width:420,height});
     await scrollPopup.evaluate(()=>{document.querySelector('main').scrollTop=0;});
     const metrics=await scrollPopup.evaluate(()=>{
@@ -1251,10 +1301,19 @@ try {
     assert.equal(metrics.mainBar,'none');
     assert.equal(metrics.listOverflow,'visible');
     assert.ok(metrics.headerBottom<=metrics.viewport+1,JSON.stringify(metrics));
+    const pinned=()=>scrollPopup.locator('#reading-views, #open-all').evaluateAll(controls=>controls.map(el=>{
+      const rect=el.getBoundingClientRect();
+      if (!el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))) return null;
+      return rect.y;
+    }));
+    const positions=await pinned();
+    assert.equal(positions.length,2);
+    assert.ok(positions.every(Number.isFinite),JSON.stringify(positions));
     await scrollPopup.mouse.move(210,metrics.mainRect.top+Math.min(100,metrics.mainRect.height/2));
     await scrollPopup.mouse.wheel(0,10000);
     await scrollPopup.waitForFunction(()=>{const main=document.querySelector('main');return main.scrollTop>=main.scrollHeight-main.clientHeight-2;});
     assert.equal(await scrollPopup.evaluate(()=>window.scrollY),0);
+    assert.deepEqual(await pinned(),positions);
     assert.ok(await scrollPopup.locator('#open-all').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('main').getBoundingClientRect().bottom+1));
     await scrollPopup.mouse.wheel(0,-10000);
     await scrollPopup.waitForFunction(()=>document.querySelector('main').scrollTop===0);
@@ -1318,7 +1377,7 @@ try {
     assert.fail('Native popup did not settle: '+JSON.stringify(last));
   }
   const nativeMetrics=`(()=>{const main=document.querySelector('main'),header=document.querySelector('header');return {width:innerWidth,height:innerHeight,mainHeight:main.clientHeight,scroll:main.scrollHeight-main.clientHeight,bar:getComputedStyle(main).scrollbarWidth,headerBottom:header.getBoundingClientRect().bottom,title:document.querySelector('#current-title').textContent}})()`;
-  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=300&&m.mainHeight>=150&&m.title==='Plain Article'&&m.headerBottom<=m.height+2);
+  const initial=await nativeWait(nativeMetrics,m=>m.width===420&&m.height===512&&m.mainHeight>=150&&m.title==='Plain Article'&&m.headerBottom<=m.height+2);
   assert.ok(initial.headerBottom<=initial.height+2,JSON.stringify(initial));
   assert.equal(initial.bar,'none');
   // Use a real mouse event against the visible toolbar popup.
@@ -1328,9 +1387,13 @@ try {
     await nativeCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   }
   assert.equal(await nativeEval("document.querySelector('#cover-authorization-dialog').open"),false);
+  await nativeClick('#add-category-picker .category-trigger');
+  await nativeWait("!document.querySelector('#add-category-picker .category-popover').hidden",Boolean);
+  assert.deepEqual(await nativeEval('('+categoryMenuLayout.toString()+')()'),{visible:true,above:true,clickable:true});
+  await nativeClick('#add-category-picker .category-trigger');
   await nativeClick('[data-view="records"]');
-  const expanded=await nativeWait(nativeMetrics,m=>m.width===420&&m.height>=500&&m.scroll>0&&m.headerBottom<=m.height+2);
-  assert.ok(expanded.height<=600&&expanded.headerBottom<=expanded.height+2,JSON.stringify(expanded));
+  const recordsSize=await nativeWait(nativeMetrics,m=>m.width===initial.width&&m.height===initial.height&&m.scroll>0&&m.headerBottom<=m.height+2);
+  assert.equal(recordsSize.mainHeight,initial.mainHeight);
   const wheelPoint=await nativeEval("(()=>{const r=document.querySelector('main').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await nativeCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:10000});
   await nativeWait("document.querySelector('main').scrollTop",v=>v>0);
@@ -1345,10 +1408,11 @@ try {
   await nativeClick('#settings-dialog .about-close');
   await nativeClick('[data-view="add"]');
   await nativeWait("!document.querySelector('#view-add').hidden",Boolean);
+  await nativeWait(nativeMetrics,m=>m.width===initial.width&&m.height===initial.height&&m.mainHeight===initial.mainHeight);
   await client.send('Target.detachFromTarget',{sessionId});
   await client.detach();
   await activePage.close();
-  console.log('PASS native toolbar popup: intrinsic sizing, real mouse clicks and growing records view');
+  console.log('PASS native toolbar popup: equal 420 × 512 tabs and unobstructed category menu');
   // Saving from either interface, on an ungranted origin, is still a real
   // local mutation. No browser permission request should be triggered.
   const noAccess=await context.newPage();
@@ -1415,13 +1479,45 @@ try {
       tracked:true,firstOpenedAt:1,lastOpenedAt:150-i,shelfId:'reading',readingStatus:i===149?'finished':'unread'
     }));
     const coverStatuses=Object.fromEntries(books.map(book=>[book.id,{state:'web-fallback'}]));
-    await store.replace(books,{coverStatuses});
+    const shelves=[{id:'reading',name:'未分类'},...Array.from({length:16},(_,i)=>({id:'shelf-'+i,name:'Shelf '+i}))];
+    await store.replace(books,{coverStatuses,shelves});
   });
   const largePopup=await context.newPage();
-  await largePopup.setViewportSize({width:420,height:550});
+  await largePopup.setViewportSize({width:420,height:512});
   await largePopup.goto('chrome-extension://'+id+'/src/popup.html');
   await waitPopupReady(largePopup);
   assert.equal(await largePopup.locator('.compact-record').count(),0);
+  await largePopup.locator('#add-mode-toggle').click();
+  await largePopup.locator('#online-url').fill(origin+'/plain-must-not-submit');
+  await largePopup.locator('#add-current:enabled').waitFor();
+  await largePopup.locator('#add-form').evaluate(form=>{
+    form.addEventListener('submit',()=>{form.dataset.submitted='true';});
+  });
+  const longPicker=largePopup.locator('#add-category-picker');
+  const choices=longPicker.locator('.category-options');
+  const create=longPicker.locator('.category-footer-action');
+  await longPicker.locator('.category-trigger').click();
+  await create.waitFor();
+  for(const height of [360,512]){
+    await largePopup.setViewportSize({width:420,height});
+    assert.deepEqual(await largePopup.evaluate(categoryMenuLayout),{visible:true,above:true,clickable:true});
+  }
+  const fixed=await create.boundingBox();
+  await choices.hover();
+  await largePopup.mouse.wheel(0,2000);
+  await largePopup.waitForFunction(()=>{
+    const list=document.querySelector('#add-category-picker .category-options');
+    return list.scrollTop>0&&list.scrollTop+list.clientHeight>=list.scrollHeight-2;
+  });
+  assert.deepEqual(await create.boundingBox(),fixed);
+  await choices.locator('[data-option-id="shelf-15"]').click();
+  await longPicker.locator('.category-trigger').filter({hasText:'Shelf 15'}).click();
+  await create.click();
+  await largePopup.locator('#new-category-name').fill('Draft');
+  await largePopup.locator('#new-category-name').press('Enter');
+  await longPicker.locator('.category-trigger').filter({hasText:'Draft'}).waitFor();
+  assert.equal(await largePopup.locator('#add-form').getAttribute('data-submitted'),null);
+  console.log('PASS long category menu: pinned create action, reachable last option and no implicit enrollment');
   await largePopup.locator('[data-view="records"]').click();
   const firstArticle=largePopup.locator('[data-record-id="scroll-0"]');
   const lastArticle=largePopup.locator('[data-record-id="scroll-149"]');

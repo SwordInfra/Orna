@@ -2,16 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-test('popup viewport is bounded and only its main content scrolls without visible scrollbars',async()=>{
+test('both popup tabs use the same fixed viewport with one scrollable content area',async()=>{
   const css=(await readFile('src/styles.css','utf8')).replace(/\/\*[\s\S]*?\*\//g,'');
   const rules=selector=>[...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)].filter(m=>m[1].trim()===selector).map(m=>m[2]).join('\n');
   const root=rules('html:has(> body.popup)');
   assert.match(root,/overflow:\s*hidden/);
   assert.match(root,/width:\s*420px/);
-  assert.match(root,/height:\s*430px/);
+  assert.match(root,/height:\s*512px/);
   assert.doesNotMatch(root,/\b\d+(?:dvh|vh|vw|svh|lvh)\b/);
-  const expanded=rules('html:has(> body.popup #view-records:not([hidden])),\nhtml:has(> body.popup .about-dialog[open])');
-  assert.match(expanded,/height:\s*580px/);
+  assert.doesNotMatch(css,/html:has\(> body\.popup #view-(?:add|records)[^{]*\{[^}]*\bheight:/);
   const popup=rules('.popup');
   assert.match(popup,/width:\s*420px/);
   assert.match(popup,/height:\s*100%/);

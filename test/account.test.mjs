@@ -470,6 +470,8 @@ test('library header ignores late status replies, hides expired badges, and keep
  await new Promise(resolve=>setImmediate(resolve));
  const entry=popup.window.document.querySelector('[data-account-entry]');
  assert.equal(entry.querySelector('.account-entry-label').textContent,'账号');
+ assert.equal(entry.querySelector('.activity-profile').hidden,false);
+ assert.equal(entry.querySelector('.activity-initials').textContent,'JD');
  assert.ok(entry.querySelector('svg'));
  assert.doesNotMatch(entry.textContent,/Jin/);
 });

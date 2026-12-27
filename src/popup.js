@@ -11,19 +11,22 @@ import {initTheme} from './theme.mjs';
 import {createAddQuotaFeedback,installPopupAddFeedback} from './add-quota-feedback.mjs';
 import {installLibraryConsent} from './cloud-consent-ui.mjs';
 import {installAccountEntry} from './account-entry.mjs';
-import { initLocale, t, getLocale, translateError, categoryDisplayName } from './i18n.mjs';
+import { initLocale, t, translateError, categoryDisplayName } from './i18n.mjs';
 import { installCoverAuthorization } from './cover-authorization.mjs';
 import { installAbout, installSettings } from './about.mjs';
 import { createEditableTitle } from './rename-ui.mjs';
 import { filterReadingRecords } from './reading-status.mjs';
 import {createRecordReadActions} from './record-actions.mjs';
-import {pdfPageLabel} from './record-presentation.mjs';
-import { renderReadingViews, createReadingStatusMenu, installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
+import {pdfPageInfo,pdfPageLabel,recordIcon} from './record-presentation.mjs';
+import {homeCover,relativeTime} from './recent-reading.mjs';
+import {createPopupMenus,renderPopupViews,updatePopupProgress} from './popup-record-view.mjs';
+import { installReadingMenuDismiss, createMenuSafeRender } from './reading-status-ui.mjs';
 import { renderWebFallback } from './web-covers.mjs';
 import {cloudReaderKey} from './reader/route.mjs';
 import {describeCurrentTab} from './reader/mime.mjs';
 import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
 const isReaderTab=url=>Boolean(cloudReaderKey(url));
+import {validateCategoryName,assertCategoryUnique} from './category-management.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { addNeedsRefresh, readAddTarget, resolveAddTarget, buildAddAction, NEW_CATEGORY } from './popup-add.mjs';
 import { coverObjectUrl } from './covers.mjs';
@@ -40,11 +43,34 @@ installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
 installCoverAuthorization();
 installReadingMenuDismiss(document);
-const categoryOptions = shelves => [...(shelves.length ? shelves : [{id:'reading',name:'未分类'}]).map(c=>({...c,name:categoryDisplayName(c)})),{id:NEW_CATEGORY,name:t('＋ 新建类别')}];
+const editor = $('#new-category-panel');
+const categoryInput = $('#new-category-name');
+const confirmCategory = $('#confirm-category');
+let pendingName;
+function categoryOptions(shelves) {
+  const options = (shelves.length ? shelves : [{id:'reading',name:'未分类'}])
+    .map(c=>({id:c.id,name:categoryDisplayName(c)}));
+  if (pendingName) options.push({id:NEW_CATEGORY,name:pendingName});
+  return options;
+}
 const picker = createOptionPicker($('#add-category-picker'), {
   options: categoryOptions([]),
-  onSelect() { renderAdd(); if (picker.value === NEW_CATEGORY) $('#new-category-name').focus(); }
+  optionIcon: $('#category-label svg'),
+  footerAction: {label:t('新建分类'),onClick:openCategoryEditor},
+  onSelect(value) {
+    if (value !== NEW_CATEGORY && pendingName) {
+      pendingName = undefined;
+      picker.refresh(categoryOptions(addShelves));
+    }
+    renderAdd();
+  }
 });
+const createCategory = $('#add-category-picker .category-footer-action');
+createCategory.dataset.optionId = NEW_CATEGORY;
+const categoryCount = document.createElement('small');
+createCategory.append(categoryCount);
+createCategory.querySelector('svg').replaceChildren(document.createElementNS('http://www.w3.org/2000/svg','path'));
+createCategory.querySelector('path').setAttribute('d','M5 12h14M12 5v14');
 const categoryTrigger = $('#add-category-picker .category-trigger');
 categoryTrigger.prepend($('#category-label'));
 categoryTrigger.querySelector(':scope > span:nth-child(2)').id = 'popup-category-value';
@@ -54,9 +80,7 @@ let mode = 'current';
 let fileAllowed = false;
 let busy = false;
 let loadVersion = 0;
-let previewVersion = 0;
-let previewUrl;
-let existingIdentity,addQuotaBook=null,addQuotaReason=null;
+let addQuotaBook=null,addQuotaReason=null;
 const popupFeedback=installPopupAddFeedback(document);
 const addQuota=createAddQuotaFeedback(libraryApi,{
   isActive:()=>!$('#view-add').hidden,
@@ -67,63 +91,123 @@ function clearAddFeedback(){addQuota.clear();addQuotaBook=addQuotaReason=null;po
 function targetDescriptor() {
   return mode==='current'?currentTarget:resolveAddTarget({mode,url:$('#online-url').value});
 }
+function openCategoryEditor() {
+  editor.hidden = false;
+  categoryInput.disabled = false;
+  categoryInput.value = '';
+  categoryInput.setCustomValidity('');
+  confirmCategory.disabled = true;
+  renderAdd();
+  categoryInput.focus();
+}
+function closeCategoryEditor() {
+  if (editor.hidden) return;
+  editor.hidden = true;
+  categoryInput.disabled = true;
+  renderAdd();
+}
+function stageCategory() {
+  try {
+    const name = validateCategoryName(categoryInput.value);
+    assertCategoryUnique(addShelves,name);
+    // The category and record are committed together on explicit submission.
+    pendingName = name;
+    picker.refresh(categoryOptions(addShelves));
+    picker.select(NEW_CATEGORY);
+    closeCategoryEditor();
+    categoryTrigger.focus({preventScroll:true});
+  } catch (error) {
+    categoryInput.setCustomValidity(translateError(error));
+    categoryInput.reportValidity();
+  }
+}
+categoryInput.addEventListener('input',()=>{
+  categoryInput.setCustomValidity('');
+  confirmCategory.disabled = !categoryInput.value.trim();
+});
+confirmCategory.addEventListener('click',stageCategory);
+editor.addEventListener('keydown',event=>{
+  if (event.isComposing || event.keyCode===229) return;
+  if (event.key==='Enter') {
+    event.preventDefault();
+    if (!confirmCategory.disabled) stageCategory();
+  } else if (event.key==='Escape') {
+    event.preventDefault();
+    closeCategoryEditor();
+    categoryTrigger.focus({preventScroll:true});
+  }
+});
+categoryTrigger.addEventListener('click',()=>{
+  closeCategoryEditor();
+  if (categoryTrigger.getAttribute('aria-expanded')!=='true') return;
+  const selected = $('#add-category-picker .is-selected');
+  selected?.focus({preventScroll:true});
+  selected?.scrollIntoView({block:'nearest'});
+});
+document.addEventListener('click',event=>{
+  if (!event.target.closest('.compact-category-row')) closeCategoryEditor();
+});
+
+const icons = {
+  mark:$('#add-current svg'), link:$('#add-mode-toggle svg'), folder:$('#category-label svg')
+};
+function setLabel(node,icon,text) {
+  const label = document.createElement('span');
+  label.textContent = text;
+  node.replaceChildren(label);
+  if (icon) node.prepend(icons[icon]?.cloneNode(true) || recordIcon(document,icon,''));
+}
 function renderAdd() {
   const current = mode === 'current';
   const target = targetDescriptor();
-  const alias=current&&isReaderTab(activeTab?.url);
   const existing = current ? currentBook : linkBook;
-  const display = existing || target;
   const creating = picker.value === NEW_CATEGORY;
+  const saved = Boolean(existing && (existing.shelfId || 'reading') === picker.value);
   const fileBlocked = Boolean(target?.url.startsWith('file:') && !fileAllowed);
+  const standalone = current && creating && !target && !existing;
   $('#current-file').hidden = !current;
   $('#link-fields').hidden = current;
   $('#online-url').disabled = current || busy;
   $('#online-url').required = !current;
-  $('#new-category-name').hidden = !creating;
-  $('#new-category-name').disabled = !creating || busy;
-  $('#new-category-name').required = creating;
+  $('#link-hint').textContent = !current && $('#online-url').value && !target
+    ? t('请输入有效的 http 或 https 链接') : t('仅处理你主动提交的链接');
   $('#file-hint').hidden = !current || !fileBlocked;
-  $('#add-mode-toggle').textContent = current ? t('添加其他链接') : t('返回当前页面');
-  $('#add-mode-toggle').classList.toggle('is-return',!current);
+  setLabel($('#add-mode-toggle'),current?'link':'arrowLeft',current?t('添加其他链接'):t('返回当前页面'));
   $('#add-mode-toggle').disabled = busy;
-  $('#add-category-picker .category-trigger').disabled = busy;
+  picker.setDisabled(busy);
+  categoryCount.textContent = t('共 {0} 个分类',addShelves.length);
+  $('#popup-category-value').title = $('#popup-category-value').textContent;
   const button = $('#add-current');
-  button.classList.toggle('is-saved',Boolean(existing && !creating));
-  button.disabled = busy || $('#view-add').ariaBusy === 'true' || Boolean(alias) || fileBlocked || (!target && !(current && creating)) ||
-    (creating && !$('#new-category-name').value.trim()) || Boolean(existing && !creating);
-  button.textContent = busy ? t('正在添加…') : existing && !creating ? t('已添加') :
-    creating && !target ? t('新建类别') : current ? t('添加当前记录') : t('添加链接');
-  if(existing?.id===addQuotaBook&&!creating&&addQuotaReason){
+  button.classList.toggle('is-saved',saved);
+  const disabled = busy || $('#view-add').ariaBusy === 'true' || saved ||
+    fileBlocked || (!target && !standalone && (!existing || creating));
+  button.classList.toggle('editing',!disabled && !editor.hidden);
+  button.disabled = disabled || !editor.hidden;
+  const caption = busy ? t('正在添加…') : saved ? t('已添加到书架') : existing ? t('移动到所选分类') :
+    standalone ? t('新建分类') : current ? t('添加到书架') : t('添加链接');
+  setLabel(button,saved?'check':existing?'folder':current?'mark':'link',caption);
+  if (saved && existing.id===addQuotaBook && addQuotaReason) {
     popupFeedback.render(addQuotaReason);
     message('');
-    button.disabled=true;
-  }else if(button.classList.contains('is-local-only')||addQuotaBook&&addQuotaReason===null){
+  } else if (button.classList.contains('is-local-only') || addQuotaBook && addQuotaReason===null) {
     popupFeedback.clear();
   }
-  const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面不支持收藏'));
+  if (!current) return;
+  const display = existing || target;
+  const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面无法收藏'));
+  $('#current-file').classList.toggle('blocked',!display);
   $('#current-title').textContent = title;
   $('#current-title').title = title;
-  $('#current-source').textContent = display
-    ? (display.url?.startsWith('file:') || display.type==='local' ? t('本地文件') : new URL(display.url||activeTab.url).hostname)
-    : t('可添加其他链接');
+  $('#current-title').classList.toggle('long-title',title.length>10);
+  const local = display?.type==='local' || display?.url?.startsWith('file:');
+  const pdf = display && recordKind(display)==='pdf';
   const kind = $('#current-kind');
-  kind.hidden = !display;
-  kind.textContent = display ? t(recordLabel({...display,type:display.type==='local'||display.url?.startsWith('file:')?'local':'online'})) : '';
-  // Do not fetch a page merely to preview it: use the local design and any cached cover.
-  const cover = $('.current-file-icon');
-  const version = ++previewVersion;
-  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = undefined; }
-  cover.textContent = display ? recordKind(display) === 'pdf' ? 'PDF' : 'WEB' : '—';
-  if (display && recordKind(display) === 'web') renderWebFallback({...display,title},cover);
-  if (existing && current && !$('#view-add').hidden) coverObjectUrl(existing,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(existing.id)}).then(url=>{
-    if (!url) return;
-    if (version !== previewVersion || mode !== 'current' || $('#view-add').hidden) { URL.revokeObjectURL(url); return; }
-    previewUrl = url;
-    const image = document.createElement('img');
-    image.alt = '';
-    image.src = url;
-    cover.replaceChildren(image);
-  }).catch(console.warn);
+  kind.hidden = false;
+  setLabel(kind,!display?'info':pdf?'file':'globe',
+    display ? t(recordLabel({...display,type:local?'local':'online'})) : t('浏览器页面'));
+  const source = !display ? t('试试添加其他链接') : local ? t('本地文件') : new URL(display.url||activeTab.url).hostname;
+  const progress = pdf && existing && pdfPageInfo(existing).total ? ' · '+pdfPageLabel(existing) : '';
+  setLabel($('#current-source'),!display?null:local?'folder':'globe',source+progress);
 }
 let records = [];
 let readingView = 'all';
@@ -132,8 +216,13 @@ const coverUrls = new Map();
 const mountedBooks = new WeakMap();
 let disposeRows;
 const coverAttempts = new Set();
-function date(time) { return new Date(time).toLocaleDateString(getLocale()); }
-function message(value) { $('#add-status').textContent = value; }
+function date(time) { return Number.isFinite(time) && time > 0 ? relativeTime(time, Date.now()) : t('尚未打开'); }
+let messageTimer;
+function message(value) {
+  clearTimeout(messageTimer);
+  $('#add-status').textContent = value;
+  if (value) messageTimer = setTimeout(()=>message(''),2000);
+}
 async function command(type, params = {}) {
   const response = await pageLibrary.send({ namespace: 'weblibrary', type, ...params });
   if (!response?.ok) throw new Error(response?.error || t('操作失败'));
@@ -155,9 +244,13 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
   if (button.getAttribute('aria-selected') === 'true') return;
   document.querySelectorAll('.top-tab').forEach(tab => {
     const selected = tab.dataset.view === view;
+    tab.tabIndex = selected ? 0 : -1;
     tab.classList.toggle('active', selected);
     tab.setAttribute('aria-selected', String(selected));
   });
+  picker.close();
+  closeCategoryEditor();
+  $('main').scrollTop = 0;
   $('#view-add').hidden = view !== 'add';
   $('#view-records').hidden = view !== 'records';
   if (view === 'records') {
@@ -183,6 +276,14 @@ document.querySelectorAll('.top-tab').forEach(button => button.addEventListener(
   load().catch(reportLoadError);
 }));
 
+$('.top-tabs').addEventListener('keydown',event=>{
+  if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  const tab = $('.top-tab:not(.active)');
+  tab.focus();
+  tab.click();
+});
+
 const store = createRecordStore(libraryApi.storage.local);
 let snapshots = createLibrarySnapshotReader(store);
 let currentBook, linkBook, linkVersion = 0, addShelves = [], recordsLoaded = false, refreshedProgress = false;
@@ -192,11 +293,13 @@ let currentBook, linkBook, linkVersion = 0, addShelves = [], recordsLoaded = fal
 function refreshLink() {
   const version = ++linkVersion;
   const target = mode === 'link' && targetDescriptor();
+  const previous = linkBook;
   linkBook = undefined;
   renderAdd();
   if (!target) return;
   store.findTracked(target.url).then(book=>{
     if (version !== linkVersion || busy) return;
+    if (book && (book.id!==previous?.id || book.shelfId!==previous?.shelfId) && !pendingName) picker.select(book.shelfId);
     linkBook = book;
     renderAdd();
   }).catch(error=>{if (version === linkVersion) reportLoadError(error);});
@@ -223,10 +326,10 @@ async function loadAdd(version) {
   currentTarget = target;
   fileAllowed = allowed;
   addShelves = shelves;
+  const changed = existing?.id !== currentBook?.id || existing?.shelfId !== currentBook?.shelfId;
   currentBook = existing;
   picker.refresh(categoryOptions(shelves));
-  if (mode === 'current' && existing && existingIdentity !== existing.id && !busy) picker.select(existing.shelfId);
-  existingIdentity = existing?.id;
+  if (mode === 'current' && existing && changed && !busy && !pendingName) picker.select(existing.shelfId);
   $('#view-add').ariaBusy = 'false';
   if (mode === 'link') refreshLink();
   else renderAdd();
@@ -268,7 +371,10 @@ async function loadRecords(version) {
         !recordListDataChanged({oldValue:previousCovers[id],newValue:nextCovers[id]})) continue;
     releaseCover(row);
     row.querySelector('.cover-mini').replaceWith(createCover(book));
-    row.querySelector('.compact-body small').firstChild.textContent = detailLabel(book);
+    const body = row.querySelector('.compact-body');
+    const caption = body.querySelector('small').firstChild;
+    caption.title = caption.textContent = detailLabel(book);
+    updatePopupProgress(body,book,nextCovers[id]);
   }
   updatePdfCloudIcons(document,rows.map(row=>mountedBooks.get(row)),nextPdf,previousPdf,t,retryScopedPdfStorage);
 }
@@ -319,7 +425,7 @@ function coverFor(book, target) {
 const showRecords = createMenuSafeRender(document, renderRecords);
 function renderRecords() {
   if ($('#view-records').hidden) return;
-  renderReadingViews($('#reading-views'), records, readingView, view => {
+  renderPopupViews($('#reading-views'), records, readingView, view => {
     readingView = view;
     $('main').scrollTop = 0;
     showRecords();
@@ -335,10 +441,15 @@ function renderRecords() {
     const empty = document.createElement('p');
     empty.className = 'empty';
     empty.textContent = records.length ? t('没有符合当前阅读状态的记录。') : t('打开网页或 PDF，然后点击浏览器工具栏中的 Orna 图标添加记录。');
+    empty.prepend(recordIcon(document,'book'));
     list.append(empty);
     return;
   }
-  disposeRows = mountPopupRecords(list, books, createRecordRow, releaseCover);
+  disposeRows = mountPopupRecords(list, books, createRecordRow, row=>{
+    const menu=row.querySelector('.record-more-menu[open]');
+    if(menu)menu.open=false;
+    releaseCover(row);
+  });
 }
 
 function releaseCover(row) {
@@ -349,10 +460,11 @@ function releaseCover(row) {
 }
 
 function createCover(book) {
-  const cover = document.createElement('span');
-  cover.className = 'cover-mini';
-  cover.textContent = recordKind(book) === 'web' ? 'WEB' : 'PDF';
-  if (recordKind(book) === 'web') renderWebFallback(book, cover);
+  const web = recordKind(book) === 'web';
+  const cover = web ? document.createElement('span')
+    : homeCover($('#recent-records'), book, book.id.charCodeAt(book.id.length-1)%6, {});
+  cover.classList.add('cover-mini');
+  if (web) renderWebFallback(book, cover);
   coverFor(book, cover);
   return cover;
 }
@@ -364,7 +476,8 @@ function detailLabel(book) {
     : coverStatus?.state === 'rendering' ? t(' · 封面生成中')
     : coverStatus?.state === 'permission-required' ? t(' · 封面待授权')
     : coverStatus?.state === 'error' ? t(' · 封面失败') : '';
-  let label = `${t(recordLabel(book))} · ${date(book.lastOpenedAt)}${recordKind(book)==='pdf'?' · '+pdfPageLabel(book,coverStatus):''}${coverLabel}`;
+  const page = recordKind(book)==='pdf' ? pdfPageLabel(book,coverStatus)+' · ' : '';
+  let label = page+date(book.lastOpenedAt)+coverLabel;
   if(!book.url&&!cloudStoredLocal(book,pdfStorageStatuses[book.id]))label+=' · '+t('本地源路径不可用');
   return label;
 }
@@ -375,49 +488,52 @@ function createRecordRow(book) {
   const cover = createCover(book);
   const body = document.createElement('span');
   body.className = 'compact-body';
+  const {coverLink,button,open}=createRecordReadActions(document,book,cover,async()=>{
+    try {await command('open-record',{bookId:book.id});}
+    catch(error){reportLoadError(error);}
+  },{compact:true});
+  const editorForm=document.createElement('form');
   const title=createEditableTitle(document,book,{
+    onOpen:open,editorForm,
     onSave:async title=>{
       await command('rename-record',{bookId:book.id,title});
       await load();
     },
-    onError:error=>{
-      const node=$('#reading-status-error');
-      node.hidden=false;
-      node.textContent=translateError(error);
-    }
+    onError:reportLoadError
   });
   const detail = document.createElement('small');
-  detail.textContent = detailLabel(book);
+  const caption = document.createElement('span');
+  caption.title = caption.textContent = detailLabel(book);
+  detail.append(caption);
   const cloudIcon=createPdfCloudIcon(document,book,pdfStorageStatuses[book.id],t,retryScopedPdfStorage);
   if(cloudIcon)detail.append(' ',cloudIcon);
   body.append(title, detail);
-  const {coverLink,button:arrow,open}=createRecordReadActions(document,book,cover,async()=>{
-    try {await command('open-record',{bookId:book.id});}
-    catch(error){const node=$('#reading-status-error');node.hidden=false;node.textContent=translateError(error);}
-  },{compact:true});
-  row.append(coverLink,body,arrow);
-  // Preserve the existing compact row shortcut without opening a record
-  // when interacting with its title editor or cloud retry control.
+  updatePopupProgress(body,book,coverStatuses[book.id]);
+  row.append(coverLink,body);
+  // The cover, title and cloud retry control handle their own clicks.
   row.addEventListener('click',event=>{
-    if(event.target.closest('button,input,.inline-title-editor,.pdf-cloud-icon'))return;
+    if(event.target.closest('button,.pdf-cloud-icon'))return;
     open();
   });
   const wrapper = document.createElement('div');
   wrapper.className = 'compact-record';
   wrapper.dataset.recordId=book.id;
   mountedBooks.set(wrapper,book);
-  const menu = createReadingStatusMenu(document, book, {
+  const menus = createPopupMenus(document,book,{
+    title,button,editorForm,
+    getShelves:()=>store.shelves(),
+    createCategory:name=>command('create-category',{name}),
+    onMove:async shelfId=>{
+      await command('move-book',{bookId:book.id,shelfId});
+      await load();
+    },
     onStatus: async status => {
       await command('set-reading-status', {bookId:book.id, status});
       await load();
     },
-    onError: error => {
-      const node = $('#reading-status-error');
-      node.hidden = false;
-      node.textContent = translateError(error);
-    }
+    onError:reportLoadError
   });
-  wrapper.append(row, menu);
+  wrapper.append(row,...menus);
   return wrapper;
 }
 
@@ -425,9 +541,12 @@ async function add() {
   if (busy) return;
   const target = targetDescriptor();
   const category = picker.value;
-  const name = $('#new-category-name').value.trim();
+  const name = pendingName;
+  const existing = mode === 'current' ? currentBook : linkBook;
   if ($('#add-current').disabled) return;
-  const action = !target && mode === 'current' && category === NEW_CATEGORY
+  const action = existing && category !== NEW_CATEGORY
+    ? {type:'move-book',params:{bookId:existing.id,shelfId:category}}
+    : !target && mode === 'current' && category === NEW_CATEGORY
     ? {type:'create-category',params:{name}}
     : buildAddAction({target,mode,tabId:activeTab?.id,category,name});
   clearAddFeedback();
@@ -443,17 +562,18 @@ async function add() {
     const result = await command(action.type,action.params);
     // Use only the background's committed result. Membership events may
     // arrive before the reply, and must not delay the success feedback.
+    if (result.moved) result.book = {...existing,shelfId:category};
     if (result.book) {
       if (mode === 'current' || (!isReaderTab(activeTab?.url) && findTrackedRecord([result.book],activeTab?.url))) currentBook = result.book;
       if (mode === 'link') linkBook = result.book;
     }
     if (result.category) {
+      pendingName = undefined;
       addShelves.push(result.category);
       picker.refresh(categoryOptions(addShelves));
       picker.select(result.category.id);
-      $('#new-category-name').value = '';
-    }
-    message(result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
+    } else if (result.book) picker.select(result.book.shelfId);
+    message(result.moved ? t('已移动到所选分类') : result.book ? result.added ? t('已添加到我的记录') : result.category ? t('已移至新类别') : t('该记录已存在') : t('类别已创建'));
     if(pageLibrary.signedIn&&result.added&&result.book&&!$('#view-add').hidden){addQuotaBook=result.book.id;addQuota.track(result.book.id,startedAt);}
   } catch (error) { message('');popupFeedback.error(translateError(error)); }
   finally {
@@ -464,18 +584,19 @@ async function add() {
   }
 }
 $('#add-mode-toggle').addEventListener('click',()=>{
+  closeCategoryEditor();
   clearAddFeedback();
   mode = mode === 'current' ? 'link' : 'current';
   message('');
-  if (mode === 'current') {
-    const existing = currentBook;
-    if (existing && picker.value !== NEW_CATEGORY) picker.select(existing.shelfId);
+  if (pendingName) {
+    pendingName = undefined;
+    picker.refresh(categoryOptions(addShelves));
   }
+  picker.select(mode === 'current' && currentBook ? currentBook.shelfId : 'reading');
   refreshLink();
   if (mode === 'link') $('#online-url').focus();
 });
 $('#online-url').addEventListener('input',()=>{ clearAddFeedback();message(''); refreshLink(); });
-$('#new-category-name').addEventListener('input',()=>{ clearAddFeedback();message(''); renderAdd(); });
 $('#add-form').addEventListener('submit',event=>{
   event.preventDefault();
   add().catch(error=>{message('');popupFeedback.error(translateError(error));});
@@ -484,10 +605,6 @@ function refreshAdd(changes) {
   if (addNeedsRefresh(changes, {url:activeTab?.url,shelves:addShelves,existing:currentBook}) ||
       mode === 'link' && addNeedsRefresh(changes, {url:targetDescriptor()?.url,shelves:addShelves,existing:linkBook})) {
     load().catch(reportLoadError);
-  } else if (currentBook && changes.coverStatuses) {
-    const {oldValue,newValue} = changes.coverStatuses;
-    if (recordListDataChanged({oldValue:oldValue?.[currentBook.id],newValue:newValue?.[currentBook.id]}))
-      renderAdd();
   }
 }
 

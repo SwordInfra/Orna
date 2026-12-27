@@ -102,7 +102,7 @@ export async function testCommercialUI({context,control,origin,apiOrigin,fixture
  fixture.flags={quota:'records'};
  assert.equal(await library.locator('#view-add').count(),0);
  assert.equal(await library.locator('.library-consent:not([hidden])').count(),0);
- const popup=await context.newPage();await popup.setViewportSize({width:420,height:430});await popup.goto(url('popup'));
+ const popup=await context.newPage();await popup.setViewportSize({width:420,height:512});await popup.goto(url('popup'));
  await popup.locator('#add-mode-toggle').waitFor();await popup.locator('#add-mode-toggle').click();
  await popup.locator('#online-url').fill(apiOrigin+'/popup-quota.pdf');await popup.locator('#add-current').click();
  await popup.locator('#add-current.is-local-only').waitFor({timeout:45000});

@@ -1,0 +1,45 @@
+{
+  "version": "1.0.111",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "The toolbar popup stays the same size when you switch tabs. See covers and reading progress, then pick up where you left off.",
+        "Choose another category for a saved item to move it directly from the popup."
+      ],
+      "fixes": [
+        "The category list opens above the selector and scrolls independently, keeping the Add button clear."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "插件弹窗的两个页签保持同一高度。在「我的记录」中查看封面和阅读进度，点击即可续读。",
+        "已收藏的内容可直接在弹窗中移动到其他分类。"
+      ],
+      "fixes": [
+        "分类列表向上展开，分类较多时可独立滚动，选项和添加按钮始终互不遮挡。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "擴充功能彈出視窗的兩個分頁維持相同高度。在「我的記錄」查看封面與閱讀進度，點選即可繼續閱讀。",
+        "已收藏的內容可直接在彈出視窗中移至其他分類。"
+      ],
+      "fixes": [
+        "分類清單向上展開，分類較多時可獨立捲動，選項和新增按鈕不會互相遮擋。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "ツールバーのポップアップでタブを切り替えても高さが変わりません。「マイレコード」で表紙と読書の進捗を確認し、クリックして続きから読めます。",
+        "保存済みの項目をポップアップから別のカテゴリーに移動できます。"
+      ],
+      "fixes": [
+        "カテゴリー一覧が上に開き、項目が多くても追加ボタンと重ならずにスクロールできます。"
+      ]
+    }
+  }
+}

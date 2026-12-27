@@ -6,7 +6,7 @@
 - **Shared PDF reader** — Chrome and Edge both use [Orna Reader](orna-reader.md). A supported browser sends top-level PDFs to the extension while retaining the original address. Embedded PDFs stay under browser control.
 - **PDF privacy** — An unsaved document is rendered locally. Only explicitly saved documents can receive library progress, thumbnails and cloud storage. Uploading a PDF requires the relevant storage setting and account access.
 - **Unified terminology**: the UI calls these organizational units **类别** (categories); older `shelves`/`shelfId` storage fields remain for backwards compatibility.
-- **Popup enrollment and library management**: add records in the toolbar popup; the full library opens `我的记录`. Recently Browsed is deliberately out of scope.
+- **Popup enrollment and library management**: add records in the toolbar popup. The full library opens Reading Activity for signed-in readers and My Records for guests.
 
 ## Shared browser architecture
 
@@ -33,7 +33,7 @@ Both local-only and cloud-enabled reading use the same durable local record stor
 - `src/background.js`: serialized metadata commands (`enroll-current`, `enroll-link`, legacy `enroll-online`, `create-category`, `create-category-and-enroll`, `move-book`, `remove-book`), tab navigation events for already-enrolled items, and approximate foreground reading-time sampling. **Create category + enroll** performs validation first and persists both the new category and the correctly assigned record with one storage write, avoiding the prior two-step race.
 - `src/core.mjs`: pure URL normalization, enrollment and counting logic, tested independently.
 - `src/categories.mjs`: shared custom category dropdown with inline category creation and automatic selection in both the popup and full management page.
-- `src/popup.html`/`popup.js`: two tabs, deliberate Add Current Record button, category picker, manual online URL entry, and compact records list.
+- `src/popup.html`/`popup.js`: two fixed-size [toolbar tabs](record-views.md#toolbar-popup) for saving the current page or a pasted link and managing recent records. The category menu shares the space above the selector with the preview.
 - `src/library.html`/`library.js`: two tabs, opened-page list, manual online entry, category-grouped row layout, source filtering, search, reassignment, Continue Reading, removal, and cover rendering.
 - `src/covers.mjs`, `src/offscreen.html`, `src/offscreen.js` and `vendor/pdf*.mjs`: background-driven first-page JPEG thumbnail rendering in an isolated offscreen extension document, with IndexedDB cache. Thumbnail generation runs independently of Reader.
 - The service worker schedules a PDF cover after explicit PDF enrollment and when a previously denied host permission is granted. Offscreen rendering is independent of popup lifespan and runs serially. It records `coverStatuses` (permission-required / rendering / ready / error), which the My Records UI observes. IndexedDB writes resolve only when the transaction commits.
