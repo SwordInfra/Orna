@@ -74,9 +74,11 @@ export function installReadingActivity(root,{loadSummary,onCloudChange}={}){
     if(!activeAnchor)return;
     if(!activeAnchor.isConnected){hideTooltip();return;}
     const rect=activeAnchor.getBoundingClientRect(),view=doc.defaultView,tip=tooltip.getBoundingClientRect();
-    if(rect.width&&rect.height&&(rect.bottom<=0||rect.top>=view.innerHeight||rect.right<=0||rect.left>=view.innerWidth)){hideTooltip();return;}
+    const pane=root.getBoundingClientRect();
+    const start=Math.max(0,pane.top),end=Math.min(view.innerHeight,pane.bottom);
+    if(rect.width&&rect.height&&(rect.bottom<=start||rect.top>=end||rect.right<=0||rect.left>=view.innerWidth)){hideTooltip();return;}
     const left=Math.max(8,Math.min(rect.left+(rect.width-tip.width)/2,view.innerWidth-tip.width-8));
-    const top=rect.top-tip.height-8>=8?rect.top-tip.height-8:rect.bottom+8;
+    const top=rect.top-tip.height-8>=start+8?rect.top-tip.height-8:rect.bottom+8;
     tooltip.style.left=left+'px';tooltip.style.top=top+'px';
   }
   function showTooltip(anchor,label){

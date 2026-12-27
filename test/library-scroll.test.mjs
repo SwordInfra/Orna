@@ -26,6 +26,7 @@ test('record view keeps sidebar navigation and all filters outside the scrolling
   assert.equal(doc.querySelector('#view-add .page-intro'),null);
   for(const selector of ['#records','#pagination','#records-status']) assert.ok(scroll.querySelector(selector),selector);
   assert.equal(scroll.getAttribute('tabindex'),'0');
+  assert.equal(doc.querySelector('#view-activity').tabIndex,0);
   assert.equal(doc.querySelector('#view-add'),null);
   const css=await readFile('src/styles.css','utf8');
   assert.match(css,/\.library-tabs\s*\{[^}]*flex-direction:\s*column/);

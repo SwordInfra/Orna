@@ -108,8 +108,10 @@ async function command(type, params = {}) {
   return response;
 }
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
+const openingHomeBooks=new Set();
 function renderHome(){
   const options={
+    opening:openingHomeBooks,
     coverArt:new Map(),
     coverStatuses:state.coverStatuses,
     loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),

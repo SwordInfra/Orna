@@ -81,7 +81,7 @@ export function renderRecentReading(root,books,options={}){
 }
 
 export function renderHomeBooks(root,entries,options){
-  const {coverStatuses={},onOpen,onError,now=Date.now()}=options;
+  const {coverStatuses={},opening=new Set(),onOpen,onError,now=Date.now()}=options;
   const doc=root.ownerDocument;
   function span(className,text){
     const node=doc.createElement('span');
@@ -106,11 +106,12 @@ export function renderHomeBooks(root,entries,options){
     button.title=[title,label].filter(Boolean).join(' · ');
     button.setAttribute('aria-label',t('继续阅读')+' · '+button.title);
     button.onclick=async()=>{
-      if(button.disabled||!button.isConnected)return;
+      if(button.disabled||!button.isConnected||opening.has(book.id))return;
+      opening.add(book.id);
       button.disabled=true;
       try{await onOpen(book);}
       catch(error){if(button.isConnected)onError(t('无法打开文件：{0}',translateError(error)));}
-      finally{button.disabled=false;}
+      finally{opening.delete(book.id);button.disabled=false;}
     };
 
     if(lead){
@@ -130,21 +131,26 @@ export function renderHomeBooks(root,entries,options){
       }
       button.append(cta);
     }else{
-      const art=[3,0,5,4][at===undefined?index:index-1];
+      // An open shelf can refresh without rendering its stack first.
+      const art=at===undefined&&cover?Number(cover.dataset.art):[3,0,5,4][at===undefined?index:index-1];
       cover=homeCover(root,book,art,options,cover);
       const detail=span('o-book-detail');
       if(at===undefined){
         const state=getReadingStatus(book);
         detail.textContent=state==='finished'?t('已读完'):state==='unread'?t('待读'):percent||label||t(READING_LABELS[state]);
       }else{
-        detail.textContent=relativeTime(at,now);
+        detail.append(span('o-book-time',relativeTime(at,now)));
         const caption=book.readingStatus==='finished'?t('已读完'):percent||label;
-        if(caption)detail.append(doc.createElement('i'),caption);
+        if(caption)detail.append(doc.createElement('i'),span('o-book-progress',caption));
       }
       button.append(cover,span('o-book-name',title),detail);
     }
     return button;
   });
   if(!buttons.length)root.replaceChildren(span('o-empty',t('还没有最近阅读的记录。')));
-  else if(buttons.length!==root.children.length||buttons.some((button,i)=>button!==root.children[i]))root.replaceChildren(...buttons);
+  else if(buttons.length!==root.children.length||buttons.some((button,i)=>button!==root.children[i])){
+    const focused=doc.activeElement;
+    root.replaceChildren(...buttons);
+    if(buttons.includes(focused))focused.focus({preventScroll:true});
+  }
 }
