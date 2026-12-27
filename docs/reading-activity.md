@@ -18,9 +18,23 @@ a fresh evidence window. Only the account totals keep growing.
 
 Account-owned `readingSummary:<period>` metadata stores only `seconds` and `activeDays` per day, ISO week, month, year and ALL. Each tick incrementally updates its affected summaries in the same serialized library mutation as existing reading-status evidence. First nonzero activity on a date increments the active-day count once in each containing period. A tick crossing local midnight updates both days. No device or document dimension, open count, recent-record list, or per-document history is stored. Deleting a record does not erase global activity; resetting a record's reading status does not change activity already accrued. Existing record duration remains internal evidence for the 30-second reading-status threshold, no longer a displayed statistic. Legacy open count values are ignored (no migration).
 
+## Library home and recent reading
+
+Signed-in users open the full library on Reading Activity. Guests open My records. Direct links to My records and Settings still reach their targets.
+
+**Recently read** selects up to four saved records from the active library, independently of the selected statistics period and record filters. `recentReadingAt` uses the later of a qualifying open and an observed PDF page operation. Enrollment sets the initial open time, so that timestamp alone does not qualify. A later open, reading time or progress beyond page one establishes reading evidence. Renaming a record, generating a thumbnail or pulling a sync update does not advance its reading time.
+
+The first item offers **Continue reading**. The other covers open their records through the same action. An existing tab keeps its position. When opening a new PDF tab, Orna uses the saved page if available. **View all** opens My records.
+
 ## Bounded dashboard reads
 
-The page fetches the selected period and ALL rows, up to 366 current-year day rows and 12 monthly trend rows (or up to seven additional daily rows for a cross-year ISO week). No historical record reads or summation of historical events. Metrics: selected time, active days, average per active day, cumulative time. The annual calendar remains visible across period changes; weeks start Monday. Dates are attributed in the local timezone at collection and never reassigned.
+The overview defaults to the current month. The week starts on Monday. Time and active days come from the selected precomputed period. Book counts use the current library snapshot, so the dashboard needs no additional record query or per-document activity log.
+
+- **Books read** counts saved records with Reading or Finished status and evidence of reading or completion during the selected period. A record counts once even if reopened.
+- **Finished** counts records currently marked Finished with a completion time in the period. For a synced record without a local completion time, Orna uses the reading status change time.
+- Removing a record or marking it Unread can change both counts. Reading time and active days remain intact.
+
+The yearly calendar uses up to 366 daily summaries and splits into two halves on narrow screens. The trend covers the last 30 days, including days in the previous year when needed. Its daily average includes days with no reading. The page reads those dates, the selected period and the all-time summary from local storage. Switching the period leaves both date ranges unchanged. Each day uses the local date recorded at collection.
 
 ## Cloud synchronization
 

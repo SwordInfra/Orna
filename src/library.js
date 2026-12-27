@@ -1,5 +1,6 @@
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
 import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
+import {recentReadingAt,renderRecentReading} from './recent-reading.mjs';
 import {createPageLibrary,createViewRefresh} from './page-library.mjs';
 import {installCrxUpdateUI,showUpdateSuccess} from './crx-update-ui.mjs';
 import {createRecordStore,createLibrarySnapshotReader,recordChanges} from './record-store.mjs';
@@ -43,12 +44,17 @@ const addToast = createToast(document);
 $('#open-settings').addEventListener('click', () => show('settings'));
 const settingsPage = installSettings(document, language, pageLibrary.send, {storageEvents:libraryApi.storage.onChanged,inline:true,theme});
 const settingsNavigation = installSettingsNavigation(document);
-let recordsScrollTop=0;
+let recordsScrollTop=0,settingsReturn=pageLibrary.signedIn?'activity':'records';
+$('#activity-settings').addEventListener('click',()=>$('#open-settings').click());
+$('#activity-about').addEventListener('click',()=>$('#open-about').click());
+$('#activity-theme').addEventListener('click',()=>{
+  theme.select(document.documentElement.dataset.theme==='dark'?'light':'dark').catch(error=>addToast.error(translateError(error)));
+});
 $('#exit-settings').addEventListener('click',event=>{
   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
   event.preventDefault();
-  show('records');
-  $('#open-settings').focus({preventScroll:true});
+  show(settingsReturn);
+  $(settingsReturn==='activity'?'#activity-settings':'#open-settings').focus({preventScroll:true});
 });
 installAbout(document, chrome.runtime.getManifest());
 installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
@@ -57,14 +63,23 @@ const coverAuthorization = installCoverAuthorization();
 
 installReadingMenuDismiss(document);
 const state = {
-  view: 'records', readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
+  view: null, recentOrder: false, readingView: 'all', page: 1, category: 'all', source: 'all', search: '',
   categories: [], records: [], coverStatuses: {}, pdfStorageStatuses: {}
 };
 const activityAvailable=configureReadingActivityTab($('[data-view=activity]'),pageLibrary.signedIn);
-const activityView=activityAvailable?installReadingActivity($('#view-activity'),{loadSummary:async(period,now)=>{
-  const value=await readReadingActivity(libraryApi.storage.local,period,now);
-  await pageLibrary.assertActive();return value;
-}}):null;
+const activityView=activityAvailable?installReadingActivity($('#view-activity'),{
+  async loadSummary(period,now){
+    const value=await readReadingActivity(libraryApi.storage.local,period,now);
+    await pageLibrary.assertActive();
+    return value;
+  },
+  onCloudChange(status){
+    const sync=$('#activity-sync');
+    sync.hidden=false;
+    sync.querySelector('span').textContent=t(status==='synced'?'已同步':'待同步');
+    sync.querySelector('.sync-check').style.display=status==='synced'?'':'none';
+  }
+}):null;
 const recordView=installRecordView($('#record-view-switch'),window.localStorage,()=>{
   state.page=1;
   resetRecordScroll();
@@ -91,12 +106,23 @@ async function command(type, params = {}) {
   return response;
 }
 function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
+function renderHome(){
+  renderRecentReading($('#activity-recent'),state.records,{
+    coverStatuses:state.coverStatuses,
+    loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),
+    onOpen:book=>command('open-record',{bookId:book.id}),
+    onError:message=>addToast.error(message)
+  });
+  void activityView.refresh(state.records);
+}
 function show(view) {
   if(view==='activity'&&!activityAvailable)return;
   const enteringSettings=view==='settings'&&state.view!=='settings';
   const previousView=state.view;
   if (previousView==='records'&&view!=='records') recordsScrollTop=$('#records-scroll').scrollTop;
   state.view = view;
+  document.body.classList.toggle('reading-home',view==='activity');
+  document.title=t(view==='activity'?'Orna · 阅读足迹':'Orna · 我的记录');
   document.querySelectorAll('.top-tab').forEach(button => {
     const active = button.dataset.view === view;
     button.classList.toggle('active', active);
@@ -104,20 +130,43 @@ function show(view) {
   });
   $('#view-records').hidden = view !== 'records';
   $('#view-activity').hidden = view !== 'activity';
-  if(view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}
+  if(view==='activity'){
+    if(loaded)renderHome();
+    void command('refresh-reading-activity').catch(()=>{});
+  }
   $('#view-settings').hidden = view !== 'settings';
   $('.library-tabs').hidden = view === 'settings';
   $('#settings-nav').hidden = view !== 'settings';
   $('#exit-settings').hidden = view !== 'settings';
   $('.library-about-entry').hidden = view === 'settings';
-  if (view==='records'&&previousView!=='records') $('#records-scroll').scrollTop=recordsScrollTop;
-  if (enteringSettings) settingsNavigation.reset();
+  if(view==='records'&&previousView!=='records'&&loaded){
+    render();
+    $('#records-scroll').scrollTop=recordsScrollTop;
+  }
+  if(enteringSettings){
+    settingsReturn=previousView||settingsReturn;
+    $('#exit-settings').href=settingsReturn==='activity'?'library.html':'library.html#records';
+    $('#exit-settings span').textContent=t(settingsReturn==='activity'?'阅读足迹':'我的记录');
+    settingsNavigation.reset();
+  }
   $('#open-settings').setAttribute('aria-pressed',String(view==='settings'));
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
-  if (view === 'settings') window.history.replaceState(null,'',window.location.pathname+window.location.search+'#settings');
-  else if (window.location.hash === '#settings') window.history.replaceState(null,'',window.location.pathname+window.location.search);
+  const hash=view==='settings'?'#settings':view==='records'&&(activityAvailable||window.location.hash==='#records')?'#records':'';
+  if(window.location.hash!==hash)window.history.replaceState(null,'',window.location.pathname+window.location.search+hash);
 }
-document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => {
+  if(button.dataset.view===state.view)return;
+  if(button.dataset.view==='records')state.recentOrder=false;
+  show(button.dataset.view);
+}));
+$('#activity-all').addEventListener('click',()=>{
+  Object.assign(state,{recentOrder:true,readingView:'all',page:1,category:'all',source:'all',search:''});
+  categoryFilter.select('all');
+  sourcePicker.select('all');
+  $('#search').value='';
+  recordsScrollTop=0;
+  show('records');
+});
 const categoryFilter = createOptionPicker($('#category-filter'), {
   options: [{id:'all', name:t('全部类别')}],
   footerAction: {label:t('管理类别'), onClick:()=>categoryManager.open($('#category-filter .category-trigger'))},
@@ -172,7 +221,8 @@ async function load(full=true) {
   state.cloudMode=data.ornaCloudProgressV1?.mode;
   state.pdfStorageStatuses=pdfStatuses||{};
   categoryManager.refresh();
-  render();
+  if(state.view==='activity')renderHome();
+  else if(state.view==='records')render();
 }
 $('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
 
@@ -212,7 +262,7 @@ function renderRecords() {
     $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
   });
   const grid=recordView.value==='grid';
-  const result = paginateRecords(filterReadingRecords(state.records, state), state.page,grid?CARD_PAGE_SIZE:undefined);
+  const result = paginateRecords(filterReadingRecords(state.records, state), state.page,grid?CARD_PAGE_SIZE:undefined,state.recentOrder?recentReadingAt:undefined);
   if (state.page !== result.page) resetRecordScroll();
   state.page = result.page;
   renderPagination($('#pagination'), result, page => {
@@ -450,7 +500,13 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
 load().catch(console.error);
 
 command('refresh-cloud-progress').catch(()=>{});
-window.addEventListener('focus',()=>{command('refresh-cloud-progress').catch(()=>{});if(state.view==='activity'){void activityView.refresh();void command('refresh-reading-activity').catch(()=>{});}});
+window.addEventListener('focus',()=>{
+  void command('refresh-cloud-progress').catch(()=>{});
+  if(state.view==='activity'){
+    if(loaded)renderHome();
+    void command('refresh-reading-activity').catch(()=>{});
+  }
+});
 
 // Consume the Account return route, including when reusing an existing tab.
 function handleAccountReturn(){
@@ -463,10 +519,8 @@ function handleAccountReturn(){
     }
     return;
   }
-  if(hash!=='#records'&&hash!=='#signed-in')return;
-  show('records');
+  show(activityAvailable&&hash!=='#records'?'activity':'records');
   if(hash==='#signed-in')addToast.success(t('登录成功'));
-  window.history.replaceState(null,'',window.location.pathname+window.location.search);
 }
 window.addEventListener('hashchange',handleAccountReturn);
 handleAccountReturn();

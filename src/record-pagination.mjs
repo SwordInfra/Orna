@@ -1,8 +1,9 @@
 import { t } from './i18n.mjs';
 export const PAGE_SIZE = 10;
 
-export function paginateRecords(records, requestedPage = 1, pageSize = PAGE_SIZE) {
+export function paginateRecords(records, requestedPage = 1, pageSize = PAGE_SIZE, rank) {
   const ordered = [...records].sort((a,b) =>
+    (rank ? rank(b) - rank(a) : 0) ||
     (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
     (b.firstOpenedAt || 0) - (a.firstOpenedAt || 0) ||
     String(a.id).localeCompare(String(b.id)));

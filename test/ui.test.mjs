@@ -9,7 +9,7 @@ test('popup exposes enrollment while library exposes records and activity', asyn
     const html = await readFile(path, 'utf-8');
     const dom = new JSDOM(html);
     const tabs = [...dom.window.document.querySelectorAll('.top-tabs .top-tab')].map(tab => tab.textContent.trim());
-    assert.deepEqual(tabs, path.includes('popup')?['添加记录','我的记录']:['我的记录','阅读足迹'], path);
+    assert.deepEqual(tabs, path.includes('popup')?['添加记录','我的记录']:['阅读足迹','我的记录'], path);
     assert.equal(html.includes('最近浏览'), false, path);
     assert.equal(html.includes('在线 PDF 尚未加入书架'), false, path);
   }
@@ -202,4 +202,17 @@ test('option picker can refresh dynamic categories and preserve a valid selectio
     assert.equal(picker.value,'all');
     picker.destroy();
   } finally { delete globalThis.document; }
+});
+
+test('library starts with a gated activity home above the period and calendar controls',async()=>{
+  const doc=new JSDOM(await readFile('src/library.html','utf8')).window.document;
+  const root=doc.querySelector('#view-activity');
+  assert.equal(doc.querySelector('.library-tabs .top-tab').dataset.view,'activity');
+  assert.ok(doc.querySelector('[data-view=activity]').hidden);
+  assert.ok(doc.querySelector('#view-records').hidden);
+  assert.ok(root.hidden);
+  assert.equal(root.querySelector('#activity-all').textContent.trim(),'查看全部');
+  assert.deepEqual([...root.querySelectorAll('h2,h3')].map(h=>h.textContent),['最近阅读','阅读概览','阅读日历','阅读时长趋势']);
+  assert.ok(root.querySelector('#activity-recent').compareDocumentPosition(root.querySelector('#activity-periods'))&4);
+  for(const id of ['activity-average','activity-theme','activity-sync','activity-settings','activity-about'])assert.ok(doc.getElementById(id),id);
 });

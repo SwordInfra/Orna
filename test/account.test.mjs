@@ -365,3 +365,111 @@ test('admission denial persists across worker restarts and cannot block a differ
  await restarted.heartbeat();await restarted.maintain();
  assert.deepEqual(x.local.books,[{id:'original'}]);
 });
+
+test('library header receives the cached name without email, tokens or a foreground network request',async()=>{
+ const f=fixture();
+ f.local[ACCOUNT_KEY]={token,user,expiresAt:Date.now()+360000};
+ const client=createAccountClient(f.browser,async()=>assert.fail('display should use the cache'));
+ assert.deepEqual(await client.localStatus(),{state:'signed-in',displayName:'Reader'});
+ delete f.local[ACCOUNT_KEY];
+ assert.deepEqual(await client.localStatus(),{state:'signed-out'});
+});
+
+test('library status never falls back to credentials, email addresses or an unverified plan',async()=>{
+ const x=fixture(),client=createAccountClient(x.browser,async()=>assert.fail('cache only'));
+ for(const name of ['',user.email,'Reader <'+user.email+'>',token]){
+  x.local[ACCOUNT_KEY]={token,expiresAt:Date.now()+360000,user:{...user,name},effective_plan:'pro'};
+  assert.deepEqual(await client.localStatus(),{state:'signed-in'});
+ }
+});
+
+test('the library badge comes only from the current session’s confirmed, unexpired paid plan',async t=>{
+ const now=Date.now();
+ t.mock.timers.enable({apis:['Date'],now});
+ const x=fixture(),saved={token,expiresAt:now+3600000,user,scope:'device:a'};
+ x.local[ACCOUNT_KEY]=saved;
+ let calls=0,plan='plus',endsAt=now+60000,enabled=true;
+ const client=createAccountClient(x.browser,async url=>{
+   calls++;
+   if(url.endsWith('/config'))return Response.json({enabled});
+   if(url.endsWith('/logout'))return Response.json({ok:true});
+   assert.ok(url.endsWith('/trial'));
+   return Response.json({schema_version:1,eligible:false,effective_plan:plan,source:plan==='free'?'free':'subscription',
+     subscription:{period_end_at:endsAt},trial:{status:'expired'}});
+ });
+ const bare={state:'signed-in',displayName:user.name};
+ await client.billingStatus(user.id);
+ const restarted=createAccountClient(x.browser,async()=>assert.fail('cache only'));
+ assert.deepEqual(await restarted.localStatus(),{...bare,plan:'plus',planExpiresAt:endsAt});
+ assert.doesNotMatch(JSON.stringify(x.session),new RegExp(token+'|'+user.email));
+ x.local[ACCOUNT_KEY]={...saved,user:{...user,id:'other'}};
+ assert.deepEqual(await restarted.localStatus(),bare);
+ x.local[ACCOUNT_KEY]={...saved,scope:'device:b'};
+ assert.deepEqual(await restarted.localStatus(),bare);
+ x.local[ACCOUNT_KEY]=saved;
+ t.mock.timers.tick(60000);
+ assert.deepEqual(await restarted.localStatus(),bare);
+ assert.equal(calls,2);
+ plan='pro';endsAt=now+120000;
+ await client.billingStatus(user.id);
+ assert.equal((await client.localStatus()).plan,'pro');
+ plan='free';
+ await client.billingStatus(user.id);
+ assert.deepEqual(await client.localStatus(),bare);
+ plan='pro';
+ await client.billingStatus(user.id);
+ enabled=false;
+ await client.billingStatus(user.id);
+ assert.deepEqual(await client.localStatus(),bare);
+ enabled=true;
+ await client.billingStatus(user.id);
+ assert.equal((await client.localStatus()).plan,'pro');
+ await client.signOut();
+ assert.deepEqual(x.session,{});
+});
+
+test('library header ignores late status replies, hides expired badges, and keeps the popup caption unchanged',async t=>{
+ const [{JSDOM},{installAccountEntry},{readFile}]=await Promise.all([import('jsdom'),import('../src/account-entry.mjs'),import('node:fs/promises')]);
+ const dom=new JSDOM(await readFile(new URL('../src/library.html',import.meta.url),'utf8'));
+ const popup=new JSDOM(await readFile(new URL('../src/popup.html',import.meta.url),'utf8'));
+ t.after(()=>{dom.window.close();popup.window.close();});
+ const {document}=dom.window;
+ const profile=document.querySelector('.activity-profile'),badge=profile.querySelector('.activity-plan');
+ const now=Date.now();
+ t.mock.timers.enable({apis:['Date','setTimeout'],now});
+ let listener,resolveOld;
+ const browser={runtime:{sendMessage:async message=>{
+   assert.equal(message.type,'local-status');
+   return new Promise(resolve=>{resolveOld=resolve;});
+ }},storage:{onChanged:{addListener:fn=>{listener=fn;}}}};
+ installAccountEntry(document,browser);
+ let result={state:'signed-in',displayName:'Jin Deng',plan:'pro',planExpiresAt:now+250};
+ browser.runtime.sendMessage=async()=>result;
+ const update=async()=>{listener({swordlabAccountCredential:{}},'local');await new Promise(resolve=>setImmediate(resolve));};
+ await update();
+ resolveOld({state:'signed-in',displayName:'Former'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(profile.hidden,false);
+ assert.equal(profile.querySelector('strong').textContent,'Jin Deng');
+ assert.equal(profile.querySelector('.activity-initials').textContent,'JD');
+ assert.equal(badge.hidden,false);
+ assert.equal(badge.textContent,'PRO');
+ t.mock.timers.tick(251);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(badge.hidden,true);
+ result={state:'signed-in',displayName:'读者',plan:'plus',planExpiresAt:now+50000};
+ await update();
+ assert.equal(profile.querySelector('.activity-initials').textContent,'读');
+ assert.equal(badge.textContent,'PLUS');
+ result={state:'signed-out'};
+ await update();
+ assert.equal(profile.hidden,true);
+ assert.equal(profile.textContent,'');
+ result={state:'signed-in',displayName:'Jin Deng'};
+ installAccountEntry(popup.window.document,browser);
+ await new Promise(resolve=>setImmediate(resolve));
+ const entry=popup.window.document.querySelector('[data-account-entry]');
+ assert.equal(entry.querySelector('.account-entry-label').textContent,'账号');
+ assert.ok(entry.querySelector('svg'));
+ assert.doesNotMatch(entry.textContent,/Jin/);
+});

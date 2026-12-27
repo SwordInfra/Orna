@@ -11,7 +11,10 @@ export async function setFixtureCredential(page,credential){
     await page.close();
     await control.evaluate(c=>chrome.storage.local.set({swordlabAccountCredential:c}),credential);
     const next=await context.newPage();
-    await next.goto(url);
+    // Signed-in library tabs now open Reading Activity by default. The
+    // fixtures using this helper exercise the full record list.
+    extension.hash='records';
+    await next.goto(extension.href);
     await next.waitForSelector('#category-filter .category-trigger');
     return next;
   }finally{await control.close();}

@@ -101,11 +101,13 @@ export async function readReadingActivity(storage,period,now=Date.now()){
   const selectedPeriod=periodsForDay(readingDate(today))[{week:1,month:2,year:3}[period]];
   const trendPeriods=recentDays(today);
   const meta=await storage.get(READING_SYNC_KEY);
-  const synced=meta[READING_SYNC_KEY]?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
+  const sync=meta[READING_SYNC_KEY];
+  const hasPending=sync?.viewDate!==readingDate(today)||!!sync.flight||Object.keys(sync.pending??{}).length>0;
+  const synced=sync?.viewDate?.slice(0,4)===readingDate(today).slice(0,4);
   const keyFor=synced?cloudActivityKey:activityKey;
   const keys=[...new Set([...annualDays,...trendPeriods,selectedPeriod,'ALL'])].map(keyFor);
   const values=await storage.get(keys),summary=values[keyFor(selectedPeriod)]??empty();
   const project=date=>({date,seconds:values[keyFor(date)]?.seconds||0});
   return {...summary,first:readingDate(first),last:readingDate(today),days:annualDays.map(project),
-    trend:trendPeriods.map(project),totalSeconds:values[keyFor('ALL')]?.seconds||0,cloud:synced?'synced':'pending'};
+    trend:trendPeriods.map(project),totalSeconds:values[keyFor('ALL')]?.seconds||0,hasPending,cloud:synced?'synced':'pending'};
 }

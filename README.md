@@ -20,7 +20,7 @@ See [how Orna Reader handles PDFs](docs/orna-reader.md#integrated-reader-activat
 
 ## Version and support
 
-Both interfaces offer Settings in the header. Settings contains language, appearance, access permissions, and About (installed version and support information). Appearance offers System (default), Light, and Dark; changes are saved locally and applied immediately to all open Orna extension pages, including account, welcome and local documentation. Orna Reader has separate paper colors. Website content keeps its own theme. Developer: **SwordLab**, contact and feedback: **dj@swordlab.dev**.
+Open Settings from the toolbar popup, the Reading Activity sidebar or the My records header. In Settings you can choose a language, manage access permissions and check the installed version under About. Choose System (default), Light or Dark under Appearance. The theme applies immediately to all open Orna extension pages and is saved locally. Orna Reader has separate paper colors. Website content keeps its own theme. Contact **SwordLab** at **dj@swordlab.dev** for support and feedback.
 
 - [Privacy policy (Chinese and English)](src/privacy.html)
 - [Third-party licenses](src/licenses.html)
@@ -32,18 +32,18 @@ These documents ship with the extension and work without a network connection. T
 
 Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
-The full-library Add Record and My Records cards share their outer edges and align with the first sidebar item on desktop. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+On desktop, the library aligns its content with the first sidebar item. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
 
 ## Two entry points
 
-The full-page Settings and Account views share the same purple outlined **← My records** header action. It always returns to My Records, reusing the existing library tab and retaining the current record filters and scroll position when that tab remains open. Settings keeps its own category navigation. Online PDF storage status icons sit immediately before the URL; long URLs are truncated without hiding the status or retry action.
+The purple back action in Settings returns to the preceding library view. Account returns to My records, reusing the existing library tab and retaining its filters and scroll position. Settings keeps its own category navigation. Online PDF storage status icons sit immediately before the URL; long URLs are truncated without hiding the status or retry action.
 
-The toolbar popup supports adding records and My Records; the full-page library includes My Records and Reading Activity:
+Use the toolbar popup to save a record or browse My records. Open the full library to see **Reading Activity** when signed in or **My records** as a guest.
 
-- **添加记录** (Add Record): open a webpage or PDF in the browser and use the Orna toolbar popup to add it, choose or create a category, or paste another HTTP(S) URL in the popup. The full library opens My Records directly.
+- **添加记录** (Add Record): open a webpage or PDF in the browser and use the Orna toolbar popup to add it, choose or create a category, or paste another HTTP(S) URL in the popup.
 - **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Rename a saved record using the pencil beside its title in either interface; edit in place and press Enter to save (Escape or losing focus cancels); this changes only its title and preserves its ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
 
-The **最近浏览** (Recently Browsed) section is intentionally deferred. Reading Activity summarizes measured foreground activity for saved records, not general browsing history.
+The **最近阅读** (Recently read) section only includes records you saved.
 
 **Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
@@ -63,7 +63,11 @@ The full library uses left navigation for My Records and Reading Activity. Setti
 
 ## Reading activity
 
-The full library's **Reading Activity** page summarizes observed foreground reading by local calendar date. Switch between this week, month and year for reading time, active days, average time per active day, cumulative reading time and a reading-time chart. The annual calendar shows accumulated daily time and can be explored with the mouse or arrow keys. Activity is available on Chrome and Edge after signing in, for Free, Plus and Pro; guests do not see the page or collect global activity. Every measurement updates account-scoped materialized day/week/month/year/ALL summaries in the same mutation as its record; the page reads only preaggregated rows. Deleting an individual record does not erase account-level activity. Activity rows contain no record identifiers or open counts. Every signed-in account automatically synchronizes only daily time deltas and reads account-wide materialized summaries, independently of the separate Cloud Sync setting or paid entitlement. Existing cumulative readSeconds are not assigned to invented historical dates. See [reading activity semantics](docs/reading-activity.md).
+In Chrome and Edge, **Reading Activity** is the library home for signed-in Free, Plus and Pro accounts. **Recently read** shows up to four saved PDFs and webpages. Select **Continue reading** on the most recent one or click another cover to resume. **View all** opens My records.
+
+**Reading overview** starts with this month. Switch to this week or this year to see reading time, days read, books read and books finished. The recent items, annual calendar and 30-day trend stay in place. Hover over a day or use the arrow keys to check its reading time.
+
+Time and days come from account-wide summaries. Orna syncs daily reading time for signed-in users even when Cloud Sync is off. Book counts use the records currently in your library. Removing a record can change those counts while preserving the time you spent reading. Guests keep their progress locally and do not collect global reading statistics. See [how Reading Activity works](docs/reading-activity.md).
 
 ## Webpage covers
 

@@ -1,0 +1,125 @@
+import {recordKind,recordLabel} from './core.mjs';
+import {getLocale,t,translateError} from './i18n.mjs';
+import {validPage,validOperationTime} from './pdf-progress.mjs';
+import {pdfPageInfo,pdfPageLabel,recordIcon} from './record-presentation.mjs';
+
+// Enrollment seeds both timestamps. A later open or actual reading evidence
+// distinguishes it from reading. A cloud pull can change updatedAt by itself.
+export function recentReadingAt(book){
+  if(book.tracked!==true)return 0;
+  const opened=validOperationTime(book.lastOpenedAt)?book.lastOpenedAt:0;
+  const position=recordKind(book)==='pdf'&&validPage(book.progress?.page)?book.progress:null;
+  const operation=validOperationTime(position?.operationAt)?position.operationAt:0;
+  const read=opened>(book.firstOpenedAt||0)||book.readSeconds>0||position?.page>1;
+  return Math.max(read?opened:0,operation);
+}
+
+// Keep only the four visible records, without sorting or copying the library.
+function recentBooks(books){
+  const recent=[];
+  for(const book of books){
+    const at=recentReadingAt(book);
+    if(!at||!book.id)continue;
+    const index=recent.findIndex(item=>at>item.at||(at===item.at&&String(book.id).localeCompare(String(item.book.id))<0));
+    if(index<0&&recent.length===4)continue;
+    recent.splice(index<0?recent.length:index,0,{book,at});
+    if(recent.length>4)recent.pop();
+  }
+  return recent;
+}
+
+function relativeTime(at,now){
+  const minutes=Math.floor((now-at)/60000);
+  if(minutes<1)return t('刚刚');
+  const midnight=time=>new Date(time).setHours(0,0,0,0);
+  const days=Math.round((midnight(now)-midnight(at))/86400000);
+  const locale=getLocale(),format=new Intl.RelativeTimeFormat(locale,{numeric:'auto',style:'short'});
+  const label=days>0?format.format(-days,'day'):minutes<60?format.format(-minutes,'minute'):format.format(-Math.floor(minutes/60),'hour');
+  return locale==='zh-CN'?label.replace(/(\d)(?=分钟|小时|天)/,'$1 '):label;
+}
+
+const coverKeys=new WeakMap();
+async function displayCover(root,cover,book,loadCover){
+  const url=await loadCover(book);
+  if(!url)return;
+  if(!root.isConnected||!root.contains(cover)){URL.revokeObjectURL(url);return;}
+  const image=root.ownerDocument.createElement('img');
+  image.alt='';
+  const fallback=cover.firstChild;
+  image.onload=()=>URL.revokeObjectURL(url);
+  image.onerror=()=>{URL.revokeObjectURL(url);cover.replaceChildren(fallback);};
+  image.src=url;
+  cover.replaceChildren(image);
+}
+
+export function renderRecentReading(root,books,{coverStatuses={},loadCover,onOpen,onError,now=Date.now()}={}){
+  const doc=root.ownerDocument;
+  function span(className,text){
+    const node=doc.createElement('span');
+    if(className)node.className=className;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  }
+  // Preserve a pending open when cloud progress changes the order of the cards.
+  const previous=new Map([...root.querySelectorAll('button[data-book]')].map(node=>[node.dataset.book,node]));
+  const buttons=recentBooks(books).map(({book,at},index)=>{
+    const button=previous.get(book.id)||doc.createElement('button'),status=coverStatuses[book.id];
+    let cover=button.querySelector('.o-cover');
+    button.replaceChildren();
+    const pdf=recordKind(book)==='pdf',title=book.title||t(recordLabel(book));
+    const label=pdf?pdfPageLabel(book,status):'';
+    const {total,page,observed}=pdf?pdfPageInfo(book,status):{};
+    const percent=total?Math.round((observed?page:0)/total*100)+'%':'';
+    const when=relativeTime(at,now);
+    button.type='button';
+    button.className=index?'o-tile o-mini':'o-lead';
+    button.dataset.book=book.id;
+    button.title=[title,label].filter(Boolean).join(' · ');
+    button.setAttribute('aria-label',t('继续阅读')+' · '+button.title);
+    button.onclick=async()=>{
+      if(button.disabled||!button.isConnected)return;
+      button.disabled=true;
+      try{await onOpen(book);}
+      catch(error){if(button.isConnected)onError(t('无法打开文件：{0}',translateError(error)));}
+      finally{button.disabled=false;}
+    };
+
+    if(!index){
+      const time=span('o-time'),cta=span('o-cta');
+      time.append(recordIcon(doc,'history'),when);
+      cta.append(recordIcon(doc,'book'),t('继续阅读'));
+      button.append(time,span('o-feature-name',title));
+      if(pdf){
+        const progress=span('o-feature-progress'),pages=span('o-pages');
+        pages.append(span('',label));progress.append(pages);
+        if(percent){
+          const value=doc.createElement('b'),track=span('o-track'),fill=doc.createElement('i');
+          value.textContent=percent;pages.append(value);
+          fill.style.width=percent;track.append(fill);progress.append(track);
+        }
+        button.append(progress);
+      }
+      button.append(cta);
+    }else{
+      // Cache only the three mounted thumbnails, including pending reads.
+      const art=[3,0,5][index-1];
+      const key=JSON.stringify([book.url,book.cloudPdfMetadata?.coverId,status,title]);
+      if(!cover||coverKeys.get(cover)!==key){
+        cover=span('o-cover');cover.setAttribute('aria-hidden','true');
+        cover.append(span('o-lettering',title));
+        coverKeys.set(cover,key);
+        if(loadCover)void displayCover(root,cover,book,loadCover).catch(()=>{});
+      }
+      cover.dataset.art=String(art);
+      cover.style.setProperty('--x',art%3*50+'%');
+      cover.style.setProperty('--y',art<3?'0%':'100%');
+      const detail=span('o-book-detail',when);
+      const caption=book.readingStatus==='finished'?t('已读完'):percent||label;
+      if(caption)detail.append(doc.createElement('i'),caption);
+      button.append(cover,span('o-book-name',title),detail);
+    }
+    return button;
+  });
+  if(!buttons.length)root.replaceChildren(span('o-empty',t('还没有最近阅读的记录。')));
+  else if(buttons.length!==root.children.length||buttons.some((button,i)=>button!==root.children[i]))root.replaceChildren(...buttons);
+}

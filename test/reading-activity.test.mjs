@@ -78,3 +78,14 @@ test('rolling trend is independent of selected range and crosses calendar years'
     assert.deepEqual(result.trend.at(-1),{date:'2027-01-05',seconds:20});
   }
 });
+
+test('the sync indicator waits for the current day and every queued or in-flight update',async()=>{
+  const f=fixture(),now=at(2026,12,19);
+  f.data['readingCloudSummary:2026-12']={seconds:120,activeDays:1};
+  for(const [state,pending] of [[{},false],[{pending:{'2026-12-19':10}},true],[{flight:{mutation_id:'retry'}},true],[{viewDate:'2026-12-18'},true]]){
+    f.data.readingActivitySyncV1={viewDate:'2026-12-19',...state};
+    const summary=await readReadingActivity(f.storage,'month',now);
+    assert.equal(summary.seconds,120);
+    assert.equal(summary.hasPending,pending);
+  }
+});
