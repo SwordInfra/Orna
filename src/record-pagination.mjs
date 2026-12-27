@@ -1,12 +1,15 @@
 import { t } from './i18n.mjs';
 export const PAGE_SIZE = 10;
 
-export function paginateRecords(records, requestedPage = 1, pageSize = PAGE_SIZE, rank) {
-  const ordered = [...records].sort((a,b) =>
-    (rank ? rank(b) - rank(a) : 0) ||
+export function compareRecords(a,b,rank) {
+  return (rank ? rank(b) - rank(a) : 0) ||
     (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
     (b.firstOpenedAt || 0) - (a.firstOpenedAt || 0) ||
-    String(a.id).localeCompare(String(b.id)));
+    String(a.id).localeCompare(String(b.id));
+}
+
+export function paginateRecords(records, requestedPage = 1, pageSize = PAGE_SIZE, rank) {
+  const ordered = [...records].sort((a,b) => compareRecords(a,b,rank));
   const total = ordered.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.max(1, Math.min(totalPages, Number.isFinite(requestedPage) ? Math.trunc(requestedPage) : 1));

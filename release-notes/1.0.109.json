@@ -1,0 +1,33 @@
+{
+  "version": "1.0.109",
+  "locales": {
+    "en": {
+      "features": [
+        "Bookshelves now appears below Recently read. Browse your categories by their stacked covers and item counts, then open a category and select a book to resume reading."
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [
+        "「最近阅读」下方新增「分类书架」，用叠放书封和本数展示各个分类。点击分类即可翻页找书，点书封从上次读到的位置继续阅读。"
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [
+        "「最近閱讀」下方新增「分類書架」，以堆疊的書封和本數呈現各個分類。點選分類即可翻頁找書，點選書封就能從上次的進度繼續閱讀。"
+      ],
+      "improvements": [],
+      "fixes": []
+    },
+    "ja": {
+      "features": [
+        "「最近読んだ本」の下に「カテゴリー別の本棚」を追加しました。重ねた表紙と冊数でカテゴリーを確認できます。カテゴリーを開き、表紙を選ぶと続きから読めます。"
+      ],
+      "improvements": [],
+      "fixes": []
+    }
+  }
+}

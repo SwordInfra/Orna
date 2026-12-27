@@ -65,6 +65,8 @@ The full library uses left navigation for My Records and Reading Activity. Setti
 
 In Chrome and Edge, **Reading Activity** is the library home for signed-in Free, Plus and Pro accounts. **Recently read** shows up to four saved PDFs and webpages. Select **Continue reading** on the most recent one or click another cover to resume. **View all** opens My records.
 
+**Bookshelves** appears just below Recently read. Each stack shows up to three covers and the number of saved items in that category. Select a stack to browse four items at a time and click a cover to open it. Select **Bookshelves** to go back or **View all** to expand the category list.
+
 **Reading overview** starts with this month. Switch to this week or this year to see reading time, days read, books read and books finished. The recent items, annual calendar and 30-day trend stay in place. Hover over a day or use the arrow keys to check its reading time.
 
 Time and days come from account-wide summaries. Orna syncs daily reading time for signed-in users even when Cloud Sync is off. Book counts use the records currently in your library. Removing a record can change those counts while preserving the time you spent reading. Guests keep their progress locally and do not collect global reading statistics. See [how Reading Activity works](docs/reading-activity.md).

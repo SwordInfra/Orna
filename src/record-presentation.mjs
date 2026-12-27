@@ -19,6 +19,9 @@ const paths={
   check:'M5 12l4 4 10-10',
   info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 11v6 M12 7v.5',
   chevronRight:'M9 6l6 6-6 6',
+  chevronLeft:'M15 6l-6 6 6 6',
+  chevronUp:'M6 15l6-6 6 6',
+  arrowLeft:'M20 12H4m7-7-7 7 7 7',
   link:'M10 13l4-4 M8 15l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0 M16 9l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0'
 };
 export function recordIcon(doc,name,className='record-icon'){

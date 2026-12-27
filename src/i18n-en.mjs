@@ -536,6 +536,8 @@ export const EN = Object.freeze({
   "{0} 秒": "{0} sec",
   "包含已同步及本机待同步的阅读足迹，时长为前台活动估算。": "Includes synced and locally pending activity; times are estimated from foreground activity.",
   "正在等待云同步，目前显示本机阅读足迹。": "Waiting for Cloud Sync. Showing activity on this device.",
+  "分类书架": "Bookshelves",
+  "收起": "Show less",
   "最近阅读": "Recently read",
   "查看全部": "View all",
   "阅读概览": "Reading overview",
