@@ -12,7 +12,7 @@ without pre-enrolling any URLs. Local-only mode remains independent.
 
 The first full catalog sync requires a one-time account-wide confirmation:
 saved online PDF/web URLs, titles, category IDs/names, reading status,
-creation time and local PDF descriptors (UUID and optional content hash) are
+creation time, latest reading time and local PDF descriptors (UUID and optional content hash) are
 stored as plain metadata in SwordLab D1 over HTTPS. No additional key,
 application-layer encryption is used. Library synchronization includes PDF total page counts and thumbnails, but does not upload PDF bytes, webpage covers, native database or browsing history. Local PDF source paths are saved as private catalog metadata. Optional [PDF storage](online-pdf-storage.md) is separate. The record list and Settings
 expose the consent action. Progress-only synchronization continues until the
@@ -42,6 +42,26 @@ operation timestamps, and unrelated metadata or reading-statistic updates
 do not change field times. An effective automatic reading-status transition
 is timestamped like an explicit edit. Imported historical records remain
 untimed. No clock calibration is performed.
+
+Saved webpages, local PDFs and online PDFs can carry a top-level
+`last_read_at` on a record change or response. It is a positive UTC Unix
+timestamp in milliseconds. Categories and deletions omit it. The client
+maps it to `book.lastReadAt` and keeps the greatest observed value for the
+same catalog key and `created_at`. A new enrollment starts with its own
+reading history. The record payload and `field_times` keep their existing
+schemas. Changes to `lastReadAt` mark just that record for synchronization.
+Local tab activation, enrollment and sync receipt times never supply a
+reading time. Page turns already sync through PDF progress
+`operationAt`. Recent reading uses the later of both observations.
+
+Deploy the library API update before publishing an extension that sends
+`last_read_at`. Older clients accept the new response property and omit it
+on writes. The server retains the latest time for that enrollment. On
+upgrade, the local checkpoint prompts a one-time check of the stored
+baseline for times an older worker already received. Only affected book
+IDs need to be loaded. No server replay or history inferred from local
+open times is required.
+
 Pull pages
 are committed together with their cursor; a push response never advances the
 pull cursor. A fresh or locally cleared catalog pulls/restores instead of

@@ -57,8 +57,8 @@ for `application/pdf` receives top-level PDF navigations. The manifest leaves
 embedded PDF frames, objects and embeds to the browser. Chrome and Edge use
 the same code and have no account setting for choosing a viewer.
 
-- **Direct navigation.** Use the response stream supplied by the browser
-  exactly once. Its original URL stays in the address bar and identifies
+- **Direct navigation.** Consume the browser's single-use response stream
+  or release it when the current response validates a cached copy. Its original URL stays in the address bar and identifies
   the source. Replaying that URL may fail for single-use links and POST
   responses. A browser may download an attachment or handle a PDF itself
   when the extension does not receive a stream.
@@ -81,6 +81,33 @@ the same code and have no account setting for choosing a viewer.
 Exercise direct links, local files, embedded documents, untracked and saved
 PDFs, refresh, explicit enrollment, resume, account transitions and cloud
 sources on both branded browsers.
+
+## Local PDF cache
+
+After the first page paints, the extension may retain the bytes of a saved
+PDF in IndexedDB. The cache belongs to the active library session. A hit
+requires the same book, enrollment time and source version. A checksum
+verifies the local copy before PDF.js receives it. Temporary download URLs,
+tickets, raw validators, source URLs and PDF passwords stay out of this cache.
+
+- **Cloud copies.** Every new view still requires a current library grant and
+  an authorized `open-direct` response. A matching server `cache_version`
+  lets Reader skip the body download even when the signed URL changes.
+  A changed or absent version uses the authorized download. This includes
+  older servers that do not yet provide a version. A failed grant cannot
+  open a cached private document.
+- **Original URLs.** The browser still navigates to the original address.
+  Reader can reuse bytes only when that navigation exposes a strong ETag for
+  the exact URL, excluding the page fragment. Responses marked `no-store`,
+  partial responses and `Vary: *` are excluded. Edge 158 exposed only a
+  subset of headers in the local MIME fixture, omitting the source ETag.
+  Without a strong validator, Reader consumes the live stream once. Local
+  file paths also use the live stream. No additional source request is made.
+- **Retention.** The cache holds up to 32 books and 256 MiB in total, evicting
+  the least recently used entries first. The existing 128 MiB per-document
+  limit applies. Removing a book clears its entry. Library resets, logout
+  and account changes trigger cleanup. If local storage is unavailable, full
+  or corrupt, Reader can still use the ordinary authorized source.
 
 ## Progress reliability (#272)
 

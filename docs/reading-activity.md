@@ -22,7 +22,11 @@ Account-owned `readingSummary:<period>` metadata stores only `seconds` and `acti
 
 Signed-in users open the full library on Reading Activity. Guests open My records. Direct links to My records and Settings still reach their targets.
 
-**Recently read** selects up to four saved records from the active library, independently of the selected statistics period and record filters. `recentReadingAt` uses the later of a qualifying open and an observed PDF page operation. Enrollment sets the initial open time, so that timestamp alone does not qualify. A later open, reading time or progress beyond page one establishes reading evidence. Renaming a record, generating a thumbnail or pulling a sync update does not advance its reading time.
+**Recently read** selects up to four saved records from the active library, independently of the selected statistics period and record filters. Orna orders the list by the later of a confirmed foreground reading sample and an observed PDF page operation. Reading the same page updates the time without changing the saved page. Reader waits for the first page to paint and two consecutive foreground samples. An explicit page change can qualify sooner.
+
+When library sync is enabled, the [catalog](cloud-library.md) carries the latest foreground reading time per saved record. The normal progress channel carries page operations. Two devices with the same synced records and times use the same ordering, including ties at the four-book cutoff. **View all** preserves this order and places unread items after the recent ones. Global reading duration and streaks remain separate.
+
+A tab activation, metadata edit, or sync receipt does not advance reading time. Existing dated page operations still count after an upgrade. Older device-only open times cannot establish when someone read a book, so older items without a dated reading event appear again once read.
 
 The first item offers **Continue reading**. The other covers open their records through the same action. An existing tab keeps its position. When opening a new PDF tab, Orna uses the saved page if available. **View all** opens My records.
 

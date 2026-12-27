@@ -31,6 +31,11 @@ function fixture(){
         (c.payload?c.payload.kind!=='record'||c.payload.created_at<=old.deleted_at:!(c.deleted_at>old.deleted_at)))return {key:c.key,status:'conflict',record:old};
       if(c.payload===null&&c.deleted_at!==undefined&&old?.payload?.kind==='record'&&old.payload.created_at>c.deleted_at)return {key:c.key,status:'conflict',record:old};
       const record={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++server.seq,mutation_id:c.mutation_id,updated_at:10,field_times:c.field_times??null,...(c.deleted_at!==undefined?{deleted_at:c.deleted_at}:{})};
+      if(c.payload?.kind==='record'){
+        const prior=old?.payload?.created_at===c.payload.created_at?old.last_read_at:undefined;
+        const latest=Math.max(prior??0,c.last_read_at??0);
+        if(latest)record.last_read_at=latest;
+      }
       server.rows.set(c.key,record);return {key:c.key,status:'applied',record};
     });
     if(lose){lose=false;throw Error('response lost');}
@@ -46,6 +51,103 @@ function fixture(){
   }
   return {device,calls,accounts,request,setFail:v=>fail=v,lose:()=>lose=true,setQuota:v=>quota=v};
 }
+test('only explicit reading times travel as optional top-level record metadata',async()=>{
+  const f=fixture(),books=[
+    book('https://example.test/web',{kind:'web',lastReadAt:101,lastOpenedAt:9999,libraryFieldTimes:{title:8}}),
+    book('file:///home/a.pdf',{type:'local',lastReadAt:102}),
+    book('https://example.test/online.pdf',{lastReadAt:103}),
+    book('https://example.test/legacy.pdf',{lastOpenedAt:9999,readSeconds:50,progress:{page:8,operationAt:104}}),
+    book('https://example.test/invalid.pdf',{lastReadAt:-1}),
+    book('https://example.test/untracked.pdf',{tracked:false,lastReadAt:105})];
+  const a=f.device({books,shelves:[...base().shelves,category]}),b=f.device();
+  await a.sync({consent:true});
+  const changes=f.calls.find(c=>c.op==='push').body.changes;
+  assert.deepEqual(changes.filter(c=>'last_read_at' in c).map(c=>c.last_read_at),[101,102,103]);
+  assert.ok(changes.every(c=>!('last_read_at' in c.payload)&&!('last_read_at' in (c.field_times||{}))));
+  assert.ok(changes.every(c=>!('lastOpenedAt' in c.payload)&&!('last_opened_at' in c)));
+  await b.sync();
+  assert.deepEqual(b.data.books.map(b=>b.lastReadAt),[101,102,103,undefined,undefined]);
+  assert.ok(b.data.books.every(b=>b.lastOpenedAt===b.firstOpenedAt));
+  assert.equal(f.calls.filter(c=>c.op==='push').length,1);
+});
+test('offline reads and independent metadata edits converge by maximum within the same enrollment',async()=>{
+  const f=fixture(),pdf=book('https://example.test/read.pdf',{shelfId:'reading',lastReadAt:100});
+  const a=f.device({...base(),books:[pdf]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  a.data.books[0].lastReadAt=300;
+  Object.assign(b.data.books[0],{lastReadAt:200,title:'Renamed'});
+  await b.sync();await a.sync();await b.sync();
+  for(const d of [a,b]){
+    assert.equal(d.data.books[0].title,'Renamed');
+    assert.equal(d.data.books[0].lastReadAt,300);
+  }
+  // An old local writer dropped the field. Restore the confirmed value without a push.
+  delete b.data.books[0].lastReadAt;
+  f.calls.length=0;await b.sync();
+  assert.equal(b.data.books[0].lastReadAt,300);
+  assert.ok(!f.calls.some(c=>c.op==='push'));
+});
+test('a lost read response and a later read do not reuse one mutation or roll back time',async()=>{
+  const f=fixture(),a=f.device({...base(),books:[book('https://example.test/retry.pdf',{shelfId:'reading'})]});
+  await a.sync({consent:true});await a.sync();
+  const offline=(op,body)=>{if(op==='push')throw Error('offline');return f.request('a',op,body);};
+  a.data.books[0].lastReadAt=100;
+  await assert.rejects(a.sync({request:offline}),/offline/);
+  const pending=()=>Object.values(a.data[LIBRARY_KEY].pending)[0];
+  const first=pending().mutation_id;
+  await assert.rejects(a.sync({request:offline}),/offline/);
+  assert.equal(pending().mutation_id,first);
+  a.data.books[0].lastReadAt=200;f.lose();
+  await assert.rejects(a.sync(),/response lost/);
+  assert.notEqual(pending().mutation_id,first);
+  a.data.books[0].lastReadAt=300;
+  await a.sync();await a.sync();
+  assert.equal(a.data.books[0].lastReadAt,300);
+  assert.equal([...f.accounts.get('a').rows.values()][0].last_read_at,300);
+  assert.deepEqual(a.data[LIBRARY_KEY].pending,{});
+});
+test('an unseen tombstone and re-enrollment discard stale reading times even from an offline peer',async()=>{
+  const f=fixture(),pdf=book('https://example.test/again.pdf',{shelfId:'reading',lastReadAt:100});
+  const a=f.device({...base(),books:[pdf]}),b=f.device();
+  await a.sync({consent:true});await b.sync();
+  b.data.books[0].lastReadAt=900;
+  await a.remove(pdf.id,200);await a.sync();
+  assert.ok(!('last_read_at' in f.calls.at(-1).body.changes[0]));
+  a.data.books.push(book(pdf.url,{shelfId:'reading',firstOpenedAt:300,lastOpenedAt:300}));
+  await a.sync();await b.sync();
+  assert.equal(b.data.books[0].firstOpenedAt,300);
+  assert.equal(b.data.books[0].lastReadAt,undefined);
+  assert.equal([...f.accounts.get('a').rows.values()][0].last_read_at,undefined);
+});
+test('invalid reading timestamps on records, tombstones or categories abort the complete pull page',async()=>{
+  const f=fixture(),a=f.device({books:[book('https://example.test/check.pdf')],shelves:[...base().shelves,category]});
+  await a.sync({consent:true});
+  const [shelf,row]=f.accounts.get('a').rows.values();
+  for(const [target,time] of [[row,0],[row,-1],[row,2.5],[row,null],[row,'10'],[row,2**53],[shelf,10],[{...row,payload:null},10]]){
+    const b=f.device();
+    await assert.rejects(b.sync({request:async()=>({records:[{...target,last_read_at:time}],has_more:false,next_cursor:target.sequence})}),/Invalid library/);
+    assert.equal(b.data[LIBRARY_KEY],undefined);
+    assert.equal(b.data.books.length,0);
+  }
+});
+test('an applied mutation must acknowledge the sent time and can return a greater maximum',async()=>{
+  const f=fixture(),a=f.device({...base(),books:[book('https://example.test/ack.pdf',{shelfId:'reading',lastReadAt:100})]});
+  const reply=async(op,body)=>{
+    const response=await f.request('a',op,body);
+    if(op==='push')response.results[0].record.last_read_at=50;
+    return response;
+  };
+  await assert.rejects(a.sync({consent:true,request:reply}),/Invalid library write response/);
+  assert.equal(Object.values(a.data[LIBRARY_KEY].pending)[0].last_read_at,100);
+  await a.sync();
+  const row=[...f.accounts.get('a').rows.values()][0];
+  row.last_read_at=300; // A merged value unknown to this client at push time.
+  a.data.books[0].title='Updated';
+  await a.sync();
+  assert.equal(a.data.books[0].lastReadAt,300);
+  f.calls.length=0;await a.sync();
+  assert.ok(!f.calls.some(c=>c.op==='push'));
+});
 test('consent once per account, fresh empty installation restores complete paginated catalog including local source URLs',async()=>{
   const f=fixture(),pdf=book('https://example.test/a.pdf'),web=book('https://example.test/article',{kind:'web'}),local=book('file:///private/secret.pdf',{type:'local'});
   const a=f.device({books:[pdf,web,local,...Array.from({length:23},(_,i)=>book('https://example.test/'+i+'.pdf'))],shelves:[...base().shelves,category]});
@@ -659,6 +761,69 @@ async function indexedDevice(t,f){
   return {store,storage,sync,add,reads,reset};
 }
 
+test('upgrade projects times a legacy client already acknowledged without replay or a library scan',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  const b=await d.add('legacy');await d.add('unchanged');
+  await d.sync({consent:true});await d.sync();
+  const data=await d.storage.get(LIBRARY_KEY),catalog=data[LIBRARY_KEY];
+  delete catalog.readTimesSupported;
+  Object.values(catalog.known).find(row=>row.bookId===b.id).last_read_at=100;
+  const checkpoint=await d.storage.catalogCheckpoint();
+  await d.storage.set(data,{expectedLibraryRevision:checkpoint.libraryRevision,synced:true});
+  f.calls.length=0;d.reset();await d.sync();
+  assert.equal((await d.store.get(b.id)).lastReadAt,100);
+  assert.equal(d.reads.scans,0);
+  assert.equal(d.reads.books,1);
+  assert.deepEqual(f.calls.map(c=>[c.op,c.body.after]),[['list',checkpoint.cursor]]);
+  d.reset();await d.sync();
+  assert.deepEqual(d.reads,{catalog:0,scans:0,digests:0,books:0,writes:0});
+});
+test('reading alone dirties one indexed record and a concurrent read prevents a false clean checkpoint',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f);
+  await d.add('other');const b=await d.add('read');
+  await d.sync({consent:true});await d.sync();
+  const current={...b,lastReadAt:100,readingStatus:'reading'};
+  await d.store.update(current,b);await d.sync();await d.sync();
+  const read={...current,lastReadAt:200};
+  await d.store.update(read,current);
+  assert.deepEqual((await d.storage.catalogCheckpoint()).dirtyIds,[b.id]);
+  d.reset();f.calls.length=0;await d.sync();
+  assert.equal(d.reads.scans,0);
+  assert.equal(d.reads.books,1);
+  assert.equal(d.reads.digests,0);
+  assert.deepEqual(f.calls.at(-1).body.changes.map(c=>c.last_read_at),[200]);
+  await d.sync();
+  const page={...read,lastOpenedAt:500,progress:{page:2,operationAt:300},readSeconds:60};
+  await d.store.update(page,read);
+  d.reset();await d.sync();
+  assert.deepEqual(d.reads,{catalog:0,scans:0,digests:0,books:0,writes:0});
+  await assert.rejects(d.sync({request:async(op,body)=>{
+    const res=await f.request('a',op,body);
+    await d.store.update({...page,lastReadAt:400},page);
+    return res;
+  }}),/revision changed/);
+  await d.sync();
+  assert.equal(f.calls.at(-1).body.changes[0].last_read_at,400);
+});
+test('a CAS conflict retains the later offline read for retry and the competing remote rename',async t=>{
+  const f=fixture(),d=await indexedDevice(t,f),b=await d.add('race'),peer=f.device();
+  await d.sync({consent:true});await d.sync();await peer.sync();
+  await d.store.update({...b,lastReadAt:300},b);
+  await d.sync({request:async(op,body)=>{
+    if(op==='push'){
+      Object.assign(peer.data.books[0],{title:'Remote',lastReadAt:200});
+      await peer.sync();
+    }
+    return f.request('a',op,body);
+  }});
+  assert.equal((await d.store.get(b.id)).title,'Remote');
+  assert.equal((await d.store.get(b.id)).lastReadAt,300);
+  assert.equal((await d.storage.catalogCheckpoint()).syncedRevision,undefined);
+  await d.sync();await peer.sync();
+  assert.equal(peer.data.books[0].lastReadAt,300);
+  assert.equal(peer.data.books[0].title,'Remote');
+});
+
 test('restore hashes each distinct identity once, then empty pull skips books and catalog across worker restarts',async t=>{
   const f=fixture(),books=Array.from({length:65},(_,i)=>book('https://example.test/'+i+'.pdf',{shelfId:'reading'}));
   await f.device({...base(),books}).sync({consent:true});
@@ -829,7 +994,7 @@ test('paginated restore batches final PDF data without rereading past pages',asy
 });
 
 test('crash between pages, a local edit and a newer remote edit all survive resume',async t=>{
-  const f=fixture(),books=Array.from({length:65},(_,i)=>book('https://example.test/resume-'+i+'.pdf',{shelfId:'reading'}));
+  const f=fixture(),books=Array.from({length:65},(_,i)=>book('https://example.test/resume-'+i+'.pdf',{shelfId:'reading',lastReadAt:100+i}));
   const peer=f.device({...base(),books});
   await peer.sync({consent:true});
   const d=await indexedDevice(t,f);
@@ -840,7 +1005,8 @@ test('crash between pages, a local edit and a newer remote edit all survive resu
   assert.equal(first[LIBRARY_KEY].cursor,40);
   assert.equal(Object.keys(first[LIBRARY_KEY].known).length,40);
   const saved=first.books[0];
-  await d.store.update({...saved,title:'Offline rename'},saved);
+  assert.equal(saved.lastReadAt,100);
+  await d.store.update({...saved,title:'Offline rename',lastReadAt:500},saved);
   peer.data.books[0].readingStatus='finished';await peer.sync();
   f.calls.length=0;await d.sync();
   assert.equal(f.calls[0].body.after,40);
@@ -852,6 +1018,8 @@ test('crash between pages, a local edit and a newer remote edit all survive resu
   assert.equal(Object.keys(restored[LIBRARY_KEY].known).length,65);
   await peer.sync();
   assert.equal(peer.data.books[0].title,'Offline rename');
+  assert.equal(peer.data.books[0].lastReadAt,500);
+  assert.equal(restored.books.at(-1).lastReadAt,164);
 });
 
 test('a reset server cursor supersedes an interrupted restore and preserves local records',async t=>{

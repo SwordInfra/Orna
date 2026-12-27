@@ -23,7 +23,19 @@ export async function pdfStream(api){
   const {tabId,streamUrl,originalUrl}=info;
   const tab=await api.tabs.get(tabId).catch(()=>null);
   const source=tab?.url?.split('#')[0]===originalUrl.split('#')[0]&&tab.url.includes('#')?tab.url:originalUrl;
-  return {tabId,streamUrl,source};
+  return {tabId,streamUrl,source,etag:streamTag(info)};
+}
+
+// Only a strong validator from this live, complete HTTP response can
+// identify reusable bytes. File paths and modification times are ambiguous.
+function streamTag({responseHeaders,originalUrl}){
+  if(!responseHeaders||!/^https?:\/\//i.test(originalUrl))return;
+  try{
+    const headers=new Headers(responseHeaders),tag=headers.get('etag');
+    if(!/^"[!#-~\x80-\xff]*"$/.test(tag)||headers.has('content-range')||
+       /\bno-store\b/i.test(headers.get('cache-control'))||headers.get('vary')?.includes('*'))return;
+    return tag;
+  }catch{/* Unknown response headers cannot authorize reuse. */}
 }
 
 // A handler frame cannot edit the outer document's history. Remember only

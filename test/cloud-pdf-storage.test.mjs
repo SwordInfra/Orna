@@ -19,7 +19,7 @@ async function setup(bookInput=book){
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;
   const direct='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/My%20PDF.pdf?X-Amz-Signature='+'b'.repeat(64)+'&X-Amz-Date='+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z')+'&X-Amz-Expires=7200';
   const data={books:[book],[ACCOUNT_KEY]:{token,expiresAt:Date.now()+100000},[LIBRARY_KEY]:{userId,mode:'orna_cloud',known:{[key]:{payload}}}};
-  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null,quota=false,openUrl=direct,openError=null,openHook=null,statusError=null;
+  let allowed=true,stored=false,sourceError=false,requests=[],parts=[],sourceSize=0,oversize=false,hold=null,quota=false,openUrl=direct,cacheVersion,openError=null,openHook=null,statusError=null;
   const writes=[];
   const browser={storage:{local:fixtureStorage(data,{onWrite:keys=>writes.push(keys)})},permissions:{contains:async()=>allowed},extension:{isAllowedFileSchemeAccess:async()=>allowed}};
   const fetcher=async(url,options)=>{
@@ -37,11 +37,11 @@ async function setup(bookInput=book){
     if(url===path+'/upload-part'){if(quota)return Response.json({error:'storage_quota_exceeded'},{status:409});const part=JSON.parse(options.body);assert.equal(part.partNumber,parts.length+1);return Response.json({url:direct+'&uploadId=upload&partNumber='+part.partNumber});}
     if(url===path+'/upload-complete'){assert.equal(JSON.parse(options.body).size,parts.reduce((a,b)=>a+b,0));stored=true;return Response.json({status:'stored'});}
     if(url===path+'/upload-abort')return Response.json({status:'aborted'});
-    if(url===path+'/open-direct'){await openHook?.();return openError?Response.json({error:openError},{status:409}):Response.json({url:openUrl});}
+    if(url===path+'/open-direct'){await openHook?.();return openError?Response.json({error:openError},{status:409}):Response.json({url:openUrl,cache_version:cacheVersion});}
     assert.fail('unexpected URL '+url);
   };
   const api=createPdfStorage(browser,fetcher);
-  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,quota:v=>quota=v,stored:v=>stored=v,openUrl:v=>openUrl=v,openError:v=>openError=v,openHook:v=>openHook=v,statusError:v=>statusError=v};
+  return {api,browser,fetcher,writes,data,key,path,requests,parts,large:n=>sourceSize=n,oversize:()=>oversize=true,deny:()=>allowed=false,fail:()=>sourceError=true,recover:()=>sourceError=false,hold:p=>hold=p,quota:v=>quota=v,stored:v=>stored=v,openUrl:v=>openUrl=v,cacheVersion:v=>cacheVersion=v,openError:v=>openError=v,openHook:v=>openHook=v,statusError:v=>statusError=v};
 }
 test('opt-in and catalog consent; source never receives account bearer; archive only once',async()=>{
   const {api,data,key,requests}=await setup();
@@ -635,4 +635,18 @@ test('a stored PDF with a denied entitlement can be retried after access returns
   const row=(await f.api.snapshot()).records.book;
   assert.equal(row.status,'stored');assert.equal(row.reason,undefined);
   assert.equal(f.requests.some(r=>r[1]==='PUT'),false);
+});
+
+test('only an opaque server version travels with a freshly authorized cloud download',async()=>{
+  const f=await setup();
+  await f.api.configure({...settings,online_pdf_preference:'cloud'});
+  const version='x'.repeat(42)+'A';
+  f.cacheVersion(version);
+  assert.equal((await f.api.open(book)).cacheVersion,version);
+  for(const malformed of [undefined,null,{},version.slice(1),'https://signed.test/?ticket=do-not-store']){
+    f.cacheVersion(malformed);
+    const source=await f.api.open(book);
+    assert.ok(source.url);
+    assert.equal(source.cacheVersion,undefined);
+  }
 });

@@ -6,6 +6,7 @@ import {describeCurrentTab,bindEnrolledPdf} from './reader/mime.mjs';
 import {prepareReadingTick} from './cloud-reading-activity.mjs';
 import {readerForegroundPeriod} from './reader/activity.mjs';
 import {readingSampleInterval} from './reading-activity.mjs';
+import {clearPdfCache} from './reader/pdf-cache.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
@@ -48,6 +49,7 @@ const SETTINGS_ALARM='orna-cloud-settings';
 const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity}=services;
 const readerHandoffs=createCloudReaderHandoffs();
 const {accessId:readerAccessId}=services.lease;
+services.signal.addEventListener('abort',()=>void clearPdfCache(readerAccessId),{once:true});
 const annotations=createPdfAnnotations({
   store:services.annotationStore,storage:services.storage,authorizedFetch:services.authorizedFetch,
   serialize:fn=>serialWrite(fn),onSettingsInvalidated:()=>scheduleSettingsRefresh(),
@@ -273,8 +275,10 @@ function scheduleCover(book, { force = false } = {}) {
 function libraryChanged(changes,area){
   if(area!=='local'||!schemaReady||services.signal.aborted)return;
   const settings=changes[CLOUD_KEY];
-  if(changes.libraryReset||settings?.newValue?.readingReset?.version!==settings?.oldValue?.readingReset?.version){
+  const reset=changes.libraryReset||settings?.newValue?.readingReset?.version!==settings?.oldValue?.readingReset?.version;
+  if(reset){
     readerHandoffs.clear();
+    void clearPdfCache(readerAccessId);
   }
   if(changes.libraryReset){void recoverCovers().catch(reportError);return;}
   if(changes[PDF_STORAGE_KEY]){
@@ -289,7 +293,11 @@ function libraryChanged(changes,area){
     }
   }
   for(const [key,{oldValue,newValue:book}] of Object.entries(changes)){
-    if(key.startsWith(BOOK_PREFIX)&&book?.tracked){
+    if(!key.startsWith(BOOK_PREFIX))continue;
+    if(!reset&&oldValue?.tracked&&recordKind(oldValue)==='pdf'&&(!book?.tracked||book.firstOpenedAt!==oldValue.firstOpenedAt)){
+      void clearPdfCache(readerAccessId,oldValue.id);
+    }
+    if(book?.tracked){
       if(book.cloudPdfMetadata?.coverId&&oldValue?.cloudPdfMetadata?.coverId!==book.cloudPdfMetadata.coverId){
         Promise.resolve(coverJobs.get(book.id)).catch(()=>{}).then(async()=>{
           await scheduleCover(book,{force:true});
@@ -464,7 +472,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         if(!tabHasKey(latest,key)||!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader source changed');
         await assertActive();
         return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
-          downloadUrl:cloud.url,sourceKind:'cloud'};
+          downloadUrl:cloud.url,sourceKind:'cloud',...(cloud.cacheVersion?{cacheVersion:cloud.cacheVersion}:{})};
       }
       if(message.recordId!==book.id||message.createdAt!==(book.firstOpenedAt??0))return {tracked:false};
       const observed=readerProgress(book,message.page,message.operationAt);
@@ -755,23 +763,31 @@ async function readingTick() {
   await chrome.storage.session.set({readingSample:sample});
   const elapsed=readingSampleInterval(readingSample,sample);
   if(elapsed<2)return;
-  await serialWrite(async()=>{
+  const changed=await serialWrite(async()=>{
     const current=await records.get(bookId);
     if(!current?.tracked||current.firstOpenedAt!==active.firstOpenedAt)return;
     const sinceReset=current.readingStatusReset?.at;
     const activeElapsed=sinceReset?Math.min(elapsed,Math.max(0,(now-sinceReset)/1000)):elapsed;
     const patch=services.lease.owner==='guest'?{}:await prepareReadingTick(services.storage,now,elapsed);
     // Reader only needs enough local evidence to promote an unread record.
-    // Once promoted, keep incrementing the account summaries alone.
+    // Recency continues independently of the promotion threshold.
     const seconds=current.readSeconds||0;
     const remaining=READING_THRESHOLD_SECONDS+(current.readingStatusReset?.seconds||0)-seconds;
     const evidence=pdf
       ?(current.readingStatus==='reading'||current.readingStatus==='finished'?0:Math.min(activeElapsed,remaining))
       :activeElapsed;
-    const book=activeElapsed>=2&&evidence>0?{...current,readSeconds:seconds+Math.round(evidence)}:current;
+    const book=activeElapsed>=2?{...current,lastReadAt:Math.max(current.lastReadAt||0,now),
+      ...(evidence>0?{readSeconds:seconds+Math.round(evidence)}:{})}:current;
     const next=stampRecordFields(promoteReadingStatus(book,current,now),current,now);
     await records.update(next,current,patch);
+    return next.lastReadAt!==current.lastReadAt;
   });
+  // One incremental library sync per accepted sample. The regular alarm
+  // retries interrupted writes. Avoid a progress or PDF scan on every tick.
+  if(changed&&services.lease.owner!=='guest'&&libraryTimer===null){
+    void serialWrite(signal=>cloudProgress.sync({catalogOnly:true,signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])}),
+      {background:true}).catch(()=>{});
+  }
 }
 
 listen(chrome.runtime.onMessage,(message,sender,reply)=>{

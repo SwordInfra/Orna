@@ -1,5 +1,6 @@
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
+import {readCachedPdf} from './pdf-cache.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {createAnnotationBridge} from './annotation-bridge.mjs';
@@ -37,6 +38,15 @@ function sampleActivity(){
   if(!painted||!record?.tracked)return;
   listenForReadingSamples({browser:chrome,doc:document,signal:activity.signal,accessId,record,streamTabId:stream.tabId});
 }
+function matchesRecord(book){
+  return book?.tracked&&book.id===record.recordId&&(book.firstOpenedAt??0)===record.createdAt&&
+    book.kind!=='web'&&(cloudSource||book.url===normalizePdfUrl(stream.source,{allowSuffixlessOnline:true}));
+}
+async function currentRecord(){
+  if(closing||!record?.tracked||libraryLease?.accessId!==accessId)return false;
+  const key=bookKey(record.recordId);
+  return matchesRecord((await libraryLease.get(key))[key]);
+}
 async function followBookTitle(){
   const lease=libraryLease??await openApplicationLibrary(chrome.storage.local);
   if(closing||lease.accessId!==accessId){
@@ -50,9 +60,7 @@ async function followBookTitle(){
   async function refresh(){
     const current=++version,book=(await lease.get(key))[key];
     if(closing||version!==current)return;
-    const matches=book?.tracked&&book.id===record.recordId&&(book.firstOpenedAt??0)===record.createdAt&&
-      book.kind!=='web'&&(cloudSource||book.url===normalizePdfUrl(stream.source,{allowSuffixlessOnline:true}));
-    const title=readerDocumentTitle(cloudSource?'':stream.source,matches?book.title:undefined);
+    const title=readerDocumentTitle(cloudSource?'':stream.source,matchesRecord(book)?book.title:undefined);
     if(document.title!==title)setTitle(title);
   }
   // A notification is only an invalidation. Read the committed name from
@@ -183,10 +191,17 @@ try{
   if(cloudSource&&(record?.sourceKind!=='cloud'||!matchesCloudDownload(downloadUrl,key)))throw Error(t('无法读取 PDF。'));
   setTitle(readerDocumentTitle(cloudSource?'':stream.source,record?.title));
   loading.stage('download');
-  const response=cloudSource?
-    await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
-    await fetch(stream.streamUrl,{signal:abort.signal});
-  const bytes=await readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
+  if(!cloudSource&&record?.tracked&&stream.etag)
+    libraryLease=await openApplicationLibrary(chrome.storage.local).catch(()=>null);
+  const {bytes,hit,save}=await readCachedPdf({accessId,record:libraryLease?.accessId===accessId?record:null,
+    stream,cloudKey:key,signal:abort.signal,current:currentRecord,async download(){
+      const response=cloudSource?
+        await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
+        await fetch(stream.streamUrl,{signal:abort.signal});
+      return readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
+    }});
+  // Release the browser's single-use stream without replaying the source.
+  if(hit&&!cloudSource)void fetch(stream.streamUrl,{signal:abort.signal}).then(r=>r.body?.cancel()).catch(()=>{});
   loading.stage('parse');
   abort.signal.throwIfAborted();
   const {getDocument,GlobalWorkerOptions,TextLayer}=await import('../../vendor/pdf.mjs');
@@ -214,6 +229,7 @@ try{
     savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:page=>{if(record?.tracked)observations.capture(page);},onFirstPaint(){
       loading.complete();
       painted=true;
+      void save?.();
       openingAnchor?.painted?.();
       sampleActivity();
     },onError:()=>error(t('此页面暂时无法渲染。'))});

@@ -451,7 +451,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     if(url.endsWith('/library/list'))return Response.json({records:[row],next_cursor:1,has_more:false});
     if(url.endsWith('/progress/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
     if(url.endsWith('/pdf/'+row.key))return Response.json({status:'stored'});
-    if(url.endsWith('/open-direct'))return Response.json({url:signed});
+    if(url.endsWith('/open-direct'))return Response.json({url:signed,cache_version:'v'.repeat(42)+'A'});
     assert.fail('Unexpected request '+url);
   };
   globalThis.chrome={
@@ -473,6 +473,7 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(state.recordId,data.books[0].id);
     assert.equal(state.downloadUrl,signed);
     assert.equal(state.sourceKind,'cloud');
+    assert.equal(state.cacheVersion,'v'.repeat(42)+'A');
     assert.equal(state.page,86);
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
     assert.ok(!JSON.stringify(data.books).includes('X-Amz-Signature'));

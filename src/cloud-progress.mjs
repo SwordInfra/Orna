@@ -192,14 +192,14 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
   async function sync(options={}){
-    const prepared=await prepare({signal:options.signal,useCachedSettings:!options.refreshSettings,cacheOnly:options.pullOnly===true&&!!pdfStorage});
+    const prepared=await prepare({signal:options.signal,useCachedSettings:!options.refreshSettings,cacheOnly:(options.pullOnly||options.catalogOnly)&&!!pdfStorage});
     if(prepared.state!=='enabled'){
-      if(library&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
+      if(library&&!options.catalogOnly&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
       return publicStatus(prepared);
     }
     return runSync(prepared,options);
   }
-  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false}={}){
+  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false,catalogOnly=false}={}){
     try{
       let catalog={},quotaError=null;
       if(library&&bookIds===undefined){
@@ -209,6 +209,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
           quotaError=error;catalog=await library.status(prepared.userId);
         }
         if(catalog.accountChanged)return {state:'account-changed',mode:prepared.mode};
+        if(catalogOnly){
+          if(quotaError)throw quotaError;
+          return publicStatus(prepared);
+        }
         if(pdfStorage&&!catalog.consentRequired)void pdfStorage.sync().catch(()=>{});
         if(pdfMetadata&&!catalog.consentRequired)void pdfMetadata.sync().catch(()=>{});
       }else if(library){

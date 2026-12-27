@@ -397,6 +397,7 @@ test('visiting PDF does not enroll; user click enrolls; removal never auto-reenr
     await pause();
     assert.equal(local.books.find(b => b.id === webId).readSeconds, 30);
     assert.equal(local.books.find(b => b.id === webId).readingStatus, 'finished');
+    assert.equal(local.books.find(b => b.id === webId).lastReadAt, now);
     currentTab.url = 'https://example.org/docs?q=1#/other';
     now += 30000;
     chrome.alarms.onAlarm.emit({name: 'reading-tick'});

@@ -4,7 +4,7 @@ import {recordSource,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './
 import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
-import {LIBRARY_KEY,payload} from './cloud-library.mjs';
+import {LIBRARY_KEY,payload,catalogReadAt} from './cloud-library.mjs';
 
 const DATABASE='orna-library',VERSION=2;
 const RECORDS='records',STATE='state',META='metadata';
@@ -79,7 +79,7 @@ function catalogChange(old,book){
   if(!old?.tracked&&!book.tracked)return;
   if(old&&(old.tracked!==book.tracked||old.shelfId!==book.shelfId))return 'full';
   const before=old&&payload(old),after=payload(book);
-  if(old&&equal(before,after)&&equal(old.libraryFieldTimes,book.libraryFieldTimes))return;
+  if(old&&equal(before,after)&&equal(old.libraryFieldTimes,book.libraryFieldTimes)&&catalogReadAt(old)===catalogReadAt(book))return;
   if(!after||old&&(before?.source!==after.source||before.local_id!==after.local_id||before.url!==after.url))return 'full';
   return 'record';
 }
@@ -87,7 +87,7 @@ function nextCheckpoint(previous,sync,catalog,full,dirty){
   const libraryRevision=previous.libraryRevision+(full||dirty.size?1:0);
   if(sync?.synced){
     const marker={libraryRevision,syncedRevision:libraryRevision,dirtyIds:[]};
-    for(const key of ['userId','cursor','settingsUpdatedAt','metadataSupported'])
+    for(const key of ['userId','cursor','settingsUpdatedAt','metadataSupported','readTimesSupported'])
       if(catalog[key]!==undefined)marker[key]=catalog[key];
     return marker;
   }

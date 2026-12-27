@@ -23,6 +23,7 @@ function localSource(raw){
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const editableFields=p=>p?.kind==='category'?['name']:p?.kind==='record'?['title','category_id','reading_status']:[];
 const validTime=t=>Number.isSafeInteger(t)&&t>0;
+export const catalogReadAt=book=>validTime(book.lastReadAt)?book.lastReadAt:undefined;
 const createdAfter=(p,time)=>p?.kind==='record'&&validTime(time)&&p.created_at>time;
 function fieldTimes(p,t){
   return Object.fromEntries(editableFields(p).filter(k=>validTime(t?.[k])).map(k=>[k,t[k]]));
@@ -109,6 +110,7 @@ async function validateRow(keyFor,row){
   if(!row||!keyPattern.test(row.key)||!counter(row.revision)||!row.revision||!counter(row.sequence)||!row.sequence||!uuid(row.mutation_id)||!counter(row.updated_at))throw Error('Invalid library response');
   const p=canonical(row.payload);
   if(row.deleted_at!==undefined&&(p!==null||!validTime(row.deleted_at)))throw Error('Invalid library deletion time');
+  if(row.last_read_at!==undefined&&(p?.kind!=='record'||!validTime(row.last_read_at)))throw Error('Invalid library reading time');
   const rawTimes=row.field_times;
   if(rawTimes!=null&&(!p||typeof rawTimes!=='object'||Array.isArray(rawTimes)||
     Object.entries(rawTimes).some(([k,v])=>!editableFields(p).includes(k)||!validTime(v))))throw Error('Invalid library field times');
@@ -125,9 +127,16 @@ async function entries(keyFor,books,shelves){
     const p=categoryPayload(shelf);if(p)map.set(await keyFor(p),{payload:p,id:shelf.id,times:fieldTimes(p,shelf.libraryFieldTimes)});
   }
   for(const book of books){
-    const p=payload(book);if(p){const key=await keyFor(p);if(!map.has(key))map.set(key,{payload:p,id:book.id,times:fieldTimes(p,book.libraryFieldTimes)});}
+    const p=payload(book);if(!p)continue;
+    const key=await keyFor(p);
+    if(!map.has(key))map.set(key,{payload:p,id:book.id,times:fieldTimes(p,book.libraryFieldTimes),lastReadAt:catalogReadAt(book)});
   }
   return map;
+}
+function matches(entry,row){
+  if(!row)return false;
+  if(!entry)return row.payload===null;
+  return entry.lastReadAt===row.last_read_at&&equal(entry.payload,row.payload)&&equal(entry.times,fieldTimes(entry.payload,row.field_times));
 }
 const pauseMode=mode=>mode==='off'||mode==='orna_cloud';
 const fresh=userId=>({userId,mode:'orna_cloud',cursor:0,known:{},deletes:{},pending:{},consentRequired:false});
@@ -185,7 +194,7 @@ export function createCloudLibrary(storage){
     if(incremental){
       if(!equal(checkpoint,await storage.catalogCheckpoint()))throw Error('Library revision changed');
       if(!page.consentRequired&&page.has_more===false&&page.next_cursor===checkpoint.cursor&&
-        Array.isArray(page.records)&&!page.records.length&&revision===checkpoint.syncedRevision&&
+        Array.isArray(page.records)&&!page.records.length&&revision===checkpoint.syncedRevision&&checkpoint.readTimesSupported&&
         !(page.pdf_metadata_supported===true&&!checkpoint.metadataSupported)){
         await check();
         return {consentRequired:false,batchSize:1,lastSyncAt:Date.now()};
@@ -212,6 +221,7 @@ export function createCloudLibrary(storage){
     };
     if(page.consentRequired){state.consentRequired=true;await save();return {consentRequired:true};}
     state.consentRequired=false;
+    state.readTimesSupported=true;
     if(page.pdf_metadata_supported===true&&!state.metadataSupported){
       // Replay on metadata support upgrades without losing pending edits.
       incremental=false;
@@ -225,7 +235,11 @@ export function createCloudLibrary(storage){
       page.records.every(r=>r?.payload?.kind==='record'&&state.known[r.key]?.bookId);
     let books,shelves;
     if(subset){
-      const ids=[...new Set([...checkpoint.dirtyIds,...page.records.map(r=>state.known[r.key].bookId)])];
+      // An older worker could have stored the server timestamp in its
+      // baseline and advanced the cursor without projecting it onto a book.
+      const upgrade=checkpoint.readTimesSupported?[]:Object.values(state.known)
+        .filter(row=>row?.bookId&&validTime(row.last_read_at)).map(row=>row.bookId);
+      const ids=[...new Set([...checkpoint.dirtyIds,...upgrade,...page.records.map(r=>state.known[r.key].bookId)])];
       books=await records.getMany(ids);
       shelves=await records.shelves();
       if(books.length!==ids.length||books.some(b=>b.type==='local'&&!uuid(b.cloudLocalId)))subset=false;
@@ -289,6 +303,12 @@ export function createCloudLibrary(storage){
         const next={...(old||{id,tracked:true,firstOpenedAt:p.created_at,lastOpenedAt:p.created_at,readSeconds:0}),
           title:p.title,kind:p.source==='web'?'web':'pdf',type:p.source==='local_pdf'?'local':'online',
           url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
+        // The same URL may have been removed and enrolled again. Never
+        // carry its old reading time into the new enrollment.
+        const localAt=existing?.payload.created_at===p.created_at?existing.lastReadAt:undefined;
+        const lastReadAt=Math.max(localAt??0,row.last_read_at??0);
+        if(lastReadAt)next.lastReadAt=lastReadAt;
+        else delete next.lastReadAt;
         if(p.source==='local_pdf'){next.cloudLocalId=p.local_id;if(p.url)next.cloudSourceUrl=p.url;else delete next.cloudSourceUrl;if(p.content_hash)next.contentHash=p.content_hash;}
         if(p.reading_status!=='finished')delete next.finishedAt;
         if(p.reading_status!=='unread')delete next.readingStatusReset;
@@ -301,9 +321,24 @@ export function createCloudLibrary(storage){
         }
         const stamped=withTimes(next,times);
         books=old?books.map(b=>b.id===id?stamped:b):[...books,stamped];
-        local.set(row.key,{id,payload:payload(stamped),times});
+        local.set(row.key,{id,payload:payload(stamped),times,lastReadAt:next.lastReadAt});
       }
     };
+    // A server acknowledgement can carry a later time than the request.
+    // Restore the same value from the confirmed baseline after an upgrade
+    // without reapplying metadata over unsent local edits.
+    const restoredReads=new Map();
+    function restoreReadTime(entry,row){
+      if(!entry||!validTime(row?.last_read_at)||row.last_read_at<=(entry.lastReadAt??0)||
+          entry.payload.created_at!==row.payload?.created_at)return;
+      entry.lastReadAt=row.last_read_at;
+      restoredReads.set(entry.id,entry.lastReadAt);
+    }
+    function applyRestoredReads(){
+      if(!restoredReads.size)return;
+      books=books.map(b=>restoredReads.has(b.id)?{...b,lastReadAt:restoredReads.get(b.id)}:b);
+      restoredReads.clear();
+    }
     // A deletion fences the enrollment, not individual metadata fields.
     // Rebase explicit timed deletes across edits; only a later enrollment
     // can supersede one. Never stamp remote observations with local time.
@@ -390,7 +425,7 @@ export function createCloudLibrary(storage){
           // after the request was sent; otherwise the new remote revision wins.
           const own=pending?.mutation_id===row.mutation_id;
           if(!reconcileLifecycle(row)){
-            if(!own||(!intent&&equal(local.get(row.key)?.payload??null,pending.payload)&&equal(local.get(row.key)?.times??{},fieldTimes(pending.payload,pending.field_times))))apply(row,{mergeLocal:!own&&!intent});
+            if(!own||(!intent&&matches(local.get(row.key),pending)))apply(row,{mergeLocal:!own&&!intent});
             if(intent&&(!own||pending.payload===null))delete state.deletes[row.key];
           }
           delete state.pending[row.key];
@@ -441,12 +476,15 @@ export function createCloudLibrary(storage){
     for(const [key,entry] of local){
       const previous=state.known[key];
       if(state.deletes[key])delete state.deletes[key]; // explicitly re-added
-      if(equal(previous?.payload,entry.payload)&&equal(fieldTimes(entry.payload,previous?.field_times),entry.times))continue;
+      restoreReadTime(entry,previous);
+      if(matches(entry,previous))continue;
       const pending=state.pending[key];
       changes.push({key,payload:entry.payload,base_revision:previous?.revision||0,
         ...(Object.keys(entry.times).length?{field_times:entry.times}:{}),
-        mutation_id:pending&&pending.base_revision===(previous?.revision||0)&&equal(pending.payload,entry.payload)&&equal(fieldTimes(pending.payload,pending.field_times),entry.times)?pending.mutation_id:crypto.randomUUID()});
+        ...(entry.lastReadAt?{last_read_at:entry.lastReadAt}:{}),
+        mutation_id:pending&&pending.base_revision===(previous?.revision||0)&&matches(entry,pending)?pending.mutation_id:crypto.randomUUID()});
     }
+    applyRestoredReads();
     for(const [key,intent] of Object.entries(state.deletes)){
       const previous=state.known[key];
       if(validTime(intent.deleted_at)){
@@ -504,13 +542,19 @@ export function createCloudLibrary(storage){
         }
         if(!result.record)throw Error('Missing cloud library record');
         const row=await validateRow(keyFor,result.record);
-        if(row.key!==change.key||(result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||!equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||row.deleted_at!==change.deleted_at)))throw Error('Invalid library write response');
+        if(row.key!==change.key||row.sequence<(state.known[row.key]?.sequence??0)||
+          result.status==='applied'&&(row.revision!==change.base_revision+1||row.mutation_id!==change.mutation_id||
+          !equal(row.payload,change.payload)||!equal(row.field_times,fieldTimes(change.payload,change.field_times))||
+          row.deleted_at!==change.deleted_at||(row.last_read_at??0)<(change.last_read_at??0)))throw Error('Invalid library write response');
         if(result.status==='conflict'){
           if(!reconcileLifecycle(row)){
             apply(row,{mergeLocal:change.payload!==null});
             delete state.deletes[row.key];
           }
-        }else delete state.deletes[row.key];
+        }else{
+          restoreReadTime(local.get(row.key),row);
+          delete state.deletes[row.key];
+        }
         state.known[row.key]=row;
         applyMetadata(row);
         if(row.payload?.source==='local_pdf'&&row.payload.url){
@@ -519,6 +563,7 @@ export function createCloudLibrary(storage){
         delete state.pending[row.key];
         count++;
       }
+      applyRestoredReads();
       // Persist each acknowledged batch, including actual quota rejections,
       // before the next network request. Do not advance the list cursor.
       if(quotaExceeded||Object.hasOwn(state,'quotaRejected'))state.quotaRejected={...rejected};

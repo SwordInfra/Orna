@@ -1,9 +1,24 @@
 import { t } from './i18n.mjs';
 export const PAGE_SIZE = 10;
 
+// Enrolled URLs are canonical. Local paths and generated row IDs can differ
+// between devices even for the same cloud record.
+function readingKey(book){
+  if(book.type==='local')return 'local:'+(book.cloudLocalId||book.id);
+  return (book.kind==='web'?'web:':'pdf:')+(book.url||book.id);
+}
+export function compareReadingOrder(a,b,timeA,timeB){
+  if(timeA!==timeB)return timeB-timeA;
+  const left=readingKey(a),right=readingKey(b);
+  return left<right?-1:left>right?1:0;
+}
+
 export function compareRecords(a,b,rank) {
-  return (rank ? rank(b) - rank(a) : 0) ||
-    (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
+  if(rank){
+    const timeA=rank(a),timeB=rank(b);
+    if(timeA||timeB)return compareReadingOrder(a,b,timeA,timeB);
+  }
+  return (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) ||
     (b.firstOpenedAt || 0) - (a.firstOpenedAt || 0) ||
     String(a.id).localeCompare(String(b.id));
 }
