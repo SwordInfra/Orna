@@ -93,3 +93,19 @@ test('console page requests are allowlisted, measured once and expose only numer
   assert.deepEqual(calls.map(c=>c.op),['console/v1/open/cloud','console/v1/open/devices']);
   assert.deepEqual(calls[0].timing,{init:3,lookup:43,cold:1});
 });
+
+test('startup diagnostics isolate pre-ready script transfers and main-thread overlap',async()=>{
+  const {startup}=await import('./production-console.mjs');
+  const js=(path,startTime,responseEnd)=>({name:'https://swordlab.dev'+path,startTime,responseEnd,initiatorType:'link'});
+  const entries=[js('/assets/orna-authorizations.js?code=private',21.2,120),
+    js('/assets/site-copy.mjs',30,54),js('/assets/orna-authorization-state.mjs',70,160),
+    js('/assets/orna-settings.js',161,175),js('/assets/not-listed.js',23,140),
+    {...js('/assets/orna-devices.js',1,97),name:'https://other.invalid/assets/orna-devices.js'}];
+  const data=startup(entries,150,[{startTime:90,duration:55},{startTime:146,duration:88},{startTime:161,duration:80}]);
+  assert.deepEqual(data.modules,{'orna-authorizations.js':120,'site-copy.mjs':54});
+  assert.equal(data.longTaskMs,59);
+  assert.equal(data.longTasks,2);
+  assert.doesNotMatch(JSON.stringify(data),/private|other|not-listed|https/);
+  assert.equal(startup([],50,null).longTaskMs,null);
+  assert.equal(startup([],50,[]).longTaskMs,0);
+});
