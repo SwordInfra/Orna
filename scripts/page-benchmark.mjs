@@ -18,7 +18,7 @@ const selected=env.BENCH_PAGES?.split(',')||cases;
 if(modes.some(x=>!['cold','warm'].includes(x))||selected.some(x=>!cases.includes(x)))throw Error('Unknown benchmark scenario');
 const dir=await mkdtemp(join(tmpdir(),'orna-page-bench-')),extension=join(dir,'extension');
 let context,page,base;
-const fields=['readyMs','pageMs','filterMs','updateMs','searchMs','switchMs','fcpMs','lcpMs','domMs','loadMs','ttfbMs','resourceCount','transferBytes','heapBytes','storageBytes'];
+const fields=['readyMs','pageMs','filterMs','updateMs','searchMs','broadMs','switchMs','fcpMs','lcpMs','domMs','loadMs','ttfbMs','resourceCount','transferBytes','heapBytes','storageBytes'];
 const report={schemaVersion:1,cases:[]};
 if(trace)fields.push('readBytes','writeBytes','recordReads','recordWrites','ipcCalls','requests','peakHeapBytes','resumeMs');
 
@@ -115,14 +115,14 @@ async function seed(n){
 }
 // Wait for the expected rows, not just a click or a change in the picker.
 async function interact(n){
-  const measure=async(selector,expected)=>{
-    const start=await page.evaluate(selector=>{
+  const measure=async(selector,expected,term)=>{
+    const start=await page.evaluate(({selector,term})=>{
       const node=document.querySelector(selector),t=performance.now();
       if(selector==='#search'){
-        node.value='doc-0.pdf';node.dispatchEvent(new Event('input',{bubbles:true}));
+        node.value=term;node.dispatchEvent(new Event('input',{bubbles:true}));
       }else node.click();
       return t;
-    },selector);
+    },{selector,term});
     return Math.round((await ready(page,expected,timeout))-start);
   };
   const pageMs=await measure('[data-page-action=next]','#records [data-record-id="bench-'+(n-11)+'"]');
@@ -144,8 +144,11 @@ async function interact(n){
       return Math.round(performance.now()-start);
     }finally{lease.dispose();}
   },{id,timeout});
-  const searchMs=await measure('#search','#records [data-record-id="bench-0"]:only-child');
-  return {pageMs,filterMs,updateMs,searchMs};
+  const searchMs=await measure('#search','#records [data-record-id="bench-0"]:only-child','doc-0.pdf');
+  // Replace the narrow term with a broad one. The top finished book was
+  // absent from the preceding result, so this cannot match the stale page.
+  const broadMs=await measure('#search','#records [data-record-id="'+id+'"]','example.invalid');
+  return {pageMs,filterMs,updateMs,searchMs,broadMs};
 }
 async function measure(name,n,storageBytes){
   const errors=[];const onError=()=>errors.push('pageerror');
