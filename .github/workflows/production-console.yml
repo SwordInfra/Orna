@@ -3,13 +3,22 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: Active Worker UUID before console navigation
+        description: Active Worker UUID for the reference build
         required: true
         type: string
       candidate:
-        description: Active Worker UUID with console navigation
+        description: Active Worker UUID for the comparison build
         required: true
         type: string
+      rounds:
+        description: Direct visits per page and version (1-40, first five include sidebar)
+        type: number
+        default: 5
+      contract:
+        description: Optional read contract applied to BOTH versions
+        type: choice
+        options: ['none', 'single']
+        default: 'none'
 permissions:
   contents: read
 concurrency:
@@ -20,7 +29,7 @@ jobs:
     if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main'
     environment: orna-production-acceptance
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +44,8 @@ jobs:
         env:
           ORNA_TEST_EMAIL: ${{ secrets.ORNA_TEST_EMAIL }}
           ORNA_TEST_PASSWORD: ${{ secrets.ORNA_TEST_PASSWORD }}
+          ROUNDS: ${{ inputs.rounds }}
+          READ_CONTRACT: ${{ inputs.contract }}
           BASELINE: ${{ inputs.baseline }}
           CANDIDATE: ${{ inputs.candidate }}
         run: node test/production-console.mjs
