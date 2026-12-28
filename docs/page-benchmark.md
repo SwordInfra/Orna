@@ -15,13 +15,13 @@ BENCH_SAMPLES=1 BENCH_RECORDS=0,100 BENCH_PAGES=library-list,popup,account BENCH
 BENCH_RECORDS=0,100,1000,5000,10000,50000 BENCH_PAGES=library-list,library-grid,popup,popup-records BENCH_REGION=reference-runner npm run benchmark:pages
 ```
 
-Defaults: 30 samples, 0/100/1000/5000/10000/50000 mixed synthetic web/PDF records, warm and cold-profile restart, and all supported cases. BENCH_PAGES accepts library-list, library-grid, popup, popup-records, add, settings-general, settings-appearance, settings-permissions, settings-cloud, settings-about, account, welcome, privacy, licenses, changelog. BENCH_TIMEOUT_MS defaults to 15000; BENCH_OUTPUT to artifacts/page-benchmark.json. BENCH_CHANNEL or BENCH_CHROMIUM selects the installed browser. A single sample is a smoke, not P95 evidence.
+Defaults: 30 samples, 0/100/1000/5000/10000/50000 mixed synthetic web/PDF records, warm and cold-profile restart, and all supported cases. BENCH_PAGES accepts library-list, library-grid, popup, popup-records, settings-general, settings-appearance, settings-permissions, settings-cloud, settings-about, account, welcome, privacy, licenses, changelog. BENCH_TIMEOUT_MS defaults to 15000; BENCH_OUTPUT to artifacts/page-benchmark.json. BENCH_CHANNEL or BENCH_CHROMIUM selects the installed browser. A single sample is a smoke, not P95 evidence.
 
-The real packaged MV3 extension runs in a disposable profile, using the actual guest-scoped record store. DNS is blocked. No real account, PDFs, cloud service, or production browser profile is used. Warm cases use a successful unmeasured priming visit and repeated measurements; cold cases restart the browser with the seeded profile, with the schema-readiness handshake outside the page measurement. This is not a cold service-worker activation benchmark. Popup is navigated as an extension tab rather than measuring the browser toolbar action.
+The real packaged MV3 extension runs in a disposable profile, using the actual account-scoped record store (guest by default). DNS is blocked. No real account, PDFs, cloud service, or production browser profile is used. Warm cases use a successful unmeasured priming visit and repeated measurements; cold cases restart the browser with the seeded profile, with the schema-readiness handshake outside the page measurement. This is not a cold service-worker activation benchmark. Popup is navigated as an extension tab rather than measuring the browser toolbar action.
 
 ## Metrics
 
-JSON includes raw samples, record storage bytes, P50/P95/max (nearest rank), failure counts, host/commit/browser, navigation-to-critical-content-ready, Add/Settings/Popup records switch time, FCP, last observed LCP candidate, DOM/load/TTFB, resource count/waterfall and optional JS heap bytes. Static informational pages use visible heading readiness. Browser automation overhead is included in switch timings. A capacity or seed failure is reported rather than silently substituting an empty dataset; failed samples are excluded from percentiles but counted and cause nonzero exit. Browser failures are isolated before the next attempt. LCP is not field Core Web Vitals.
+JSON includes raw samples, chrome.storage.local bytes (excludes IndexedDB), P50/P95/max (nearest rank), failure counts, host/commit/browser, navigation-to-critical-content-ready, Settings/Popup records switch time, FCP, last observed LCP candidate, DOM/load/TTFB, resource count/waterfall and optional JS heap bytes. Static informational pages use visible heading readiness. Browser automation overhead is included in switch timings. A capacity or seed failure is reported rather than silently substituting an empty dataset; failed samples are excluded from percentiles but counted and cause nonzero exit. Browser failures are isolated before the next attempt. LCP is not field Core Web Vitals.
 
 ## Initial diagnosis and remaining acceptance
 
@@ -90,3 +90,51 @@ On Add, hidden rows and cover lookups each fell from 1,000 to zero. Opening Reco
 All three cases used IndexedDB and five samples each. Machine load varied between runs. The repeatable check is the storage operation count. The intermediate implementation at fdbc737 still read 10,000 entries and wrote 10,001, which occupied 927,899 bytes as UTF-8 JSON in this synthetic profile. The final enrollment transaction uses address lookup, writes one new record, and updates local metadata. Tests reject full scans on this path and verify that duplicate enrollment writes no record.
 
 These measurements exclude the one-time migration. Records still reads the tracked library for sorting and filtering. Independent background cover recovery and native progress work can also touch the full library. Popup readiness exceeded the proposed 200 ms P50 and 400 ms P95 goals. Signed-in plan comparisons, account startup and the larger reference matrix remain under #280, #245 and #246.
+
+
+## Indexed library pages
+
+For #245 and #246, run the same version of `scripts/page-benchmark.mjs` in the
+baseline checkout and candidate. Use separate JSON outputs. The packaged
+extension starts with a disposable offline account. All records are synthetic.
+The harness disables onboarding and seeds one third PDF and two thirds web
+records. Each fourth record is finished. Offline web fallbacks and settled PDF
+errors separate page work from automatic thumbnail recovery.
+
+```sh
+BENCH_ACCOUNT=1 BENCH_RECORDS=1000,10000,50000 BENCH_SAMPLES=5 \
+BENCH_PAGES=library-list,library-grid,activity BENCH_CACHE=warm,cold \
+BENCH_TIMEOUT_MS=30000 BENCH_OUTPUT=/tmp/library-pages.json npm run benchmark:pages
+```
+
+The primary milestone is a visible first row, card or recent book. For lists of
+20 or more records the same visit also measures the following operations.
+
+- Page 2 until its expected first item appears.
+- Finished filter until the newest finished book appears.
+- A separate lease toggles that book's title. Timing includes the transaction,
+  notification and visible title refresh.
+- Search within finished books until only the exact fixture URL match remains.
+
+Set `BENCH_MISSING_COVERS=1` to test startup with no thumbnail states. This
+case can produce a large amount of permission and recovery work on old builds.
+Keep its results separate from the settled matrix.
+
+Use `BENCH_TRACE=1` for a separate diagnostic pass. It serializes IndexedDB
+results and write payloads to estimate logical UTF-8 JSON bytes, counts record
+rows (including repeat reads), page runtime messages and fetch/XHR resources,
+and samples renderer JS heap once per animation frame. The initial snapshot is
+taken before list interactions. These figures exclude worker internals, native
+memory and physical disk I/O. The optional resume measurement ends when the
+worker acknowledges opening the saved PDF in a tab, before network loading or
+PDF rendering. Instrumentation adds overhead, so keep it out of latency runs.
+
+The comparison in the pull request uses Linux, Node 22.22.1 and Chrome for
+Testing 159.0.8154.6. Five samples per condition make P95 the slowest sample.
+The 1.0.112 baseline at c61b73d had the following list medians in milliseconds.
+
+| Records | Warm open | Cold open | Warm page 2 | Warm filter | Warm title change | Warm search |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 446 | 732 | 41 | 40 | 84 | 18 |
+| 10,000 | 610 | 1,604 | 38 | 42 | 346 | 20 |
+| 50,000 | 2,078 | 6,973 | 48 | 39 | 1,680 | 28 |

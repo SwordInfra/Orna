@@ -192,6 +192,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
   };
   const stateKey=key=>[owner,key];
   const readRevision=async state=>(await request(state.get(stateKey('revision'))))??0;
+  let searchCache;
   const checkpointKey=stateKey('catalogCheckpoint');
   async function readCheckpoint(state,expected){
     const checkpoint=(await request(state.get(checkpointKey)))??{libraryRevision:0};
@@ -388,6 +389,15 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       ids.forEach(validateId);
       return guarded('readonly',async records=>(await Promise.all(ids.map(id=>request(records.get([owner,id]))))).filter(Boolean).map(r=>r.book));
     },
+    async recoveryBatch(after,limit){
+      if(!Number.isSafeInteger(after)||after< -1||!Number.isSafeInteger(limit)||limit<1||limit>1000)
+        throw Error('Invalid recovery range');
+      return guarded('readonly',async records=>{
+        const bounds=keyRange.bound([owner,after],[owner,[]],true,true);
+        const rows=await request(records.index('membership').getAll(bounds,limit));
+        return {books:rows.map(row=>row.book),next:rows.length===limit?rows.at(-1).ordinal:null};
+      });
+    },
     list:()=>guarded('readonly',async records=>(await request(records.index('membership').getAll(range([owner])))).map(r=>r.book)),
     activityKeys:()=>guarded('readonly',async(_records,_state,meta)=>
       (await request(meta.getAllKeys(range([owner])))).map(([,key])=>key).filter(isActivityKey)),
@@ -467,28 +477,54 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       }
       return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds,sync}));
     },
-    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={}){
+    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={},{withShelves=false}={}){
       if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid page size');
       if(typeof category!=='string'||!['all','web','local','online'].includes(source)||
         !['all','unread','reading','finished'].includes(readingView)||typeof search!=='string'||
         !Array.isArray(categories)||categories.some(c=>typeof c!=='string'))throw Error('Invalid library filter');
-      return guarded('readonly',async(records,state)=>{
-        const [revision,counts]=await Promise.all([readRevision(state),request(state.get(stateKey('counts')))]);
+      return guarded('readonly',async(records,state,meta)=>{
+        // Resolve the selected shelf, counts and rows from one revision. A
+        // deletion in another tab must not leave us on a stale filtered page.
+        const [revision,counts,stored]=await Promise.all([
+          readRevision(state),request(state.get(stateKey('counts'))),
+          withShelves&&readMetadata(state,meta,'shelves')
+        ]);
+        const shelves=stored?.value?.length?stored.value:[{id:'reading',name:'未分类'}];
+        if(withShelves){
+          categories=shelves.map(s=>s.id);
+          if(category!=='all'&&!categories.includes(category)){
+            category='all';source='all';page=1;
+          }
+        }
         const count=(name,values=[])=>counts?.[bucket(name,values)]??0;
         const readingCounts={all:count('all'),unread:count('status',['unread']),reading:count('status',['reading']),finished:count('status',['finished'])};
         const categoryCounts=Object.fromEntries(categories.map(id=>[id,count('category',[id])]));
         const filters={category,source,readingView,search};
+        const {name,prefix}=selection(owner,filters);
         let result;
-        if(search.trim()){
-          // Exact existing substring semantics: no claim of indexed search.
-          const rows=await request(records.index('membership').getAll(range([owner])));
-          result=paginateRecords(filterReadingRecords(rows.map(r=>r.book),filters),page,pageSize);
+        const term=search.trim().toLocaleLowerCase();
+        if(term){
+          // Exact substring search scans only the selected index range.
+          // Keep just the matches for subsequent typing in this lease.
+          const key=JSON.stringify([revision,name,prefix]);
+          let candidates;
+          if(searchCache?.key===key&&term.includes(searchCache.term))candidates=searchCache.books;
+          else{
+            const rows=await request(records.index(name).getAll(range(prefix)));
+            // Preserve membership order for equal locale collation keys.
+            candidates=rows.sort((a,b)=>a.ordinal-b.ordinal).map(row=>row.book);
+          }
+          const books=filterReadingRecords(candidates,filters);
+          searchCache={key,term,books};
+          result=paginateRecords(books,page,pageSize);
+          result.items=structuredClone(result.items);
         }else{
-          const {name,prefix}=selection(owner,filters),bounds=pageBounds(count(name,prefix.slice(2)),page,pageSize);
+          searchCache=undefined;
+          const bounds=pageBounds(count(name,prefix.slice(2)),page,pageSize);
           const {offset,...rest}=bounds;
           result={...rest,items:await orderedPage(records.index(name),prefix,range,offset,rest.end-offset)};
         }
-        return {...result,revision,readingCounts,categoryCounts};
+        return {...result,revision,readingCounts,categoryCounts,...(withShelves?{shelves}:{})};
       });
     }
   };
