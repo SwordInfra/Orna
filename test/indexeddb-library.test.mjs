@@ -314,6 +314,38 @@ test('lookup and enrollment use bounded address probes and a single write transa
   }finally{db.close();}
 });
 
+test('editing a query reuses compact blocks only in the same revision and filter',async()=>{
+  const {db,library}=await fixture();
+  try{
+    const books=Array.from({length:530},(_,i)=>book(String(i),{
+      title:'文档 '+i,readingStatus:i%2?'reading':'finished',lastOpenedAt:i%13,firstOpenedAt:i%7
+    }));
+    await library.mutate({puts:books});
+    let scans=0;
+    const transaction=db.transaction.bind(db);
+    db.transaction=(...args)=>{
+      const tx=transaction(...args),state=tx.objectStore('state'),all=state.getAll.bind(state);
+      state.getAll=(...params)=>{scans++;return all(...params);};
+      return tx;
+    };
+    for(const search of ['文档 0','文档','文档 2','文档','EXAMPLE','example.invalid','文档 1']){
+      const page=await library.query({search,page:2});
+      const expected=paginateRecords(filterReadingRecords(books,{search}),2);
+      assert.deepEqual(page.items,expected.items);
+      assert.equal(page.total,expected.total);
+    }
+    assert.equal(scans,1);
+    assert.equal((await library.query({search:'文档',readingView:'finished'})).total,265);
+    assert.equal(scans,2);
+    await library.mutate({puts:[{...books[0],title:'Changed'}]});
+    assert.equal((await library.query({search:'Changed',readingView:'finished'})).total,1);
+    assert.equal(scans,3);
+    await library.query({});
+    await library.query({search:'Changed',readingView:'finished'});
+    assert.equal(scans,4,'clearing the search releases the blocks');
+  }finally{db.close();}
+});
+
 test('selective substring search reads only hits and keeps order across block changes',async()=>{
   const {db,library,switchTo}=await fixture();
   try{

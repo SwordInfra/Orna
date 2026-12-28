@@ -56,6 +56,18 @@ test('production payload excludes fixture identity, marker and native update cod
   assert.equal(manifest.externally_connectable,undefined);
   assert.ok(!manifest.permissions.includes('nativeMessaging'));
   assert.deepEqual((await readdir(output)).sort(),['_locales','manifest.json','src','vendor']);
+  const reader=await readFile(join(output,'src/reader/entry.mjs'),'utf8');
+  const shelf=await readFile(join(output,'src/library.js'),'utf8');
+  // Count distinct entry dependencies, including lazy imports. Shared locale
+  // state must not fork between the initial view and optional UI.
+  for(const code of [reader,shelf]){
+    const modules=new Set([...code.matchAll(/(?:from|import\()\s*["']([^"']+\.m?js)["']/g)].map(m=>m[1]));
+    assert.ok(modules.size<=10,[...modules].join(', '));
+    assert.ok([...modules].some(path=>path.endsWith('/i18n.mjs')));
+  }
+  assert.match(reader,/import\("\.\/chat-markdown\.mjs"\)/);
+  assert.match(shelf,/import\("\.\/onboarding\.mjs"\)/);
+  assert.doesNotMatch(shelf,/from\s*["'][^"']*vendor\/pdf\.mjs/);
   const paths=await readdir(output,{recursive:true});
   assert.ok(paths.every(p=>!/(native-update|installed-update|update-resume|extension-public-key|_test-library-access)/.test(p)));
  }finally{await rm(root,{recursive:true,force:true});}
