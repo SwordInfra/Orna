@@ -135,7 +135,7 @@ All records are user-selected. With Cloud Sync off, record metadata stays in the
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
-See [page performance benchmarks](docs/page-benchmark.md), [indexed library measurements](docs/page-benchmark.md#indexed-library-pages) and [incremental catalog sync measurements](docs/library-sync-benchmark.md).
+See [substring search benchmarks](docs/page-benchmark.md#substring-search), [page performance benchmarks](docs/page-benchmark.md), [indexed library measurements](docs/page-benchmark.md#indexed-library-pages) and [incremental catalog sync measurements](docs/library-sync-benchmark.md).
 For the toolbar popup, measure [PDF enrollment and the first visible records](docs/page-benchmark.md#popup-pdf-enrollment).
 See [account-scoped IndexedDB library](docs/indexeddb-library.md) for migration, recovery, and single-record enrollment.
 
