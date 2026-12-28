@@ -99,6 +99,7 @@ final class MobileModel: ObservableObject {
         if session == nil {
             do {
                 session = try Vault.load()
+                if session == nil { ShelfSnapshot.clear() }
                 hasSavedSession = session != nil
                 updateSyncStatus()
             } catch {
@@ -163,6 +164,7 @@ final class MobileModel: ObservableObject {
     }
 
     private func lock(keepingSession: Bool = false) {
+        ShelfSnapshot.clear()
         epoch = UUID()
         expiry?.cancel()
         checking = false
@@ -310,6 +312,7 @@ final class MobileModel: ObservableObject {
     private func updateAccess(_ incoming: LibraryAccess) throws {
         guard ["plus","pro"].contains(incoming.plan) else { throw ServiceError("cloud_sync_not_entitled") }
         guard access != incoming else { return }
+        if access != nil { ShelfSnapshot.clear() }
         access = incoming
         accessVersion = UUID()
         checkpoint = nil
@@ -361,10 +364,10 @@ final class MobileModel: ObservableObject {
     }
 
     private func incremental(_ page: LibraryPage, from base: ShelfCheckpoint,
-                             _ generation: UUID) async throws -> [String: Book]? {
+                             books: [String: Book], _ generation: UUID) async throws -> [String: Book]? {
         guard let lookups = base.lookups(for: page), let removed = page.removedKeys else { return nil }
         let version = accessVersion
-        var results = confirmed
+        var results = books
         for id in removed { results.removeValue(forKey: id) }
         for book in page.books { results[book.id] = book }
         for (id, revision) in lookups {
@@ -381,23 +384,31 @@ final class MobileModel: ObservableObject {
     }
 
     private func fetchCatalog(_ generation: UUID) async throws -> (LibraryPage, [String: Book]) {
-        let base = checkpoint
+        var cached: ShelfSnapshot?
+        if user == nil, let auth = session?.credential { cached = await ShelfSnapshot.load(for: auth) }
+        guard generation == epoch else { throw CancellationError() }
+        let base = checkpoint ?? cached?.checkpoint
         let version = accessVersion
         var page = try await libraryPage(base?.query ?? "library?after=0", generation)
         if let base, page.delta != false {
-            // A legacy server ignores since and returns an ordinary page
-            // starting at the old cursor. Never treat that as a full shelf.
-            if version == accessVersion, let results = try await incremental(page, from: base, generation) {
+            // Disk rows stay private until this request verifies the live
+            // account, permissions, scope and every revision since the save.
+            if cached?.matches(page) ?? (version == accessVersion),
+               let results = try await incremental(page, from: base, books: cached?.books ?? confirmed, generation) {
                 return (page, results)
             }
+            // Legacy servers may return an ordinary page at the old cursor.
+            if cached != nil { ShelfSnapshot.clear() }
             page = try await libraryPage("library?after=0", generation)
         }
         let snapshot = accessVersion
-        let first = page
+        var first = page
         var cursor = 0
         var results = [String: Book]()
         while true {
             guard snapshot == accessVersion else { throw ServiceError("mobile_unavailable") }
+            if page.shelfVersion != first.shelfVersion || page.catalogCursor != first.catalogCursor ||
+                page.shelfScope != first.shelfScope { first.shelfVersion = nil }
             for book in page.books { results[book.id] = book }
             if !page.hasMore { return (first, results) }
             guard page.nextCursor > cursor else { throw ServiceError("invalid_cursor") }
@@ -427,6 +438,10 @@ final class MobileModel: ObservableObject {
             guard generation == epoch, let saved = session else { return }
             try installCatalog(results)
             checkpoint = ShelfCheckpoint(first, books: results)
+            if checkpoint == nil { ShelfSnapshot.clear() }
+            else if first.delta != true || first.catalogChanges != 0 || first.progressHints?.isEmpty != true {
+                ShelfSnapshot.save(first, books: results, for: saved.credential)
+            }
             user = saved.credential.user
             lastCatalog = Date()
             shielded = false

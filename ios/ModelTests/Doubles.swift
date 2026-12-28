@@ -14,6 +14,7 @@ import Foundation
     var paths = [String]()
     var pages = [String: LibraryPage]()
     var shelfVersion: Int?
+    var shelfDelay = 0
     var shelfScope: String?
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
@@ -89,6 +90,7 @@ import Foundation
             return grant as! T
         default:
             precondition(path.hasPrefix("library?"))
+            if server.shelfDelay > 0 { try await Task.sleep(for: .milliseconds(server.shelfDelay)) }
             if let code = server.admissionError { throw ServiceError(code) }
             server.fetchedDuringRotation = server.expireAll
             let snapshot = server.pages[path] ?? LibraryPage(
