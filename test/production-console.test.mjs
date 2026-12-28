@@ -27,12 +27,22 @@ test('measure only known operations and never export URLs or arbitrary resource 
 
 test('leave a full idle window before accumulating 60 session reads',()=>{
   let elapsed=0,requests=0,rests=0;
-  const visits=[targets.at(-1),...Array.from({length:10},()=>targets).flat()];
+  const visits=Array.from({length:5},()=>targets.flatMap((t,k)=>[t,targets[(k+1)%targets.length],t])).flat();
   for(const page of visits)for(let i=0;i<2;i++){
     const pause=pauseBefore(elapsed++);
     if(pause>=65000){requests=0;rests++;}
     requests+=['subscription','data'].includes(page.name)?2:1;
     assert.ok(requests<60);
   }
-  assert.equal(rests,3);
+  assert.equal(rests,4);
+});
+
+test('same-document resource timing excludes prior visits and starts at click',()=>{
+  const data=metrics(null,[100,600].map(startTime=>({
+    name:'https://swordlab.dev/api/products/orna/devices',startTime,responseEnd:startTime+70
+  })),550);
+  assert.equal(data.firstApi,50);
+  assert.equal(data.lastApi,120);
+  assert.equal(data.ttfb,null);
+  assert.equal(data.calls.length,1);
 });
