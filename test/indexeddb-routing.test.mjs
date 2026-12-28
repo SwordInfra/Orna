@@ -527,8 +527,13 @@ test('substring search narrows by indexed filters, reuses candidates only at the
       const tx=transaction(...args),store=tx.objectStore('records'),index=store.index.bind(store);
       store.index=name=>{
         assert.notEqual(name,'membership');
-        if(name==='status')scans++;
+        assert.notEqual(name,'status');
         return index(name);
+      };
+      const state=tx.objectStore('state'),getAll=state.getAll.bind(state);
+      state.getAll=range=>{
+        assert.deepEqual(range.lower.slice(1),['search','unread']);
+        scans++;return getAll(range);
       };
       return tx;
     };

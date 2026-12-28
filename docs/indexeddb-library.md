@@ -56,8 +56,8 @@ still process the entire library. See the [popup measurements](page-benchmark.md
   already committed under the old owner cannot be rolled back by a later
   epoch change; the integration must serialize writer lifecycle and
   cutover with account transitions, including re-login to the same owner.
-- Exact title/URL substring matching retains the existing semantics and
-  scans the owner's records. Deep-page cursor advances and exceptionally
+- Exact title/URL substring matching reads compact account-scoped search
+  blocks before loading the matching page. Deep-page cursor advances and exceptionally
   large equal-timestamp groups are also not constant-time. A full list
   accessor is provided for existing consumers that need it.
 
@@ -244,9 +244,9 @@ the active account lease. A single read transaction resolves shelves, handles
 a deleted filter and clamps an out-of-range page. Timestamp ties at page
 boundaries can require additional rows to preserve locale ordering. An update
 to one book queries the visible page again. It does not refresh unchanged cover
-or PDF status maps. Search applies exact title and URL substring matching to the
-selected index range, then reuses matching candidates while narrowing at the
-same revision. Clearing search drops this temporary cache.
+or PDF status maps. Search reads only the selected status when filtered.
+Narrowing a term can reuse matching candidates at the same revision within
+the account lease. Clearing search drops this temporary cache.
 
 Reading Activity and View all retain their independent reading-time ranking
 and full snapshot. Cover recovery scans membership in batches of 512 with at
@@ -258,3 +258,24 @@ migration change is needed.
 See [browser measurements](page-benchmark.md#indexed-library-pages).
 Production account timings and large-library capacity on Chrome and Edge
 remain separate verification work.
+
+## Search blocks in database version 3
+
+The state store holds a derived projection per owner, reading status and
+block of 256 membership positions. Each occupied slot stores ID, original
+title and URL text, category, source, sort timestamps and ordinal. Only
+tracked books participate. Exact matching uses the current locale and the
+same title-space-URL rule as the full snapshot. Filters and pagination run
+before reading full books. A broad match still needs to scan the relevant
+blocks and order its matches. The index adds local storage and bounded
+writes on edits. It is never synchronized or exported as a second library.
+
+A rename updates one block. A status transition removes the previous slot
+and writes the new one. A page change with unchanged search fields does
+not write the index. Membership reordering rebuilds that owner's blocks.
+The transaction includes records, search blocks, counts and revision.
+The version upgrade builds blocks in batches of 512 within the upgrade
+transaction. A failure aborts the upgrade. Existing books and revisions
+are preserved. The first open after upgrade can take longer. A binary
+pinned to database version 2 cannot reopen version 3. Use a compatible
+forward fix for rollback and never delete the database to downgrade.

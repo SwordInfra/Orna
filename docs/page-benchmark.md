@@ -138,3 +138,25 @@ The 1.0.112 baseline at c61b73d had the following list medians in milliseconds.
 | 1,000 | 446 | 732 | 41 | 40 | 84 | 18 |
 | 10,000 | 610 | 1,604 | 38 | 42 | 346 | 20 |
 | 50,000 | 2,078 | 6,973 | 48 | 39 | 1,680 | 28 |
+
+## Substring search
+
+Use the harness from this branch on both builds and record separate outputs.
+The list visit first opens page two, selects Finished and applies a title
+change through a different lease. It then searches for a single URL fragment
+(`doc-0.pdf`) and replaces it with `example.invalid`, which matches the entire
+finished subset. The expected row for the second query is absent from the
+first result. Both measurements include the wait for rendered results.
+The scale of the finished subset is one quarter of the original library.
+These timings exclude seeding and the one-time IndexedDB upgrade.
+
+```sh
+BENCH_ACCOUNT=1 BENCH_RECORDS=10000,50000 BENCH_SAMPLES=10 \
+BENCH_PAGES=library-list BENCH_CACHE=warm BENCH_TIMEOUT_MS=30000 \
+BENCH_OUTPUT=/tmp/records-search.json npm run benchmark:pages
+```
+
+Compare `searchMs` and `broadMs` with `readyMs` and `updateMs`. Keep initial
+load, single-record changes and storage overhead in scope when evaluating a
+search improvement. For ten samples the reported P95 is the slowest sample.
+See the PR for measurements on the Linux runner.

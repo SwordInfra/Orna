@@ -1,12 +1,12 @@
 // Transactional account-owned storage core.
 import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
 import {recordSource,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './core.mjs';
-import {getReadingStatus,filterReadingRecords} from './reading-status.mjs';
+import {getReadingStatus} from './reading-status.mjs';
 import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
 import {LIBRARY_KEY,payload} from './cloud-library.mjs';
 
-const DATABASE='orna-library',VERSION=2;
+const DATABASE='orna-library',VERSION=3;
 const RECORDS='records',STATE='state',META='metadata';
 const metadataKeys=new Set(['shelves','coverStatuses',LIBRARY_KEY,'ornaCloudProgressV1','ornaPdfStorageV1','ornaCloudSyncStatusV1']);
 const MAX_DIRTY_IDS=128;
@@ -19,7 +19,7 @@ const order=['recent','first','id'];
 const request=r=>new Promise((resolve,reject)=>{
   r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
 });
-export function openLibraryDatabase({factory=globalThis.indexedDB}={}){
+export function openLibraryDatabase({factory=globalThis.indexedDB,keyRange=globalThis.IDBKeyRange}={}){
   if(!factory)return Promise.reject(Error('IndexedDB unavailable'));
   return new Promise((resolve,reject)=>{
     const r=factory.open(DATABASE,VERSION);
@@ -37,7 +37,11 @@ export function openLibraryDatabase({factory=globalThis.indexedDB}={}){
       // The address index uses existing fields. IndexedDB backfills all owners
       // inside the upgrade transaction without rewriting books or revisions.
       const records=r.transaction.objectStore(RECORDS);
-      records.createIndex('address',['owner','trackedKey','source','book.url','ordinal']);
+      if(event.oldVersion<2)records.createIndex('address',['owner','trackedKey','source','book.url','ordinal']);
+      if(event.oldVersion>0){
+        const tx=r.transaction;
+        backfillSearch(records,tx.objectStore(STATE),keyRange).catch(()=>tx.abort());
+      }
     };
     r.onerror=()=>reject(r.error);
     r.onblocked=()=>{blocked=true;reject(Error('Library database upgrade blocked'));};
@@ -167,6 +171,68 @@ async function orderedPage(index,prefix,range,offset,limit){
     String(a.id).localeCompare(String(b.id))||a.ordinal-b.ordinal);
   return combined.slice(skipped,skipped+limit).map(r=>r.book);
 }
+// Compact search rows in membership order. A title change rewrites at most
+// one block. Keep locale folding at query time, including after a locale change.
+const BLOCK=256;
+function searchRow(row){
+  if(!row?.trackedKey)return null;
+  return [row.id,row.book.title+' '+row.book.url,row.category,row.source,row.recent,row.first,row.ordinal];
+}
+function searchEdits(){
+  const changes=new Map();
+  function set(row,value=searchRow(row)){
+    const block=Math.floor(row.ordinal/BLOCK),key=row.status+':'+block;
+    if(!changes.has(key))changes.set(key,{block,status:row.status,entries:new Map()});
+    changes.get(key).entries.set(row.ordinal%BLOCK,value);
+  }
+  async function flush(state,owner){
+    await Promise.all([...changes.values()].map(async({block,status,entries})=>{
+      const key=[owner,'search',status,block];
+      const current=await request(state.get(key));
+      const slots=current?JSON.parse(current):[];
+      for(const [slot,value] of entries)slots[slot]=value;
+      if(slots.some(Boolean))await request(state.put(JSON.stringify(slots),key));
+      else if(current)await request(state.delete(key));
+    }));
+  }
+  return {set,flush,clear:()=>changes.clear()};
+}
+async function backfillSearch(records,state,keyRange){
+  const index=records.index('membership');
+  let bounds;
+  for(;;){
+    const rows=await request(keyRange?index.getAll(bounds,512):index.getAll());
+    const owners=new Map();
+    for(const row of rows){
+      if(!row.trackedKey)continue;
+      if(!owners.has(row.owner))owners.set(row.owner,searchEdits());
+      owners.get(row.owner).set(row);
+    }
+    await Promise.all([...owners].map(([owner,edits])=>edits.flush(state,owner)));
+    if(!keyRange||rows.length<512)return;
+    const last=rows.at(-1);
+    bounds=keyRange.lowerBound([last.owner,last.ordinal],true);
+  }
+}
+async function searchCandidates(state,range,term,{category,source,readingView}){
+  const found=[];
+  const plain=/^[\x20-\x7e]+$/.test(term)&&!/[\\"]/.test(term);
+  for(const block of await request(state.getAll(range))){
+    // Safe negative test only for literal ASCII in ASCII blocks. Escapes,
+    // Unicode and locale-dependent matches still get the exact per-row test.
+    if(plain&&!/[^\x20-\x7e]/.test(block)&&!block.toLocaleLowerCase().includes(term))continue;
+    for(const row of JSON.parse(block)){
+      if(!row)continue;
+      const [id,text,shelf,kind,recent,first,ordinal]=row;
+      if((category!=='all'&&shelf!==category)||
+        (source!=='all'&&kind!==source))continue;
+      const folded=text.toLocaleLowerCase();
+      if(folded.includes(term))found.push({id,folded,lastOpenedAt:-recent,firstOpenedAt:-first,ordinal});
+    }
+  }
+  // Preserve membership order for IDs with equal locale collation across statuses.
+  return readingView==='all'?found.sort((a,b)=>a.ordinal-b.ordinal):found;
+}
 function validateId(id){if(typeof id!=='string'||!id)throw Error('Invalid record ID');}
 function validateBook(book){
   if(!book||typeof book!=='object'||Array.isArray(book))throw Error('Invalid record');
@@ -253,7 +319,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         counts??=(await request(state.get(stateKey('counts'))))??{};
         countsChanged=adjustCounts(counts,old,next)||countsChanged;
       }
-      const inserts=page?[]:null;
+      const inserts=page?[]:null,search=searchEdits();
       for(let i=0;i<puts.length;i++){
         const book=puts[i],old=previous[i];
         if(old&&equal(old.book,book))continue;
@@ -273,6 +339,9 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         }
         const next=recordRow(owner,book,position);
         await adjust(old,next);
+        const moved=old?.status!==next.status;
+        if(old?.trackedKey&&(moved||!next.trackedKey))search.set(old,null);
+        if(next.trackedKey&&(moved||!equal(searchRow(old),searchRow(next))))search.set(next);
         // An insert must not overwrite an unrelated record with the same ID.
         if(inserts)inserts.push(next);
         else await request(old?records.put(next):records.add(next));
@@ -286,6 +355,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         if(!old)continue;
         full=rewrote=true;
         await adjust(old,null);
+        if(old.trackedKey)search.set(old,null);
         await request(records.delete([owner,deletes[i]]));changed=true;
       }
       if(orderIds!==undefined){
@@ -294,13 +364,17 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         if(rows.length!==orderIds.length||orderIds.some(id=>!byId.has(id)))throw Error('Library membership mismatch');
         if(rows.some((row,i)=>row.id!==orderIds[i])){
           full=rewrote=true;
+          search.clear();
+          await request(state.delete(range([owner,'search'])));
           for(let i=0;i<orderIds.length;i++){
             const row=byId.get(orderIds[i]);
+            if(row.trackedKey)search.set({...row,ordinal:i});
             if(row.ordinal!==i)await request(records.put({...row,ordinal:i}));
           }
           ordinal=orderIds.length;ordinalChanged=true;changed=true;
         }
       }
+      await search.flush(state,owner);
       if(page){
         await request(state.add(page,[owner,'catalogPage',page.cursor]));
         changed=true;
@@ -504,20 +578,16 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         let result;
         const term=search.trim().toLocaleLowerCase();
         if(term){
-          // Exact substring search scans only the selected index range.
+          // Filter and sort the compact matches before fetching the visible books.
           // Keep just the matches for subsequent typing in this lease.
           const key=JSON.stringify([revision,name,prefix]);
-          let candidates;
-          if(searchCache?.key===key&&term.includes(searchCache.term))candidates=searchCache.books;
-          else{
-            const rows=await request(records.index(name).getAll(range(prefix)));
-            // Preserve membership order for equal locale collation keys.
-            candidates=rows.sort((a,b)=>a.ordinal-b.ordinal).map(row=>row.book);
-          }
-          const books=filterReadingRecords(candidates,filters);
-          searchCache={key,term,books};
-          result=paginateRecords(books,page,pageSize);
-          result.items=structuredClone(result.items);
+          const blocks=range(readingView==='all'?[owner,'search']:[owner,'search',readingView]);
+          const matches=searchCache?.key===key&&term.includes(searchCache.term)
+            ?searchCache.matches.filter(row=>row.folded.includes(term))
+            :await searchCandidates(state,blocks,term,filters);
+          searchCache={key,term,matches};
+          result=paginateRecords(matches,page,pageSize);
+          result.items=await Promise.all(result.items.map(async({id})=>(await request(records.get([owner,id]))).book));
         }else{
           searchCache=undefined;
           const bounds=pageBounds(count(name,prefix.slice(2)),page,pageSize);
@@ -557,7 +627,12 @@ export function createIndexedLibraryMigration(db,lease,{keyRange=globalThis.IDBK
           request(records.count(range([owner]))),request(state.count(range([owner]))),request(meta.count(range([owner])))]);
         if(recordCount||stateCount||metadataCount)throw Error('Nonempty IndexedDB migration destination');
         const rows=books.map((book,i)=>recordRow(owner,book,i)),counts={};
-        for(const row of rows)adjustCounts(counts,null,row);
+        const search=searchEdits();
+        for(const row of rows){
+          adjustCounts(counts,null,row);
+          if(row.trackedKey)search.set(row);
+        }
+        await search.flush(state,owner);
         const metadataRows=Object.entries(metadata).map(([key,value])=>({owner,key,value}));
         // Enqueue requests together to avoid an IPC round trip per record.
         const writes=[...rows.map(row=>()=>records.add(row)),
