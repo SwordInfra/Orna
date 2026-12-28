@@ -237,5 +237,24 @@ lease and requires a committed database revision. Upgrade acceptance also
 checks the historical pre-isolation quarantine. The current change does not
 alter manifest permissions or publish a new extension version.
 
-Follow-up work under #245, #246 and #280 includes page-sized library queries,
-signed-in performance and capacity tests on real Chrome and Edge.
+## Indexed record pages
+
+The ordinary My Records view reads the selected page and global counts through
+the active account lease. A single read transaction resolves shelves, handles
+a deleted filter and clamps an out-of-range page. Timestamp ties at page
+boundaries can require additional rows to preserve locale ordering. An update
+to one book queries the visible page again. It does not refresh unchanged cover
+or PDF status maps. Search applies exact title and URL substring matching to the
+selected index range, then reuses matching candidates while narrowing at the
+same revision. Clearing search drops this temporary cache.
+
+Reading Activity and View all retain their independent reading-time ranking
+and full snapshot. Cover recovery scans membership in batches of 512 with at
+most four outstanding recovery jobs per pass. Foreground cover requests can
+still proceed independently. A required legacy reading-status backfill still
+rechecks all books under the write queue. No persistent index, permission or
+migration change is needed.
+
+See [browser measurements](page-benchmark.md#indexed-library-pages).
+Production account timings and large-library capacity on Chrome and Edge
+remain separate verification work.

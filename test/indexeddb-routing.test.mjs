@@ -482,3 +482,82 @@ test('structural edits and missed rewrites replace stale view rows and preserve 
   assert.deepEqual(await current(),[b1,a1,{...c,title:'Re-added'}]);
   assert.deepEqual(initial.books,[a,b,c]);
 });
+
+test('page query requires cutover and returns global counts and shelf metadata without membership reads',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();
+    await assert.rejects(async()=>lease.queryPage({}),/migration required/);
+    await lease.migrate();
+    const shelves=[{id:'reading',name:'Reading'},{id:'other',name:'Other'}];
+    const books=Array.from({length:38},(_,i)=>book(String(i),{lastOpenedAt:i,shelfId:i%2?'reading':'other'}));
+    await createRecordStore(lease).replace(books,{shelves});
+    const transaction=f.db.transaction.bind(f.db);
+    f.db.transaction=(...args)=>{
+      const tx=transaction(...args),store=tx.objectStore('records'),index=store.index.bind(store);
+      store.index=name=>{
+        assert.notEqual(name,'membership','ordinary pages must never scan the library');
+        return index(name);
+      };
+      return tx;
+    };
+    const result=await lease.queryPage({category:'reading',page:2,pageSize:10});
+    assert.deepEqual(result.items.map(b=>b.id),['17','15','13','11','9','7','5','3','1']);
+    assert.deepEqual(result.shelves,shelves);
+    assert.deepEqual(result.categoryCounts,{reading:19,other:19});
+    assert.equal(result.readingCounts.all,38);
+    assert.equal(result.total,19);
+    const reset=await lease.queryPage({category:'removed',source:'web',page:3});
+    assert.equal(reset.page,1);
+    assert.equal(reset.total,38);
+    f.data[ACCOUNT_EPOCH_KEY]='guest-2';
+    await assert.rejects(lease.queryPage({}),/scope changed/i);
+  }finally{f.db.close();}
+});
+
+test('substring search narrows by indexed filters, reuses candidates only at the same revision',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();await lease.migrate();
+    const store=createRecordStore(lease),first=book('a',{title:'Needle'}),other=book('b',{title:'Needle',readingStatus:'finished'});
+    await store.replace([first,other]);
+    let scans=0;
+    const transaction=f.db.transaction.bind(f.db);
+    f.db.transaction=(...args)=>{
+      const tx=transaction(...args),store=tx.objectStore('records'),index=store.index.bind(store);
+      store.index=name=>{
+        assert.notEqual(name,'membership');
+        if(name==='status')scans++;
+        return index(name);
+      };
+      return tx;
+    };
+    const search=text=>lease.queryPage({readingView:'unread',search:text});
+    assert.deepEqual((await search('nee')).items,[first]);
+    assert.deepEqual((await search('NEED')).items,[first]);
+    assert.equal(scans,1);
+    await store.update({...first,title:'Revised'},first);
+    assert.equal((await search('needle')).total,0);
+    assert.equal(scans,2);
+  }finally{f.db.close();}
+});
+
+test('recovery batches follow membership ordinals past gaps without skipping the last row',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();await lease.migrate();
+    const books=Array.from({length:15},(_,i)=>book(String(i)));
+    const library=createIndexedLibrary(f.db,lease,{keyRange:IDBKeyRange});
+    await library.mutate({puts:books});
+    await library.mutate({deletes:['3','8']});
+    let after=-1,seen=[];
+    do{
+      const batch=await lease.recoveryBatch(after,4);
+      assert.ok(batch.books.length<=4);
+      seen.push(...batch.books.map(b=>b.id));
+      after=batch.next;
+    }while(after!==null);
+    assert.deepEqual(seen,books.map(b=>b.id).filter(id=>id!=='3'&&id!=='8'));
+    await assert.rejects(lease.recoveryBatch(-1,0),/Invalid/);
+  }finally{f.db.close();}
+});

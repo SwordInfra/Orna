@@ -485,6 +485,7 @@ try {
   assert.equal((await send('move-book',{bookId:article.book.id,shelfId:category.category.id})).ok,true);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
   assert.equal(await page.locator('#category-context-name').textContent(),'AI');
@@ -497,6 +498,7 @@ try {
   await articleRow.locator('[data-reading-status="finished"]').click();
   await waitForAsync(page, id => import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
   await page.locator('#category-filter .category-trigger').click();
@@ -549,6 +551,7 @@ try {
   await page.locator('[data-reading-view="all"]').click();
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#source-filter').waitFor({state:'hidden'});
   assert.equal(await page.locator('#source-filter').isVisible(),false);
   await page.locator('#search').fill('Paging article');
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===10 && document.querySelector('.pagination-info')?.textContent.includes('共 22 条'));
@@ -619,6 +622,7 @@ try {
   await page.locator('#search').fill('');
   await page.waitForFunction(()=>document.querySelectorAll('.record-card').length===24);
   await page.locator('[data-page="2"]').click();
+  await page.locator('.pagination-info').filter({hasText:'显示 25–'}).waitFor();
   assert.match(await page.locator('.pagination-info').textContent(),/显示 25–/);
   const reopened=await context.newPage();
   await reopened.goto('chrome-extension://'+id+'/src/library.html');
@@ -751,11 +755,14 @@ try {
   await rowMenu.getByRole('option').first().click();
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.locator('#source-filter').waitFor();
   assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
   assert.ok(await page.locator('#source-filter').isVisible());
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#source-filter').waitFor({state:'hidden'});
   await page.locator('[data-page-action="next"]').click();
+  await page.locator('[aria-current=page]').filter({hasText:'2'}).waitFor();
   assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
   assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
   assert.deepEqual(await headerRects(),headerBefore);
@@ -768,6 +775,7 @@ try {
   console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and settings');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
   await page.locator('[data-page="3"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===2);
   assert.equal(await rows.count(),2);
   await page.evaluate(async () => {
     const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
@@ -776,12 +784,14 @@ try {
   await page.waitForFunction(()=>document.querySelector('[aria-current="page"]')?.textContent==='2' && document.querySelectorAll('.record-row').length===10);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.locator('.pagination-info').filter({hasText:'共 10 条'}).waitFor();
   assert.equal(await rows.count(),10);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–10 条，共 10 条/);
   assert.equal(await page.locator('[data-page-action="next"]').count(),0);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.locator('[data-page-action="next"]').click();
+  await page.locator('[aria-current=page]').filter({hasText:'2'}).waitFor();
   await page.locator('#search').fill('Paging article 21');
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–1 条，共 1 条/);
@@ -1020,6 +1030,7 @@ try {
   await page.waitForFunction(id=>[...document.querySelectorAll('#category-filter .category-option')].some(el=>el.textContent.includes('Renamed category')&&el.querySelector('.category-count')?.textContent==='1'),tempId);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'Renamed category'}).click();
+  await page.locator('#category-context-name').filter({hasText:'Renamed category'}).waitFor();
   assert.equal(await page.locator('#category-context-name').textContent(),'Renamed category');
   await page.locator('#source-filter .category-trigger').click();
   await page.locator('#source-filter .category-option').filter({hasText:'在线 PDF'}).click();
@@ -1045,6 +1056,7 @@ try {
   assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading',libraryFieldTimes:{...beforeDelete.libraryFieldTimes,category_id:categoryTime}});
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
+  await page.locator('#source-filter').waitFor();
   assert.match(await page.locator('#source-filter .category-trigger').textContent(),/全部类型/);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
