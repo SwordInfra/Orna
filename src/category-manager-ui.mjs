@@ -107,10 +107,9 @@ export function createCategoryManager(doc, { getData, onCreate, onRename, onDele
     input?.select();
   }
   function render(force = false) {
-    const {categories, records} = getData();
-    const counts = categoryCounts(records);
+    const {categories, records, counts=categoryCounts(records), total=records.length} = getData();
     const nextSignature = JSON.stringify(categories.map(c => [c.id,c.name,counts.get(c.id)||0]));
-    summary.textContent = t('{0} 个类别 · {1} 条记录',categories.length,records.length);
+    summary.textContent = t('{0} 个类别 · {1} 条记录',categories.length,total);
     if (!force && (editing || deleting || busy)) {
       // A reading tick or another tab may update counts during an edit.
       // Keep the user's input and focus intact, but refresh live quantities.
