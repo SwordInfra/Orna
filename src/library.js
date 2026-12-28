@@ -61,7 +61,7 @@ $('#exit-settings').addEventListener('click',event=>{
 const guide=createLibraryGuide({signedIn:pageLibrary.signedIn,canShow:()=>state.view!=='settings'&&!!$('#view-records')});
 const onGuide=()=>guide.replay().catch(console.error);
 installAbout(document, chrome.runtime.getManifest(),{onGuide});
-installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
+installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
 

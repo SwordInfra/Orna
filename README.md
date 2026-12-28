@@ -203,7 +203,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Web distribution on macOS and Windows
 
-Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to discover the published version through the public read-only update endpoint
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. A red dot beside **Settings** and **Software Update** indicates an available release. **Later** hides the outer dot for that version during the browser session. The reminder inside Settings stays until the update is installed. Open **Settings → Software Update** to discover the published version through the public read-only update endpoint
 without login or consuming a native update check. **Update now** requests a browser-managed update and activates it when the package is ready, without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Persistent data schema compatibility](docs/data-schema.md) — Schema V1 and migration policy.

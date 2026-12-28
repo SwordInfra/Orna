@@ -250,8 +250,10 @@ html:has(> body.library.reading-home),.reading-home #view-activity {scrollbar-wi
   .library.reading-home:has(#view-activity) .library-tabs {flex-direction:row;align-items:center;gap:3px;padding:12px 17px 0}
   .library.reading-home:has(#view-activity) .library-tabs button {height:34px;padding:0 10px}
   .reading-home #view-activity {grid-column:1;padding:13px 17px 20px}
-  .reading-home .top-tab svg,.activity-tools span,.reading-home .activity-tools #activity-about {display:none!important}
+  .reading-home .top-tab svg,.activity-tools span:not([data-update-dot]),.reading-home .activity-tools #activity-about {display:none!important}
   .activity-tools {margin:0 0 0 auto;padding:0}
+  #activity-settings {position:relative}
+  #activity-settings [data-update-dot] {position:absolute;right:4px;top:3px;box-shadow:0 0 0 2px var(--o-base)}
   #activity-recent {margin-top:12px;grid-template-columns:minmax(0,1fr) repeat(3,13.6vw);gap:2.5vw}
   .activity-overview {margin-top:23px}
   .activity-panel-heading .activity-legend {gap:3px}

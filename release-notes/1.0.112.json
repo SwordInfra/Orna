@@ -3,22 +3,22 @@
   "locales": {
     "en": {
       "features": ["Try a four-step tour the first time you open your library. Pin Orna, save a sample PDF, open the full bookshelf and resume reading. Replay the tour from an empty shelf or About Orna."],
-      "improvements": [],
+      "improvements": ["A red dot beside Settings and Software Update replaces the floating update notice. Choose Later to hide the Settings dot for this browser session."],
       "fixes": []
     },
     "zh-CN": {
       "features": ["首次进入书架时，可跟着四步引导固定 Orna、收藏示例 PDF、打开完整书架并继续阅读。随时可以从空书架或「关于 Orna」重新查看。"],
-      "improvements": [],
+      "improvements": ["发现新版本时，「设置」和「软件更新」旁会显示红点，不再弹出浮动提醒。选择「稍后更新」后，本次浏览器会话将隐藏「设置」旁的红点。"],
       "fixes": []
     },
     "zh-TW": {
       "features": ["首次進入書架時，可跟著四步引導釘選 Orna、收藏範例 PDF、開啟完整書架並繼續閱讀。隨時可以從空書架或「關於 Orna」重新查看。"],
-      "improvements": [],
+      "improvements": ["有新版本時，「設定」和「軟體更新」旁會顯示紅點，不再彈出浮動提醒。選擇「稍後更新」後，本次瀏覽器工作階段會隱藏「設定」旁的紅點。"],
       "fixes": []
     },
     "ja": {
       "features": ["本棚を初めて開くと、Orna の固定、サンプル PDF の保存、本棚全体の表示、続きからの読書を 4 ステップで試せます。空の本棚や「Orna について」からいつでも見直せます。"],
-      "improvements": [],
+      "improvements": ["新しいバージョンがあると、「設定」と「ソフトウェアアップデート」に赤い点が付きます。「後で更新」を選ぶと、ブラウザを閉じるまで「設定」の赤い点が消えます。"],
       "fixes": []
     }
   }
