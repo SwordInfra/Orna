@@ -34,7 +34,7 @@ async function compile(path){
   const result=await build({...options,absWorkingDir:root,entryPoints:[file],bundle:true,
     write:false,outfile:file,external:['./vendor/*','./src/core.mjs','./src/account-client.mjs',
       './src/theme.mjs','./src/i18n.mjs','./src/onboarding.mjs','./src/reader/chat-markdown.mjs',
-      './src/reader/colors.mjs']});
+      './src/reader/colors.mjs','./src/reader/mime.mjs','./src/reader/pdf-cache.mjs']});
   return result.outputFiles[0].contents;
 }
 async function copyRuntime(dir) {
