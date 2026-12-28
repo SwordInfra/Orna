@@ -49,9 +49,13 @@ test('recent books are independent of filters and use the latest reading operati
 
 test('no fabricated total, progress for a webpage, or item when the shelf contains only new books',()=>{
   const area=root();
-  renderRecentReading(area,[book('new',0,{firstOpenedAt:now})],{now});
-  assert.equal(area.querySelectorAll('button').length,0);
-  assert.ok(area.querySelector('.o-empty'));
+  let opened=0;
+  renderRecentReading(area,[book('new',0,{firstOpenedAt:now})],{now,onGuide:()=>opened++});
+  assert.equal(area.querySelectorAll('button[data-book]').length,0);
+  const guide=area.querySelector('.o-empty button');
+  assert.equal(guide.textContent,'查看使用引导');
+  guide.click();
+  assert.equal(opened,1);
   renderRecentReading(area,[book('old',1,{progress:{page:58}})],{now,coverStatuses:{old:{url:'https://other.test/',pageCount:80}}});
   assert.equal(area.querySelector('.o-pages').textContent,'第 58 页');
   assert.equal(area.querySelector('.o-track'),null);

@@ -32,7 +32,13 @@ These documents ship with the extension and work without a network connection. T
 
 Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
-On desktop, the library aligns its content with the first sidebar item. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+On desktop, the library aligns its content with the first sidebar item. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a replay link for the interactive guide in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+
+## Getting started
+
+After initial permissions and any trial offer, the first library visit opens a four-step interactive guide. Practice pinning Orna, saving a sample PDF, opening the full library and returning to page 12. In the toolbar popup, use the expand icon on either tab or **Open full bookshelf** under **My records**. The guide shows the appropriate Chrome or Edge control and the guest or signed-in home view.
+
+The sample and its progress stay inside the demo. Closing, skipping or finishing returns to the same page. Existing installations do not receive the guide on update. Replay it from an empty library, empty recent reading or **About Orna → Getting started**. Manage permissions separately in Settings.
 
 ## Two entry points
 

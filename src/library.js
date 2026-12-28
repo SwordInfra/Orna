@@ -1,3 +1,4 @@
+import {createLibraryGuide} from './onboarding-entry.mjs';
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
 import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
 import {recentReadingAt,renderRecentReading} from './recent-reading.mjs';
@@ -57,7 +58,9 @@ $('#exit-settings').addEventListener('click',event=>{
   show(settingsReturn);
   $(settingsReturn==='activity'?'#activity-settings':'#open-settings').focus({preventScroll:true});
 });
-installAbout(document, chrome.runtime.getManifest());
+const guide=createLibraryGuide({signedIn:pageLibrary.signedIn,canShow:()=>state.view!=='settings'&&!!$('#view-records')});
+const onGuide=()=>guide.replay().catch(console.error);
+installAbout(document, chrome.runtime.getManifest(),{onGuide});
 installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
 installLibraryConsent(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
@@ -111,7 +114,7 @@ function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 const openingHomeBooks=new Set();
 function renderHome(){
   const options={
-    opening:openingHomeBooks,
+    onGuide,opening:openingHomeBooks,
     coverArt:new Map(),
     coverStatuses:state.coverStatuses,
     loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),
@@ -122,7 +125,7 @@ function renderHome(){
   updateShelves(state.categories,state.records,options);
   void activityView.refresh(state.records);
 }
-function show(view) {
+function show(view,replay=false) {
   if(view==='activity'&&!activityAvailable)return;
   const enteringSettings=view==='settings'&&state.view!=='settings';
   const previousView=state.view;
@@ -160,6 +163,8 @@ function show(view) {
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
   const hash=view==='settings'?'#settings':view==='records'&&(activityAvailable||window.location.hash==='#records')?'#records':'';
   if(window.location.hash!==hash)window.history.replaceState(null,'',window.location.pathname+window.location.search+hash);
+  if(replay)onGuide();
+  else if(view!=='settings')guide.visit().catch(console.error);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => {
   if(button.dataset.view===state.view)return;
@@ -282,7 +287,7 @@ function renderRecords() {
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
-    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0}));
+    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0,onGuide}));
     return;
   }
   // Both layouts share the same globally ordered collection.
@@ -526,7 +531,7 @@ function handleAccountReturn(){
     }
     return;
   }
-  show(activityAvailable&&hash!=='#records'?'activity':'records');
+  show(activityAvailable&&hash!=='#records'?'activity':'records',hash==='#onboarding');
   if(hash==='#signed-in')addToast.success(t('登录成功'));
 }
 window.addEventListener('hashchange',handleAccountReturn);

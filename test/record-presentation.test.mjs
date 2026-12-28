@@ -77,12 +77,19 @@ test('fresh library guides enrollment through the popup in every locale',()=>{
   for(const [locale,title] of [['zh-CN','暂无阅读记录'],['en','No reading records yet'],['zh-TW','暫無閱讀記錄'],['ja','読書記録はまだありません']]){
     setLocale(locale);
     try{
-      const empty=createRecordEmptyState(d,{hasRecords:false});
+      let opened=0;
+      const onGuide=()=>opened++;
+      const empty=createRecordEmptyState(d,{hasRecords:false,onGuide});
       assert.equal(empty.querySelector('.empty-state-title').textContent,title);
-      assert.equal(empty.querySelector('button'),null);
+      const guide=empty.querySelector('button');
+      assert.equal(guide.type,'button');
+      assert.ok(guide.querySelector('svg[aria-hidden=true]'));
+      guide.click();
+      assert.equal(opened,1);
       assert.match(empty.querySelector('.empty-state-description').textContent,/Orna/);
       assert.equal(empty.querySelector('svg').getAttribute('aria-hidden'),'true');
-      const filtered=createRecordEmptyState(d,{hasRecords:true});
+      const filtered=createRecordEmptyState(d,{hasRecords:true,onGuide});
+      assert.equal(filtered.querySelector('button'),null);
       assert.equal(filtered.querySelector('.empty-state-description'),null);
       assert.ok(filtered.textContent);
     }finally{setLocale('zh-CN');}

@@ -895,6 +895,9 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .empty-state-icon svg { width:29px; height:29px; }
 .empty-state-title { font-size:16px; font-weight:650; color:var(--ink); }
 .empty-state-description { font-size:13px; margin:0 0 8px; color:var(--muted); }
+.library .guide-replay { display:inline-flex;align-items:center;gap:6px;padding:4px 6px;border:0;border-radius:5px;background:transparent;color:var(--o-brand,var(--accent-dark));font-size:13px;font-weight:500; }
+.library .guide-replay:hover { text-decoration:underline;text-underline-offset:3px; }
+.library .guide-replay svg { width:16px;height:16px;color:inherit; }
 :root:not([data-theme="dark"]) .library .settings-card { box-shadow:var(--shadow); }
 
 /* Card view: same library surface, controls and brand palette as the list. */

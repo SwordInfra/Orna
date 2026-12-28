@@ -1,0 +1,25 @@
+{
+  "version": "1.0.112",
+  "locales": {
+    "en": {
+      "features": ["Try a four-step tour the first time you open your library. Pin Orna, save a sample PDF, open the full bookshelf and resume reading. Replay the tour from an empty shelf or About Orna."],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": ["首次进入书架时，可跟着四步引导固定 Orna、收藏示例 PDF、打开完整书架并继续阅读。随时可以从空书架或「关于 Orna」重新查看。"],
+      "improvements": [],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": ["首次進入書架時，可跟著四步引導釘選 Orna、收藏範例 PDF、開啟完整書架並繼續閱讀。隨時可以從空書架或「關於 Orna」重新查看。"],
+      "improvements": [],
+      "fixes": []
+    },
+    "ja": {
+      "features": ["本棚を初めて開くと、Orna の固定、サンプル PDF の保存、本棚全体の表示、続きからの読書を 4 ステップで試せます。空の本棚や「Orna について」からいつでも見直せます。"],
+      "improvements": [],
+      "fixes": []
+    }
+  }
+}

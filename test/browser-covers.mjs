@@ -158,14 +158,35 @@ try {
   await blocked.waitForURL(welcomeUrl);
   await blocked.close();
   // The rest of this suite intentionally exercises individual missing-permission
-  // states. Mark the isolated fixture as previously onboarded without granting
-  // additional host permissions; this is not a shipped bypass.
-  await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+  // states. Simulate completion of initial permissions on the isolated profile.
+  await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false,onboardingPending:true}));
   await welcome.close();
   console.log('PASS fresh install welcome: permission gate and direct library entry blocked');
-  // Real browser defaults, preference persistence, synchronized UI and settings navigation.
+  // Only the full library consumes the initial walkthrough. Its sample book
+  // and practice actions live entirely inside an open shadow root.
   const localePage=await context.newPage();
-  await localePage.goto('chrome-extension://'+id+'/src/library.html');
+  const guide=localePage.locator('orna-onboarding dialog[open]');
+  await localePage.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(localePage);
+  assert.equal(await guide.count(),0);
+  await localePage.goto('chrome-extension://'+id+'/src/library.html#settings');
+  await localePage.locator('#exit-settings').waitFor();
+  assert.equal(await guide.count(),0);
+  assert.equal(await localePage.evaluate(async()=>(await chrome.storage.local.get('onboardingPending')).onboardingPending),true);
+  await localePage.locator('#exit-settings').click();
+  for(const action of ['step2','openAll','read'])await guide.locator('[data-a="'+action+'"]').click();
+  assert.equal(await guide.locator('.pnum').textContent(),'12');
+  await guide.locator('[data-a=next]').click();
+  await guide.waitFor({state:'detached'});
+  assert.equal(await localePage.evaluate(async()=>(await chrome.storage.local.get('onboardingPending')).onboardingPending),undefined);
+  await localePage.reload();
+  await localePage.locator('.guide-replay').waitFor();
+  assert.equal(await guide.count(),0);
+  await localePage.locator('.guide-replay').click();
+  await guide.locator('[data-a=skip]').click();
+  await guide.waitFor({state:'detached'});
+  console.log('PASS first library visit, simulated reading, reload and manual replay');
+  // Real browser defaults, preference persistence, synchronized UI and settings navigation.
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
   await localePage.locator('.empty-state-description').waitFor({state:'visible'});
@@ -1045,17 +1066,19 @@ try {
   assert.equal(await about.locator('.about-brand + .about-version-card').count(),1);
   if(shots)await about.screenshot({path:join(shots,'about-library.png')});
   assert.equal(await about.locator('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
+  assert.equal(await about.locator('[data-about-guide]').getAttribute('href'),'library.html#onboarding');
   const docLinks=await about.locator('[data-about-document]').evaluateAll(nodes=>nodes.map(node=>node.href));
   for(const [i,url] of docLinks.entries()){
     const info=await context.newPage();
     await info.goto(url);
     await info.locator('h1').first().waitFor();
-    assert.equal(await info.locator('h1').first().textContent(),['欢迎使用 Orna','隐私政策','第三方许可','版本更新记录'][i]);
+    assert.equal(await info.locator('h1').first().textContent(),['隐私政策','第三方许可','版本更新记录'][i]);
     await info.close();
   }
   await page.bringToFront();
-  await about.locator('.about-close').click();
+  await about.locator('[data-about-guide]').click();
   await about.waitFor({state:'hidden'});
+  await page.locator('orna-onboarding dialog[open] #dismiss').click();
   assert.equal(await page.locator('#view-settings').isVisible(),true);
   await page.locator('#exit-settings').click();
   assert.equal(await page.locator('#view-records').isVisible(),true);
