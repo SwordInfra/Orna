@@ -192,9 +192,6 @@ import Foundation
     }
 
     static func main() async throws {
-        await restartShelf()
-        await restoredDelta()
-        try await restoreBoundaries()
         await admissionFailures()
         await staleRejection()
         await changedFileDuringRejection()
@@ -206,6 +203,9 @@ import Foundation
         try await shelfScope()
         try await unfinishedShelf()
         try await incrementalShelf()
+        await restartShelf()
+        await restoredDelta()
+        try await restoreBoundaries()
         await sourceErrors()
         await covers()
         await retryAfterUnlock()

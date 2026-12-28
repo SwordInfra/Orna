@@ -99,9 +99,9 @@ final class MobileModel: ObservableObject {
         if session == nil {
             do {
                 session = try Vault.load()
-                if session == nil { ShelfSnapshot.clear() }
                 hasSavedSession = session != nil
                 updateSyncStatus()
+                if session == nil { ShelfSnapshot.clear() }
             } catch {
                 // An inaccessible Keychain is not an empty one. Do not let a
                 // login overwrite an account or queue we couldn't inspect.
@@ -164,7 +164,6 @@ final class MobileModel: ObservableObject {
     }
 
     private func lock(keepingSession: Bool = false) {
-        ShelfSnapshot.clear()
         epoch = UUID()
         expiry?.cancel()
         checking = false
@@ -186,6 +185,7 @@ final class MobileModel: ObservableObject {
         plan = ""
         access = nil
         checkpoint = nil
+        ShelfSnapshot.clear()
         previewVersions.removeAll()
         initialPreview = []
         confirmed = [:]
