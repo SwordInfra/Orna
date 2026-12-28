@@ -21,6 +21,7 @@ import Foundation
     var admissionError: String?, writeError: String?
     var beforeWrite: (() async -> Void)?, beforeDownload: (() async -> Void)?
     var downloads = [(Book.Source, String)]()
+    var probes = 0
     var cloudFirst = true
     var resetVersion = 1
 
@@ -110,8 +111,14 @@ import Foundation
         server.coverReads += 1
         return Data("fixture".utf8)
     }
-    func pdf(_ source: Book.Source, book: Book, session: Credential,
-             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> URL {
+    func pdf(_ source: Book.Source, book: Book, session: Credential, cached: PDFCandidate?,
+             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> PDFCopy {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        if let cached {
+            precondition(source == .cloud)
+            server.probes += 1
+            if server.downloadErrors[source] == nil, let copy = cached.restore(to: file) { return copy }
+        }
         server.downloads.append((source, session.accessToken))
         let before = server.beforeDownload
         server.beforeDownload = nil
@@ -126,9 +133,8 @@ import Foundation
         server.duringDownload = nil
         await callback?()
         // Deliberately return a file even if cancellation raced with completion.
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("fixture".utf8).write(to: file)
         server.lastFile = file
-        return file
+        return PDFCopy(file: file, checksum: source == .cloud && book.row.fileVersion != nil ? PDFCopy.checksum(of: file) : nil)
     }
 }

@@ -22,6 +22,20 @@ private final class PDFProtocol: URLProtocol {
         var headers = [String: String]()
         var chunks = ["%P", "DF-1.7"]
         switch url.lastPathComponent {
+        case "content":
+            let key = url.deletingLastPathComponent().lastPathComponent
+            let probe = request.httpMethod == "HEAD"
+            if request.value(forHTTPHeaderField: "Authorization") != "Bearer access" ||
+                request.value(forHTTPHeaderField: "X-Orna-Reset-Version") != "7" ||
+                request.value(forHTTPHeaderField: "X-Orna-Record-Created-At") != "11" {
+                status = 403
+            } else if probe && key == "legacy" { status = 405 }
+            headers["X-Orna-File-Version"] = probe && key == "changed" ? "replacement" : "original"
+            headers["Content-Length"] = "8"
+            chunks = probe ? [] : ["%PDF-new"]
+        case "versioned":
+            headers["X-Orna-File-Version"] = "original"
+            headers["Content-Length"] = "8"
         case "understated":
             headers["Content-Length"] = "8"
             chunks.append("!")
@@ -139,7 +153,52 @@ final class PDFDownloadTests: XCTestCase {
         let base = try server?.url ?? XCTUnwrap(URL(string: "https://example.org/"))
         let request = URLRequest(url: base.appendingPathComponent(path))
         return try await PDFDownload.fetch(request, cloud: cloud, configuration: config, directory: folder,
-                                            limit: path == "cancel" || path == "known" ? 1_048_576 : 8, progress: progress)
+                                            limit: path == "cancel" || path == "known" ? 1_048_576 : 8, progress: progress).file
+    }
+
+    func testOnlyAFreshlyAuthorizedMatchingObjectCanSkipDownload() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PDFProtocol.self]
+        let service = MobileService(configuration: config)
+        let auth = Credential(accessToken: "access", refreshToken: "refresh", deviceId: "device", expiresAt: 1,
+                              user: AccountUser(id: "user", name: "", email: ""), plan: "pro", resetVersion: 7)
+        let cached = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cached) }
+        try Data("%PDF-old".utf8).write(to: cached)
+        let candidate = PDFCandidate(file: cached, bytes: 8, checksum: try XCTUnwrap(PDFCopy.checksum(of: cached)))
+        for key in ["match", "changed", "legacy", "damaged"] {
+            if key == "damaged" { try Data("%PDF-bad".utf8).write(to: cached) }
+            let row = LibraryRow(fileVersion: "original", key: key, title: "Book", source: "local_pdf",
+                                 createdAt: 11, revision: 1, stored: true, cover: false)
+            let book = Book(row, plan: "pro", syncLocal: true, cloudFirst: true)
+            let copy = try await service.pdf(.cloud, book: book, session: auth, cached: candidate)
+            defer { try? FileManager.default.removeItem(at: copy.file) }
+            XCTAssertNotEqual(copy.file, cached)
+            XCTAssertEqual(try Data(contentsOf: copy.file), Data((key == "match" ? "%PDF-old" : "%PDF-new").utf8))
+        }
+    }
+
+    func testCacheRequiresTheExpectedCloudVersionOnBothResponses() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PDFProtocol.self]
+        let url = URL(string: "https://example.org/versioned")!
+        for (name, cloud, version, reusable) in [("versioned", true, "original", true),
+                                                 ("versioned", true, "replaced", false),
+                                                 ("versioned", false, "original", false),
+                                                 ("valid", true, "original", false)] {
+            let request = URLRequest(url: url.deletingLastPathComponent().appendingPathComponent(name))
+            let copy = try await PDFDownload.fetch(request, cloud: cloud, configuration: config,
+                                                  directory: folder, version: version) { _, _ in }
+            defer { try? FileManager.default.removeItem(at: copy.file) }
+            XCTAssertEqual(copy.checksum != nil, reusable)
+        }
+        for (status, version, size, usable) in [(200, "original", 8, true), (200, "replaced", 8, false),
+                                                (200, "original", 7, false), (405, "original", 8, false),
+                                                (403, "original", 8, false), (200, "", 8, false)] {
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                headerFields: ["Content-Length": String(size), "X-Orna-File-Version": version])!
+            XCTAssertEqual(MobileService.validates(response, version: "original", bytes: 8), usable)
+        }
     }
 
     func testStopsWithAndWithoutAnAnnouncedLength() async throws {

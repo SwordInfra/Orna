@@ -230,7 +230,8 @@ struct PendingPages: Codable {
     private(set) var entries: [String: Change] = [:]
 
     mutating func capture(_ book: Book, page: Int, at time: Int) {
-        guard page > 0, page <= (book.pageCount ?? 10_000_000), page != book.page else { return }
+        guard page > 0, page <= (book.pageCount ?? 10_000_000),
+              page != book.page || time > (book.operationAt ?? 0) else { return }
         entries[book.id] = Change(key: book.id, createdAt: book.createdAt, page: page,
                                   operationAt: time, baseRevision: book.row.revision)
     }

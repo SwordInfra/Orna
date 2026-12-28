@@ -208,11 +208,11 @@ async function open(){
   if(closed)return;
   const pages=({'zh-CN':'共 '+count+' 页','zh-TW':'共 '+count+' 頁',ja:'全 '+count+' ページ',en:count+' pages'})[getLocale()];
   el('outline-credit').textContent=[name,pages].filter(Boolean).join('　·　');
-  // A toolbar or rotation can change the most visible page without changing
-  // the saved position. Deduplicate against the bridge, not the page label.
+  // Deduplicate scrolling against the last report, not the page label.
+  // An explicit jump is a new operation even if it targets the saved page.
   let coverTask,pendingPage,reportedPage=initial;
   const report=page=>{
-    if(closed||page===reportedPage)return;
+    if(closed)return;
     reportedPage=page;
     notify('page',{page});
   };
@@ -226,7 +226,7 @@ async function open(){
       // Search, outline and page controls all use the shared jump path.
       // Only scrolling needs a time window to include inertial motion.
       if(fromJump)intentUntil=0;
-      const deliberate=fromJump||performance.now()<intentUntil;
+      const deliberate=fromJump||(page!==reportedPage&&performance.now()<intentUntil);
       // The controls can be used while PDF.js is still painting. Defer only
       // the latest intentional destination until it is actually visible.
       if(!painted)pendingPage=deliberate?page:null;
