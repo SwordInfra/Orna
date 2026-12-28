@@ -169,15 +169,22 @@ same active deployment on swordlab.dev. Keep the candidate at 100% and the
 baseline at 0% during the comparison. Confirm the default deployment before
 and after the run. The workflow cannot deploy or roll back Workers.
 
-Compare the pre-navigation website with the version loading
-`/assets/orna-console.mjs`. Verify both deployments before
-starting. The script checks the shell marker and HTTP status for each target.
-Each round visits six fresh contexts per version. For each destination open
-it directly, click the next sidebar link, then click back to the first page.
-Compare phase 0 (direct), 1 (first switch) and 2 (revisit) separately. Version
-order alternates. Time stops at the first visible target, but the background
-refresh must also succeed. Same-document resource times start at the click.
-Document TTFB and first paint only apply to full navigations. Five rounds
-are diagnostic only. Each round is separated by 65 seconds of inactivity.
-Only operation names, counts, status and timings are logged. Session data
-remain in memory and the job signs out in a finally block.
+Use either active version as the reference. Verify routing separately.
+The default contract checks authenticated navigation, visible controls and
+observed read failures without requiring any particular API or shell.
+Select `single` only when both releases should make one page read and no
+standalone session request. Operations outside the allowlist are never logged.
+
+Each round alternates version order using a fresh browser context for each
+direct visit (phase 0). The first five rounds also switch to the next page
+(phase 1) and return (phase 2). Time stops when target controls are visible
+and enabled. The signed-in header check and a 250 ms observation window follow
+measurement. Background work may outlast this window. An idle interval after
+48 observed session requests protects the login rate limit.
+
+Set rounds to 30 for a first-open comparison. Report median and nearest-rank
+P95 by page and phase. Five observations are exploratory only. Durations in
+ms include DNS, TCP excluding TLS, TLS, request to first byte (including
+server work), and download. Reused connections may report zero. Missing
+timings stay absent. No raw URL, header, payload, cookie or account details
+are emitted. The in-memory session is signed out even on failure.
