@@ -382,23 +382,43 @@ const ready = init().catch(error => {
 // Reconcile old renderer failures and jobs interrupted by an extension reload.
 async function recoverCovers() {
   await ready;await assertActive();
-  const { books = [], coverStatuses = {} } = await records.list(['coverStatuses']);
-  // Backfill old inferred/synced unread records and refresh persisted status
-  // indexes. Keep this off the foreground open-record path.
-  if(books.some(book=>promoteReadingStatus(book)!==book)){
-    await serialWrite(async()=>{
-      const {books:latest=[]}=await records.list();
-      const next=latest.map(book=>promoteReadingStatus(book));
-      if(next.some((book,i)=>book!==latest[i]))await records.replace(next,{},latest);
-    },{background:true});
-  }
-  for (const book of books) {
-    const status=coverStatuses[book.id];
-    const recover=recordKind(book)==='web'?!['ready','web-fallback'].includes(status?.state):Boolean(book.cloudPdfMetadata?.coverId)||shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)});
-    if (book.tracked && recover) {
-      scheduleCover(book).catch(reportError);
+  const {coverStatuses={}}=await chrome.storage.local.get('coverStatuses');
+  // Release the account lock between batches. Edits and foreground queries
+  // can proceed while this best-effort pass inspects the remaining records.
+  let after=-1,backfilled=false;
+  do{
+    if(services.signal.aborted)return;
+    const {books=[],next=null}=services.lease.recoveryBatch
+      ?await services.lease.recoveryBatch(after,512):await records.list();
+    after=next;
+    if(!backfilled&&books.some(book=>promoteReadingStatus(book)!==book)){
+      // Recheck current values under the write queue before a legacy backfill.
+      await serialWrite(async()=>{
+        const {books:latest=[]}=await records.list();
+        const updated=latest.map(book=>promoteReadingStatus(book));
+        if(updated.some((book,i)=>book!==latest[i]))await records.replace(updated,{},latest);
+      },{background:true});
+      backfilled=true;
+    }
+    await recoverBatch(books,coverStatuses);
+  }while(after!==null);
+}
+async function recoverBatch(books,coverStatuses){
+  // scheduleCover revalidates each book before it joins the renderer queue.
+  // Bound those probes too, or startup can starve foreground page reads.
+  const pending=books.values();
+  async function recoverNext(){
+    for(const book of pending){
+      if(services.signal.aborted)return;
+      if(!book.tracked)continue;
+      const status=coverStatuses[book.id];
+      const recover=recordKind(book)==='web'
+        ?!['ready','web-fallback'].includes(status?.state)
+        :book.cloudPdfMetadata?.coverId||shouldRecoverCover(status,{missingPageCount:missingCoverPageCount(book,status)});
+      if(recover)await scheduleCover(book).catch(reportError);
     }
   }
+  await Promise.all(Array.from({length:4},recoverNext));
 }
 ready.then(recoverCovers).catch(reportError);
 async function updateKnownTab(tab) {

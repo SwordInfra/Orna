@@ -101,6 +101,12 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
     return fn();
   });
   return {
+    recoveryBatch(after,limit){
+      return indexed('shared',()=>library.recoveryBatch(after,limit));
+    },
+    queryPage(filters){
+      return indexed('shared',()=>library.query(filters,{withShelves:true}));
+    },
     readView(extras,cursor){
       const keys=keysFor(extras);
       return locked('shared',async()=>await route()==='indexeddb'?library.readView(keys,cursor):undefined);
