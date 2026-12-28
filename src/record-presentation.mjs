@@ -86,7 +86,15 @@ export function createRecordMetadata(doc,book,coverStatus={}, {category,now=Date
   result.append(meta);return result;
 }
 
-export function createRecordEmptyState(doc,{hasRecords}){
+export function createGuideButton(doc,onGuide){
+  const button=el(doc,'button','guide-replay');
+  button.type='button';
+  button.append(recordIcon(doc,'book'),t('查看使用引导'));
+  button.addEventListener('click',onGuide);
+  return button;
+}
+
+export function createRecordEmptyState(doc,{hasRecords,onGuide}){
   const empty=el(doc,'div','empty-state');
   if(hasRecords){
     empty.textContent=t('没有符合当前筛选条件的记录。');
@@ -97,6 +105,7 @@ export function createRecordEmptyState(doc,{hasRecords}){
   icon.append(recordIcon(doc,'book'));
   content.append(icon,el(doc,'strong','empty-state-title',t('暂无阅读记录')),
     el(doc,'p','empty-state-description',t('打开网页或 PDF，然后点击浏览器工具栏中的 Orna 图标添加记录。')));
+  if(onGuide)content.append(createGuideButton(doc,onGuide));
   empty.append(content);
   return empty;
 }

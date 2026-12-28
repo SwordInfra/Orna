@@ -109,8 +109,13 @@ test('first install requires every applicable permission before completing setup
 
     file=false;start.click();await new Promise(r=>setTimeout(r,0));
     assert.equal(navigated,0);assert.equal(data.welcomeAuthorizationPending,true);
+    assert.equal(data.onboardingPending,undefined);
     file=true;await controller.refresh();start.click();await new Promise(r=>setTimeout(r,0));
     assert.equal(navigated,1);assert.equal(data.welcomeAuthorizationPending,false);
+    assert.equal(data.onboardingPending,true);
+    delete data.onboardingPending;
+    await controller.refresh();start.click();await new Promise(r=>setTimeout(r,0));
+    assert.equal(data.onboardingPending,undefined,'revisiting permissions does not rearm the guide');
   }
 });
 
@@ -124,6 +129,7 @@ test('first-run commercial offer is only shown after permission onboarding and p
   await c.refresh();doc.querySelector('#welcome-start').click();
   await new Promise(r=>setTimeout(r,0));
   assert.equal(navigated,enabled?'trial':'records');
+  assert.equal(data.onboardingPending,true,'already granted permissions still lead to the guide');
   assert.equal(data.welcomeAuthorizationPending,false);
  }
 });

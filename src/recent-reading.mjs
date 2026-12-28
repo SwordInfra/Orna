@@ -2,7 +2,7 @@ import {recordKind,recordLabel} from './core.mjs';
 import {getReadingStatus,READING_LABELS} from './reading-status.mjs';
 import {getLocale,t,translateError} from './i18n.mjs';
 import {validPage,validOperationTime} from './pdf-progress.mjs';
-import {pdfPageInfo,pdfPageLabel,recordIcon} from './record-presentation.mjs';
+import {pdfPageInfo,pdfPageLabel,recordIcon,createGuideButton} from './record-presentation.mjs';
 
 // Enrollment seeds both timestamps. A later open or actual reading evidence
 // distinguishes it from reading. A cloud pull can change updatedAt by itself.
@@ -77,7 +77,9 @@ export function homeCover(root,book,art,{coverStatuses={},loadCover,coverArt},co
 }
 
 export function renderRecentReading(root,books,options={}){
-  renderHomeBooks(root,recentBooks(books),options);
+  const entries=recentBooks(books);
+  renderHomeBooks(root,entries,options);
+  if(!entries.length&&options.onGuide)root.querySelector('.o-empty').append(createGuideButton(root.ownerDocument,options.onGuide));
 }
 
 export function renderHomeBooks(root,entries,options){

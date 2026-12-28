@@ -25,15 +25,16 @@ function fixture({stored,installed=manifest,granted=false}={}){
    reply:async(status,version,error)=>{runtime.lastError=error?{message:error}:undefined;reply(status,version?{version}:undefined);runtime.lastError=undefined;await controller.snapshot();},
    failReload:()=>{fail=true;},get stored(){return stored;}};
 }
-async function page(path,api,inline=false,options={}){
+async function page(path,api,inline=false){
  const win=new JSDOM(await readFile(path,'utf8')).window;windows.push(win);
  const doc=win.document;
  const settings=installSettings(doc,undefined,async()=>({ok:true}),{inline,manifest:api.runtime.getManifest()});
  const about=installAbout(doc,api.runtime.getManifest());
- const ui=installCrxUpdateUI(doc,api,options);
+ const ui=installCrxUpdateUI(doc,api);
  await tick();
  return {doc,settings,about,ui};
 }
+const dot=ui=>ui.card.ownerDocument.querySelector('#open-settings [data-update-dot]');
 const check=ui=>ui.card.querySelector('[data-check]');
 const install=ui=>ui.card.querySelector('[data-install]');
 const status=ui=>ui.card.dataset.state;
@@ -46,24 +47,30 @@ test('CRX has a visible independent update section in both settings interfaces, 
   assert.equal(about.querySelector('[data-check]'),null);
   assert.match(about.textContent,/0\.0\.59/);
   if(inline)assert.equal(doc.querySelector('[data-settings-section="about"]').previousElementSibling.getAttribute('aria-controls'),'settings-update');
-  assert.equal(ui.banner.hidden,true);
-  assert.equal(ui.banner.querySelector('[data-install]'),null);
+  assert.equal(doc.querySelector('.crx-update-banner'),null);
+  assert.ok(dot(ui).hidden);
+  assert.ok(doc.querySelector('[data-update-badge]').hidden);
   assert.deepEqual(x.calls,[]); // Never automatically call the throttled on-demand API.
  }
 });
 
-test('update notification and settings navigation reuse the same symmetric vector icon',async()=>{
+test('available updates mark each Settings entry and Software Update without a floating notice or number',async()=>{
  const x=fixture({granted:true});x.setRelease('0.0.60');
- const full=await page('src/library.html',x.api,true),popup=await page('src/popup.html',x.api);
- const icons=[full.ui.banner.querySelector('svg'),popup.ui.banner.querySelector('svg'),full.doc.querySelector('[data-settings-section="update"] svg')];
- const paths=icon=>[...icon.querySelectorAll('path')].map(path=>path.getAttribute('d'));
- for(const icon of icons){
-  assert.ok(icon.classList.contains('crx-update-icon'));
-  assert.equal(icon.getAttribute('viewBox'),'0 0 24 24');
-  assert.equal(icon.getAttribute('aria-hidden'),'true');
-  assert.deepEqual(paths(icon),['M4 12a8 8 0 0 1 13.66-5.66L20 9','M20 4v5h-5','M20 12a8 8 0 0 1-13.66 5.66L4 15','M4 20v-5h5']);
+ for(const [path,inline] of [['src/library.html',true],['src/popup.html',false]]){
+  const {doc}=await page(path,x.api,inline);
+  assert.equal(doc.querySelector('.crx-update-banner'),null);
+  const entries=inline?['#open-settings','#activity-settings']:['#open-settings'];
+  for(const selector of entries){
+   const button=doc.querySelector(selector),mark=button.querySelector('[data-update-dot]');
+   assert.equal(mark.hidden,false);
+   assert.equal(mark.textContent,'');
+   assert.match(button.getAttribute('aria-label'),/设置.*0.0.60/);
+  }
+  const badge=doc.querySelector(inline?'[data-settings-section="update"] [data-update-badge]':'#settings-update h3 [data-update-badge]');
+  assert.equal(badge.hidden,false);
+  assert.equal(badge.textContent,'');
+  assert.ok(badge.getAttribute('aria-label'));
  }
- assert.equal(full.ui.banner.hidden,false);assert.equal(popup.ui.banner.hidden,false);
 });
 
 test('manual discovery checks server without calling native API; only update button starts native download',async()=>{
@@ -72,7 +79,7 @@ test('manual discovery checks server without calling native API; only update but
  assert.equal(status(ui),'current');assert.deepEqual(x.calls,[]);
  x.setRelease('0.0.60');check(ui).click();await tick();
  assert.equal(status(ui),'available');assert.equal(ui.card.querySelector('[data-target-version]').textContent,'0.0.60');
- assert.deepEqual(x.calls,[]);assert.equal(ui.banner.hidden,false);
+ assert.deepEqual(x.calls,[]);assert.equal(dot(ui).hidden,false);
  install(ui).click();await tick();assert.equal(status(ui),'installing');assert.deepEqual(x.calls,['check']);
  await x.reply('update_available','0.0.60');assert.equal(status(ui),'installing');assert.deepEqual(x.calls,['check']);
  await x.emit('0.0.60');assert.equal(status(ui),'restarting');assert.deepEqual(x.calls,['check','reload']);
@@ -85,7 +92,7 @@ test('throttling preserves server version and keeps update action; no retry loop
 });
 test('ready notification skips native check, passive event does not reload',async()=>{
  const x=fixture(),{ui}=await page('src/library.html',x.api,true);
- await x.emit('0.0.58');assert.ok(ui.banner.hidden);
+ await x.emit('0.0.58');assert.ok(dot(ui).hidden);
  await x.emit('0.0.60');assert.equal(status(ui),'ready');assert.deepEqual(x.calls,[]);
  x.failReload();install(ui).click();await tick();assert.equal(status(ui),'install-error');
  assert.equal(install(ui).hidden,false);assert.deepEqual(x.calls,['reload']);
@@ -104,19 +111,23 @@ test('multiple views share discovered/ready state and dismissals',async()=>{
  const x=fixture(),first=await page('src/popup.html',x.api);
  const second=await page('src/library.html',x.api,true);
  await x.emit('0.0.60');assert.equal(status(first.ui),'ready');assert.equal(status(second.ui),'ready');
- first.ui.banner.querySelector('[data-dismiss]').click();await tick();
- assert.ok(first.ui.banner.hidden&&second.ui.banner.hidden);
+ first.ui.card.querySelector('[data-later]').click();await tick();
+ assert.ok(dot(first.ui).hidden&&dot(second.ui).hidden);
+ const entry=second.doc.querySelector('#activity-settings');
+ assert.ok(entry.querySelector('[data-update-dot]').hidden);
+ assert.equal(entry.getAttribute('aria-label'),'设置');
+ assert.equal(first.doc.querySelector('#open-settings').title,'设置');
  assert.equal(second.doc.querySelector('[data-update-badge]').hidden,false);
- await x.emit('0.0.61');assert.equal(second.ui.banner.hidden,false);
+ await x.emit('0.0.61');assert.equal(dot(second.ui).hidden,false);
  install(second.ui).click();await tick();assert.deepEqual(x.calls,['reload']);
 });
 test('session ready state survives view reopen; installed version clears stale state',async()=>{
  const x=fixture(),first=await page('src/popup.html',x.api);
- await x.emit('0.0.60');first.ui.banner.querySelector('[data-dismiss]').click();await tick();
+ await x.emit('0.0.60');first.ui.card.querySelector('[data-later]').click();await tick();
  const y=fixture({stored:x.stored}),second=await page('src/library.html',y.api,true);
- assert.equal(status(second.ui),'ready');assert.equal(second.ui.banner.hidden,true);assert.equal(install(second.ui).hidden,false);
+ assert.equal(status(second.ui),'ready');assert.equal(dot(second.ui).hidden,true);assert.equal(install(second.ui).hidden,false);
  const z=fixture({stored:x.stored,installed:{...manifest,version:'0.0.60'}}),updated=await page('src/library.html',z.api,true);
- assert.ok(updated.ui.banner.hidden);assert.ok(updated.doc.querySelector('[data-update-badge]').hidden);
+ assert.ok(dot(updated.ui).hidden);assert.ok(updated.doc.querySelector('[data-update-badge]').hidden);
 });
 test('unpacked builds retain the informational About card',async()=>{
  const x=fixture();x.api.runtime.getManifest=()=>({version:'0.0.59'});
@@ -128,8 +139,7 @@ test('unpacked builds retain the informational About card',async()=>{
 test('full library scroll spy sees the CRX section and About remains last',async()=>{
  const {installSettingsNavigation}=await import('../src/settings-navigation.mjs');
  const x=fixture();
- let navigateUpdate;
- const {doc,settings,ui}=await page('src/library.html',x.api,true,{onOpenUpdate:()=>navigateUpdate()});
+ const {doc,settings}=await page('src/library.html',x.api,true);
  const ids=['general','appearance','permissions','cloud','update','about'];
  assert.deepEqual([...doc.querySelectorAll('#settings-nav [data-settings-section]')].map(b=>b.dataset.settingsSection),ids);
  assert.deepEqual([...settings.querySelectorAll(':scope > .settings-card')].map(s=>s.id),ids.map(id=>'settings-'+id));
@@ -145,10 +155,11 @@ test('full library scroll spy sees the CRX section and About remains last',async
  const nav=installSettingsNavigation(doc);
  nav.reset();
  const {openSettingsRoute}=await import('../src/settings-navigation.mjs');
- let opened=0;navigateUpdate=()=>openSettingsRoute('#settings-update',()=>{opened++;nav.reset();},nav);
  await x.emit('0.0.60');
- ui.banner.querySelector('[data-open-update]').click();
- assert.equal(opened,1);
+ assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'general');
+ doc.querySelector('[data-settings-section="update"]').click();
+ assert.equal(scroll.scrollTop,600);
+ openSettingsRoute('#settings-update',()=>nav.reset(),nav);
  assert.equal(scroll.scrollTop,600);
  assert.equal(doc.querySelector('#settings-nav [aria-current="location"]').dataset.settingsSection,'update');
 });
@@ -168,34 +179,17 @@ test('success route requires a real completion receipt and consumes it once',asy
 });
 
 
-test('notification opens the update section in the current library, not the install action',async()=>{
+test('a click on the popup dot opens normal settings and Later returns without installing',async()=>{
  const x=fixture();
- let opened=0;
- const {doc,ui}=await page('src/library.html',x.api,true,{onOpenUpdate:()=>{opened++;}});
+ const {ui,settings}=await page('src/popup.html',x.api);
+ settings.showModal=()=>{settings.open=true;};
+ settings.close=()=>{settings.open=false;};
  await x.emit('0.0.60');
- const action=ui.banner.querySelector('button[data-open-update]');
- assert.ok(action,'notification must be a keyboard-accessible button');
- assert.equal(action.type,'button');
- assert.match(action.textContent,/0\.0\.60/);
- action.querySelector('svg').dispatchEvent(new doc.defaultView.MouseEvent('click',{bubbles:true}));
- action.querySelector('span').click();
- assert.equal(opened,2);
- assert.deepEqual(x.calls,[]);
- assert.equal(ui.banner.hidden,false);
- ui.banner.querySelector('[data-dismiss]').click();await tick();
- assert.equal(opened,2);assert.equal(ui.banner.hidden,true);
-});
-test('popup notification opens its existing settings dialog and scrolls to Software Update',async()=>{
- const x=fixture();
- const {doc,ui,settings}=await page('src/popup.html',x.api);
- let scrolls=0,opens=0;
- settings.showModal=()=>{settings.setAttribute('open','');opens++;};
- ui.card.scrollIntoView=options=>{assert.equal(options.block,'start');scrolls++;};
- await x.emit('0.0.60');
- ui.banner.querySelector('[data-open-update]').click();
- assert.equal(opens,1);assert.equal(scrolls,1);assert.equal(settings.open,true);
- ui.banner.querySelector('[data-open-update]').click();
- assert.equal(opens,1);assert.equal(scrolls,2);
+ dot(ui).click();
+ assert.ok(settings.open);
+ ui.card.querySelector('[data-later]').click();await tick();
+ assert.ok(dot(ui).hidden);
+ assert.equal(settings.open,false);
  assert.deepEqual(x.calls,[]);
 });
 
@@ -216,7 +210,7 @@ test('release notes are readable in both views, older versions collapse, Later n
     assert.equal(notes.querySelectorAll('details').length,1);
     assert.equal(notes.querySelector('details').open,false);
     assert.equal(install(ui).hidden,false);
-    ui.card.querySelector('[data-later]').click();await tick();assert.equal(ui.banner.hidden,true);
+    ui.card.querySelector('[data-later]').click();await tick();assert.equal(dot(ui).hidden,true);
     assert.deepEqual(x.calls,[]);
    }
   }

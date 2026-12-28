@@ -41,6 +41,9 @@ test('about appears in both interfaces, uses the runtime version and provides re
     assert.match(dialog.textContent,/dj@swordlab.dev/);
     assert.equal(dialog.querySelector('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
     assert.match(dialog.querySelector('[data-about-feedback]').getAttribute('href'),/^mailto:dj@swordlab.dev\?/);
+    const guide=dialog.querySelector('[data-about-guide]');
+    assert.equal(guide.getAttribute('href'),'library.html#onboarding');
+    assert.equal(guide.querySelector('span').textContent,'使用引导');
     for(const link of dialog.querySelectorAll('[data-about-document]')){
       const href=link.getAttribute('href');
       assert.ok(!href.includes('://'));

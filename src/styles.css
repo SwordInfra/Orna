@@ -839,22 +839,19 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .crx-update-card[data-state="throttled"] .crx-update-status,
 .crx-update-card[data-state="native-unavailable"] .crx-update-status,
 .crx-update-card[data-state$="-error"] .crx-update-status { color:var(--error-text); }
-.crx-update-banner { position:fixed; top:76px; right:max(16px,calc((100% - 1180px)/2)); z-index:105; display:flex; align-items:center; gap:10px; max-width:calc(100% - 32px); padding:12px; border:1px solid var(--accent-border); border-radius:12px; color:var(--ink); background:var(--card); box-shadow:var(--menu-shadow); font-size:13px; }
-.crx-update-icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .settings-nav .crx-update-icon { stroke-width:2; }
-.crx-update-banner [data-open-update] > .crx-update-icon { width:19px; height:19px; flex-shrink:0; color:var(--accent-dark); }
-.crx-update-banner span { flex:1; min-width:0; font-weight:600; }
-.crx-update-banner button { flex-shrink:0; padding:5px 9px; font-size:12px; }
-.crx-update-banner [data-open-update] { display:flex; align-items:center; gap:10px; flex:1; min-width:0; padding:0; border:0; border-radius:4px; background:transparent; color:inherit; text-align:left; font:inherit; }
-.crx-update-banner [data-open-update]:hover { color:var(--accent-dark); }
-.crx-update-banner [data-dismiss] { width:27px; height:27px; padding:0; border:0; }
-/* Notification count is the sole red accent and never reserves space when hidden. */
-.settings-nav [data-settings-section="update"], .popup #settings-update h3 { position:relative; }
-.settings-nav [data-settings-section="update"]:has(.crx-update-badge:not([hidden])) { padding-right:29px; }
-.crx-update-badge { position:absolute; right:5px; top:3px; display:grid; place-items:center; min-width:17px; height:17px; padding:0 4px; border-radius:999px; background:#d92d20; color:white; font-size:11px; line-height:1; font-weight:650; font-variant-numeric:tabular-nums; }
-.popup #settings-update h3 .crx-update-badge { right:0; top:0; }
-.crx-update-badge[hidden] { display:none; }
-.crx-update-banner[hidden], .crx-update-card [hidden] { display:none; }
+/* A quiet reminder on the existing controls, with no separate click target. */
+[data-update-dot], .crx-update-badge {
+  display:inline-block; flex:none; width:8px; height:8px; border-radius:50%;
+  background:light-dark(#ed484e,#ff6970); pointer-events:none;
+}
+[data-update-dot][hidden], .crx-update-badge[hidden], .crx-update-card [hidden] { display:none; }
+#activity-settings [data-update-dot] { margin-left:-4px; }
+.settings-nav .crx-update-badge { margin-left:-2px; }
+.popup #settings-update h3 .crx-update-badge { margin-left:8px; vertical-align:middle; }
+#open-settings { position:relative; }
+#open-settings [data-update-dot] { position:absolute; top:-3px; right:-3px; box-shadow:0 0 0 2px var(--card); }
+.popup #open-settings [data-update-dot] { top:2px; right:2px; }
 
 /* Visible only for slow schema initialization or fail-closed recovery. */
 .schema-readiness{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;padding:24px;background:var(--bg);color:var(--ink);overflow:auto;box-sizing:border-box}
@@ -895,6 +892,9 @@ button.record-read:focus-visible { outline:2px solid var(--accent); outline-offs
 .empty-state-icon svg { width:29px; height:29px; }
 .empty-state-title { font-size:16px; font-weight:650; color:var(--ink); }
 .empty-state-description { font-size:13px; margin:0 0 8px; color:var(--muted); }
+.library .guide-replay { display:inline-flex;align-items:center;gap:6px;padding:4px 6px;border:0;border-radius:5px;background:transparent;color:var(--o-brand,var(--accent-dark));font-size:13px;font-weight:500; }
+.library .guide-replay:hover { text-decoration:underline;text-underline-offset:3px; }
+.library .guide-replay svg { width:16px;height:16px;color:inherit; }
 :root:not([data-theme="dark"]) .library .settings-card { box-shadow:var(--shadow); }
 
 /* Card view: same library surface, controls and brand palette as the list. */
