@@ -11,36 +11,38 @@ struct OrnaApp: App {
         WindowGroup {
             ZStack {
                 OrnaStyle.background.ignoresSafeArea()
-                Group {
-                    if !model.initialPreview.isEmpty {
-                        initialShelf
-                    } else if model.starting {
-                        ProgressView("正在同步书架…")
-                    } else if model.user == nil && model.hasSavedSession {
-                        reconnect
-                    } else if model.user == nil {
-                        LoginView(model: model)
-                    } else {
-                        ShelfView(model: model)
-                            .opacity(model.document == nil ? 1 : 0)
-                            .allowsHitTesting(model.document == nil)
-                            .accessibilityHidden(model.document != nil)
-                        if let document = model.document {
-                            ReaderView(file: document.file, title: document.book.title,
-                                       page: document.book.page ?? 1,
-                                       onPage: { model.observe($0, file: document.file) },
-                                       onClose: { reason in
-                                           guard document.file == model.document?.file else { return }
-                                           model.closeDocument()
-                                           if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
-                                       },
-                                       onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
-                                       onChapter: { model.chapter($0, page: $1, file: document.file) },
-                                       onFailure: { model.readerFailure($0, file: document.file) },
-                                       needsThumbnail: model.needsThumbnail(document.book),
-                                       onThumbnail: { model.thumbnail($0, file: document.file) })
-                                .id(document.file)
+                ZStack {
+                    Group {
+                        if !model.initialPreview.isEmpty {
+                            initialShelf
+                        } else if model.starting {
+                            ProgressView("正在同步书架…")
+                        } else if model.user == nil && model.hasSavedSession {
+                            reconnect
+                        } else if model.user == nil {
+                            LoginView(model: model)
+                        } else {
+                            ShelfView(model: model)
                         }
+                    }
+                    .opacity(model.document == nil ? 1 : 0)
+                    .allowsHitTesting(model.document == nil)
+                    .accessibilityHidden(model.document != nil)
+                    if let document = model.document {
+                        ReaderView(file: document.file, title: document.book.title,
+                                   page: document.book.page ?? 1,
+                                   onPage: { model.observe($0, file: document.file) },
+                                   onClose: { reason in
+                                       guard document.file == model.document?.file else { return }
+                                       model.closeDocument()
+                                       if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
+                                   },
+                                   onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
+                                   onChapter: { model.chapter($0, page: $1, file: document.file) },
+                                   onFailure: { model.readerFailure($0, file: document.file) },
+                                   needsThumbnail: model.needsThumbnail(document.book),
+                                   onThumbnail: { model.thumbnail($0, file: document.file) })
+                            .id(document.file)
                     }
                 }
                 .accessibilityHidden(phase != .active || model.shielded)
@@ -72,15 +74,26 @@ struct OrnaApp: App {
                 OrnaWordmark(wide: true)
                 ProgressView("正在同步完整书架…")
                     .frame(maxWidth: .infinity)
+                if model.openingID != nil {
+                    Button("取消打开") { model.cancelOpening() }
+                } else if let message = model.errorMessage {
+                    Text(message).font(.caption).foregroundStyle(OrnaStyle.muted)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 174), spacing: 22)], spacing: 24) {
                     ForEach(model.initialPreview) { book in
-                        VStack(alignment: .leading, spacing: 10) {
-                            BookJacket(model: model, book: book)
-                            Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                            if let reason = book.unavailableReason {
-                                Text(reason).font(.caption).foregroundStyle(OrnaStyle.muted)
+                        Button {
+                            Task { await model.open(book) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                BookJacket(model: model, book: book)
+                                Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                                if let reason = book.unavailableReason {
+                                    Text(reason).font(.caption).foregroundStyle(OrnaStyle.muted)
+                                }
                             }
                         }
+                        .buttonStyle(.plain)
+                        .disabled(model.openingID != nil || book.sources.isEmpty)
                     }
                 }
             }

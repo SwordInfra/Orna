@@ -35,7 +35,7 @@ struct Admission: Decodable {
     let plan: String
     let resetVersion: Int
 }
-struct LibraryPage: Decodable {
+struct LibraryPage: Codable {
     var storeOnlinePdfs: Bool? = nil
     var shelfVersion: Int? = nil
     var shelfScope: String? = nil
@@ -56,7 +56,7 @@ struct LibraryPage: Decodable {
         }
     }
 }
-struct LibraryRow: Decodable, Hashable {
+struct LibraryRow: Codable, Hashable {
     var fileVersion: String? = nil
     var coverVersion: String? = nil
     var progressKey: String? = nil
