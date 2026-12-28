@@ -298,7 +298,9 @@ try{
   }));
   assert.ok(await labelsFit(),'English tabs fit the sidebar at 1024px');
   await home.setViewportSize({width:711,height:800});
-  assert.ok(await recent.locator('.o-mini .o-book-detail').first().evaluate(detail=>{
+  // A focus refresh can replace a card between locator resolution and measurement.
+  assert.ok(await recent.evaluate(root=>{
+    const detail=root.querySelector('.o-mini .o-book-detail');
     const time=detail.firstElementChild,progress=detail.lastElementChild;
     const original=time.textContent;
     time.textContent='365 days ago';

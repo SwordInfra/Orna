@@ -6,7 +6,7 @@ import { ACCOUNT_KEY } from './account-client.mjs';
 import { createOptionPicker } from './categories.mjs';
 import { t, localizeStatic, getLanguagePreference, getLocale } from './i18n.mjs';
 // Shared About dialog. The installed manifest is the sole UI version source.
-export function installAbout(doc = document, manifest = chrome.runtime.getManifest()) {
+export function installAbout(doc = document, manifest = chrome.runtime.getManifest(), {onGuide}={}) {
   const entry = doc.querySelector('#settings-dialog #open-about');
   const existing = doc.querySelector('#about-dialog');
   if (existing) return existing;
@@ -24,7 +24,7 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
       <p>你的私人阅读空间</p>
     </div>
     <nav class="about-links" aria-label="关于 Orna">
-      <a data-about-document href="welcome.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7a2 2 0 0 1 2 2v14a3 3 0 0 0-3-3H4zM13 6a2 2 0 0 1 2-2h5v13h-4a3 3 0 0 0-3 3"/></svg><span>使用引导</span><b aria-hidden="true">›</b></a>
+      <a data-about-guide href="library.html#onboarding" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7a2 2 0 0 1 2 2v14a3 3 0 0 0-3-3H4zM13 6a2 2 0 0 1 2-2h5v13h-4a3 3 0 0 0-3 3"/></svg><span>使用引导</span><b aria-hidden="true">›</b></a>
       <a data-about-contact href="mailto:dj@swordlab.dev"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>联系开发者<small>dj@swordlab.dev</small></span><b aria-hidden="true">›</b></a>
       <a data-about-feedback href="mailto:dj@swordlab.dev?subject=Orna%20Feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3l4 3v-3h9a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/></svg><span>问题反馈</span><b aria-hidden="true">›</b></a>
       <a data-about-document href="privacy.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg><span>隐私政策</span><b aria-hidden="true">›</b></a>
@@ -50,6 +50,12 @@ export function installAbout(doc = document, manifest = chrome.runtime.getManife
   localizeStatic(dialog);
   doc.body.append(dialog);
   bindDialog(entry, dialog);
+  if(onGuide)dialog.querySelector('[data-about-guide]').addEventListener('click',event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+    event.preventDefault();
+    dialog.close();
+    onGuide();
+  });
   return dialog;
 }
 

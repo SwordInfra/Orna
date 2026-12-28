@@ -88,7 +88,7 @@ export function installWelcome(doc = document, api = chrome, {navigate=()=>doc.d
     try{
       if(!await refresh())return;
       const pending=(await api.storage.local.get('welcomeAuthorizationPending')).welcomeAuthorizationPending===true;
-      await api.storage.local.set({welcomeAuthorizationPending:false});
+      if(pending)await api.storage.local.set({welcomeAuthorizationPending:false,onboardingPending:true});
       if(pending&&await Promise.resolve().then(offerTrial).catch(()=>false))navigateTrial();else navigate();
     }finally{starting=false;await refresh();}
   });

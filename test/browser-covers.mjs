@@ -158,14 +158,35 @@ try {
   await blocked.waitForURL(welcomeUrl);
   await blocked.close();
   // The rest of this suite intentionally exercises individual missing-permission
-  // states. Mark the isolated fixture as previously onboarded without granting
-  // additional host permissions; this is not a shipped bypass.
-  await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false}));
+  // states. Simulate completion of initial permissions on the isolated profile.
+  await page.evaluate(()=>chrome.storage.local.set({welcomeAuthorizationPending:false,onboardingPending:true}));
   await welcome.close();
   console.log('PASS fresh install welcome: permission gate and direct library entry blocked');
-  // Real browser defaults, preference persistence, synchronized UI and settings navigation.
+  // Only the full library consumes the initial walkthrough. Its sample book
+  // and practice actions live entirely inside an open shadow root.
   const localePage=await context.newPage();
-  await localePage.goto('chrome-extension://'+id+'/src/library.html');
+  const guide=localePage.locator('orna-onboarding dialog[open]');
+  await localePage.goto('chrome-extension://'+id+'/src/popup.html');
+  await waitPopupReady(localePage);
+  assert.equal(await guide.count(),0);
+  await localePage.goto('chrome-extension://'+id+'/src/library.html#settings');
+  await localePage.locator('#exit-settings').waitFor();
+  assert.equal(await guide.count(),0);
+  assert.equal(await localePage.evaluate(async()=>(await chrome.storage.local.get('onboardingPending')).onboardingPending),true);
+  await localePage.locator('#exit-settings').click();
+  for(const action of ['step2','openAll','read'])await guide.locator('[data-a="'+action+'"]').click();
+  assert.equal(await guide.locator('.pnum').textContent(),'12');
+  await guide.locator('[data-a=next]').click();
+  await guide.waitFor({state:'detached'});
+  assert.equal(await localePage.evaluate(async()=>(await chrome.storage.local.get('onboardingPending')).onboardingPending),undefined);
+  await localePage.reload();
+  await localePage.locator('.guide-replay').waitFor();
+  assert.equal(await guide.count(),0);
+  await localePage.locator('.guide-replay').click();
+  await guide.locator('[data-a=skip]').click();
+  await guide.waitFor({state:'detached'});
+  console.log('PASS first library visit, simulated reading, reload and manual replay');
+  // Real browser defaults, preference persistence, synchronized UI and settings navigation.
   await localePage.waitForFunction(()=>document.documentElement.lang==='en' && Boolean(document.querySelector('#ui-language')));
   assert.equal(await localePage.locator('#cover-authorization-dialog').isVisible(),false);
   await localePage.locator('.empty-state-description').waitFor({state:'visible'});
@@ -464,6 +485,7 @@ try {
   assert.equal((await send('move-book',{bookId:article.book.id,shelfId:category.category.id})).ok,true);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
   assert.equal(await page.locator('#category-context-name').textContent(),'AI');
@@ -476,6 +498,7 @@ try {
   await articleRow.locator('[data-reading-status="finished"]').click();
   await waitForAsync(page, id => import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.id===id && b.readingStatus==='finished')),article.book.id);
   await page.locator('[data-reading-view="finished"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   await articleRow.waitFor();
   assert.equal(await rows.count(),1);
   await page.locator('#category-filter .category-trigger').click();
@@ -528,6 +551,7 @@ try {
   await page.locator('[data-reading-view="all"]').click();
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#source-filter').waitFor({state:'hidden'});
   assert.equal(await page.locator('#source-filter').isVisible(),false);
   await page.locator('#search').fill('Paging article');
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===10 && document.querySelector('.pagination-info')?.textContent.includes('共 22 条'));
@@ -598,6 +622,7 @@ try {
   await page.locator('#search').fill('');
   await page.waitForFunction(()=>document.querySelectorAll('.record-card').length===24);
   await page.locator('[data-page="2"]').click();
+  await page.locator('.pagination-info').filter({hasText:'显示 25–'}).waitFor();
   assert.match(await page.locator('.pagination-info').textContent(),/显示 25–/);
   const reopened=await context.newPage();
   await reopened.goto('chrome-extension://'+id+'/src/library.html');
@@ -730,11 +755,14 @@ try {
   await rowMenu.getByRole('option').first().click();
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.locator('#source-filter').waitFor();
   assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
   assert.ok(await page.locator('#source-filter').isVisible());
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
+  await page.locator('#source-filter').waitFor({state:'hidden'});
   await page.locator('[data-page-action="next"]').click();
+  await page.locator('[aria-current=page]').filter({hasText:'2'}).waitFor();
   assert.equal(await page.locator('[aria-current="page"]').textContent(),'2');
   assert.equal(await scroller.evaluate(el=>el.scrollTop),0);
   assert.deepEqual(await headerRects(),headerBefore);
@@ -747,6 +775,7 @@ try {
   console.log('PASS pinned library controls, independent scroll, row dropdown, pagination and settings');
   assert.equal(await rows.locator('.record-title').first().textContent(),'Paging article 11');
   await page.locator('[data-page="3"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===2);
   assert.equal(await rows.count(),2);
   await page.evaluate(async () => {
     const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
@@ -755,12 +784,14 @@ try {
   await page.waitForFunction(()=>document.querySelector('[aria-current="page"]')?.textContent==='2' && document.querySelectorAll('.record-row').length===10);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'AI'}).click();
+  await page.locator('.pagination-info').filter({hasText:'共 10 条'}).waitFor();
   assert.equal(await rows.count(),10);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–10 条，共 10 条/);
   assert.equal(await page.locator('[data-page-action="next"]').count(),0);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
   await page.locator('[data-page-action="next"]').click();
+  await page.locator('[aria-current=page]').filter({hasText:'2'}).waitFor();
   await page.locator('#search').fill('Paging article 21');
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length===1);
   assert.match(await page.locator('.pagination-info').textContent(),/显示 1–1 条，共 1 条/);
@@ -999,6 +1030,7 @@ try {
   await page.waitForFunction(id=>[...document.querySelectorAll('#category-filter .category-option')].some(el=>el.textContent.includes('Renamed category')&&el.querySelector('.category-count')?.textContent==='1'),tempId);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'Renamed category'}).click();
+  await page.locator('#category-context-name').filter({hasText:'Renamed category'}).waitFor();
   assert.equal(await page.locator('#category-context-name').textContent(),'Renamed category');
   await page.locator('#source-filter .category-trigger').click();
   await page.locator('#source-filter .category-option').filter({hasText:'在线 PDF'}).click();
@@ -1024,6 +1056,7 @@ try {
   assert.deepEqual(afterDelete,{...beforeDelete,shelfId:'reading',libraryFieldTimes:{...beforeDelete.libraryFieldTimes,category_id:categoryTime}});
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'未分类'}).click();
+  await page.locator('#source-filter').waitFor();
   assert.match(await page.locator('#source-filter .category-trigger').textContent(),/全部类型/);
   await page.locator('#category-filter .category-trigger').click();
   await page.locator('#category-filter .category-option').filter({hasText:'全部类别'}).click();
@@ -1045,17 +1078,19 @@ try {
   assert.equal(await about.locator('.about-brand + .about-version-card').count(),1);
   if(shots)await about.screenshot({path:join(shots,'about-library.png')});
   assert.equal(await about.locator('[data-about-contact]').getAttribute('href'),'mailto:dj@swordlab.dev');
+  assert.equal(await about.locator('[data-about-guide]').getAttribute('href'),'library.html#onboarding');
   const docLinks=await about.locator('[data-about-document]').evaluateAll(nodes=>nodes.map(node=>node.href));
   for(const [i,url] of docLinks.entries()){
     const info=await context.newPage();
     await info.goto(url);
     await info.locator('h1').first().waitFor();
-    assert.equal(await info.locator('h1').first().textContent(),['欢迎使用 Orna','隐私政策','第三方许可','版本更新记录'][i]);
+    assert.equal(await info.locator('h1').first().textContent(),['隐私政策','第三方许可','版本更新记录'][i]);
     await info.close();
   }
   await page.bringToFront();
-  await about.locator('.about-close').click();
+  await about.locator('[data-about-guide]').click();
   await about.waitFor({state:'hidden'});
+  await page.locator('orna-onboarding dialog[open] #dismiss').click();
   assert.equal(await page.locator('#view-settings').isVisible(),true);
   await page.locator('#exit-settings').click();
   assert.equal(await page.locator('#view-records').isVisible(),true);

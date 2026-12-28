@@ -66,7 +66,7 @@ html:has(> body.library.reading-home),.reading-home #view-activity {scrollbar-wi
 #activity-recent .o-lead:only-child,.o-empty {grid-column:1/-1}
 #activity-recent:where(:has(> :nth-child(2):last-child)) {grid-template-columns:minmax(0,1fr) clamp(91px,10.75vw,127px)}
 #activity-recent:where(:has(> :nth-child(3):last-child)) {grid-template-columns:minmax(0,1fr) repeat(2,clamp(91px,10.75vw,127px))}
-.o-empty {display:grid;place-items:center;min-height:150px;padding:24px;color:var(--o-copy);border-radius:16px;background:linear-gradient(light-dark(#f4edffe8,#302640ee),light-dark(#f4edffcc,#302640dd)),var(--o-scenery) center 60%/cover}
+.o-empty {display:grid;place-items:center;align-content:center;gap:10px;min-height:150px;padding:24px;color:var(--o-copy);border-radius:16px;background:linear-gradient(light-dark(#f4edffe8,#302640ee),light-dark(#f4edffcc,#302640dd)),var(--o-scenery) center 60%/cover}
 .o-lead{width:100%;border-radius:16px;position:relative;isolation:isolate;overflow:hidden;text-align:left;flex-direction:column;align-items:flex-start;justify-content:center;gap:0;padding:clamp(18px,2.3vw,32px);background:light-dark(#f0e9fb,#332844);min-height:clamp(202px,21.8vw,258px);box-shadow:0 2px 7px rgba(48,35,71,.035)}
 .o-lead:before,.o-lead:after{content:"";position:absolute;inset:0;z-index:-1}
 .o-lead:before{background-image:var(--o-scenery);background-size:cover;background-position:60% 50%;transition:transform .55s ease;transform:scale(1.005);filter:saturate(.80)}
@@ -250,8 +250,10 @@ html:has(> body.library.reading-home),.reading-home #view-activity {scrollbar-wi
   .library.reading-home:has(#view-activity) .library-tabs {flex-direction:row;align-items:center;gap:3px;padding:12px 17px 0}
   .library.reading-home:has(#view-activity) .library-tabs button {height:34px;padding:0 10px}
   .reading-home #view-activity {grid-column:1;padding:13px 17px 20px}
-  .reading-home .top-tab svg,.activity-tools span,.reading-home .activity-tools #activity-about {display:none!important}
+  .reading-home .top-tab svg,.activity-tools span:not([data-update-dot]),.reading-home .activity-tools #activity-about {display:none!important}
   .activity-tools {margin:0 0 0 auto;padding:0}
+  #activity-settings {position:relative}
+  #activity-settings [data-update-dot] {position:absolute;right:4px;top:3px;box-shadow:0 0 0 2px var(--o-base)}
   #activity-recent {margin-top:12px;grid-template-columns:minmax(0,1fr) repeat(3,13.6vw);gap:2.5vw}
   .activity-overview {margin-top:23px}
   .activity-panel-heading .activity-legend {gap:3px}

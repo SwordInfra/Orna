@@ -155,7 +155,7 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
     assert.deepEqual(writes,[['records',undefined],...markers]);
     writes.length=0;
     await library.mutate({puts:[{...a,progress:{page:2}}]});
-    assert.deepEqual(writes,[['records',undefined],['state',['guest','counts']],['state',['guest','catalogCheckpoint']],...markers]);
+    assert.deepEqual(writes,[['records',undefined],['state',['guest','search','reading',0]],['state',['guest','counts']],['state',['guest','catalogCheckpoint']],...markers]);
     writes.length=0;
     await library.mutate({puts:[{...a,progress:{page:5},readSeconds:30}]});
     assert.deepEqual(writes,[['records',undefined],...markers]);
@@ -164,8 +164,13 @@ test('progress-only changes do not rewrite summary counts or membership ordinal'
     await library.mutate({puts:[read]});
     assert.deepEqual(writes,[['records',undefined],['state',['guest','catalogCheckpoint']],...markers]);
     writes.length=0;
-    await library.mutate({puts:[{...read,lastOpenedAt:99,progress:{page:7,operationAt:100}}]});
+    const advanced={...read,progress:{page:7,operationAt:100}};
+    await library.mutate({puts:[advanced]});
     assert.deepEqual(writes,[['records',undefined],...markers]);
+    writes.length=0;
+    // Opening changes the search order without creating another reading event.
+    await library.mutate({puts:[{...advanced,lastOpenedAt:99}]});
+    assert.deepEqual(writes,[['records',undefined],['state',['guest','search','reading',0]],...markers]);
     assert.deepEqual((await library.query()).readingCounts,{all:1,unread:0,reading:1,finished:0});
   }finally{db.close();}
 });
@@ -194,7 +199,7 @@ test('v1 records gain searchable URLs without rewriting accounts or revisions',a
   });
   const db=await openLibraryDatabase({factory});
   try{
-    assert.equal(db.version,2);
+    assert.equal(db.version,3);
     assert.equal(db.transaction('records').objectStore('records').indexNames.contains('readerAddress'),false);
     for(const owner of ['guest','account:A']){
       const library=createIndexedLibrary(db,{owner,assertActive:async()=>{}},{keyRange:IDBKeyRange});
@@ -203,6 +208,7 @@ test('v1 records gain searchable URLs without rewriting accounts or revisions',a
       assert.equal(await library.findTracked('https://swordlab.dev'+path+'?ticket=test'),undefined);
       assert.equal(await library.revision(),7);
       assert.deepEqual(await library.list(),[expected]);
+      assert.deepEqual((await library.query({search:owner})).items,[expected]);
     }
   }finally{db.close();}
 });
@@ -305,5 +311,84 @@ test('lookup and enrollment use bounded address probes and a single write transa
     assert.deepEqual(transactions,['readonly','readwrite']);
     assert.deepEqual(hits,[books[150].id]);
     assert.ok(probes<=6);assert.equal(writes,1);
+  }finally{db.close();}
+});
+
+test('selective substring search reads only hits and keeps order across block changes',async()=>{
+  const {db,library,switchTo}=await fixture();
+  try{
+    const books=Array.from({length:520},(_,i)=>book(String(i),{readingStatus:'finished'}));
+    books[0].title='中文 Needle';
+    books[260].title='NEEDLE';
+    books[519].title='needle';
+    books[518].title='quoted "a" \\test';
+    await library.mutate({puts:books});
+    const transaction=db.transaction.bind(db);
+    let rows=0;
+    db.transaction=(...args)=>{
+      const tx=transaction(...args),store=tx.objectStore('records'),index=store.index.bind(store),get=store.get.bind(store);
+      store.get=key=>{rows++;return get(key);};
+      store.index=name=>{
+        const idx=index(name),all=idx.getAll.bind(idx);
+        idx.getAll=(...params)=>{
+          const r=all(...params);r.addEventListener('success',()=>rows+=r.result.length);return r;
+        };
+        return idx;
+      };
+      return tx;
+    };
+    const search=search=>library.query({readingView:'finished',search});
+    assert.deepEqual((await search('Needle')).items,[books[0],books[260],books[519]]);
+    assert.equal(rows,3);
+    assert.deepEqual((await search('中文 needle https')).items,[books[0]]);
+    assert.deepEqual((await search('"a" \\test')).items,[books[518]]);
+    rows=0;
+    assert.equal((await search('example.invalid')).total,520);
+    assert.equal(rows,10,'a broad search only fetches visible books');
+    await library.mutate({puts:[{...books[500],lastOpenedAt:1000,readingStatus:'reading'}]});
+    assert.equal((await search('example.invalid')).total,519);
+    const reading=await library.query({search:'example.invalid',readingView:'reading'});
+    assert.deepEqual(reading.items.map(b=>b.id),['500']);
+    await library.mutate({deletes:['0'],puts:[{...books[260],tracked:false}],orderIds:books.slice(1).reverse().map(b=>b.id)});
+    assert.deepEqual((await search('needle')).items,[books[519]]);
+    await library.mutate({puts:[{...books[519],title:'changed',url:'https://example.invalid/moved'}]});
+    assert.equal((await search('needle')).total,0);
+    assert.equal((await search('moved')).total,1);
+    assert.equal((await switchTo('account:B').query({search:'moved'})).total,0);
+  }finally{db.close();}
+});
+
+test('v2 upgrade covers every ordinal batch and preserves other owners, gaps and revisions',async()=>{
+  const factory=new IDBFactory();
+  await new Promise((resolve,reject)=>{
+    const request=factory.open('orna-library',2);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      const records=db.createObjectStore('records',{keyPath:['owner','id']});
+      records.createIndex('membership',['owner','ordinal']);
+      records.createIndex('address',['owner','trackedKey','source','book.url','ordinal']);
+      const state=db.createObjectStore('state');
+      db.createObjectStore('metadata',{keyPath:['owner','key']});
+      for(const owner of ['A','B']){
+        state.put(7,[owner,'revision']);
+        for(let i=0;i<517;i++){
+          const b=book(String(i),{tracked:i!==2,title:owner+' document '+i});
+          records.add({owner,id:b.id,ordinal:i+5,trackedKey:Number(b.tracked),source:'online',
+            status:'unread',category:'reading',recent:-1,first:-1,book:b});
+        }
+      }
+    };
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{request.result.close();resolve();};
+  });
+  const db=await openLibraryDatabase({factory,keyRange:IDBKeyRange});
+  try{
+    for(const owner of ['A','B']){
+      const library=createIndexedLibrary(db,{owner,assertActive:async()=>{}},{keyRange:IDBKeyRange});
+      assert.equal(await library.revision(),7);
+      assert.equal((await library.query({search:owner+' document'})).total,516);
+      assert.equal((await library.query({search:'document 2 https'})).total,0);
+      assert.equal((await library.query({search:'document 516'})).items[0].title,owner+' document 516');
+    }
   }finally{db.close();}
 });

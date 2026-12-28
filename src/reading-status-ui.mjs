@@ -2,9 +2,8 @@ import { t } from './i18n.mjs';
 import {recordIcon} from './record-presentation.mjs';
 import { getReadingStatus, readingStatusCounts, READING_STATUSES, READING_LABELS } from './reading-status.mjs';
 
-export function renderReadingViews(target, books, selected, onSelect) {
+export function renderReadingViews(target, books, selected, onSelect, counts=readingStatusCounts(books)) {
   const doc = target.ownerDocument;
-  const counts = readingStatusCounts(books);
   target.replaceChildren();
   for (const id of ['all', ...READING_STATUSES]) {
     const button = doc.createElement('button');

@@ -32,7 +32,13 @@ These documents ship with the extension and work without a network connection. T
 
 Orna uses a violet brand palette derived from its purple icon. The popup, library, menus, About and Settings dialogs and packaged documents share CSS theme tokens; green success and red error states retain their semantic colors, and webpage/PDF covers retain their individual artwork.
 
-On desktop, the library aligns its content with the first sidebar item. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a localized first-record action in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+On desktop, the library aligns its content with the first sidebar item. The light theme separates a low-saturation gray-violet viewport and sidebar from white content cards, with stronger violet selection and tinted empty states. The empty library uses a compact content card rather than a full-height white panel. The full library uses a branded sign-in action when signed out and a replay link for the interactive guide in an empty library; filtered-empty results remain a simple message. Dark appearance and flat record rows are retained.
+
+## Getting started
+
+After initial permissions and any trial offer, the first library visit opens a four-step interactive guide. Practice pinning Orna, saving a sample PDF, opening the full library and returning to page 12. In the toolbar popup, use the expand icon on either tab or **Open full bookshelf** under **My records**. The guide shows the appropriate Chrome or Edge control and the guest or signed-in home view.
+
+The sample and its progress stay inside the demo. Closing, skipping or finishing returns to the same page. Existing installations do not receive the guide on update. Replay it from an empty library, empty recent reading or **About Orna → Getting started**. Manage permissions separately in Settings.
 
 ## Two entry points
 
@@ -129,7 +135,8 @@ All records are user-selected. With Cloud Sync off, record metadata stays in the
 
 The former prototype's implicitly auto-collected entries are dropped by the existing opt-in migration; all explicit records and their assigned categories remain intact. The old default category name `Reading` becomes `未分类` (Uncategorized).
 
-See [page performance benchmarks](docs/page-benchmark.md) and [incremental catalog sync measurements](docs/library-sync-benchmark.md).
+For the six web management pages, see [production console navigation](docs/page-benchmark.md#production-console-navigation).
+See [substring search benchmarks](docs/page-benchmark.md#substring-search), [page performance benchmarks](docs/page-benchmark.md), [indexed library measurements](docs/page-benchmark.md#indexed-library-pages) and [incremental catalog sync measurements](docs/library-sync-benchmark.md).
 For the toolbar popup, measure [PDF enrollment and the first visible records](docs/page-benchmark.md#popup-pdf-enrollment).
 See [account-scoped IndexedDB library](docs/indexeddb-library.md) for migration, recovery, and single-record enrollment.
 
@@ -197,7 +204,7 @@ Orna Cloud (opt-in): see [library sync design](docs/cloud-library.md) and [progr
 
 ## Web distribution on macOS and Windows
 
-Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. Open **Settings → Software Update** to discover the published version through the public read-only update endpoint
+Install Orna through the [official Install page](https://swordlab.dev/products/orna/download/). The CRX3 channel uses browser-managed signed updates directly in the browser. A red dot beside **Settings** and **Software Update** indicates an available release. **Later** hides the outer dot for that version during the browser session. The reminder inside Settings stays until the update is installed. Open **Settings → Software Update** to discover the published version through the public read-only update endpoint
 without login or consuming a native update check. **Update now** requests a browser-managed update and activates it when the package is ready, without reinstalling Orna. See [release operations](docs/crx-release.md) for availability and rollout gates.
 
 - [Persistent data schema compatibility](docs/data-schema.md) — Schema V1 and migration policy.

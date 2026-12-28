@@ -337,3 +337,22 @@ test('removing a book or ending a session discards its cached PDF',async t=>{
   await f.client.signOut();
   assert.ok(!(await read(other)).hit);
 });
+
+test('startup cover recovery limits outstanding record probes and stops when the owner closes',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);
+  const lease=await f.openLibrary(f.raw);
+  const books=Array.from({length:50},(_,i)=>({id:String(i),tracked:true,kind:'web',shelfId:'reading',url:'https://example.test/'+i}));
+  await createRecordStore(lease).replace(books);
+  let release,started,reads=0;
+  const gate=new Promise(resolve=>release=resolve),first=new Promise(resolve=>started=resolve);
+  const openLibrary=async()=>({...lease,async get(keys){
+    if([keys].flat().some(k=>k.startsWith('book:'))){reads++;started();await gate;}
+    return lease.get(keys);
+  }});
+  const controller=await createScopedLibraryController(f.browser,f.client,{openLibrary,cache:f.cache});
+  try{
+    await first;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(reads<=4,'unbounded probes: '+reads);
+  }finally{controller.dispose();release();}
+});

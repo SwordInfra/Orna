@@ -2,7 +2,7 @@ import {t,getLocale} from './i18n.mjs';
 import {isCrxDistribution,RELEASE_ORIGIN,UPDATE_STATE_KEY,UPDATE_NAMESPACE} from './crx-update-controller.mjs';
 import {NOTE_GROUPS} from './release-notes.mjs';
 export {isCrxDistribution};
-// Symmetric circular arrows, shared by the notification and settings navigation.
+// Software Update navigation icon.
 const icon='<svg class="crx-update-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.66-5.66L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-13.66 5.66L4 15"/><path d="M4 20v-5h5"/></svg>';
 
 // Construct the section before scroll-spy binds to the settings navigation.
@@ -43,30 +43,28 @@ export function createCrxUpdateSection(doc,manifest,inline){
 function createBadge(doc){
  const badge=doc.createElement('span');
  badge.className='crx-update-badge';badge.dataset.updateBadge='';
- badge.hidden=true;badge.textContent='1';
+ badge.hidden=true;
  badge.setAttribute('role','img');badge.setAttribute('aria-label',t('有 1 个软件更新'));
  return badge;
 }
 
 // Discovery and native update decisions are shared by both views through the
 // event-driven background controller. A transient popup cannot lose intent.
-export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
+export function installCrxUpdateUI(doc=document,api=chrome){
  const runtime=api.runtime,manifest=runtime.getManifest();
  if(!isCrxDistribution(manifest))return null;
- const card=doc.querySelector('#settings-update'),header=doc.querySelector('header');
- if(!card||!header)return null;
- const banner=doc.createElement('section');
- banner.className='crx-update-banner crx-update-pop';banner.hidden=true;
- banner.innerHTML='<button type="button" data-open-update>'+icon+'<span role="status" aria-live="polite"></span></button><button class="icon-button" type="button" data-dismiss>×</button>';
- const openUpdate=banner.querySelector('[data-open-update]');
- openUpdate.addEventListener('click',()=>{
-  if(onOpenUpdate){onOpenUpdate();return;}
-  // The compact popup already has its own settings dialog.
-  if(!card.closest('dialog')?.open)doc.querySelector('#open-settings')?.click();
-  card.scrollIntoView({block:'start',behavior:'instant'});
+ const card=doc.querySelector('#settings-update');
+ if(!card)return null;
+ // The full library switches between two Settings buttons. Keep their normal
+ // click targets and let the settings section retain its own reminder.
+ const entries=Array.from(doc.querySelectorAll('#activity-settings,#open-settings'),button=>{
+  const dot=doc.createElement('span');
+  dot.dataset.updateDot='';
+  dot.hidden=true;
+  dot.setAttribute('aria-hidden','true');
+  button.append(dot);
+  return {button,dot,title:button.title};
  });
- banner.querySelector('[data-dismiss]').setAttribute('aria-label',t('关闭更新提示'));
- header.after(banner);
  const check=card.querySelector('[data-check]'),install=card.querySelector('[data-install]'),status=card.querySelector('.crx-update-status');
  const later=card.querySelector('[data-later]'),notes=card.querySelector('[data-notes]');
  let renderedNotes='';
@@ -119,9 +117,12 @@ export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
   const message={current:'已是最新版本',available:'发现新版本。',ready:'新版本已准备就绪。',installing:'浏览器正在准备更新，请稍候。',restarting:'正在重新启动 Orna…',throttled:'浏览器暂时限制更新，请等待自动更新或稍后重试。','native-unavailable':'浏览器暂未提供新版，请稍后重试。','check-error':'无法检查更新，请重试。','permission-error':'检查更新需要访问 SwordLab，请授权后重试。','install-error':'更新失败，请重试。'}[mode];
   status.hidden=!message;status.textContent=message?t(message):'';
   for(const badge of doc.querySelectorAll('[data-update-badge]'))badge.hidden=!pending;
-  banner.hidden=!pending||state.dismissed===pending;
-  openUpdate.querySelector('span').textContent=t(mode==='restarting'?'正在重新启动 Orna…':'Orna {0} 可用',pending);
-  banner.querySelector('[data-dismiss]').disabled=working;
+  const notice=pending&&state.dismissed!==pending?t('Orna {0} 可用',pending):'';
+  for(const {button,dot,title} of entries){
+   dot.hidden=!notice;
+   button.title=notice||title;
+   button.setAttribute('aria-label',notice?t('设置')+' · '+notice:t('设置'));
+  }
  }
  function apply(next){
   if(!next||next.error||next.installed!==manifest.version||next.revision<state.revision)return false;
@@ -160,13 +161,17 @@ export function installCrxUpdateUI(doc=document,api=chrome,{onOpenUpdate}={}){
   catch{localMode='install-error';}
   finally{busy=false;render();}
  });
- const dismiss=()=>{void send('dismiss').catch(()=>{});};
- later.addEventListener('click',dismiss);
- banner.querySelector('[data-dismiss]').addEventListener('click',dismiss);
+ later.addEventListener('click',async()=>{
+  const dismissed=await send('dismiss').catch(()=>null);
+  if(!dismissed?.dismissed)return;
+  const exit=doc.querySelector('#exit-settings');
+  if(exit&&!exit.hidden)exit.click();
+  else card.closest('dialog[open]')?.close();
+ });
  // No periodic native checks, no extra permission prompts on opening Orna.
  void send('snapshot').then(()=>send('discover')).catch(()=>{});
  render();
- return {card,banner};
+ return {card};
 }
 
 

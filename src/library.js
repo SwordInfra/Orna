@@ -1,3 +1,4 @@
+import {createLibraryGuide} from './onboarding-entry.mjs';
 import {readReadingActivity,isActivityKey} from './reading-activity.mjs';
 import {installReadingActivity,configureReadingActivityTab} from './reading-activity-ui.mjs';
 import {recentReadingAt,renderRecentReading} from './recent-reading.mjs';
@@ -57,8 +58,10 @@ $('#exit-settings').addEventListener('click',event=>{
   show(settingsReturn);
   $(settingsReturn==='activity'?'#activity-settings':'#open-settings').focus({preventScroll:true});
 });
-installAbout(document, chrome.runtime.getManifest());
-installCrxUpdateUI(document,chrome,{onOpenUpdate:()=>openSettingsRoute('#settings-update',()=>$('#open-settings').click(),settingsNavigation)});
+const guide=createLibraryGuide({signedIn:pageLibrary.signedIn,canShow:()=>state.view!=='settings'&&!!$('#view-records')});
+const onGuide=()=>guide.replay().catch(console.error);
+installAbout(document, chrome.runtime.getManifest(),{onGuide});
+installCrxUpdateUI();
 installLibraryConsent(document,libraryApi);
 const coverAuthorization = installCoverAuthorization();
 
@@ -85,7 +88,7 @@ const activityView=activityAvailable?installReadingActivity($('#view-activity'),
 const recordView=installRecordView($('#record-view-switch'),window.localStorage,()=>{
   state.page=1;
   resetRecordScroll();
-  render();
+  refreshPage();
 });
 const detailsDialog=$('#record-details-dialog');
 detailsDialog.querySelector('button').addEventListener('click',()=>detailsDialog.close());
@@ -94,7 +97,10 @@ const urls = new Set();
 const categoryPickers = [];
 const coverAttempts = new Set();
 let renderToken = 0;
-let loadVersion=0,loaded=false;
+let loadVersion=0,loaded=false,metadataDirty=true;
+let pageResult=null;
+const totalBooks=()=>pageResult?.readingCounts.all??state.records.length;
+const shelfCounts=()=>pageResult?new Map(Object.entries(pageResult.categoryCounts)):categoryCounts(state.records);
 
 function text(tag, className, content) {
   const element = document.createElement(tag);
@@ -111,7 +117,7 @@ function resetRecordScroll() { $('#records-scroll').scrollTop = 0; }
 const openingHomeBooks=new Set();
 function renderHome(){
   const options={
-    opening:openingHomeBooks,
+    onGuide,opening:openingHomeBooks,
     coverArt:new Map(),
     coverStatuses:state.coverStatuses,
     loadCover:book=>coverObjectUrl(book,{cache:pageLibrary.cache,cacheIdentity:pageLibrary.cacheIdentity(book.id)}),
@@ -122,7 +128,7 @@ function renderHome(){
   updateShelves(state.categories,state.records,options);
   void activityView.refresh(state.records);
 }
-function show(view) {
+function show(view,replay=false) {
   if(view==='activity'&&!activityAvailable)return;
   const enteringSettings=view==='settings'&&state.view!=='settings';
   const previousView=state.view;
@@ -138,7 +144,6 @@ function show(view) {
   $('#view-records').hidden = view !== 'records';
   $('#view-activity').hidden = view !== 'activity';
   if(view==='activity'){
-    if(loaded)renderHome();
     void command('refresh-reading-activity').catch(()=>{});
   }
   $('#view-settings').hidden = view !== 'settings';
@@ -146,9 +151,10 @@ function show(view) {
   $('#settings-nav').hidden = view !== 'settings';
   $('#exit-settings').hidden = view !== 'settings';
   $('.library-about-entry').hidden = view === 'settings';
-  if(view==='records'&&previousView!=='records'&&loaded){
-    render();
-    $('#records-scroll').scrollTop=recordsScrollTop;
+  if(previousView!==view){
+    loaded=false;
+    ++loadVersion;
+    if(view!=='settings')refresh();
   }
   if(enteringSettings){
     settingsReturn=previousView||settingsReturn;
@@ -160,6 +166,8 @@ function show(view) {
   if (view !== 'settings' && settingsPage.open) settingsPage.close();
   const hash=view==='settings'?'#settings':view==='records'&&(activityAvailable||window.location.hash==='#records')?'#records':'';
   if(window.location.hash!==hash)window.history.replaceState(null,'',window.location.pathname+window.location.search+hash);
+  if(replay)onGuide();
+  else if(view!=='settings')guide.visit().catch(console.error);
 }
 document.querySelectorAll('.top-tab').forEach(button => button.addEventListener('click', () => {
   if(button.dataset.view===state.view)return;
@@ -180,7 +188,7 @@ const categoryFilter = createOptionPicker($('#category-filter'), {
   onSelect(category) {
     if (state.category !== category) { state.page = 1; state.source = 'all'; sourcePicker.select('all'); resetRecordScroll(); }
     state.category = category;
-    render();
+    refreshPage();
   }
 });
 const sourcePicker = createOptionPicker($('#source-filter'), {
@@ -193,49 +201,79 @@ const sourcePicker = createOptionPicker($('#source-filter'), {
   onSelect(source) {
     if (state.source !== source) { state.page = 1; resetRecordScroll(); }
     state.source = source;
-    render();
+    refreshPage();
   }
 });
 
 const categoryManager = createCategoryManager(document,{
-  getData:()=>({categories:state.categories,records:state.records}),
+  getData:()=>({categories:state.categories,counts:shelfCounts(),total:totalBooks()}),
   onCreate:async name=>{ await command('create-category',{name}); await load(); },
   onRename:async (shelfId,name)=>{ await command('rename-category',{shelfId,name}); await load(); },
   onDelete:async shelfId=>{ await command('delete-category',{shelfId}); await load(); }
 });
 
-async function load(full=true) {
+// Activity and its special “View all” ranking need the full reading history.
+// Ordinary records use only the requested page, even on a storage event.
+const extras=['shelves','coverStatuses','ornaCloudProgressV1'];
+function refresh(){void load().catch(console.error);}
+function refreshPage(){
+  if(state.recentOrder&&loaded){render();return;}
+  void load(false,true).catch(console.error);
+}
+async function load(full=true,navigation=false){
+  if(full)metadataDirty=true;
   const version=++loadVersion;
-  const [data,pdfStatuses] = await Promise.all([librarySnapshot.read(['shelves','coverStatuses','ornaCloudProgressV1'],{full}),readPdfStorageStatuses(libraryApi)]);
+  if(state.view==='settings')return;
+  const indexed=state.view==='records'&&!state.recentOrder;
+  const {category,source,readingView,search,page}=state;
+  const pageSize=recordView.value==='grid'?CARD_PAGE_SIZE:undefined;
+  const storage=libraryApi.storage.local;
+  const readMetadata=!indexed||metadataDirty;
+  const [result,data,pdfStatuses]=await Promise.all([
+    indexed?storage.queryPage({category,source,readingView,search,page,pageSize}):null,
+    indexed?(readMetadata?storage.get(extras.slice(1)):null):librarySnapshot.read(extras,{full}),
+    readMetadata?readPdfStorageStatuses(libraryApi):state.pdfStorageStatuses
+  ]);
   await pageLibrary.assertActive();
-  if(version!==loadVersion) return;
-  const nextRecords=(data.books||[]).filter(book=>book.tracked===true);
-  const nextCategories=data.shelves?.length?data.shelves:[{id:'reading',name:'未分类'}];
-  const nextCovers=data.coverStatuses||{},nextPdf=pdfStatuses||{};
+  if(version!==loadVersion)return;
+  metadataDirty=false;
+  const nextRecords=result?result.items:data.books;
+  const shelves=result?result.shelves:data.shelves;
+  const nextCategories=shelves?.length?shelves:[{id:'reading',name:'未分类'}];
+  const nextCovers=data?data.coverStatuses||{}:state.coverStatuses,nextPdf=pdfStatuses||{};
+  const nextMode=data?data.ornaCloudProgressV1?.mode:state.cloudMode;
   const previousPdf=state.pdfStorageStatuses;
   const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
   const pathlessChanged=nextRecords.some(b=>!b.url&&cloudStoredLocal(b,nextPdf[b.id])!==cloudStoredLocal(b,previousPdf[b.id]));
-  const iconsOnly=loaded&&state.records.length===nextRecords.length&&state.records.every((book,i)=>same(book,nextRecords[i]))&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&state.cloudMode===data.ornaCloudProgressV1?.mode&&!pathlessChanged;
+  const iconsOnly=!navigation&&loaded&&
+    same(result?.readingCounts,pageResult?.readingCounts)&&same(result?.categoryCounts,pageResult?.categoryCounts)&&
+    result?.page===pageResult?.page&&result?.total===pageResult?.total&&
+    state.records.length===nextRecords.length&&state.records.every((book,i)=>same(book,nextRecords[i]))&&same(state.categories,nextCategories)&&same(state.coverStatuses,nextCovers)&&state.cloudMode===nextMode&&!pathlessChanged;
   if(iconsOnly){
     state.pdfStorageStatuses=nextPdf;
     updatePdfCloudIcons(document,nextRecords,nextPdf,previousPdf,t,retryScopedPdfStorage);
     return;
   }
+  const entering=!loaded;
   loaded=true;
-  state.records = nextRecords;
-  state.categories = data.shelves?.length ? data.shelves : [{ id: 'reading', name: '未分类' }];
-  state.coverStatuses = data.coverStatuses || {};
-  state.cloudMode=data.ornaCloudProgressV1?.mode;
+  pageResult=result;
+  state.records=nextRecords;
+  state.categories=nextCategories;
+  state.coverStatuses=nextCovers;
+  state.cloudMode=nextMode;
   state.pdfStorageStatuses=pdfStatuses||{};
   categoryManager.refresh();
   if(state.view==='activity')renderHome();
-  else if(state.view==='records')render();
+  else if(state.view==='records'){
+    render();
+    if(entering)$('#records-scroll').scrollTop=recordsScrollTop;
+  }
 }
-$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); render(); });
+$('#search').addEventListener('input', () => { state.search = $('#search').value.toLocaleLowerCase(); state.page = 1; resetRecordScroll(); refreshPage(); });
 
 function renderFilters() {
-  const counts = categoryCounts(state.records);
-  const options = [{id:'all', name:t('全部类别'),count:state.records.length}, ...state.categories.map(c=>({...c,name:categoryDisplayName(c),count:counts.get(c.id)||0}))];
+  const counts = shelfCounts();
+  const options = [{id:'all', name:t('全部类别'),count:totalBooks()}, ...state.categories.map(c=>({...c,name:categoryDisplayName(c),count:counts.get(c.id)||0}))];
   categoryFilter.refresh(options);
   if (state.category !== categoryFilter.value) {
     state.page = 1;
@@ -262,19 +300,20 @@ function renderRecords() {
   for (const url of urls) URL.revokeObjectURL(url);
   urls.clear();
   renderFilters();
+  const restoreFocus=document.activeElement?.dataset.readingView;
   renderReadingViews($('#reading-views'), state.records, state.readingView, view => {
     if (state.readingView !== view) { state.page = 1; resetRecordScroll(); }
     state.readingView = view;
-    render();
-    $('#reading-views').querySelector('[data-reading-view="' + view + '"]')?.focus();
-  });
+    refreshPage();
+  },pageResult?.readingCounts);
+  if(restoreFocus)$('#reading-views [aria-pressed="true"]')?.focus({preventScroll:true});
   const grid=recordView.value==='grid';
-  const result = paginateRecords(filterReadingRecords(state.records, state), state.page,grid?CARD_PAGE_SIZE:undefined,state.recentOrder?recentReadingAt:undefined);
+  const result = pageResult??paginateRecords(filterReadingRecords(state.records, state), state.page,grid?CARD_PAGE_SIZE:undefined,state.recentOrder?recentReadingAt:undefined);
   if (state.page !== result.page) resetRecordScroll();
   state.page = result.page;
   renderPagination($('#pagination'), result, page => {
     state.page = page;
-    render();
+    refreshPage();
     resetRecordScroll();
     $('#records-scroll').focus({preventScroll:true});
     if (getComputedStyle($('#records-scroll')).overflowY === 'visible') $('#records-scroll').scrollIntoView({block:'start'});
@@ -282,7 +321,7 @@ function renderRecords() {
   const area = $('#records');
   area.replaceChildren();
   if (!result.total) {
-    area.append(createRecordEmptyState(document,{hasRecords:state.records.length>0}));
+    area.append(createRecordEmptyState(document,{hasRecords:totalBooks()>0,onGuide}));
     return;
   }
   // Both layouts share the same globally ordered collection.
@@ -501,11 +540,10 @@ libraryApi.storage.onChanged.addListener((changes, area) => {
   if(area!=='local')return;
   if(state.view==='activity'&&(changes.libraryReset||Object.keys(changes).some(isActivityKey)))void activityView.refresh();
   if(changes.libraryReset){refreshView(changes);return;}
+  if(changes.coverStatuses||changes.ornaCloudProgressV1||changes[PDF_STORAGE_KEY])metadataDirty=true;
   librarySnapshot.invalidate(changes);
   if (recordChanges(changes) || recordListDataChanged(changes.shelves) || recordListDataChanged(changes.coverStatuses) || (changes.ornaCloudProgressV1&&changes.ornaCloudProgressV1.oldValue?.mode!==changes.ornaCloudProgressV1.newValue?.mode) || pdfStorageUiChanged(changes[PDF_STORAGE_KEY]) || recordListDataChanged(changes.swordlabAccountCredential)) refreshView(changes);
 });
-load().catch(console.error);
-
 command('refresh-cloud-progress').catch(()=>{});
 window.addEventListener('focus',()=>{
   void command('refresh-cloud-progress').catch(()=>{});
@@ -526,7 +564,7 @@ function handleAccountReturn(){
     }
     return;
   }
-  show(activityAvailable&&hash!=='#records'?'activity':'records');
+  show(activityAvailable&&hash!=='#records'?'activity':'records',hash==='#onboarding');
   if(hash==='#signed-in')addToast.success(t('登录成功'));
 }
 window.addEventListener('hashchange',handleAccountReturn);

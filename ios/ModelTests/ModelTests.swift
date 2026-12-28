@@ -70,6 +70,28 @@ import Foundation
         }
     }
 
+    static func samePageJump() async {
+        let server = Fixture(), model = server.model(clock: { Date(timeIntervalSince1970: 3) })
+        server.row.page = 7
+        await model.start()
+        await model.open(model.books[0])
+        check(!model.syncPending && server.writes.isEmpty, "restoring page 7 is silent")
+        server.offline = true
+        model.observe(7, file: model.document!.file)
+        model.closeDocument()
+        await model.refresh()
+        check(Vault.saved?.pending.entries["book"]?.operationAt == 3000, "retain the explicit jump offline")
+        server.row.page = 5
+        server.row.operationAt = 2000
+        server.row.revision = 2
+        server.offline = false
+        await model.refresh()
+        await model.refresh()
+        check(server.row.page == 7 && server.row.operationAt == 3000 && server.writes.last?.baseRevision == 2 &&
+              !model.syncPending, "the newer jump supersedes an older page turn on another device")
+        await model.signOut()
+    }
+
     static func delayedCatalog(open: Bool) async {
         let server = Fixture(), model = server.model()
         await model.start()
@@ -192,6 +214,9 @@ import Foundation
     }
 
     static func main() async throws {
+        try await authorizedPDFCache()
+        await cacheBoundaries()
+        try cacheLimits()
         await admissionFailures()
         await staleRejection()
         await changedFileDuringRejection()
@@ -212,6 +237,7 @@ import Foundation
         await coldStart()
         await switchAccount()
         await replay()
+        await samePageJump()
         await delayedCatalog(open: true)
         await delayedCatalog(open: false)
         await download(plan: "plus")
