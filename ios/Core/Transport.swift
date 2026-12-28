@@ -60,7 +60,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 final class MobileService {
     private static let prefix = "https://swordlab.dev/api/orna/v1/mobile/"
-    private let api = URLSession(configuration: MobileService.isolated(), delegate: NoRedirect(), delegateQueue: nil)
+    private let api: URLSession
+    init(configuration: URLSessionConfiguration = MobileService.isolated()) {
+        api = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }
     private static func isolated() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -123,8 +126,15 @@ final class MobileService {
         return data
     }
 
-    func pdf(_ source: Book.Source, book: Book, session: Credential,
-             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> URL {
+    static func validates(_ response: URLResponse, version: String, bytes: Int) -> Bool {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, !version.isEmpty,
+              http.value(forHTTPHeaderField: "X-Orna-File-Version") == version,
+              let length = http.value(forHTTPHeaderField: "Content-Length") else { return false }
+        return Int(length) == bytes
+    }
+
+    func pdf(_ source: Book.Source, book: Book, session: Credential, cached: PDFCandidate?,
+             progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> PDFCopy {
         var request: URLRequest
         switch source {
         case .cloud:
@@ -135,8 +145,20 @@ final class MobileService {
         }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
-        return try await PDFDownload.fetch(request, cloud: source == .cloud, configuration: Self.isolated(),
-                                            directory: directory, progress: progress)
+        if source == .cloud, let cached, let version = book.row.fileVersion {
+            var probe = request
+            probe.httpMethod = "HEAD"
+            // HEAD repeats the storage authorization and checks the object
+            // after the catalog lookup. Only an exact match can skip GET.
+            // GET also supplies structured errors when HEAD has no body.
+            if let (_, response) = try? await api.data(for: probe),
+               Self.validates(response, version: version, bytes: cached.bytes), !Task.isCancelled,
+               let copy = cached.restore(to: directory.appendingPathComponent(UUID().uuidString + ".pdf")) {
+                return copy
+            }
+        }
+        return try await PDFDownload.fetch(request, cloud: source == .cloud, configuration: api.configuration,
+                                            directory: directory, version: book.row.fileVersion, progress: progress)
     }
 }
 
@@ -152,6 +174,7 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var failure: Error?
     private var file: FileHandle?
     private var cloudError = false
+    private var version: String?
     private var head = Data()
     private var total: Int64?
     private var received: Int64 = 0
@@ -166,8 +189,9 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     static func fetch(_ request: URLRequest, cloud: Bool, configuration: URLSessionConfiguration,
-                      directory: URL, limit: Int64 = 128 * 1024 * 1024,
-                      progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
+                      directory: URL, limit: Int64 = Int64(PDFCopy.maxBytes),
+                      version: String? = nil,
+                      progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> PDFCopy {
         try Task.checkCancellation()
         let target = directory.appendingPathComponent(UUID().uuidString + ".pdf")
         let receiver = PDFDownload(target: target, cloud: cloud, limit: limit, progress: progress)
@@ -188,7 +212,9 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 }
             } onCancel: { task.cancel() }
             try Task.checkCancellation()
-            return target
+            // Older servers and external origins remain ordinary downloads.
+            let reusable = cloud && version?.isEmpty == false && receiver.version == version
+            return PDFCopy(file: target, checksum: reusable ? PDFCopy.checksum(of: target) : nil)
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
@@ -212,6 +238,7 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 guard cloud else { throw ServiceError("source_unavailable") }
                 cloudError = true
             } else {
+                version = http.value(forHTTPHeaderField: "X-Orna-File-Version")
                 let length = http.expectedContentLength
                 guard length <= limit else { throw ServiceError("pdf_too_large") }
                 total = length > 0 ? length : nil
