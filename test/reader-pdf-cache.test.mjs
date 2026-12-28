@@ -92,6 +92,27 @@ test('bounded LRU evicts older PDFs, isolates deletions and reclaims stale accou
   }
 });
 
+test('a deletion during the final authorization check prevents a delayed write even on an empty cache',async t=>{
+  const f=fixture(t);
+  const stale=await f.open({current:async()=>{
+    await clearPdfCache('session','book');
+    return true; // A check that started before the deletion may still report success.
+  }});
+  await stale.save();
+  assert.equal((await f.open()).hit,undefined);
+});
+
+test('a delayed save after clearing cannot overwrite a re-added book or evict a new account',async t=>{
+  const f=fixture(t);
+  for(const replacement of [{record:{...record,createdAt:2}},{accessId:'new-session'}]){
+    const stale=await f.open();
+    await clearPdfCache('session',replacement.record?.recordId);
+    await f.save(replacement);
+    await stale.save();
+    assert.equal((await f.open(replacement)).hit,true);
+  }
+});
+
 test('unavailable storage and oversize entries fall through, cancellation never starts a download',async t=>{
   const f=fixture(t);
   await f.save({},{maxBytes:1});

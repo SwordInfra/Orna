@@ -37,10 +37,12 @@ export async function clearPdfCache(accessId,recordId){
   try{
     await transact(async(entries,bodies)=>{
       for(const key of await request(entries.getAllKeys())){
-        if(key[0]===accessId&&(recordId===undefined||key[1]===recordId)){
+        if(Array.isArray(key)&&key[0]===accessId&&(recordId===undefined||key[1]===recordId)){
           entries.delete(key);bodies.delete(key);
         }
       }
+      // Invalidate in-flight saves even when the deleted book had no cached body.
+      entries.put({epoch:crypto.randomUUID()},'epoch');
     });
   }catch{/* A disabled cache must not prevent deleting a book or signing out. */}
 }
@@ -63,9 +65,17 @@ function binding(accessId,record,stream,cloudKey){
 const nextUse=all=>1+all.reduce((last,item)=>Math.max(last,item.used),0);
 const matches=(item,key)=>item.key[0]===key[0]&&item.key[1]===key[1];
 
+async function readIndex(entries){
+  const rows=await request(entries.getAll());
+  return {epoch:rows.find(row=>row.epoch)?.epoch,all:rows.filter(row=>row.key)};
+}
+
 async function lookup(key,version){
+  let epoch;
   const cached=await transact(async(entries,bodies)=>{
-    const all=await request(entries.getAll());
+    const index=await readIndex(entries);
+    epoch=index.epoch;
+    const all=index.all;
     const item=all.find(entry=>matches(entry,key));
     if(item?.version!==version||!(item.size>0&&item.size<=READER_BYTE_LIMIT))return;
     const blob=await request(bodies.get(key));
@@ -75,13 +85,17 @@ async function lookup(key,version){
   });
   if(cached){
     const bytes=new Uint8Array(await cached.blob.arrayBuffer());
-    if(await digest(bytes)===cached.hash)return bytes;
+    if(await digest(bytes)===cached.hash)return {hit:bytes,epoch};
   }
+  return {epoch};
 }
 
-async function store(key,version,blob,hash,maxBytes,maxBooks){
+async function store(key,version,epoch,blob,hash,maxBytes,maxBooks){
   await transact(async(entries,bodies)=>{
-    const all=await request(entries.getAll());
+    const index=await readIndex(entries);
+    // Check before eviction in this transaction so a stale writer cannot replace newer data.
+    if(index.epoch!==epoch)return;
+    const all=index.all;
     let total=blob.size,count=1;
     for(const item of all.sort((a,b)=>b.used-a.used)){
       if(matches(item,key))continue;
@@ -101,10 +115,10 @@ export async function readCachedPdf({accessId,record,stream,cloudKey,signal,down
   {maxBytes=256*1024*1024,maxBooks=32}={}){
   signal?.throwIfAborted();
   const key=[accessId,record?.recordId];
-  let version,hit;
+  let version,hit,epoch;
   try{
     version=await binding(accessId,record,stream,cloudKey);
-    if(version)hit=await lookup(key,version);
+    if(version)({hit,epoch}=await lookup(key,version));
   }catch{version=undefined;}
   signal?.throwIfAborted();
   if(hit){
@@ -124,7 +138,7 @@ export async function readCachedPdf({accessId,record,stream,cloudKey,signal,down
         try{
           const hash=await integrity;
           if(blob&&hash&&!signal?.aborted&&await current()&&!signal?.aborted)
-            await store(key,version,blob,hash,maxBytes,maxBooks);
+            await store(key,version,epoch,blob,hash,maxBytes,maxBooks);
         }catch{/* Quota, account changes and unavailable storage are harmless. */}
       }};
     }catch{/* Not enough memory for a snapshot. */}

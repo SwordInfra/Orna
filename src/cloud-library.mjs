@@ -298,13 +298,14 @@ export function createCloudLibrary(storage){
         shelves=old?shelves.map(s=>s.id===p.id?withTimes({...s,name:p.name},times):s):[...shelves,withTimes({id:p.id,name:p.name},times)];
         local.set(row.key,{id:p.id,payload:p,times});
       }else{
-        const old=existing&&books.find(b=>b.id===existing.id);
-        const id=old?.id||crypto.randomUUID();
+        const prior=existing&&books.find(b=>b.id===existing.id);
+        // A newer enrollment supersedes the old reading evidence, including
+        // page operations from a peer that was offline during the deletion.
+        const old=!mergeLocal&&prior?.firstOpenedAt<p.created_at?undefined:prior;
+        const id=prior?.id||crypto.randomUUID();
         const next={...(old||{id,tracked:true,firstOpenedAt:p.created_at,lastOpenedAt:p.created_at,readSeconds:0}),
           title:p.title,kind:p.source==='web'?'web':'pdf',type:p.source==='local_pdf'?'local':'online',
-          url:p.source==='local_pdf'?(old?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
-        // The same URL may have been removed and enrolled again. Never
-        // carry its old reading time into the new enrollment.
+          url:p.source==='local_pdf'?(prior?.url||p.url||''):p.url,shelfId:p.category_id||'reading',readingStatus:p.reading_status,firstOpenedAt:p.created_at};
         const localAt=existing?.payload.created_at===p.created_at?existing.lastReadAt:undefined;
         const lastReadAt=Math.max(localAt??0,row.last_read_at??0);
         if(lastReadAt)next.lastReadAt=lastReadAt;
@@ -320,7 +321,7 @@ export function createCloudLibrary(storage){
           next.readingStatusReset={at:times.reading_status,seconds:old?.readSeconds||0};
         }
         const stamped=withTimes(next,times);
-        books=old?books.map(b=>b.id===id?stamped:b):[...books,stamped];
+        books=prior?books.map(b=>b.id===id?stamped:b):[...books,stamped];
         local.set(row.key,{id,payload:payload(stamped),times,lastReadAt:next.lastReadAt});
       }
     };

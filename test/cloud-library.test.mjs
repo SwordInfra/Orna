@@ -110,14 +110,19 @@ test('an unseen tombstone and re-enrollment discard stale reading times even fro
   const f=fixture(),pdf=book('https://example.test/again.pdf',{shelfId:'reading',lastReadAt:100});
   const a=f.device({...base(),books:[pdf]}),b=f.device();
   await a.sync({consent:true});await b.sync();
-  b.data.books[0].lastReadAt=900;
+  Object.assign(b.data.books[0],{lastReadAt:900,readSeconds:90,progress:{page:44,operationAt:900}});
   await a.remove(pdf.id,200);await a.sync();
   assert.ok(!('last_read_at' in f.calls.at(-1).body.changes[0]));
   a.data.books.push(book(pdf.url,{shelfId:'reading',firstOpenedAt:300,lastOpenedAt:300}));
   await a.sync();await b.sync();
   assert.equal(b.data.books[0].firstOpenedAt,300);
   assert.equal(b.data.books[0].lastReadAt,undefined);
-  assert.equal([...f.accounts.get('a').rows.values()][0].last_read_at,undefined);
+  assert.equal(b.data.books[0].progress,undefined);
+  assert.equal(b.data.books[0].readSeconds,0);
+  assert.equal(getReadingStatus(b.data.books[0]),'unread');
+  const [remote]=f.accounts.get('a').rows.values();
+  assert.equal(remote.last_read_at,undefined);
+  assert.equal(remote.payload.reading_status,'unread');
 });
 test('invalid reading timestamps on records, tombstones or categories abort the complete pull page',async()=>{
   const f=fixture(),a=f.device({books:[book('https://example.test/check.pdf')],shelves:[...base().shelves,category]});
