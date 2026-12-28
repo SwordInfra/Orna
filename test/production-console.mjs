@@ -41,11 +41,18 @@ export function metrics(nav,resources){
     lastApi:calls.length?Math.max(...calls.map(c=>c.end)):null,
     sessionCount:calls.filter(c=>c.op==='session').length,assets,cachedAssets,calls};
 }
+// Better Auth resets this endpoint's counter after 60 seconds of inactivity.
+// Each 36-visit block contains at most 48 expected session reads, including
+// duplicate requests from the baseline subscription and data pages.
+export function pauseBefore(index){
+  return index>0&&index%36===0?65000:0;
+}
 async function visit(page,target,sidebar,after){
-  const statuses=new Map();
+  const statuses=new Map(),sessions=[];
   const observe=res=>{
     const op=operation(new URL(res.url()));
     if(op)statuses.set(op,res.status());
+    if(op==='session')sessions.push(res.status());
   };
   page.on('response',observe);
   try{
@@ -69,6 +76,8 @@ async function visit(page,target,sidebar,after){
     await handle.dispose();
     await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(250);
+    if(!sessions.length)await page.waitForResponse(res=>operation(new URL(res.url()))==='session',{timeout:5000});
+    if(sessions.some(code=>code!==200))return {error:'session',sessions};
     const {nav,resources,preload,paint}=await page.evaluate(()=>({
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
       resources:performance.getEntriesByType('resource').map(r=>r.toJSON()),
@@ -79,10 +88,10 @@ async function visit(page,target,sidebar,after){
     const data=metrics(nav,resources);
     if(!target.apis.every(op=>statuses.get(op)===200))return {error:'target',status:target.apis.map(op=>statuses.get(op)||0)};
     const offset=sidebar?epoch-start:0;
-    return {...data,ready:Math.round(offset+time),clickToNavigation:Math.round(offset),
+    return {...data,sessions,ready:Math.round(offset+time),clickToNavigation:Math.round(offset),
       newDocument:!sidebar||epoch>=start-1,fcp:paint?Math.round(paint):null};
   }catch{
-    return {error:'navigation',status:target.apis.map(op=>statuses.get(op)||0)};
+    return {error:'navigation',sessions,status:target.apis.map(op=>statuses.get(op)||0)};
   }finally{page.off('response',observe);}
 }
 async function run(){
@@ -105,15 +114,15 @@ async function run(){
     };
     console.log('Chromium',browser.version());
     const warm=[await open(0),await open(1)];
-    let next=0,failures=0;
+    let next=0,failures=0,visits=0;
     async function timed(page,t,sidebar,i,round){
-      await sleep(Math.max(0,next-Date.now()));
-      next=Date.now()+1750; // Stay below the session rate limit even with duplicate reads.
+      await sleep(Math.max(pauseBefore(visits++),next-Date.now()));
+      next=Date.now()+1750;
       const result=await visit(page,t,sidebar,i===1);
       console.log('SAMPLE '+JSON.stringify({round,version:i,sidebar,page:t.name,...result}));
       if(result.error){
         failures++;
-        if(!round||result.error==='version'||failures>=3)throw Error('Invalid sample');
+        if(!round||result.error==='version'||result.sessions?.includes(429)||failures>=3)throw Error('Invalid sample');
       }
     }
     for(const i of [0,1])await timed(warm[i],targets.at(-1),false,i,0);
