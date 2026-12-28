@@ -192,6 +192,9 @@ import Foundation
     }
 
     static func main() async throws {
+        try await authorizedPDFCache()
+        await cacheBoundaries()
+        try cacheLimits()
         await admissionFailures()
         await staleRejection()
         await changedFileDuringRejection()
