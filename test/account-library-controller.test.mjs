@@ -4,6 +4,7 @@ import {ACCOUNT_KEY,ACCOUNT_EPOCH_KEY,createAccountClient} from '../src/account-
 import {initializeAccountLibraries,openAccountLibrary} from '../src/account-library-storage.mjs';
 import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
 import {openLibraryDatabase} from '../src/indexeddb-library.mjs';
+import {openApplicationLibrary} from '../src/application-library.mjs';
 import {openRoutedAccountLibrary} from '../src/indexeddb-routing.mjs';
 import {createWorkerLibrary} from '../src/worker-library.mjs';
 import {createScopedLibraryController} from '../src/library-controller.mjs';
@@ -22,10 +23,10 @@ function lockManager(){
     tails.set(name,work.catch(()=>{}));return work;
   }};
 }
-function fixture(t){
+function fixture(t,openLease=openRoutedAccountLibrary){
   const db=openLibraryDatabase({factory:new IDBFactory()}),locks=lockManager();
   t.after(async()=>(await db).close());
-  const openLibrary=createWorkerLibrary(async raw=>openRoutedAccountLibrary(raw,{db:await db,locks,keyRange:IDBKeyRange}));
+  const openLibrary=createWorkerLibrary(async raw=>openLease(raw,{db:await db,locks,keyRange:IDBKeyRange}));
   const data={},opened=[],covers=new Map(),changed=event(),session={};
   const storage=values=>({
     get:async keys=>structuredClone(keys===null?values:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(values,k)).map(k=>[k,values[k]]))),
@@ -277,13 +278,18 @@ test('only a continuous foreground interval after Reader paint counts toward act
   focused=false;await tick();focused=true;await tick();
   assert.equal(await seconds(),0,'never bridge stale routes, interrupted visibility or window changes');
   assert.equal((await saved()).readingStatus??'unread','unread');
+  assert.equal((await saved()).lastReadAt,undefined);
   await tick(29000);
+  assert.equal((await saved()).lastReadAt,now);
   assert.equal((await saved()).readingStatus??'unread','unread');
   await tick(2000);await tick(29000);
   assert.equal(await seconds(),60);
   assert.equal((await saved()).readingStatus,'reading');
   assert.equal((await saved()).readSeconds,30,'stop collecting per-record evidence at the threshold');
+  assert.equal((await saved()).lastReadAt,now,'reading still advances after promotion');
+  const last=now;
   reply=null;await tick();await tick();
+  assert.equal((await saved()).lastReadAt,last);
   assert.equal(await seconds(),60,'a failed or closed reader stops contributing');
 });
 
@@ -311,6 +317,25 @@ test('a global PDF stream is read-only until saved, then bound to the current re
   tab.pendingUrl='https://docs.test/next.pdf';
   assert.equal((await request('reader-progress',{...progress,page:12,operationAt:Date.now()+2})).ok,false);
   assert.equal((await books())[0].progress.page,9);
+});
+
+test('removing a book or ending a session discards its cached PDF',async t=>{
+  const {readCachedPdf}=await import('../src/reader/pdf-cache.mjs');
+  globalThis.indexedDB=new IDBFactory();
+  t.after(()=>{delete globalThis.indexedDB;});
+  const f=fixture(t,openApplicationLibrary);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.open();t.after(()=>a.dispose());
+  const {book}=await f.send(a,'enroll-link',{url:'https://docs.test/book.pdf'});
+  const {book:other}=await f.send(a,'enroll-link',{url:'https://docs.test/other.pdf'});
+  const read=b=>readCachedPdf({accessId:a.accessId,record:{recordId:b.id,createdAt:b.firstOpenedAt,tracked:true},
+    stream:{source:b.url,etag:'"one"'},current:async()=>true,download:async()=>new Uint8Array([1])});
+  for(const b of [book,other])await (await read(b)).save();
+  assert.ok((await read(book)).hit);
+  assert.ok((await f.send(a,'remove-book',{bookId:book.id})).ok);
+  assert.ok(!(await read(book)).hit);
+  assert.ok((await read(other)).hit);
+  await f.client.signOut();
+  assert.ok(!(await read(other)).hit);
 });
 
 test('startup cover recovery limits outstanding record probes and stops when the owner closes',async t=>{

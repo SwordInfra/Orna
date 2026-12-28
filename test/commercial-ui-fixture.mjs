@@ -38,6 +38,11 @@ export function commercialFixture(userId){
      if(quota==='records'&&!old&&c.payload?.kind==='record'){recordRejects++;return {key:c.key,status:'quota',record:null};}
      if(old?.mutation_id===c.mutation_id)return {key:c.key,status:'applied',record:old};
      const row={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++sequence,mutation_id:c.mutation_id,updated_at:Date.now(),field_times:c.field_times??null,...(c.deleted_at!==undefined?{deleted_at:c.deleted_at}:{})};
+     if(c.payload?.kind==='record'){
+       const prior=old?.payload?.created_at===c.payload.created_at?old.last_read_at:undefined;
+       const latest=Math.max(prior??0,c.last_read_at??0);
+       if(latest)row.last_read_at=latest;
+     }
      rows.set(c.key,row);return {key:c.key,status:'applied',record:row};
     })});return true;
    }

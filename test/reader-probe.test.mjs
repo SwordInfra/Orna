@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
 import {installReaderProbe} from './reader-probe.mjs';
 
-async function fixture(t){
+async function fixture(t,{cached=false}={}){
   const payload=await mkdtemp(join(tmpdir(),'orna-reader-probe-'));
   t.after(()=>rm(payload,{recursive:true,force:true}));
   const dir=join(payload,'src/reader');
@@ -17,7 +17,10 @@ async function fixture(t){
   await cp('src/reader/loading.mjs',join(dir,'loading.mjs'));
   await writeFile(join(dir,'mime.mjs'),'export const pdfStream=api=>api.getStreamInfo();');
   const entry=join(dir,'entry.mjs');
-  await writeFile(entry,'export{pdfStream}from"./mime.mjs";export{readReaderBytes}from"./loading.mjs";');
+  if(cached){
+    await writeFile(join(dir,'pdf-cache.mjs'),'export const readCachedPdf=async({body})=>({bytes:body,hit:true});');
+    await writeFile(entry,'export{pdfStream}from"./mime.mjs";export{readCachedPdf}from"./pdf-cache.mjs";');
+  }else await writeFile(entry,'export{pdfStream}from"./mime.mjs";export{readReaderBytes}from"./loading.mjs";');
   await installReaderProbe(payload);
   await installReaderProbe(payload);
   assert.equal((await readFile(entry,'utf8')).match(/_test-reader/g)?.length,2);
@@ -83,4 +86,12 @@ test('fixture reports only the hash and length of the actual private Reader resp
 test('fixture cannot sample a private response without a MIME tab',async t=>{
   const {readReaderBytes}=await fixture(t);
   await assert.rejects(readReaderBytes(new Response('%PDF-')),/Missing MIME tab/);
+});
+
+test('the probe also observes authorized cache hits without another read',async t=>{
+  const {read,pdfStream,readCachedPdf}=await fixture(t,{cached:true});
+  await pdfStream({getStreamInfo:()=>({tabId:42})});
+  const body=new TextEncoder().encode('%PDF-fixture');
+  assert.deepEqual(await readCachedPdf({cloudKey:'key',body}),{bytes:body,hit:true});
+  assert.deepEqual(read({tabId:42,archive:true}).archive,{bytes:body.length,sha256:createHash('sha256').update(body).digest('hex')});
 });

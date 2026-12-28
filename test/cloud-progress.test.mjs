@@ -6,7 +6,7 @@ import {ACCOUNT_KEY} from '../src/account-client.mjs';
 import {readerProgress} from '../src/reader/progress.mjs';
 const token='a'.repeat(43), url='https://example.test/private.pdf?q=secret';
 const book=(page=12)=>({id:'local',kind:'pdf',type:'online',tracked:true,url,progress:{version:2,page,updatedAt:100}});
-function setup(){
+function setup(options){
   const data={books:[book()], [ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
   let user='a', remote=null, fail=false, mode='off', denied=false, updatedAt=100, preference='source',localSettings={};
   const calls=[];
@@ -24,7 +24,7 @@ function setup(){
     remote={key:change.key,page:change.page,revision:change.base_revision+1,device_id:change.device_id,mutation_id:change.mutation_id,updated_at:101};
     return Response.json({results:[{key:change.key,status:'applied',record:remote}]});
   };
-  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v,setMode:v=>mode=v,setLocalSettings:v=>{localSettings=v;updatedAt++;},setDenied:v=>denied=v,setPreference:v=>{preference=v;updatedAt++;}};
+  return {data,calls,client:createCloudProgress({storage:{local:storage}},fetcher,options),setUser:v=>user=v,setRemote:v=>remote=v,getRemote:()=>remote,setFail:v=>fail=v,setMode:v=>mode=v,setLocalSettings:v=>{localSettings=v;updatedAt++;},setDenied:v=>denied=v,setPreference:v=>{preference=v;updatedAt++;}};
 }
 test('account-scoped deterministic keys; exclude local files and untracked records',async()=>{
   assert.equal(await recordKey('a',book()),await recordKey('a',{...book(),id:'another',url:url+'#page=7'}));
@@ -302,4 +302,16 @@ test('a settings refresh preserves progress and its observed revision',async()=>
   assert.equal(s.data[CLOUD_KEY].localEnabled,true);
   assert.deepEqual(s.data[CLOUD_KEY].known,known);
   assert.deepEqual(s.data.books,before);
+});
+
+test('foreground reading flushes only the incremental catalog, leaving progress and PDF queues alone',async()=>{
+  const jobs=[];
+  const s=setup({
+    library:{sync:async()=>{jobs.push('library');return {consentRequired:false};}},
+    pdfMetadata:{sync:async()=>jobs.push('metadata')}
+  });
+  s.setMode('orna_cloud');
+  await s.client.sync({catalogOnly:true});
+  assert.deepEqual(jobs,['library']);
+  assert.equal(s.calls.some(([url])=>url.includes('/progress/')),false);
 });

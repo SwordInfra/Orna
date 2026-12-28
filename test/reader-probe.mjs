@@ -1,8 +1,8 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-// Runs only in the disposable extension, after the single-use stream has
-// been read. Bind to the MIME tab for both public and private PDFs.
+// Runs only in the disposable extension, after authorized bytes are
+// available. Bind to the MIME tab for both public and private PDFs.
 // Never forward URLs or PDF data.
 async function probeReader(tabId,archiveBytes){
   if(!Number.isInteger(tabId)||tabId<0)throw Error('Missing MIME tab');
@@ -44,16 +44,20 @@ export async function installReaderProbe(payload){
   const dir=join(payload,'src/reader'),entry=join(dir,'entry.mjs');
   let source=await readFile(entry,'utf8');
   if(source.includes('./_test-reader.mjs'))return;
-  for(const name of ['mime','loading']){
+  // New payloads may resolve bytes without reading a download. Older
+  // upgrade fixtures still expose only the stream reader.
+  const cached=source.includes('./pdf-cache.mjs');
+  const module=cached?'pdf-cache':'loading',method=cached?'readCachedPdf':'readReaderBytes';
+  for(const name of ['mime',module]){
     const path='./'+name+'.mjs';
     if(!source.includes(path))throw Error('Missing Reader probe import: '+path);
     source=source.replace(path,'./_test-reader.mjs');
   }
   await writeFile(join(dir,'_test-reader.mjs'),`
 export * from './mime.mjs';
-export * from './loading.mjs';
+export * from './${module}.mjs';
 import {pdfStream as stream} from './mime.mjs';
-import {readReaderBytes as read} from './loading.mjs';
+import {${method} as read} from './${module}.mjs';
 import {cloudReaderPath} from '../core.mjs';
 ${probeReader.toString()}
 let streamTabId;
@@ -62,10 +66,10 @@ export async function pdfStream(...args){
   streamTabId=info.tabId;
   return info;
 }
-export async function readReaderBytes(response,...args){
-  const bytes=await read(response,...args);
-  await probeReader(streamTabId,cloudReaderPath(response.url)?bytes:null);
-  return bytes;
+export async function ${method}(source,...args){
+  const result=await read(source,...args);
+  await probeReader(streamTabId,${cached?'source.cloudKey?result.bytes:null':'cloudReaderPath(source.url)?result:null'});
+  return result;
 }
 `);
   await writeFile(entry,source);

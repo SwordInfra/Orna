@@ -370,12 +370,14 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
     if(!usable(state))return null;
     try{
       const key=await libraryKey(state.userId,descriptor(book));
-      const {url}=await request(key,c,state,'POST',undefined,'/open-direct',signal);
+      const {url,cache_version:version}=await request(key,c,state,'POST',undefined,'/open-direct',signal);
       const u=readUrl(url,state.userId,key);
       const latest=await rawSnapshot();
       if(!cloudReaderPath(u.href)||u.searchParams.has('uploadId')||!sameCredential(await credential(),c)||
          latest.scope!==state.scope||latest.resetVersion!==state.resetVersion||!usable(latest))return null;
-      return {url:u.href,scope:state.scope,key};
+      const source={url:u.href,scope:state.scope,key};
+      if(typeof version==='string'&&/^[\w-]{43}$/.test(version))source.cacheVersion=version;
+      return source;
     }catch(error){if(['pdf_storage_inactive','sync_mode_inactive'].includes(error?.code))onSettingsInvalidated();return null;}
   }
   return {configure,invalidateForReset,snapshot,sync,retry,open,sessionScope,readerBook,preferredKey};

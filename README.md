@@ -47,9 +47,9 @@ The purple back action in Settings returns to the preceding library view. Accoun
 The [toolbar popup](docs/record-views.md#toolbar-popup) keeps the same size as you switch between adding a record and browsing My records. Open the full library to see **Reading Activity** when signed in or **My records** as a guest.
 
 - **添加记录** (Add Record): open a webpage or PDF in the browser and use the Orna toolbar popup to add it, choose or create a category, or paste another HTTP(S) URL in the popup.
-- **我的记录** (My Records): a single, paginated list ordered by most recent reading, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Use the pencil beside a title in the library or choose Rename from the popup’s ••• menu. Press Enter to save or Escape to cancel. Renaming preserves the record ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
+- **我的记录** (My Records): a single, paginated list ordered by last open time by default, with editorial covers for webpages and a first-page PDF thumbnail where available, local/online source, title, last opened date, category reassignment, Continue Reading, Delete Record. The category dropdown includes record counts and a persistent Manage Categories action. Create, rename and delete categories in a modal; deleting a category moves its records to Uncategorized without deleting history or covers. The system Uncategorized category cannot be renamed or deleted. The source selector is displayed only inside a specific category and resets when the category changes. Use the pencil beside a title in the library or choose Rename from the popup’s ••• menu. Press Enter to save or Escape to cancel. Renaming preserves the record ID, URL, reading history, category and backup compatibility. There is no duplicate Add Record button inside this tab.
 
-The **最近阅读** (Recently read) section only includes records you saved.
+[Orna Reader](docs/orna-reader.md) can reopen saved PDFs from a size-limited local cache. It checks access and the file version first. Files without a reliable version are read from the current source.
 
 **Opening a webpage or PDF does not add it.** Only user-enrolled records are tracked; removing a record stops tracking. URL matching is used to avoid re-enrolling the same PDF path/link.
 
@@ -69,7 +69,7 @@ The full library uses left navigation for My Records and Reading Activity. Setti
 
 ## Reading activity
 
-In Chrome and Edge, **Reading Activity** is the library home for signed-in Free, Plus and Pro accounts. **Recently read** shows up to four saved PDFs and webpages. Select **Continue reading** on the most recent one or click another cover to resume. **View all** opens My records.
+In Chrome and Edge, **Reading Activity** is the library home for signed-in Free, Plus and Pro accounts. **Recently read** shows up to four saved PDFs and webpages, ordered by [foreground reading or page changes](docs/reading-activity.md#library-home-and-recent-reading). When library sync is enabled, the same order follows you across devices after syncing. Select **Continue reading** on the most recent one or click another cover to resume. **View all** opens My records.
 
 **Bookshelves** appears just below Recently read. Each stack shows up to three covers and the number of saved items in that category. Select a stack to browse four items at a time and click a cover to open it. Select **Bookshelves** to go back or **View all** to expand the category list.
 

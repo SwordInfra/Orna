@@ -1,9 +1,11 @@
+export const READER_BYTE_LIMIT=128*1024*1024;
+
 export function downloadProgress(loaded,total){
   return Number.isFinite(total)&&total>0&&loaded>=0&&loaded<=total?Math.floor(100*loaded/total):null;
 }
 
 // Consume only the already authorized stream; no replay or additional request.
-export async function readReaderBytes(response,{limit=128*1024*1024,signal,onProgress=()=>{}}={}){
+export async function readReaderBytes(response,{limit=READER_BYTE_LIMIT,signal,onProgress=()=>{}}={}){
   signal?.throwIfAborted();
   if(!response.ok||!response.body)throw Error('无法读取 PDF。');
   const length=Number(response.headers.get('content-length'));
