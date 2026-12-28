@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: Active Worker UUID before console preloading
+        description: Active Worker UUID before console navigation
         required: true
         type: string
       candidate:
-        description: Active Worker UUID with console preloading
+        description: Active Worker UUID with console navigation
         required: true
         type: string
 permissions:
@@ -20,7 +20,7 @@ jobs:
     if: github.repository == 'SwordInfra/Orna' && github.ref == 'refs/heads/main'
     environment: orna-production-acceptance
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
