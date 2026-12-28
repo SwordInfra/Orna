@@ -1,6 +1,6 @@
 import Foundation
 
-struct ProgressHint: Decodable {
+struct ProgressHint: Codable {
     let key: String
     let revision: Int
 }

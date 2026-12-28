@@ -20,7 +20,63 @@ extension ModelTests {
         """.utf8))
     }
 
+    private static func pagingDuringDownload() async throws {
+        let server = Fixture(), model = server.model()
+        server.pages["library?after=0"] = try page(100, cursor: 8, records: [row("other")], more: true)
+        server.pages["library?after=8"] = try page(100, records: [row("book")])
+        server.pages["library?key=other"] = try page(100, records: [row("other", page: 46, revision: 2)])
+        var opening: Task<Void, Never>?
+        var downloading = false
+        server.duringDownload = {
+            downloading = true
+            while model.busy { await Task.yield() }
+        }
+        server.afterSnapshot = {
+            server.afterSnapshot = {
+                guard let book = model.initialPreview.first else { fatalError("missing preview") }
+                opening = Task { await model.open(book) }
+                for _ in 0..<1000 where !downloading { await Task.yield() }
+                check(downloading, "download starts before the last page arrives")
+            }
+        }
+        await model.start()
+        await opening?.value
+        check(model.document?.book.page == 46 && model.books.count == 2, "full shelf retains the verified download")
+        await model.signOut()
+    }
+
     static func unfinishedShelf() async throws {
+        try await pagingDuringDownload()
+        for mode in ["ready", "removed", "suspend", "interrupt"] {
+            let server = Fixture(), model = server.model(pending: true)
+            server.failWrites = true
+            server.pages["library?after=0"] = try page(100, cursor: 8, records: [row("other")], more: true)
+            server.pages["library?after=8"] = try page(100, cursor: 9, records: [row("book")], more: mode == "interrupt")
+            server.pages["library?key=other"] = try page(100, records: mode == "removed" ? [] : [row("other", page: 46, revision: 2)])
+            server.afterSnapshot = {
+                server.afterSnapshot = {
+                    guard let book = model.initialPreview.first else { fatalError("missing preview") }
+                    await model.open(book)
+                    if mode == "removed" {
+                        check(model.document == nil && server.downloads.isEmpty, "recheck removal before downloading")
+                        return
+                    }
+                    check(model.document?.book.page == 46 && model.busy, "resume from the verified page before pagination ends")
+                    if let file = model.document?.file { model.observe(47, file: file) }
+                    check(Vault.saved?.pending.entries["book"]?.page == 57 && server.writes.isEmpty,
+                          "no reconciliation or upload of unseen rows")
+                    if mode == "suspend" { model.suspend() }
+                    if mode == "interrupt" { server.offline = true }
+                }
+            }
+            await model.start()
+            if mode != "removed" {
+                check((model.document != nil) == (mode == "ready"), "only a valid foreground reader survives")
+                check(Vault.saved?.pending.entries["other"]?.page == 47 && Vault.saved?.pending.entries["book"]?.page == 57,
+                      "preserve both observations")
+            }
+            await model.signOut()
+        }
         let server = Fixture(), model = server.model(pending: true)
         server.failWrites = true
         server.pages["library?after=0"] = try page(100, cursor: 8, records: [row("other")], more: true)
@@ -33,7 +89,7 @@ extension ModelTests {
         server.afterSnapshot = {
             server.afterSnapshot = {
                 check(model.initialPreview.map(\.id) == ["other"] && model.user == nil &&
-                      server.writes.isEmpty && model.syncPending, "first page is read-only while loading the rest")
+                      server.writes.isEmpty && model.syncPending, "no unsolicited writes while loading the rest")
             }
         }
         await model.retrySavedSession()

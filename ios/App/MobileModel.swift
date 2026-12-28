@@ -104,6 +104,7 @@ final class MobileModel: ObservableObject {
                 if session == nil { pdfCache.clear() }
                 hasSavedSession = session != nil
                 updateSyncStatus()
+                if session == nil { ShelfSnapshot.clear() }
             } catch {
                 // An inaccessible Keychain is not an empty one. Do not let a
                 // login overwrite an account or queue we couldn't inspect.
@@ -188,6 +189,7 @@ final class MobileModel: ObservableObject {
         plan = ""
         access = nil
         checkpoint = nil
+        ShelfSnapshot.clear()
         previewVersions.removeAll()
         initialPreview = []
         confirmed = [:]
@@ -314,6 +316,7 @@ final class MobileModel: ObservableObject {
     private func updateAccess(_ incoming: LibraryAccess) throws {
         guard ["plus","pro"].contains(incoming.plan) else { throw ServiceError("cloud_sync_not_entitled") }
         guard access != incoming else { return }
+        if access != nil { ShelfSnapshot.clear() }
         access = incoming
         accessVersion = UUID()
         checkpoint = nil
@@ -322,7 +325,7 @@ final class MobileModel: ObservableObject {
         initialPreview = []
         plan = incoming.plan
         lastCatalog = .distantPast
-        guard user != nil else { return }
+        guard user != nil else { discardPreview(); return }
         let updated = confirmed.mapValues(incoming.applying)
         if let id = openingID, let source = openingSource, updated[id]?.sources.contains(source) != true {
             cancelOpening()
@@ -366,10 +369,10 @@ final class MobileModel: ObservableObject {
     }
 
     private func incremental(_ page: LibraryPage, from base: ShelfCheckpoint,
-                             _ generation: UUID) async throws -> [String: Book]? {
+                             books: [String: Book], _ generation: UUID) async throws -> [String: Book]? {
         guard let lookups = base.lookups(for: page), let removed = page.removedKeys else { return nil }
         let version = accessVersion
-        var results = confirmed
+        var results = books
         for id in removed { results.removeValue(forKey: id) }
         for book in page.books { results[book.id] = book }
         for (id, revision) in lookups {
@@ -386,34 +389,50 @@ final class MobileModel: ObservableObject {
     }
 
     private func fetchCatalog(_ generation: UUID) async throws -> (LibraryPage, [String: Book]) {
-        let base = checkpoint
+        var cached: ShelfSnapshot?
+        if user == nil, let auth = session?.credential { cached = await ShelfSnapshot.load(for: auth) }
+        guard generation == epoch else { throw CancellationError() }
+        let base = checkpoint ?? cached?.checkpoint
         let version = accessVersion
         var page = try await libraryPage(base?.query ?? "library?after=0", generation)
         if let base, page.delta != false {
-            // A legacy server ignores since and returns an ordinary page
-            // starting at the old cursor. Never treat that as a full shelf.
-            if version == accessVersion, let results = try await incremental(page, from: base, generation) {
+            // Disk rows stay private until this request verifies the live
+            // account, permissions, scope and every revision since the save.
+            if cached?.matches(page) ?? (version == accessVersion),
+               let results = try await incremental(page, from: base, books: cached?.books ?? confirmed, generation) {
                 return (page, results)
             }
+            // Legacy servers may return an ordinary page at the old cursor.
+            if cached != nil { ShelfSnapshot.clear() }
             page = try await libraryPage("library?after=0", generation)
         }
         let snapshot = accessVersion
-        let first = page
+        var first = page
         var cursor = 0
         var results = [String: Book]()
         while true {
             guard snapshot == accessVersion else { throw ServiceError("mobile_unavailable") }
+            if page.shelfVersion != first.shelfVersion || page.catalogCursor != first.catalogCursor ||
+                page.shelfScope != first.shelfScope { first.shelfVersion = nil }
             for book in page.books { results[book.id] = book }
             if !page.hasMore { return (first, results) }
             guard page.nextCursor > cursor else { throw ServiceError("invalid_cursor") }
             if user == nil && cursor == 0 && foreground {
-                // A read-only preview can render immediately. Reconciliation
-                // and writes must wait until all pages arrive.
+                // Opening one verified row is safe. Only a complete catalog may reconcile the queue.
                 initialPreview = Array(page.books.sorted(by: Book.recent).prefix(6))
             }
             cursor = page.nextCursor
             page = try await libraryPage("library?after=\(cursor)", generation)
         }
+    }
+
+    private func discardPreview() {
+        guard user == nil else { return }
+        cancelOpening()
+        closeDocument()
+        confirmed.removeAll()
+        books.removeAll()
+        initialPreview = []
     }
 
     func refresh() async {
@@ -423,6 +442,7 @@ final class MobileModel: ObservableObject {
         defer {
             if epoch == generation {
                 busy = false
+                if user == nil { discardPreview() }
                 initialPreview = []
             }
         }
@@ -430,8 +450,19 @@ final class MobileModel: ObservableObject {
             await sender?.value
             let (first, results) = try await fetchCatalog(generation)
             guard generation == epoch, let saved = session else { return }
+            if let active = document {
+                let row = results[active.book.id]
+                if row?.canResume(active.book) != true || row?.sources.contains(active.source) != true ||
+                    row?.row.fileVersion != active.book.row.fileVersion || row?.row.url != active.book.row.url {
+                    closeDocument()
+                }
+            }
             try installCatalog(results)
             checkpoint = ShelfCheckpoint(first, books: results)
+            if checkpoint == nil { ShelfSnapshot.clear() }
+            else if first.delta != true || first.catalogChanges != 0 || first.progressHints?.isEmpty != true {
+                ShelfSnapshot.save(first, books: results, for: saved.credential)
+            }
             user = saved.credential.user
             lastCatalog = Date()
             shielded = false
@@ -494,8 +525,12 @@ final class MobileModel: ObservableObject {
     }
 
     func open(_ book: Book, preferredSource: Book.Source? = nil) async {
-        guard user != nil, !busy, !shielded, foreground, openingID == nil, document == nil,
-              confirmed[book.id]?.createdAt == book.createdAt else { return }
+        guard !shielded, foreground, openingID == nil, document == nil else { return }
+        if user == nil {
+            guard busy, initialPreview.contains(where: { $0.canResume(book) }) else { return }
+        } else {
+            guard !busy, confirmed[book.id]?.createdAt == book.createdAt else { return }
+        }
         openingID = book.id
         let generation = epoch
         let task = Task { await performOpen(book, preferredSource: preferredSource, generation: generation) }
@@ -555,6 +590,16 @@ final class MobileModel: ObservableObject {
             let page = try await libraryPage("library?key=\(book.id)", generation)
             try Task.checkCancellation()
             guard generation == epoch else { return }
+            if user == nil {
+                // Seed only the tapped row after live admission. No other
+                // pending observation may be discarded by a partial shelf.
+                guard busy, foreground, initialPreview.contains(where: { $0.canResume(book) }),
+                      let latest = page.books.first(where: { $0.canResume(book) }) else {
+                    throw ServiceError("record_unavailable")
+                }
+                books = [latest]
+                confirmed = [latest.id: latest]
+            }
             let current = try installBook(book, from: page)
             guard !current.sources.isEmpty else { errorMessage = current.unavailableReason; return }
             // A deliberate retry must never fall back to the copy that failed
@@ -588,6 +633,7 @@ final class MobileModel: ObservableObject {
                     // during the transfer. Never publish the pre-download copy.
                     guard generation == epoch, downloadID == id, foreground, !shielded, !Task.isCancelled,
                           let index = books.firstIndex(where: { $0.canResume(current) && $0.sources.contains(source) }),
+                          books[index].row.url == current.row.url,
                           books[index].row.fileVersion == current.row.fileVersion else {
                         try? FileManager.default.removeItem(at: copy.file)
                         return
@@ -757,12 +803,13 @@ final class MobileModel: ObservableObject {
         expiry?.cancel()
         expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(180)) } catch { return }
-            if self?.user != nil { self?.shielded = true }
+            if self?.user != nil { self?.shielded = true } else { self?.discardPreview() }
         }
     }
 
     func suspend() {
         foreground = false
+        discardPreview()
         initialPreview = []
         shielded = user != nil
         sendPending()
