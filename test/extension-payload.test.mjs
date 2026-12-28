@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, createHash } from 'node:crypto';
+import {installReaderProbe} from './reader-probe.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 
 test('test fixture has pinned ID, only runtime files and no source maps', async () => {
@@ -36,6 +37,10 @@ test('test fixture has pinned ID, only runtime files and no source maps', async 
     execFileSync(process.execPath,['--input-type=module','--check'],{input:built});
     const fixtureOrigin='http://127.0.0.1:54321';
     await configureCloudFixtureOrigin(output,fixtureOrigin);
+    // Chrome, Edge and upgrade acceptance instrument the packaged MIME
+    // and cache boundaries without replaying either operation.
+    await installReaderProbe(output);
+    execFileSync(process.execPath,['--check',join(output,'src/reader/entry.mjs')]);
     for(const [name,suffix] of [['cloud-progress.mjs','/api/orna/v1/'],['account-client.mjs',''],['account-library-services.mjs','/api/orna/v1/reading-activity/sync']]){
       const client=await readFile(join(output,'src',name),'utf8');
       assert.ok(client.includes(JSON.stringify(fixtureOrigin+suffix)));
@@ -56,6 +61,18 @@ test('production payload excludes fixture identity, marker and native update cod
   assert.equal(manifest.externally_connectable,undefined);
   assert.ok(!manifest.permissions.includes('nativeMessaging'));
   assert.deepEqual((await readdir(output)).sort(),['_locales','manifest.json','src','vendor']);
+  const reader=await readFile(join(output,'src/reader/entry.mjs'),'utf8');
+  const shelf=await readFile(join(output,'src/library.js'),'utf8');
+  // Count distinct entry dependencies, including lazy imports. Shared locale
+  // state must not fork between the initial view and optional UI.
+  for(const code of [reader,shelf]){
+    const modules=new Set([...code.matchAll(/(?:from|import\()\s*["']([^"']+\.m?js)["']/g)].map(m=>m[1]));
+    assert.ok(modules.size<=10,[...modules].join(', '));
+    assert.ok([...modules].some(path=>path.endsWith('/i18n.mjs')));
+  }
+  assert.match(reader,/import\("\.\/chat-markdown\.mjs"\)/);
+  assert.match(shelf,/import\("\.\/onboarding\.mjs"\)/);
+  assert.doesNotMatch(shelf,/from\s*["'][^"']*vendor\/pdf\.mjs/);
   const paths=await readdir(output,{recursive:true});
   assert.ok(paths.every(p=>!/(native-update|installed-update|update-resume|extension-public-key|_test-library-access)/.test(p)));
  }finally{await rm(root,{recursive:true,force:true});}

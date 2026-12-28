@@ -483,6 +483,42 @@ test('structural edits and missed rewrites replace stale view rows and preserve 
   assert.deepEqual(initial.books,[a,b,c]);
 });
 
+test('routed searches use one guarded snapshot and reject an epoch change before returning',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();await lease.migrate();
+    await createRecordStore(lease).replace([book('needle')]);
+    let reads=0,transactions=0,change=false;
+    const get=f.raw.get,transaction=f.db.transaction.bind(f.db);
+    f.raw.get=keys=>{reads++;return get(keys);};
+    f.db.transaction=(...args)=>{
+      const tx=transaction(...args);
+      transactions++;
+      tx.addEventListener('complete',()=>{if(change)f.data[ACCOUNT_EPOCH_KEY]='guest-2';});
+      return tx;
+    };
+    assert.equal((await lease.queryPage({search:'needle'})).total,1);
+    assert.equal(transactions,1);
+    assert.equal(reads,2,'one scope check before and after the snapshot');
+    change=true;
+    await assert.rejects(lease.queryPage({search:'needle'}),/scope changed/i);
+  }finally{f.db.close();}
+});
+
+test('an unfinished or unknown cutover cannot return even cached search results',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();await lease.migrate();
+    await createRecordStore(lease).replace([book('needle')]);
+    assert.equal((await lease.queryPage({search:'needle'})).total,1);
+    for(const [version,phase,error] of [[1,'copied',/awaiting recovery/],[2,'complete',/Unsupported/]]){
+      const tx=f.db.transaction('state','readwrite');
+      tx.objectStore('state').put({version,phase},['guest','migration']);
+      await assert.rejects(lease.queryPage({search:'needle'}),error);
+    }
+  }finally{f.db.close();}
+});
+
 test('page query requires cutover and returns global counts and shelf metadata without membership reads',async()=>{
   const f=await fixture();
   try{

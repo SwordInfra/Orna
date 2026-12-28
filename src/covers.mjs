@@ -4,10 +4,8 @@ import {hasFileSchemeAccess} from './browser/identity.mjs';
  * No document bytes are persisted: only a small JPEG thumbnail in IndexedDB.
  * This module runs exclusively in an extension document, never in a web page.
  */
-import { getDocument, GlobalWorkerOptions } from '../vendor/pdf.mjs';
 import {readPdfData} from './cover-transfer.mjs';
 
-GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.mjs');
 import {getCoverBlob,putCover,removeCover} from './cover-cache.mjs';
 const defaultCache={getCoverBlob,putCover,removeCover};
 export {getCoverBlob,putCover,removeCover} from './cover-cache.mjs';
@@ -44,6 +42,9 @@ export async function ensureCover(book, { permissionChecked = false, onPageCount
     const data = await readPdfData(sourceUrl,{onProgress,credentials:cloudSource?'omit':'include',signal});
     // Generate the thumbnail from a separate copy without disturbing the open document.
     signal?.throwIfAborted();
+    const {getDocument,GlobalWorkerOptions}=await import('../vendor/pdf.mjs');
+    signal?.throwIfAborted();
+    GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
     const task = getDocument({
       data, isEvalSupported: false, useSystemFonts: true,
       cMapUrl: chrome.runtime.getURL('vendor/cmaps/'),

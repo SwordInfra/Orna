@@ -62,7 +62,8 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     return response;
   };
   result.lease={accessId:leaseAccess,onChanged:result.leaseChanges,get:async()=>({'book:book':result.book}),dispose(){result.disposed=true;}};
-  result.openDocument=async bytes=>{
+  result.openDocument=async (bytes,{getDocument})=>{
+    result.usedWorker=getDocument({data:bytes})?.worker;
     result.bytes=new TextDecoder().decode(bytes);
     return {pdf:{numPages:9,fingerprints:['fixture']},async close(){result.closed=true;}};
   };
@@ -72,13 +73,19 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     return {ready:Promise.resolve(),close(){},attachHighlights(){}};
   };
   const fetch=async(url,options)=>{
+    await new Promise(resolve=>setImmediate(resolve));
+    result.workerDuringFetch=result.worker;
     requests.push({url,options});
     if(failDownload)throw Error('Failed request '+url);
     return new Response(url===streamUrl?'stream':'archive');
   };
   const stubs={
     '../application-library.mjs':'export const openApplicationLibrary=async()=>globalThis.fixture.lease;',
-    '../../vendor/pdf.mjs':'export const GlobalWorkerOptions={};',
+    '../../vendor/pdf.mjs':`export const GlobalWorkerOptions={}, getDocument=o=>o;
+      export class PDFWorker {
+        constructor(){globalThis.fixture.worker=this;this.promise=Promise.resolve();}
+        destroy(){this.destroyed=(this.destroyed||0)+1;}
+      }`,
     './document.mjs':'export const openReaderDocument=(...args)=>globalThis.fixture.openDocument(...args);',
     './view.mjs':'export const installReaderView=(...args)=>globalThis.fixture.installView(...args);'
   };
@@ -101,6 +108,24 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
 }
 
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('prepares a single local parser during download and releases it after close',async t=>{
+  const f=await open(t);
+  assert.ok(f.workerDuringFetch);
+  assert.equal(f.usedWorker,f.workerDuringFetch);
+  assert.equal(f.worker.destroyed,undefined);
+  f.document.defaultView.dispatchEvent(new f.document.defaultView.Event('pagehide'));
+  await settled();
+  assert.equal(f.closed,true);
+  assert.equal(f.worker.destroyed,1);
+});
+
+test('a failed download releases the prepared parser without opening a document',async t=>{
+  const f=await open(t,{failDownload:true});
+  await settled();
+  assert.equal(f.workerDuringFetch?.destroyed,1);
+  assert.equal(f.bytes,undefined);
+});
 
 test('the Reader can script an authorized document without a blanket host grant',async()=>{
   const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));

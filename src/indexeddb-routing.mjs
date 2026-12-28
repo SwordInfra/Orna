@@ -3,7 +3,7 @@
 // invoking migrate(); notifications and lifecycle wiring are separate.
 import {openAccountLibrary,isLibraryStorageKey} from './account-library-storage.mjs';
 import {withAccountEpochLock} from './account-epoch-lock.mjs';
-import {createIndexedLibrary,createIndexedLibraryMigration} from './indexeddb-library.mjs';
+import {createIndexedLibrary,createIndexedLibraryMigration,libraryRoute} from './indexeddb-library.mjs';
 import {migrateAccountLibrary} from './indexeddb-migration.mjs';
 import {LIBRARY_KEY} from './cloud-library.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
@@ -77,23 +77,18 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
   const library=createIndexedLibrary(db,lease,{keyRange});
   const migration=createIndexedLibraryMigration(db,lease,{keyRange});
   const name='orna-library-storage:'+encodeURIComponent(lease.owner);
-  const locked=(mode,run)=>withAccountEpochLock(locks,'shared',()=>locks.request(name,{mode},async lock=>{
+  const withLocks=(mode,run)=>withAccountEpochLock(locks,'shared',()=>locks.request(name,{mode},async lock=>{
     if(!lock||lock.name!==name||lock.mode!==mode)throw Error('Library lock not held');
+    return run(lock);
+  }));
+  const locked=(mode,run)=>withLocks(mode,async lock=>{
     await lease.assertActive();
     const result=await run(lock);
     await lease.assertActive();
     return result;
-  }));
+  });
   const notify=value=>{try{onCommitted(value);}catch{ /* A committed write cannot be rolled back by notification failure. */ }};
-  const route=async()=>{
-    const marker=await migration.status();
-    if(!marker)return 'legacy';
-    if(marker.version!==1)throw Error('Unsupported library migration marker');
-    if(marker.phase==='committed'||marker.phase==='complete')return 'indexeddb';
-    // A stopped worker may have copied the old library. Only migration
-    // recovery can decide whether the original snapshot is still valid.
-    throw Error('Library migration awaiting recovery');
-  };
+  const route=async()=>libraryRoute(await migration.status());
   // Enrollment is only available after verified cutover. A stale page must
   // never read from or write to the old membership array.
   const indexed=(mode,fn)=>locked(mode,async()=>{
@@ -105,7 +100,9 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       return indexed('shared',()=>library.recoveryBatch(after,limit));
     },
     queryPage(filters){
-      return indexed('shared',()=>library.query(filters,{withShelves:true}));
+      // A single guarded transaction checks the lease on both sides and
+      // reads the cutover marker with the rows. Keep both shared locks.
+      return withLocks('shared',()=>library.query(filters,{routedPage:true}));
     },
     readView(extras,cursor){
       const keys=keysFor(extras);

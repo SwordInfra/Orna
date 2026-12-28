@@ -20,7 +20,18 @@ import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
 const abort=new AbortController(),activity=new AbortController();
 let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength,setTitle;
-let closing=false,painted=false;
+let closing=false,painted=false,worker,opening;
+// Start only packaged code here. No URL, grant or bytes enter PDF.js until
+// the usual source, account and cache checks have all completed.
+const parser=import('../../vendor/pdf.mjs').then(async({PDFWorker,GlobalWorkerOptions,getDocument,TextLayer})=>{
+  abort.signal.throwIfAborted();
+  GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
+  worker=new PDFWorker();
+  await worker.promise;
+  return {TextLayer,getDocument:options=>getDocument({...options,worker})};
+});
+// A denied source or closed tab may never reach the await below.
+parser.catch(()=>{});
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
 const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,...fields,accessId,sourceUrl:stream.source});
@@ -129,7 +140,9 @@ function stop(){
   if(closing)return;closing=true;
   activity.abort();
   clearInterval(monitor);libraryLease?.dispose();observations.close();view?.close();abort.abort();
-  void session?.close().catch(()=>{});
+  // A caller-supplied PDFWorker is not owned by the loading task. Wait for
+  // its transport to shut down even if pagehide interrupted getDocument.
+  void Promise.resolve(opening).then(doc=>doc?.close()).catch(()=>{}).finally(()=>worker?.destroy());
 }
 async function checkAccess(){
   const grant=await authorize().catch(()=>null);
@@ -204,10 +217,10 @@ try{
   if(hit&&!cloudSource)void fetch(stream.streamUrl,{signal:abort.signal}).then(r=>r.body?.cancel()).catch(()=>{});
   loading.stage('parse');
   abort.signal.throwIfAborted();
-  const {getDocument,GlobalWorkerOptions,TextLayer}=await import('../../vendor/pdf.mjs');
-  GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
+  const {getDocument,TextLayer}=await parser;
   byteLength=bytes.byteLength; // PDF.js transfers the buffer to its worker.
-  session=await openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
+  opening=openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
+  session=await opening;
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
   if(record?.tracked){

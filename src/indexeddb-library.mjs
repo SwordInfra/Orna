@@ -2,7 +2,7 @@
 import {isActivityKey,isLocalActivityDay,ACTIVITY_PREFIX} from './reading-activity.mjs';
 import {recordSource,normalizePdfUrl,normalizeWebUrl,findTrackedRecord} from './core.mjs';
 import {getReadingStatus} from './reading-status.mjs';
-import {paginateRecords,PAGE_SIZE} from './record-pagination.mjs';
+import {compareRecords,PAGE_SIZE} from './record-pagination.mjs';
 import {BOOK_INDEX,BOOK_PREFIX,identity} from './record-store.mjs';
 import {LIBRARY_KEY,payload,catalogReadAt} from './cloud-library.mjs';
 
@@ -214,13 +214,19 @@ async function backfillSearch(records,state,keyRange){
     bounds=keyRange.lowerBound([last.owner,last.ordinal],true);
   }
 }
-async function searchCandidates(state,range,term,{category,source,readingView}){
+// Retain at most one compact snapshot per lease while the input is nonempty.
+// Bound the additional raw strings to 16 MiB even for two-byte characters.
+const MAX_SEARCH_CHARS=8*1024*1024;
+function searchCandidates(blocks,term,{category,source}){
   const found=[];
   const plain=/^[\x20-\x7e]+$/.test(term)&&!/[\\"]/.test(term);
-  for(const block of await request(state.getAll(range))){
+  // These characters are unchanged by case folding and JSON encoding.
+  const literal=/^[\u3400-\u9fff0-9 ]+$/.test(term);
+  for(const block of blocks){
+    if(literal&&!block.includes(term))continue;
     // Safe negative test only for literal ASCII in ASCII blocks. Escapes,
     // Unicode and locale-dependent matches still get the exact per-row test.
-    if(plain&&!/[^\x20-\x7e]/.test(block)&&!block.toLocaleLowerCase().includes(term))continue;
+    if(!literal&&plain&&!/[^\x20-\x7e]/.test(block)&&!block.toLocaleLowerCase().includes(term))continue;
     for(const row of JSON.parse(block)){
       if(!row)continue;
       const [id,text,shelf,kind,recent,first,ordinal]=row;
@@ -230,8 +236,9 @@ async function searchCandidates(state,range,term,{category,source,readingView}){
       if(folded.includes(term))found.push({id,folded,lastOpenedAt:-recent,firstOpenedAt:-first,ordinal});
     }
   }
-  // Preserve membership order for IDs with equal locale collation across statuses.
-  return readingView==='all'?found.sort((a,b)=>a.ordinal-b.ordinal):found;
+  // Use membership only to break locale ties. A narrower query preserves
+  // this order, so pagination and subsequent typing need no further sort.
+  return found.sort((a,b)=>compareRecords(a,b)||a.ordinal-b.ordinal);
 }
 function validateId(id){if(typeof id!=='string'||!id)throw Error('Invalid record ID');}
 function validateBook(book){
@@ -245,6 +252,15 @@ function validateMetadata(key){if(!metadataKeys.has(key)&&!isActivityKey(key))th
 function unique(values){
   if(new Set(values).size!==values.length)throw Error('Duplicate mutation key');
 }
+export function libraryRoute(marker){
+  if(!marker)return 'legacy';
+  if(marker.version!==1)throw Error('Unsupported library migration marker');
+  if(marker.phase==='committed'||marker.phase==='complete')return 'indexeddb';
+  // A stopped worker may have copied the old library. Only migration
+  // recovery can decide whether the original snapshot is still valid.
+  throw Error('Library migration awaiting recovery');
+}
+
 export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}={}){
   const owner=lease?.owner;
   if(typeof owner!=='string'||!owner||typeof lease.assertActive!=='function'||!keyRange)
@@ -551,7 +567,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       }
       return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds,sync}));
     },
-    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={},{withShelves=false}={}){
+    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={},{routedPage=false}={}){
       if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid page size');
       if(typeof category!=='string'||!['all','web','local','online'].includes(source)||
         !['all','unread','reading','finished'].includes(readingView)||typeof search!=='string'||
@@ -559,12 +575,14 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async(records,state,meta)=>{
         // Resolve the selected shelf, counts and rows from one revision. A
         // deletion in another tab must not leave us on a stale filtered page.
-        const [revision,counts,stored]=await Promise.all([
+        const [revision,counts,stored,marker]=await Promise.all([
           readRevision(state),request(state.get(stateKey('counts'))),
-          withShelves&&readMetadata(state,meta,'shelves')
+          routedPage&&readMetadata(state,meta,'shelves'),
+          routedPage&&request(state.get(stateKey('migration')))
         ]);
+        if(routedPage&&libraryRoute(marker)!=='indexeddb')throw Error('Library migration required');
         const shelves=stored?.value?.length?stored.value:[{id:'reading',name:'未分类'}];
-        if(withShelves){
+        if(routedPage){
           categories=shelves.map(s=>s.id);
           if(category!=='all'&&!categories.includes(category)){
             category='all';source='all';page=1;
@@ -578,23 +596,30 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
         let result;
         const term=search.trim().toLocaleLowerCase();
         if(term){
-          // Filter and sort the compact matches before fetching the visible books.
-          // Keep just the matches for subsequent typing in this lease.
           const key=JSON.stringify([revision,name,prefix]);
-          const blocks=range(readingView==='all'?[owner,'search']:[owner,'search',readingView]);
-          const matches=searchCache?.key===key&&term.includes(searchCache.term)
-            ?searchCache.matches.filter(row=>row.folded.includes(term))
-            :await searchCandidates(state,blocks,term,filters);
-          searchCache={key,term,matches};
-          result=paginateRecords(matches,page,pageSize);
-          result.items=await Promise.all(result.items.map(async({id})=>(await request(records.get([owner,id]))).book));
+          const cached=searchCache?.key===key?searchCache:null;
+          let blocks=cached?.blocks,matches;
+          if(cached&&term.includes(cached.term)){
+            matches=term===cached.term?cached.matches:cached.matches.filter(row=>row.folded.includes(term));
+          }else{
+            const bounds=range(readingView==='all'?[owner,'search']:[owner,'search',readingView]);
+            blocks??=await request(state.getAll(bounds));
+            matches=searchCandidates(blocks,term,filters);
+            if(blocks.reduce((sum,block)=>sum+block.length,0)>MAX_SEARCH_CHARS)blocks=undefined;
+            // Keep the broader sorted result through refinements so a
+            // backspace can restore it without another scan.
+            searchCache={key,term,matches,blocks};
+          }
+          const {offset,...rest}=pageBounds(matches.length,page,pageSize);
+          const items=await Promise.all(matches.slice(offset,rest.end).map(async({id})=>(await request(records.get([owner,id]))).book));
+          result={...rest,items};
         }else{
           searchCache=undefined;
           const bounds=pageBounds(count(name,prefix.slice(2)),page,pageSize);
           const {offset,...rest}=bounds;
           result={...rest,items:await orderedPage(records.index(name),prefix,range,offset,rest.end-offset)};
         }
-        return {...result,revision,readingCounts,categoryCounts,...(withShelves?{shelves}:{})};
+        return {...result,revision,readingCounts,categoryCounts,...(routedPage?{shelves}:{})};
       });
     }
   };
