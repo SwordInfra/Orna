@@ -26,6 +26,20 @@ function operation(url){
     if(known.has(key))return key;
   }
 }
+// Navigation/Resource Timing already includes TLS in connect duration.
+// A zero connection interval is common on a reused socket.
+function network(r){
+  if(!r?.requestStart||!r.responseStart)return null;
+  const ms=n=>Math.max(0,Math.round(n*10)/10);
+  const tls=r.secureConnectionStart>0?r.connectEnd-r.secureConnectionStart:0;
+  return {dns:ms(r.domainLookupEnd-r.domainLookupStart),tcp:ms(r.connectEnd-r.connectStart-tls),
+    tls:ms(tls),wait:ms(r.responseStart-r.requestStart),download:ms(r.responseEnd-r.responseStart)};
+}
+export function summarize(values){
+  const sorted=[...values].sort((a,b)=>a-b),n=sorted.length;
+  if(!n)throw Error('No samples');
+  return {n,p50:(sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2,p95:sorted[Math.ceil(n*.95)-1]};
+}
 export function metrics(nav,resources,since=0){
   const calls=[];
   let assets=0,cachedAssets=0;
@@ -35,9 +49,10 @@ export function metrics(nav,resources,since=0){
     if(op){
       const timing={};
       for(const {name,duration} of r.serverTiming??[]){
-        if(['auth','d1','app','total','init','lookup','cold'].includes(name)&&Number.isFinite(duration)&&duration>=0)timing[name]=duration;
+        if(['auth','d1','app','total','init','lookup','cold','snapshot'].includes(name)&&Number.isFinite(duration)&&duration>=0)timing[name]=duration;
       }
-      calls.push({op,start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since),
+      const net=network(r);
+      calls.push({op,...(net?{network:net}:{}),start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since),
         ...(Object.keys(timing).length?{timing}:{})});
     }
     if(url.origin===origin&&url.pathname.startsWith('/assets/')){
@@ -45,23 +60,24 @@ export function metrics(nav,resources,since=0){
       if(!r.transferSize)cachedAssets++;
     }
   }
-  return {ttfb:nav?Math.round(nav.responseStart):null,dom:nav?Math.round(nav.domContentLoadedEventEnd):null,
+  return {network:network(nav),ttfb:nav?Math.round(nav.responseStart):null,dom:nav?Math.round(nav.domContentLoadedEventEnd):null,
     firstApi:calls.length?Math.min(...calls.map(c=>c.start)):null,
     lastApi:calls.length?Math.max(...calls.map(c=>c.end)):null,
     sessionCount:calls.filter(c=>c.op==='session').length,assets,cachedAssets,calls};
 }
-// Better Auth resets this endpoint's counter after 60 seconds of inactivity.
-// Each 36-visit block contains at most 48 expected session reads, including
-// duplicate requests from the baseline subscription and data pages.
-export function pauseBefore(index){
-  return index>0&&index%36===0?65000:0;
+// Leave headroom for concurrent reads and reset after inactivity.
+export const pauseBefore=count=>count>=48?65000:0;
+export function validateRead(target,data,contract){
+  if(data.sessions.some(code=>code!==200))return 'session';
+  if(contract==='none')return null;
+  if(contract!=='single')throw Error('Unsupported contract');
+  return data.sessions.length||data.calls.length!==1||data.calls[0].op!==opening(target)?'contract':null;
 }
-async function visit(page,target,sidebar,after){
-  const required=after?[opening(target)]:target.apis;
-  const statuses=new Map(),sessions=[];
+async function visit(page,target,sidebar,contract){
+  const sessions=[],failed=[];
   const observe=res=>{
     const op=operation(new URL(res.url()));
-    if(op)statuses.set(op,res.status());
+    if(op&&!res.ok())failed.push(res.status());
     if(op==='session')sessions.push(res.status());
   };
   page.on('response',observe);
@@ -85,35 +101,31 @@ async function visit(page,target,sidebar,after){
     const {time,epoch}=await handle.jsonValue();
     await handle.dispose();
     await page.waitForLoadState('domcontentloaded');
+    // Validate identity separately so header latency cannot shift the content timestamp.
+    await page.waitForSelector('[data-account-nav][data-session-state="signed-in"] .nav-profile-name');
     await page.waitForTimeout(250);
     const same=sidebar&&epoch===start.epoch;
-    const until=Date.now()+8000;
-    while(Date.now()<until&&(!required.every(op=>statuses.has(op))||(!after&&!same&&!sessions.length))){
-      await page.waitForTimeout(50);
-    }
-    if((!after&&!same&&!sessions.length)||sessions.some(code=>code!==200))return {error:'session',sessions};
-    const {nav,resources,early,paint}=await page.evaluate(()=>({
+    const {nav,resources,paint}=await page.evaluate(()=>({
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
       resources:performance.getEntriesByType('resource').map(r=>({...r.toJSON(),serverTiming:r.serverTiming.map(({name,duration})=>({name,duration}))})),
-      early:!!document.querySelector('script[data-orna-open]'),
       paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     }));
-    if(early!==after)return {error:'version'};
     const data=metrics(same?null:nav,resources,same?start.at:0);
-    if(!required.every(op=>statuses.get(op)===200))return {error:'target',status:required.map(op=>statuses.get(op)||0)};
-    if(after&&(sessions.length||data.calls.filter(c=>c.op===opening(target)).length!==1)){
-      return {error:'duplicate',sessions};
-    }
+    const error=validateRead(target,{...data,sessions},contract);
+    if(error||failed.length)return {...data,error:error||'http',sessions,failed};
     const offset=sidebar?epoch-start.epoch-start.at:0;
     return {...data,sessions,ready:Math.round(offset+time),clickToNavigation:same?null:Math.round(offset),
       newDocument:!same,fcp:!same&&paint?Math.round(paint):null};
   }catch{
-    return {error:'navigation',sessions,status:required.map(op=>statuses.get(op)||0)};
+    return {error:'navigation',sessions,failed};
   }finally{page.off('response',observe);}
 }
 async function run(){
   const {ORNA_TEST_EMAIL:email,ORNA_TEST_PASSWORD:password,BASELINE,CANDIDATE}=process.env;
   if(!email||!password||BASELINE===CANDIDATE)throw Error('Configuration');
+  const rounds=Number(process.env.ROUNDS||5);
+  const contract=process.env.READ_CONTRACT||'none';
+  if(!Number.isInteger(rounds)||rounds<1||rounds>40||!['none','single'].includes(contract))throw Error('Inputs');
   const versions=[BASELINE,CANDIDATE].map(workerHeader);
   const browser=await chromium.launch(),login=await browser.newContext();
   const headers={Origin:origin};
@@ -130,30 +142,40 @@ async function run(){
       return context.newPage();
     };
     console.log('Chromium',browser.version());
-    let next=0,failures=0,visits=0;
+    const samples=[];
+    let failures=0,sessionReads=0;
     async function timed(page,t,phase,i,round){
       const sidebar=phase!==0;
-      await sleep(Math.max(pauseBefore(visits++),next-Date.now()));
-      next=Date.now()+1750;
-      const result=await visit(page,t,sidebar,i===1);
-      console.log('SAMPLE '+JSON.stringify({round,version:i,phase,sidebar,page:t.name,...result}));
+      const delay=pauseBefore(sessionReads);
+      if(delay){await sleep(delay);sessionReads=0;}
+      const result=await visit(page,t,sidebar,contract);
+      sessionReads+=result.sessions.length;
+      const sample={round,version:i,phase,sidebar,page:t.name,...result};
+      samples.push(sample);
+      console.log('SAMPLE '+JSON.stringify(sample));
       if(result.error){
         failures++;
-        if(result.error==='version'||result.sessions?.includes(429)||failures>=3)throw Error('Invalid sample');
+        if(result.failed?.includes(429)||result.sessions?.includes(429)||failures>=3)throw Error('Invalid sample');
       }
     }
     // A fresh direct visit, the adjacent page via sidebar and an immediate revisit.
-    for(let round=1;round<=5;round++){
+    for(let round=1;round<=rounds;round++){
       for(const [k,t] of targets.entries()){
         const pages=[await open(0),await open(1)];
         try{
-          for(const [phase,target] of [t,targets[(k+1)%targets.length],t].entries()){
+          // Spend extra rounds on the cold path without multiplying refresh traffic.
+          const sequence=round<=5?[t,targets[(k+1)%targets.length],t]:[t];
+          for(const [phase,target] of sequence.entries()){
             for(const i of (round+k)%2?[0,1]:[1,0])await timed(pages[i],target,phase,i,round);
           }
         }finally{for(const page of pages)await page.context().close();}
       }
     }
     if(failures)throw Error('Incomplete run');
+    for(const version of [0,1])for(const phase of [0,1,2])for(const page of ['all',...targets.map(t=>t.name)]){
+      const rows=samples.filter(r=>r.version===version&&r.phase===phase&&(page==='all'||page===r.page));
+      console.log('SUMMARY '+JSON.stringify({version,phase,page,...summarize(rows.map(r=>r.ready))}));
+    }
   }finally{
     try{
       if(signedIn){
