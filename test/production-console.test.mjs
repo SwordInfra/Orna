@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pauseBefore,targets,workerHeader,metrics} from './production-console.mjs';
+import {summarize,validateRead,pauseBefore,targets,workerHeader,metrics} from './production-console.mjs';
 
 test('console comparisons require explicit Worker UUIDs and cover all six destinations',()=>{
   const id='00000000-0000-4000-8000-000000000000';
@@ -25,16 +25,41 @@ test('measure only known operations and never export URLs or arbitrary resource 
   assert.doesNotMatch(JSON.stringify(data),/private|other|https/);
 });
 
-test('leave a full idle window before accumulating 60 session reads',()=>{
-  let elapsed=0,requests=0,rests=0;
-  const visits=Array.from({length:5},()=>targets.flatMap((t,k)=>[t,targets[(k+1)%targets.length],t])).flat();
-  for(const page of visits)for(let i=0;i<2;i++){
-    const pause=pauseBefore(elapsed++);
-    if(pause>=65000){requests=0;rests++;}
-    requests+=['subscription','data'].includes(page.name)?2:1;
-    assert.ok(requests<60);
+test('cooldown follows observed session traffic, even if a version never queries get-session',()=>{
+  assert.equal(pauseBefore(0),0);
+  assert.equal(pauseBefore(47),0);
+  assert.equal(pauseBefore(49),65000);
+});
+
+test('read contracts are optional and symmetric across deployments',()=>{
+  const t=targets[0];
+  const old={sessions:[200],calls:[{op:'session'},...t.apis.map(op=>({op}))]};
+  const single={sessions:[],calls:[{op:'console/v1/open/cloud'}]};
+  for(const data of [old,single,{sessions:[],calls:[]}]){
+    assert.equal(validateRead(t,data,'none'),null);
   }
-  assert.equal(rests,4);
+  assert.equal(validateRead(t,single,'single'),null);
+  assert.equal(validateRead(t,old,'single'),'contract');
+  assert.equal(validateRead(t,{sessions:[],calls:[...single.calls,...single.calls]},'single'),'contract');
+  assert.equal(validateRead(t,{...single,sessions:[401]},'none'),'session');
+  assert.throws(()=>validateRead(t,single,'invalid'));
+});
+
+test('direct and API timing split DNS, TCP and TLS without counting TLS twice',()=>{
+  const entry={startTime:2,domainLookupStart:3,domainLookupEnd:7,connectStart:7,
+    secureConnectionStart:17,connectEnd:35,requestStart:38,responseStart:80,responseEnd:93};
+  const m=metrics(entry,[{...entry,name:'https://swordlab.dev/api/auth/get-session'}]);
+  assert.deepEqual(m.network,{dns:4,tcp:10,tls:18,wait:42,download:13});
+  assert.deepEqual(m.calls[0].network,m.network);
+  assert.equal(metrics(null,[]).network,null);
+  const reused=metrics({...entry,connectStart:2,connectEnd:2,secureConnectionStart:0},[]);
+  assert.equal(reused.network.tls,0);
+  assert.equal(reused.network.tcp,0);
+});
+
+test('use median and nearest rank P95 and include slow samples',()=>{
+  const values=Array.from({length:20},(_,i)=>i+1);
+  assert.deepEqual(summarize([...values].reverse()),{n:20,p50:10.5,p95:19});
 });
 
 test('same-document resource timing excludes prior visits and starts at click',()=>{
