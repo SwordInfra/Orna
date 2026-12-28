@@ -160,3 +160,30 @@ Compare `searchMs` and `broadMs` with `readyMs` and `updateMs`. Keep initial
 load, single-record changes and storage overhead in scope when evaluating a
 search improvement. For ten samples the reported P95 is the slowest sample.
 See the PR for measurements on the Linux runner.
+
+## Production console navigation
+
+Use the manual **Production console timings** workflow on main with the
+dedicated acceptance account. The inputs are Worker version UUIDs from the
+same active deployment on swordlab.dev. Keep the candidate at 100% and the
+baseline at 0% during the comparison. Confirm the default deployment before
+and after the run. The workflow cannot deploy or roll back Workers.
+
+Compare the version before SwordInfra/swordlab-website#333 with a version
+including it. A site-copy module preload on each HTML page distinguishes
+the two builds. Stop if the expected marker is missing or the origin
+ignores an override. This check is specific to this baseline pair.
+
+One sign-in is shared in memory. Both versions use isolated contexts.
+The six routes are measured five times each in fresh contexts and five
+times through the real sidebar in primed contexts. Round zero primes the
+sidebar contexts. Each pair alternates version order. The job measures
+navigation to visible controls with successful page-specific GETs. Sidebar
+time includes the click-to-navigation interval. Resource and paint times
+are relative to navigation start. Background requests can finish after
+the 250 ms observation window. Compare per-page medians and retain failed
+attempts. Five samples are insufficient to characterize tail latency.
+
+The runner logs only fixed operation names, timing, counts and statuses.
+No settings are changed. It never clicks commerce, data or device actions
+and signs out in a finally block. Keep the environment restricted to main.
