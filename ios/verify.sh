@@ -91,3 +91,13 @@ PYBOOT
   xcrun simctl delete "$device"
   device=''
 done
+
+# Retain the unsigned device build only after both simulator suites pass.
+if [[ -n "${ORNA_IPA_DIR:-}" ]]; then
+  mkdir -p "$ORNA_IPA_DIR" "$work/Payload"
+  mv "$work/Build/Products/Release-iphoneos/Orna.app" "$work/Payload/"
+  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Payload/Orna.app/Info.plist")
+  ipa="Orna-iOS-$version-unsigned.ipa"
+  (cd "$work" && zip -qry "$ORNA_IPA_DIR/$ipa" Payload)
+  (cd "$ORNA_IPA_DIR" && unzip -tq "$ipa" && shasum -a 256 "$ipa" | tee "$ipa.sha256")
+fi
