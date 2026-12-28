@@ -180,8 +180,10 @@ times through the real sidebar in primed contexts. Round zero primes the
 sidebar contexts. Each pair alternates version order. The job measures
 navigation to visible controls with successful page-specific GETs. Sidebar
 time includes the click-to-navigation interval. Resource and paint times
-are relative to navigation start. Background requests can finish after
-the 250 ms observation window. Compare per-page medians and retain failed
+are relative to navigation start. After timing readiness, wait 250 ms and check that a session response
+arrived, allowing up to five more seconds for it. Other background
+requests may still be pending. Pause for 65 seconds every 36 visits to
+respect the session endpoint inactivity window. Stop on a session 429. Compare per-page medians and retain failed
 attempts. Five samples are insufficient to characterize tail latency.
 
 The runner logs only fixed operation names, timing, counts and statuses.
