@@ -151,8 +151,23 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
 
   const box=(page,n)=>page.locator('.pdf-page[data-page="'+n+'"][data-rendered=true]').boundingBox();
+  await t.test('only a deliberate jump to the current chapter reports the same page',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({tall:true}),initial:1});
+    await box(page,1);
+    await page.locator('#scroller').evaluate(node=>{
+      node.dispatchEvent(new WheelEvent('wheel',{deltaY:160,bubbles:true}));
+      node.scrollTop+=160;
+    });
+    await page.touchscreen.tap(201,334);
+    await page.tap('#outline-toggle');
+    await page.waitForSelector('.outline-link');
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('.outline-link');
+    await page.tap('#back');
+    assert.deepEqual(await messages('page'),[{type:'page',page:1}]);
+  });
   for(const duringInertia of [false,true]){
-    await t.test('toolbar reflow never writes, but reselecting the visible page writes once '+(duringInertia?'during inertia':'after idle'),async t=>{
+    await t.test('toolbar reflow never writes, but each explicit page selection does '+(duringInertia?'during inertia':'after idle'),async t=>{
       const {page,messages}=await open(t,{pdf:fixture({extraPages:3})});
       await box(page,2);
       await page.locator('#scroller').evaluate(node=>{
@@ -170,7 +185,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         await page.tap('#go-page');
       }
       await page.tap('#back');
-      assert.deepEqual(await messages('page'),[{type:'page',page:3},{type:'page',page:2}]);
+      assert.deepEqual((await messages('page')).map(m=>m.page),[3,2,2]);
       assert.equal((await messages('close'))[0].page,2);
     });
   }

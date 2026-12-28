@@ -32,11 +32,6 @@ struct SavedSession: Codable {
     func hasFailure(for key: String) -> Bool { rejected?[key] != nil }
 
     mutating func capture(_ book: Book, page: Int, at time: Int, confirmed: Book) -> Bool {
-        if page == book.page {
-            guard hasFailure(for: book.id) else { return false }
-            discard(book.id)
-            return true
-        }
         pending.capture(book, page: page, at: time)
         guard let change = pending.entries[book.id], change.page == page else { return false }
         if rejected?[book.id]?.countMismatch == true, let limit = confirmed.pageCount, page > limit {

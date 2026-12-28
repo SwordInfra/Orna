@@ -43,8 +43,10 @@ final class SyncTests: XCTestCase {
 
     func testLateAcknowledgementDoesNotEraseNewReading() throws {
         var book = try sample(), q = PendingPages()
-        q.capture(book, page: 42, at: 102)
+        q.capture(book, page: 42, at: 100)
         XCTAssertTrue(q.entries.isEmpty)
+        q.capture(book, page: 42, at: 102)
+        XCTAssertEqual(q.entries[book.id]?.operationAt, 102)
         q.capture(book, page: 62, at: 105)
         let old = try XCTUnwrap(q.entries[book.id])
         book.row.page = 62
