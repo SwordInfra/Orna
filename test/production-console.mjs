@@ -25,18 +25,19 @@ function operation(url){
     if(known.has(key))return key;
   }
 }
-export function metrics(nav,resources){
+export function metrics(nav,resources,since=0){
   const calls=[];
   let assets=0,cachedAssets=0;
   for(const r of resources){
+    if(r.startTime<since)continue;
     const url=new URL(r.name),op=operation(url);
-    if(op)calls.push({op,start:Math.round(r.startTime),end:Math.round(r.responseEnd)});
+    if(op)calls.push({op,start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since)});
     if(url.origin===origin&&url.pathname.startsWith('/assets/')){
       assets++;
       if(!r.transferSize)cachedAssets++;
     }
   }
-  return {ttfb:Math.round(nav.responseStart),dom:Math.round(nav.domContentLoadedEventEnd),
+  return {ttfb:nav?Math.round(nav.responseStart):null,dom:nav?Math.round(nav.domContentLoadedEventEnd):null,
     firstApi:calls.length?Math.min(...calls.map(c=>c.start)):null,
     lastApi:calls.length?Math.max(...calls.map(c=>c.end)):null,
     sessionCount:calls.filter(c=>c.op==='session').length,assets,cachedAssets,calls};
@@ -58,7 +59,7 @@ async function visit(page,target,sidebar,after){
   try{
     const start=sidebar?await page.evaluate(path=>{
       const link=document.querySelector('a.settings-nav-item[href="'+path+'"]');
-      const now=performance.timeOrigin+performance.now();
+      const now={epoch:performance.timeOrigin,at:performance.now()};
       link.click();
       return now;
     },target.path):null;
@@ -76,20 +77,24 @@ async function visit(page,target,sidebar,after){
     await handle.dispose();
     await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(250);
-    if(!sessions.length)await page.waitForResponse(res=>operation(new URL(res.url()))==='session',{timeout:5000});
-    if(sessions.some(code=>code!==200))return {error:'session',sessions};
-    const {nav,resources,preload,paint}=await page.evaluate(()=>({
+    const same=sidebar&&epoch===start.epoch;
+    const until=Date.now()+8000;
+    while(Date.now()<until&&(!target.apis.every(op=>statuses.has(op))||(!same&&!sessions.length))){
+      await page.waitForTimeout(50);
+    }
+    if((!same&&!sessions.length)||sessions.some(code=>code!==200))return {error:'session',sessions};
+    const {nav,resources,shell,paint}=await page.evaluate(()=>({
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
       resources:performance.getEntriesByType('resource').map(r=>r.toJSON()),
-      preload:!!document.querySelector('link[rel="modulepreload"][href="/assets/site-copy.mjs"]'),
+      shell:!!document.querySelector('script[src="/assets/orna-console.mjs"]'),
       paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     }));
-    if(preload!==after)return {error:'version'};
-    const data=metrics(nav,resources);
+    if(shell!==after)return {error:'version'};
+    const data=metrics(same?null:nav,resources,same?start.at:0);
     if(!target.apis.every(op=>statuses.get(op)===200))return {error:'target',status:target.apis.map(op=>statuses.get(op)||0)};
-    const offset=sidebar?epoch-start:0;
-    return {...data,sessions,ready:Math.round(offset+time),clickToNavigation:Math.round(offset),
-      newDocument:!sidebar||epoch>=start-1,fcp:paint?Math.round(paint):null};
+    const offset=sidebar?epoch-start.epoch-start.at:0;
+    return {...data,sessions,ready:Math.round(offset+time),clickToNavigation:same?null:Math.round(offset),
+      newDocument:!same,fcp:!same&&paint?Math.round(paint):null};
   }catch{
     return {error:'navigation',sessions,status:target.apis.map(op=>statuses.get(op)||0)};
   }finally{page.off('response',observe);}
@@ -113,28 +118,27 @@ async function run(){
       return context.newPage();
     };
     console.log('Chromium',browser.version());
-    const warm=[await open(0),await open(1)];
     let next=0,failures=0,visits=0;
-    async function timed(page,t,sidebar,i,round){
+    async function timed(page,t,phase,i,round){
+      const sidebar=phase!==0;
       await sleep(Math.max(pauseBefore(visits++),next-Date.now()));
       next=Date.now()+1750;
       const result=await visit(page,t,sidebar,i===1);
-      console.log('SAMPLE '+JSON.stringify({round,version:i,sidebar,page:t.name,...result}));
+      console.log('SAMPLE '+JSON.stringify({round,version:i,phase,sidebar,page:t.name,...result}));
       if(result.error){
         failures++;
-        if(!round||result.error==='version'||result.sessions?.includes(429)||failures>=3)throw Error('Invalid sample');
+        if(result.error==='version'||result.sessions?.includes(429)||failures>=3)throw Error('Invalid sample');
       }
     }
-    for(const i of [0,1])await timed(warm[i],targets.at(-1),false,i,0);
+    // A fresh direct visit, the adjacent page via sidebar and an immediate revisit.
     for(let round=1;round<=5;round++){
-      for(const sidebar of [false,true]){
-        for(const [k,t] of targets.entries()){
-          for(const i of (round+k)%2?[0,1]:[1,0]){
-            const page=sidebar?warm[i]:await open(i);
-            try{await timed(page,t,sidebar,i,round);}
-            finally{if(!sidebar)await page.context().close();}
+      for(const [k,t] of targets.entries()){
+        const pages=[await open(0),await open(1)];
+        try{
+          for(const [phase,target] of [t,targets[(k+1)%targets.length],t].entries()){
+            for(const i of (round+k)%2?[0,1]:[1,0])await timed(pages[i],target,phase,i,round);
           }
-        }
+        }finally{for(const page of pages)await page.context().close();}
       }
     }
     if(failures)throw Error('Incomplete run');

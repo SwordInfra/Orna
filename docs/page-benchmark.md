@@ -169,23 +169,15 @@ same active deployment on swordlab.dev. Keep the candidate at 100% and the
 baseline at 0% during the comparison. Confirm the default deployment before
 and after the run. The workflow cannot deploy or roll back Workers.
 
-Compare the version before SwordInfra/swordlab-website#333 with a version
-including it. A site-copy module preload on each HTML page distinguishes
-the two builds. Stop if the expected marker is missing or the origin
-ignores an override. This check is specific to this baseline pair.
-
-One sign-in is shared in memory. Both versions use isolated contexts.
-The six routes are measured five times each in fresh contexts and five
-times through the real sidebar in primed contexts. Round zero primes the
-sidebar contexts. Each pair alternates version order. The job measures
-navigation to visible controls with successful page-specific GETs. Sidebar
-time includes the click-to-navigation interval. Resource and paint times
-are relative to navigation start. After timing readiness, wait 250 ms and check that a session response
-arrived, allowing up to five more seconds for it. Other background
-requests may still be pending. Pause for 65 seconds every 36 visits to
-respect the session endpoint inactivity window. Stop on a session 429. Compare per-page medians and retain failed
-attempts. Five samples are insufficient to characterize tail latency.
-
-The runner logs only fixed operation names, timing, counts and statuses.
-No settings are changed. It never clicks commerce, data or device actions
-and signs out in a finally block. Keep the environment restricted to main.
+Compare the pre-navigation website with the version loading
+`/assets/orna-console.mjs`. Verify both deployments before
+starting. The script checks the shell marker and HTTP status for each target.
+Each round visits six fresh contexts per version. For each destination open
+it directly, click the next sidebar link, then click back to the first page.
+Compare phase 0 (direct), 1 (first switch) and 2 (revisit) separately. Version
+order alternates. Time stops at the first visible target, but the background
+refresh must also succeed. Same-document resource times start at the click.
+Document TTFB and first paint only apply to full navigations. Five rounds
+are diagnostic only. Each round is separated by 65 seconds of inactivity.
+Only operation names, counts, status and timings are logged. Session data
+remain in memory and the job signs out in a finally block.
