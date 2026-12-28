@@ -12,7 +12,8 @@ export const targets=[
   ['authorizations',['authorization-list'],['storage-auth/v1/connections']],
   ['data',['clear-action'],['data/v1/clear']]
 ].map(([name,ids,apis])=>({name:name||'cloud',path:'/console/orna/'+(name?name+'/':''),ids,apis}));
-const known=new Set([...targets.flatMap(x=>x.apis),'billing/v1/checkout','retain/v1/initialize']);
+const opening=t=>'console/v1/open/'+t.name;
+const known=new Set([...targets.map(opening),...targets.flatMap(x=>x.apis),'billing/v1/checkout','retain/v1/initialize']);
 export function workerHeader(id){
   if(typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))throw Error('Invalid Worker version');
   return 'swordlab-website="'+id+'"';
@@ -34,7 +35,7 @@ export function metrics(nav,resources,since=0){
     if(op){
       const timing={};
       for(const {name,duration} of r.serverTiming??[]){
-        if(['auth','d1','app','total'].includes(name)&&Number.isFinite(duration)&&duration>=0)timing[name]=duration;
+        if(['auth','d1','app','total','init','lookup','cold'].includes(name)&&Number.isFinite(duration)&&duration>=0)timing[name]=duration;
       }
       calls.push({op,start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since),
         ...(Object.keys(timing).length?{timing}:{})});
@@ -56,6 +57,7 @@ export function pauseBefore(index){
   return index>0&&index%36===0?65000:0;
 }
 async function visit(page,target,sidebar,after){
+  const required=after?[opening(target)]:target.apis;
   const statuses=new Map(),sessions=[];
   const observe=res=>{
     const op=operation(new URL(res.url()));
@@ -86,24 +88,27 @@ async function visit(page,target,sidebar,after){
     await page.waitForTimeout(250);
     const same=sidebar&&epoch===start.epoch;
     const until=Date.now()+8000;
-    while(Date.now()<until&&(!target.apis.every(op=>statuses.has(op))||(!same&&!sessions.length))){
+    while(Date.now()<until&&(!required.every(op=>statuses.has(op))||(!after&&!same&&!sessions.length))){
       await page.waitForTimeout(50);
     }
-    if((!same&&!sessions.length)||sessions.some(code=>code!==200))return {error:'session',sessions};
+    if((!after&&!same&&!sessions.length)||sessions.some(code=>code!==200))return {error:'session',sessions};
     const {nav,resources,early,paint}=await page.evaluate(()=>({
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
       resources:performance.getEntriesByType('resource').map(r=>({...r.toJSON(),serverTiming:r.serverTiming.map(({name,duration})=>({name,duration}))})),
-      early:!!document.querySelector('script[src="/assets/orna-early.js"]'),
+      early:!!document.querySelector('script[data-orna-open]'),
       paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     }));
     if(early!==after)return {error:'version'};
     const data=metrics(same?null:nav,resources,same?start.at:0);
-    if(!target.apis.every(op=>statuses.get(op)===200))return {error:'target',status:target.apis.map(op=>statuses.get(op)||0)};
+    if(!required.every(op=>statuses.get(op)===200))return {error:'target',status:required.map(op=>statuses.get(op)||0)};
+    if(after&&(sessions.length||data.calls.filter(c=>c.op===opening(target)).length!==1)){
+      return {error:'duplicate',sessions};
+    }
     const offset=sidebar?epoch-start.epoch-start.at:0;
     return {...data,sessions,ready:Math.round(offset+time),clickToNavigation:same?null:Math.round(offset),
       newDocument:!same,fcp:!same&&paint?Math.round(paint):null};
   }catch{
-    return {error:'navigation',sessions,status:target.apis.map(op=>statuses.get(op)||0)};
+    return {error:'navigation',sessions,status:required.map(op=>statuses.get(op)||0)};
   }finally{page.off('response',observe);}
 }
 async function run(){

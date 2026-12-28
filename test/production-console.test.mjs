@@ -58,3 +58,13 @@ test('server timing keeps only console durations and excludes descriptions and u
   assert.deepEqual(calls[0].timing,{auth:53.5,d1:47,app:1,total:102});
   assert.deepEqual(metrics(null,[{...resource,serverTiming:undefined}]).calls[0],{op:'devices',start:3,end:160});
 });
+
+test('console page requests are allowlisted, measured once and expose only numeric phases',()=>{
+  const list=['cloud','devices','unknown','cloud/detail'];
+  const calls=metrics(null,list.map(name=>({
+    name:'https://swordlab.dev/api/products/orna/console/v1/open/'+name,
+    startTime:5,responseEnd:90,serverTiming:[{name:'init',duration:3},{name:'lookup',duration:43},{name:'cold',duration:1},{name:'secret',duration:17}]
+  }))).calls;
+  assert.deepEqual(calls.map(c=>c.op),['console/v1/open/cloud','console/v1/open/devices']);
+  assert.deepEqual(calls[0].timing,{init:3,lookup:43,cold:1});
+});
