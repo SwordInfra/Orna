@@ -252,6 +252,15 @@ function validateMetadata(key){if(!metadataKeys.has(key)&&!isActivityKey(key))th
 function unique(values){
   if(new Set(values).size!==values.length)throw Error('Duplicate mutation key');
 }
+export function libraryRoute(marker){
+  if(!marker)return 'legacy';
+  if(marker.version!==1)throw Error('Unsupported library migration marker');
+  if(marker.phase==='committed'||marker.phase==='complete')return 'indexeddb';
+  // A stopped worker may have copied the old library. Only migration
+  // recovery can decide whether the original snapshot is still valid.
+  throw Error('Library migration awaiting recovery');
+}
+
 export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}={}){
   const owner=lease?.owner;
   if(typeof owner!=='string'||!owner||typeof lease.assertActive!=='function'||!keyRange)
@@ -558,7 +567,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       }
       return write(()=>({puts,deletes,metadata,removeMetadata,expectedRevision,orderIds,sync}));
     },
-    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={},{withShelves=false}={}){
+    async query({category='all',source='all',readingView='all',search='',page=1,pageSize=PAGE_SIZE,categories=[]}={},{routedPage=false}={}){
       if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000)throw Error('Invalid page size');
       if(typeof category!=='string'||!['all','web','local','online'].includes(source)||
         !['all','unread','reading','finished'].includes(readingView)||typeof search!=='string'||
@@ -566,12 +575,14 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       return guarded('readonly',async(records,state,meta)=>{
         // Resolve the selected shelf, counts and rows from one revision. A
         // deletion in another tab must not leave us on a stale filtered page.
-        const [revision,counts,stored]=await Promise.all([
+        const [revision,counts,stored,marker]=await Promise.all([
           readRevision(state),request(state.get(stateKey('counts'))),
-          withShelves&&readMetadata(state,meta,'shelves')
+          routedPage&&readMetadata(state,meta,'shelves'),
+          routedPage&&request(state.get(stateKey('migration')))
         ]);
+        if(routedPage&&libraryRoute(marker)!=='indexeddb')throw Error('Library migration required');
         const shelves=stored?.value?.length?stored.value:[{id:'reading',name:'未分类'}];
-        if(withShelves){
+        if(routedPage){
           categories=shelves.map(s=>s.id);
           if(category!=='all'&&!categories.includes(category)){
             category='all';source='all';page=1;
@@ -608,7 +619,7 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
           const {offset,...rest}=bounds;
           result={...rest,items:await orderedPage(records.index(name),prefix,range,offset,rest.end-offset)};
         }
-        return {...result,revision,readingCounts,categoryCounts,...(withShelves?{shelves}:{})};
+        return {...result,revision,readingCounts,categoryCounts,...(routedPage?{shelves}:{})};
       });
     }
   };
