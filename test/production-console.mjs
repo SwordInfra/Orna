@@ -31,7 +31,14 @@ export function metrics(nav,resources,since=0){
   for(const r of resources){
     if(r.startTime<since)continue;
     const url=new URL(r.name),op=operation(url);
-    if(op)calls.push({op,start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since)});
+    if(op){
+      const timing={};
+      for(const {name,duration} of r.serverTiming??[]){
+        if(['auth','d1','app','total'].includes(name)&&Number.isFinite(duration)&&duration>=0)timing[name]=duration;
+      }
+      calls.push({op,start:Math.round(r.startTime-since),end:Math.round(r.responseEnd-since),
+        ...(Object.keys(timing).length?{timing}:{})});
+    }
     if(url.origin===origin&&url.pathname.startsWith('/assets/')){
       assets++;
       if(!r.transferSize)cachedAssets++;
@@ -83,13 +90,13 @@ async function visit(page,target,sidebar,after){
       await page.waitForTimeout(50);
     }
     if((!same&&!sessions.length)||sessions.some(code=>code!==200))return {error:'session',sessions};
-    const {nav,resources,shell,paint}=await page.evaluate(()=>({
+    const {nav,resources,early,paint}=await page.evaluate(()=>({
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
-      resources:performance.getEntriesByType('resource').map(r=>r.toJSON()),
-      shell:!!document.querySelector('script[src="/assets/orna-console.mjs"]'),
+      resources:performance.getEntriesByType('resource').map(r=>({...r.toJSON(),serverTiming:r.serverTiming.map(({name,duration})=>({name,duration}))})),
+      early:!!document.querySelector('script[src="/assets/orna-early.js"]'),
       paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     }));
-    if(shell!==after)return {error:'version'};
+    if(early!==after)return {error:'version'};
     const data=metrics(same?null:nav,resources,same?start.at:0);
     if(!target.apis.every(op=>statuses.get(op)===200))return {error:'target',status:target.apis.map(op=>statuses.get(op)||0)};
     const offset=sidebar?epoch-start.epoch-start.at:0;
