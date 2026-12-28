@@ -46,3 +46,15 @@ test('same-document resource timing excludes prior visits and starts at click',(
   assert.equal(data.ttfb,null);
   assert.equal(data.calls.length,1);
 });
+
+test('server timing keeps only console durations and excludes descriptions and unrelated metrics',()=>{
+  const name='https://swordlab.dev/api/products/orna/devices';
+  const resource={name,startTime:3,responseEnd:160,serverTiming:[
+    {name:'auth',duration:53.5,description:'sensitive'},
+    {name:'d1',duration:47},{name:'app',duration:1},{name:'total',duration:102},
+    {name:'other',duration:2},{name:'cfCacheStatus',duration:0}
+  ]};
+  const {calls}=metrics(null,[resource]);
+  assert.deepEqual(calls[0].timing,{auth:53.5,d1:47,app:1,total:102});
+  assert.deepEqual(metrics(null,[{...resource,serverTiming:undefined}]).calls[0],{op:'devices',start:3,end:160});
+});
