@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {createEnrolledBook} from '../src/core.mjs';
+import {paginateRecords} from '../src/record-pagination.mjs';
 import {setLocale} from '../src/i18n.mjs';
 import {recentReadingAt,renderRecentReading} from '../src/recent-reading.mjs';
 
@@ -9,24 +10,42 @@ const now=new Date(2026,11,27,13,20).getTime(),minute=60000;
 const root=()=>new JSDOM('<div id="activity-recent"></div>').window.document.querySelector('div');
 function book(id,minutes,fields={}){
   const url='https://example.org/'+id+'.pdf';
-  return {id,url,tracked:true,kind:'pdf',title:id,firstOpenedAt:now-10*86400000,lastOpenedAt:now-minutes*minute,...fields};
+  return {id,url,tracked:true,kind:'pdf',title:id,firstOpenedAt:now-10*86400000,lastOpenedAt:now,lastReadAt:now-minutes*minute,...fields};
 }
 
 test('enrollment, metadata extraction, renames and sync timestamps do not count as reading',()=>{
   const fresh=createEnrolledBook({url:'https://example.org/new.pdf'},now,'reading');
   assert.equal(recentReadingAt({...fresh,pdfMetadata:{url:fresh.url,pageCount:200},updatedAt:now}),0);
   assert.equal(recentReadingAt({...fresh,readingStatus:'reading',libraryFieldTimes:{reading_status:now}}),0);
-  assert.equal(recentReadingAt({...fresh,readSeconds:8}),now);
-  assert.equal(recentReadingAt(book('restored',10,{progress:{page:55,updatedAt:now}})),now-10*minute);
+  assert.equal(recentReadingAt({...fresh,readSeconds:8,lastOpenedAt:now+5}),0);
+  assert.equal(recentReadingAt(book('restored',10,{lastReadAt:undefined,progress:{page:55,updatedAt:now}})),0);
   assert.equal(recentReadingAt(book('advanced',10,{progress:{page:5,operationAt:now-minute}})),now-minute);
+  assert.equal(recentReadingAt(book('reborn',10,{firstOpenedAt:now,progress:{page:5,operationAt:now-minute}})),0);
   assert.equal(recentReadingAt(book('other',1,{tracked:false})),0);
+});
+
+test('two devices agree at the four-book cutoff and in All despite local tab opens, paths and IDs',()=>{
+  for(const reverse of [false,true]){
+    const books=['e','b','a','d','c'].map((title,i)=>book(title,10,{
+      id:String(reverse?4-i:i),lastOpenedAt:now-(reverse?i:4-i),
+      type:'local',cloudLocalId:title,url:'file:///'+(reverse?4-i:i)+'.pdf'
+    }));
+    books.push(book('z',5,{kind:'web'}),book('f',10,{type:'local',cloudLocalId:'f'}));
+    const area=root();
+    renderRecentReading(area,books,{now});
+    const visible=[...area.querySelectorAll('button')].map(b=>books.find(x=>x.id===b.dataset.book).title);
+    assert.deepEqual(visible,['z','a','b','c']);
+    assert.deepEqual(paginateRecords(books,1,4,recentReadingAt).items.map(b=>b.title),visible);
+    for(const item of books){item.type='online';item.url='https://example.org/'+item.title+'.pdf';}
+    assert.deepEqual(paginateRecords(books,1,4,recentReadingAt).items.map(b=>b.title),visible);
+  }
 });
 
 test('recent books are independent of filters and use the latest reading operation, with at most three cover requests',async()=>{
   const area=root(),loads=[];
   const current=book('one',300,{title:'<b>一</b>',progress:{page:128,operationAt:now-12*minute}});
   const records=[book('five',5000),book('three',1440),book('ghost',0,{tracked:false}),book('two',120),
-    ...Array.from({length:50},(_,i)=>book('new'+i,0,{firstOpenedAt:now})),current,book('four',1500)];
+    ...Array.from({length:50},(_,i)=>book('new'+i,0,{firstOpenedAt:now,lastReadAt:undefined})),current,book('four',1500)];
   const ids=records.map(b=>b.id);
   const options={now,coverStatuses:{one:{url:current.url,pageCount:320}},loadCover:async b=>{loads.push(b.id);return null;}};
   renderRecentReading(area,records,options);
@@ -50,7 +69,7 @@ test('recent books are independent of filters and use the latest reading operati
 test('no fabricated total, progress for a webpage, or item when the shelf contains only new books',()=>{
   const area=root();
   let opened=0;
-  renderRecentReading(area,[book('new',0,{firstOpenedAt:now})],{now,onGuide:()=>opened++});
+  renderRecentReading(area,[book('new',0,{firstOpenedAt:now,lastReadAt:undefined})],{now,onGuide:()=>opened++});
   assert.equal(area.querySelectorAll('button[data-book]').length,0);
   const guide=area.querySelector('.o-empty button');
   assert.equal(guide.textContent,'查看使用引导');

@@ -36,7 +36,7 @@ function fixture({mode='orna_cloud',resetInfo=reset}={}){
     if(op==='settings')return Response.json(remote);
     if(op==='library/list')return Response.json({next_cursor:0,has_more:false,records:[]});
     if(op==='library/push')return Response.json({results:body.changes.map((c,i)=>({key:c.key,status:'applied',
-      record:{key:c.key,payload:c.payload,mutation_id:c.mutation_id,sequence:i+1,revision:1,updated_at:cutoff+400000,field_times:c.field_times??null}}))});
+      record:{key:c.key,payload:c.payload,mutation_id:c.mutation_id,sequence:i+1,revision:1,updated_at:cutoff+400000,field_times:c.field_times??null,last_read_at:c.last_read_at}}))});
     if(op==='progress/pull')return Response.json({records:[]});
     if(op==='reading-activity/sync')return Response.json({}, {status:503});
     throw Error('unexpected network request '+op);

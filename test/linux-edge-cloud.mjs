@@ -123,6 +123,11 @@ const server=createServer(async(req,res)=>{
         }
         const row={key:c.key,payload:c.payload,revision:c.base_revision+1,sequence:++catalogSequence,mutation_id:c.mutation_id,
           updated_at:Date.now(),field_times:c.field_times??null,...(c.deleted_at!==undefined?{deleted_at:c.deleted_at}:{})};
+        if(c.payload?.kind==='record'){
+          const prior=old?.payload?.created_at===c.payload.created_at?old.last_read_at:undefined;
+          const latest=Math.max(prior??0,c.last_read_at??0);
+          if(latest)row.last_read_at=latest;
+        }
         catalog.set(c.key,row);results.push({key:c.key,status:'applied',record:row});
         if(c.payload?.source==='local_pdf')allowedProgressKeys.add(await recordKey('u',{tracked:true,kind:'pdf',type:'local',cloudLocalId:c.payload.local_id}));
       }

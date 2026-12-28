@@ -72,7 +72,7 @@ test('book counts use the current shelf, not new enrollments, metadata edits or 
       first:period==='year'?readingDate(previous):today,last:today,seconds:3720,activeDays:1,
       days:[{date:today,seconds:3720}],trend:[{date:readingDate(previous),seconds:120},{date:today,seconds:0}]
     })});
-    const read={tracked:true,readingStatus:'reading',firstOpenedAt:previous-10000,lastOpenedAt:previous};
+    const read={tracked:true,readingStatus:'reading',firstOpenedAt:previous-10000,lastReadAt:previous};
     const books=[
       {...read,id:'progress',progress:{operationAt:now,page:3}},
       {...read,id:'old',libraryFieldTimes:{title:now}},
@@ -81,7 +81,7 @@ test('book counts use the current shelf, not new enrollments, metadata edits or 
       {...read,id:'removed',tracked:false,lastOpenedAt:now},
       {...read,id:'local',readingStatus:'finished',lastOpenedAt:now,finishedAt:now},
       {...read,id:'remote',readingStatus:'finished',libraryFieldTimes:{reading_status:now}},
-      {...read,id:'reread',readingStatus:'finished',lastOpenedAt:now,finishedAt:previous}
+      {...read,id:'reread',readingStatus:'finished',lastReadAt:now,finishedAt:previous}
     ];
     await view.refresh(books);
     const values=()=>[...root.querySelectorAll('.activity-value')].map(n=>n.textContent);

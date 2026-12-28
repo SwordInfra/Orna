@@ -172,7 +172,7 @@ test('an incoming snapshot preserves keyboard focus on the same shelf, navigatio
 test('a fallback cover remains recognizable in recently read, its category stack and the opened shelf',()=>{
   const {root,find,update}=fixture();
   const recent=root.ownerDocument.createElement('div');
-  const books=[book('science','latest',{lastOpenedAt:100}),book('science','earlier',{lastOpenedAt:50})];
+  const books=[book('science','latest',{lastReadAt:100}),book('science','earlier',{lastReadAt:50})];
   const options={coverArt:new Map()};
   renderRecentReading(recent,books,options);
   const art=recent.querySelector('.o-cover').dataset.art;
@@ -197,7 +197,7 @@ test('refreshing an open category preserves fallback artwork for books without c
 test('the same book can only open once across recent reading and a category until the request completes',async()=>{
   const {root,find,update}=fixture(),doc=root.ownerDocument;
   const recent=doc.body.appendChild(doc.createElement('div'));
-  const books=[book('science','shared',{lastOpenedAt:100})];
+  const books=[book('science','shared',{lastReadAt:100})];
   const calls=[];
   const options={opening:new Set(),onOpen:async b=>calls.push(b.id)};
   renderRecentReading(recent,books,options);

@@ -1,18 +1,19 @@
+import {compareReadingOrder} from './record-pagination.mjs';
 import {recordKind,recordLabel} from './core.mjs';
 import {getReadingStatus,READING_LABELS} from './reading-status.mjs';
 import {getLocale,t,translateError} from './i18n.mjs';
 import {validPage,validOperationTime} from './pdf-progress.mjs';
 import {pdfPageInfo,pdfPageLabel,recordIcon,createGuideButton} from './record-presentation.mjs';
 
-// Enrollment seeds both timestamps. A later open or actual reading evidence
-// distinguishes it from reading. A cloud pull can change updatedAt by itself.
+// Tab activations and sync receipt times are device-local. Reading a page
+// without turning it must advance recency without moving the saved position.
 export function recentReadingAt(book){
   if(book.tracked!==true)return 0;
-  const opened=validOperationTime(book.lastOpenedAt)?book.lastOpenedAt:0;
+  const read=validOperationTime(book.lastReadAt)?book.lastReadAt:0;
   const position=recordKind(book)==='pdf'&&validPage(book.progress?.page)?book.progress:null;
   const operation=validOperationTime(position?.operationAt)?position.operationAt:0;
-  const read=opened>(book.firstOpenedAt||0)||book.readSeconds>0||position?.page>1;
-  return Math.max(read?opened:0,operation);
+  const at=Math.max(read,operation);
+  return at<(book.firstOpenedAt||0)?0:at;
 }
 
 // Keep only the four visible records, without sorting or copying the library.
@@ -21,7 +22,7 @@ function recentBooks(books){
   for(const book of books){
     const at=recentReadingAt(book);
     if(!at||!book.id)continue;
-    const index=recent.findIndex(item=>at>item.at||(at===item.at&&String(book.id).localeCompare(String(item.book.id))<0));
+    const index=recent.findIndex(item=>compareReadingOrder(book,item.book,at,item.at)<0);
     if(index<0&&recent.length===4)continue;
     recent.splice(index<0?recent.length:index,0,{book,at});
     if(recent.length>4)recent.pop();
