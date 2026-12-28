@@ -1,0 +1,49 @@
+{
+  "version": "1.0.113",
+  "locales": {
+    "en": {
+      "features": [
+        "Orna Reader now caches saved PDFs locally. Reopening an unchanged cloud copy skips the download after Orna verifies access and the file version."
+      ],
+      "improvements": [
+        "My records loads one page at a time for faster browsing and search in large libraries."
+      ],
+      "fixes": [
+        "Recently read now uses synced reading times for consistent ordering across devices. Removing and saving a book again no longer restores its old progress from an offline device."
+      ]
+    },
+    "zh-CN": {
+      "features": [
+        "Orna Reader 支持在本地缓存已收藏的 PDF。再次打开云端副本时，验证权限和文件版本后，未变化的文件无需重新下载。"
+      ],
+      "improvements": [
+        "「我的记录」按页加载，大书架翻页和搜索更快。"
+      ],
+      "fixes": [
+        "「最近阅读」按同步后的阅读时间排序，修复不同设备上顺序不一致的问题。删书后重新收藏，离线设备恢复联网时不会再带回旧进度。"
+      ]
+    },
+    "zh-TW": {
+      "features": [
+        "Orna Reader 可在本機快取已收藏的 PDF。再次開啟雲端副本時，確認權限和檔案版本後，未變更的檔案無須重新下載。"
+      ],
+      "improvements": [
+        "「我的記錄」改為分頁載入，書架上有大量藏書時，翻頁和搜尋更快。"
+      ],
+      "fixes": [
+        "「最近閱讀」依同步後的閱讀時間排序，修正不同裝置上順序不一致的問題。刪除書籍再重新收藏後，離線裝置恢復連線時不會再帶回舊進度。"
+      ]
+    },
+    "ja": {
+      "features": [
+        "Orna Reader が本棚に保存した PDF を端末にキャッシュします。クラウド上の PDF を再び開く際は、アクセス権とファイルのバージョンを確認し、変更がなければ再ダウンロードを省きます。"
+      ],
+      "improvements": [
+        "「マイレコード」をページごとに読み込むようになり、蔵書が多くてもページの移動や検索が速くなりました。"
+      ],
+      "fixes": [
+        "「最近読んだ本」を同期した読書日時で並べ、端末ごとに表示順が異なる問題を修正しました。本を削除して登録し直した後、オフラインだった端末が再接続しても古い読書位置は復元されません。"
+      ]
+    }
+  }
+}
