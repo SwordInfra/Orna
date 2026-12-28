@@ -65,6 +65,30 @@ export function metrics(nav,resources,since=0){
     lastApi:calls.length?Math.max(...calls.map(c=>c.end)):null,
     sessionCount:calls.filter(c=>c.op==='session').length,assets,cachedAssets,calls};
 }
+// Report only fixed public script names. Do not collect task attribution,
+// dynamic paths, query strings, source code, or data outside the ready window.
+const scripts=new Set(['site-copy.mjs','orna-console.mjs','orna-retain.js','orna-settings.js',
+  'orna-translation-settings.js','orna-devices.js','orna-live-billing.js','orna-authorizations.js',
+  'orna-authorization-state.mjs','orna-data-clear.mjs','orna-data-export.mjs']);
+export function startup(resources,ready,tasks){
+  const modules={};
+  for(const r of resources){
+    if(!(r.responseEnd>0&&r.responseEnd<=ready))continue;
+    const url=new URL(r.name);
+    if(url.origin!==origin||!url.pathname.startsWith('/assets/'))continue;
+    const file=url.pathname.slice('/assets/'.length);
+    if(scripts.has(file))modules[file]=Math.round(r.responseEnd);
+  }
+  if(!tasks)return {modules,longTasks:null,longTaskMs:null};
+  let count=0,total=0;
+  for(const {startTime,duration} of tasks){
+    if(startTime>=ready)continue;
+    count++;
+    total+=Math.min(duration,ready-startTime);
+  }
+  return {modules,longTasks:count,longTaskMs:Math.round(total)};
+}
+
 // Leave headroom for concurrent reads and reset after inactivity.
 export const pauseBefore=count=>count>=48?65000:0;
 export function validateRead(target,data,contract){
@@ -105,12 +129,15 @@ async function visit(page,target,sidebar,contract){
     await page.waitForSelector('[data-account-nav][data-session-state="signed-in"] .nav-profile-name');
     await page.waitForTimeout(250);
     const same=sidebar&&epoch===start.epoch;
-    const {nav,resources,paint}=await page.evaluate(()=>({
+    const {nav,resources,paint,tasks}=await page.evaluate(()=>({
+      tasks:window.consoleTimingTasks??null,
       nav:performance.getEntriesByType('navigation')[0].toJSON(),
       resources:performance.getEntriesByType('resource').map(r=>({...r.toJSON(),serverTiming:r.serverTiming.map(({name,duration})=>({name,duration}))})),
       paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     }));
     const data=metrics(same?null:nav,resources,same?start.at:0);
+    if(!same)data.startup={...startup(resources,time,tasks),interactive:Math.round(nav.domInteractive),
+      documentEnd:Math.round(nav.responseEnd),encodedBytes:nav.encodedBodySize};
     const error=validateRead(target,{...data,sessions},contract);
     if(error||failed.length)return {...data,error:error||'http',sessions,failed};
     const offset=sidebar?epoch-start.epoch-start.at:0;
@@ -139,6 +166,13 @@ async function run(){
       const context=await browser.newContext({storageState,viewport:{width:1440,height:900},locale:'zh-CN',
         extraHTTPHeaders:{'Cloudflare-Workers-Version-Overrides':versions[i]}});
       context.setDefaultTimeout(20000);
+      await context.addInitScript(()=>{
+        if(window!==window.top||!PerformanceObserver.supportedEntryTypes.includes('longtask'))return;
+        const tasks=window.consoleTimingTasks=[];
+        new PerformanceObserver(entries=>{
+          for(const {startTime,duration} of entries.getEntries())tasks.push({startTime,duration});
+        }).observe({type:'longtask',buffered:true});
+      });
       return context.newPage();
     };
     console.log('Chromium',browser.version());

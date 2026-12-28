@@ -188,3 +188,11 @@ ms include DNS, TCP excluding TLS, TLS, request to first byte (including
 server work), and download. Reused connections may report zero. Missing
 timings stay absent. No raw URL, header, payload, cookie or account details
 are emitted. The in-memory session is signed out even on failure.
+
+For full navigations, `startup` includes document transfer end, encoded
+document size, DOM interactive time, and completion times for allowlisted
+public modules received by the time controls are ready. Measure main-thread
+tasks of at least 50 ms with a buffered observer, clipping their durations
+at readiness. A null count means unsupported. These intervals may overlap
+network requests. A late script transfer is evidence of a possible wait,
+not a measurement of JS execution. No traces or task attribution are logged.
