@@ -54,7 +54,9 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
       const id=await scope();
       if(!id)return idle('signed-out');
       const previous=await cached(id);
-      await save(id,{...previous,syncState:'syncing'});
+      // A foreground page pull is part of opening one book. Persist its
+      // outcome, without broadcasting a transient full-sync transition.
+      if(!options?.pullOnly)await save(id,{...previous,syncState:'syncing'});
       try{return await save(id,fromResult(await client.sync(options),previous,{targeted:options?.bookIds!==undefined||options?.pullOnly===true}));}
       catch(error){
         await save(id,options?.signal?.aborted&&options.signal.reason?.name==='AbortError'?previous:failed(previous,error));

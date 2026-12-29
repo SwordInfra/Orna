@@ -72,6 +72,11 @@ the same code and have no account setting for choosing a viewer.
   and record before resolving a signed download. An expired account session
   cannot authorize another library.
 - **Cloud copies.** Resolve the authorized download URL inside the extension.
+  When a saved cloud route is known, the shelf starts navigation to the
+  public catalog notice as the selected progress pull begins. The serialized
+  Reader state request waits for the fresh page and grant before displaying
+  content. If cloud access fails, use the original source in the same tab
+  only while it still points to that notice. Reuse an existing bound tab.
   Keep temporary links out of the address bar, persisted record URL and export.
   These requests omit cookies and reject redirects.
 - **Failure.** Keep the record on open failure. A browser fallback can require
@@ -87,7 +92,9 @@ sources on both branded browsers.
 After the first page paints, the extension may retain the bytes of a saved
 PDF in IndexedDB. The cache belongs to the active library session. A hit
 requires the same book, enrollment time and source version. A checksum
-verifies the local copy before PDF.js receives it. Temporary download URLs,
+verifies the local copy before PDF.js receives it. The immutable blob can
+start loading during the recency update. Both the transaction and integrity
+check must succeed before the final record check. Temporary download URLs,
 tickets, raw validators, source URLs and PDF passwords stay out of this cache.
 
 - **Cloud copies.** Every new view still requires a current library grant and

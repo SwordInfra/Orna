@@ -55,6 +55,12 @@ export function createAccountLibraryRouter(browser,accountClient,{schemaReadyPro
   }
   return {
     ready:schemaReadyPromise,
+    // Reader needs only a session check. Borrow the current controller
+    // without exposing its records or letting a caller dispose its lease.
+    async readerSession(){
+      const {controller}=await current();
+      return {accessId:controller.accessId,assertActive:controller.assertActive};
+    },
     onLogin:()=>{void current().then(v=>v.controller.onLogin()).catch(()=>{});},
     online:()=>{void current().then(v=>v.controller.online()).catch(()=>{});},
     dispose(){closed=true;active?.controller.dispose();for(const remove of registered)remove();}

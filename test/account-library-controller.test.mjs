@@ -118,11 +118,17 @@ test('worker event router replaces the entire controller; open pages invalidate 
   const id=created.book.id;
   assert.equal((await createRecordStore(page.api.storage.local).get(id)).title,'A secret');
   const scope=await f.openLibrary(f.raw);
+  const reader=await router.readerSession();
+  assert.equal(reader.accessId,scope.accessId);
+  assert.deepEqual(Object.keys(reader).sort(),['accessId','assertActive']);
+  await reader.assertActive();
   const old={namespace:'weblibrary',type:'rename-record',bookId:id,title:'A secret',accessId:scope.accessId};
   const stale=await f.browser.runtime.sendMessage(old);
   assert.equal(stale.ok,true);
   assert.equal((await createRecordStore(page.api.storage.local).get(id)).title,'A secret');
   await f.client.signOut();
+  await assert.rejects(reader.assertActive());
+  assert.notEqual((await router.readerSession()).accessId,reader.accessId);
   assert.equal(cleared,1,'remove old views synchronously on account transition event');
   await assert.rejects(page.send({namespace:'weblibrary',type:'open-record',bookId:'missing'}),/scope/i);
   assert.equal((await f.browser.runtime.sendMessage(old)).ok,false);

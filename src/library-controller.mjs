@@ -432,6 +432,9 @@ ready.then(recoverCovers).catch(reportError);
 async function updateKnownTab(tab) {
   const raw = tab?.url || tab?.pendingUrl;
   const key=cloudReaderKey(raw);
+  // Activation and URL changes can both precede completion of the same
+  // cloud navigation. Record the visit once the catalog tab has committed.
+  if(key&&tab.status==='loading')return;
   if (!key&&!describeRecordUrl(raw)) return;
   await serialWrite(async () => {
     await ready;
@@ -460,9 +463,9 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
     case 'reader-annotations':
     case 'reader-state':
     case 'reader-progress': {
-      if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader is not enabled for this account');
       if(!Number.isInteger(sender?.tab?.id))throw Error('Reader source changed');
-      const tab=await chrome.tabs.get(sender.tab.id);
+      const [allowed,tab]=await Promise.all([scopedReaderAllowed(chrome.storage.local),chrome.tabs.get(sender.tab.id)]);
+      if(!allowed)throw Error('Reader is not enabled for this account');
       const key=cloudReaderKey(message.sourceUrl);
       let book;
       if(key){
@@ -483,13 +486,12 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       if(!book?.tracked||recordKind(book)!=='pdf')return {tracked:false};
       if(message.type==='reader-state'){
         if(!key)return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title};
-        const state=await pdfStorage.snapshot();
         const pending=readerHandoffs.take(key,book);
-        const usePending=pending&&pending.scope===state.scope&&(cloudLocalPdf(book)?state.localEnabled:state.enabled&&state.preference==='cloud');
+        const usePending=pending&&pending.scope===await pdfStorage.sessionScope()&&await pdfStorage.preferredKey(book)===key;
         const cloud=usePending?pending:await pdfStorage.open(book,{signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
         if(!cloud||cloud.key!==key||cloud.scope!==await pdfStorage.sessionScope())throw Error('无法读取 PDF。');
-        const latest=await chrome.tabs.get(tab.id);
-        if(!tabHasKey(latest,key)||!await scopedReaderAllowed(chrome.storage.local))throw Error('Reader source changed');
+        const [latest,stillAllowed]=await Promise.all([chrome.tabs.get(tab.id),scopedReaderAllowed(chrome.storage.local)]);
+        if(!tabHasKey(latest,key)||!stillAllowed)throw Error('Reader source changed');
         await assertActive();
         return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
           downloadUrl:cloud.url,sourceKind:'cloud',...(cloud.cacheVersion?{cacheVersion:cloud.cacheVersion}:{})};
@@ -533,17 +535,16 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const useCloud=online&&Boolean(loginScope);
       const route=recordKind(existing)==='pdf'?{accessId:readerAccessId,cloudKey:useCloud?await pdfStorage.preferredKey(existing):null}:undefined;
       if(await focusOpenRecord(existing,chrome,assertActive,route)){timings.reusedTab=true;return finish();}
-      let freshness={settings:false},needsSync=false,cloud=null;
+      let freshness={settings:false},needsSync=false,cloud=null,earlyTab;
       if(useCloud){
-        const currentBook=await records.get(existing.id)||existing;
-        freshness=await readingFreshness(currentBook,loginScope);
+        freshness=await readingFreshness(existing,loginScope);
         timings.settingsCache=freshness.settings;
         // A newly enrolled/restored record may have neither a local page nor
         // settings yet. Give this one cold start a bounded chance to restore
         // the remote page; a known local page never waits for settings.
-        if(!freshness.settings&&(!currentBook.url||!Number.isSafeInteger(currentBook.progress?.page))){
+        if(!freshness.settings&&(!existing.url||!Number.isSafeInteger(existing.progress?.page))){
           await cloudProgress.status(AbortSignal.timeout(650));
-          freshness=await readingFreshness(currentBook,loginScope);
+          freshness=await readingFreshness(existing,loginScope);
         }
         if(!freshness.settings)scheduleSettingsRefresh({onlyMissing:true});
         else if(!freshness.disabled&&await pdfStorage.sessionScope()===loginScope){
@@ -551,11 +552,25 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           // Signing has no progress dependency; start both using the same
           // account snapshot. Only the progress path mutates record state.
           const progressStart=performance.now(),signingStart=performance.now();
-          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,signal:AbortSignal.timeout(Number.isSafeInteger(currentBook.progress?.page)?650:1500)})
-            .finally(()=>{timings.progressMs=Math.round(performance.now()-progressStart);});
-          const signing=pdfStorage.open(currentBook,{signal:AbortSignal.timeout(3000)})
+          const readyToPull=Promise.withResolvers();
+          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,onPull:()=>readyToPull.resolve(true),
+            signal:AbortSignal.timeout(Number.isSafeInteger(existing.progress?.page)?650:1500)})
+            .finally(()=>{readyToPull.resolve(false);timings.progressMs=Math.round(performance.now()-progressStart);});
+          const signing=pdfStorage.open(existing,{signal:AbortSignal.timeout(3000)})
             .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
-          const [pulled,signed]=await Promise.allSettled([progress,signing]);
+          // Finish local selection before Chrome starts competing for storage.
+          // Navigate to the public notice while both responses are in flight.
+          // Reader-state is serialized behind this action and still waits for
+          // the confirmed page, account and private grant.
+          const navigation=route?.cloudKey?readyToPull.promise.then(async selected=>{
+            if(!selected)return null;
+            if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Orna Reader 已关闭。');
+            await assertActive();
+            return chrome.tabs.create({url:cloudReaderUrl(route.cloudKey)});
+          }):null;
+          const [pulled,signed,opened]=await Promise.allSettled([progress,signing,navigation]);
+          if(opened.status==='rejected')throw opened.reason;
+          if(opened.value)earlyTab={id:opened.value.id,url:cloudReaderUrl(route.cloudKey)};
           const state=pulled.status==='fulfilled'?pulled.value.state:null;
           needsSync=state!=='enabled'&&state!=='disabled';
           freshness=await readingFreshness(await records.get(existing.id)||existing,loginScope);
@@ -571,9 +586,12 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       timings.signingMs??=0;
       const book=await records.get(message.bookId);
       if(!book?.tracked)throw Error('记录不存在。');
-      if(cloud&&(await pdfStorage.sessionScope()!==loginScope||await pdfStorage.preferredKey(book)!==cloud.key))cloud=null;
+      if(cloud){
+        const [scope,key]=await Promise.all([pdfStorage.sessionScope(),pdfStorage.preferredKey(book)]);
+        if(scope!==loginScope||key!==cloud.key)cloud=null;
+      }
       if(route)route.cloudKey=cloud?.key;
-      if(await focusOpenRecord(book,chrome,assertActive,route)){timings.reusedTab=true;return finish();}
+      if(!earlyTab&&await focusOpenRecord(book,chrome,assertActive,route)){timings.reusedTab=true;return finish();}
       if(!cloud&&!book.url)throw Error('本地源路径和云端 PDF 均不可用。');
       let url=book.url;
       if(recordKind(book)==='pdf'){
@@ -590,7 +608,12 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         }
       }
       await assertActive();
-      await chrome.tabs.create({url});
+      if(earlyTab){
+        if(url===earlyTab.url)return finish();
+        // Fall back in place only while this navigation still owns the tab.
+        const tab=await chrome.tabs.get(earlyTab.id).catch(()=>null);
+        if(tab&&(tab.pendingUrl||tab.url)===earlyTab.url)await chrome.tabs.update(tab.id,{url});
+      }else await chrome.tabs.create({url});
       return finish();
     }
     case 'enroll-current': {

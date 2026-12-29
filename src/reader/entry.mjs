@@ -162,18 +162,19 @@ try{
   };
   chrome.storage.onChanged.addListener(onLanguage);
   abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onLanguage),{once:true});
-  const stored=await chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']);
+  const [stored,sourceInfo,grant]=await Promise.all([
+    chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']),pdfStream(chrome),authorize().catch(()=>null)
+  ]);
   targetLanguage??=languageFor(stored[LANGUAGE_KEY]);
   setLocale(targetLanguage);localizeStatic(document);
   const palette=normalizePalette(stored.readerPalette);document.documentElement.dataset.palette=palette;
   for(const [key,color] of Object.entries(READER_PALETTES[palette]))document.documentElement.style.setProperty('--'+key,color);
   loading.stage('opening');
-  stream=await pdfStream(chrome);
+  stream=sourceInfo;
   setTitle=createReaderTabTitle(chrome,document,stream,abort.signal);
   cloudSource=Boolean(cloudReaderPath(stream.source));
   const key=cloudReaderKey(stream.source);
   if(cloudSource&&!key)throw Error(t('无法读取 PDF。'));
-  const grant=await authorize().catch(()=>null);
   // The cloud entry stream is only a lock notice. Never render or replay it
   // in place of the private document, even if the account cannot be opened.
   const authorized=grant?.allowed&&typeof grant.accessId==='string'&&grant.accessId.length>0;
@@ -181,8 +182,10 @@ try{
   let downloadUrl;
   if(authorized){
     accessId=grant.accessId;
+    const cloudState=cloudSource?command('reader-state').catch(()=>null):null;
     if(cloudSource){
       libraryLease=await openApplicationLibrary(chrome.storage.local);
+      if(closing){libraryLease.dispose();abort.signal.throwIfAborted();}
       if(libraryLease.accessId!==accessId)throw Error(t('Orna Reader 已关闭。'));
       libraryLease.onChanged.addListener(changes=>{if(changes.libraryReset)void checkAccess();});
     }
@@ -196,7 +199,7 @@ try{
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')observations.flush();},{signal:abort.signal});
     listenForEnrollment();
     if(cloudSource||normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})){
-      const state=await command('reader-state').catch(()=>null);
+      const state=await (cloudState??command('reader-state').catch(()=>null));
       if(!record?.tracked&&state?.ok&&state.tracked)({downloadUrl,...record}=state);
     }
   }

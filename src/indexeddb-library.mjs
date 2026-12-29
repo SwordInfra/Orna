@@ -529,12 +529,13 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
       });
     },
     // One revision-consistent read for the storage-compatible facade.
-    async readKeys(keys,{includeBooks=false,expectedLibraryRevision}={}){
+    async readKeys(keys,{includeBooks=false,expectedLibraryRevision,routed=false}={}){
       const ids=keys.filter(key=>key.startsWith(BOOK_PREFIX)).map(key=>key.slice(BOOK_PREFIX.length));
       ids.forEach(validateId);
       const names=keys.filter(key=>key!==BOOK_INDEX&&!key.startsWith(BOOK_PREFIX));
       names.forEach(validateMetadata);
       return guarded('readonly',async(records,state,meta)=>{
+        if(routed&&libraryRoute(await request(state.get(stateKey('migration'))))==='legacy')return null;
         const [revision,books,values,indexRows]=await Promise.all([
           readRevision(state),Promise.all(ids.map(id=>request(records.get([owner,id])))),
           Promise.all(names.map(key=>readMetadata(state,meta,key))),

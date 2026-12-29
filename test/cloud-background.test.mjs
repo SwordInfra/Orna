@@ -22,7 +22,7 @@ function event(){
   const listeners=[];
   return {addListener:fn=>listeners.push(fn),emit:(...args)=>listeners.forEach(fn=>fn(...args))};
 }
-test('continue reading pulls selected online PDF before opening, but remains local-first offline',async()=>{
+test('continue reading opens the cloud tab before the pull completes and waits for the selected page',async()=>{
   const online={id:'online',tracked:true,kind:'pdf',type:'online',url:'https://example.test/a.pdf',progress:{version:2,page:5,updatedAt:1}};
   const local={...online,id:'local',type:'local',url:'file:///tmp/a.pdf'};
   const data={books:[online,local],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
@@ -62,7 +62,7 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     extension:{isAllowedFileSchemeAccess:async()=>false},
     alarms:{create:async(name,options)=>alarms.set(name,options),onAlarm:event()},
     runtime:{id:'test',getURL:path=>'chrome-extension://test/'+path,onMessage:event(),onInstalled:event(),onStartup:event()},
-    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>order.push(url)}
+    tabs:{onUpdated:event(),onActivated:event(),onRemoved:event(),query:async()=>[],create:async({url})=>{order.push(url);return {id:17,url};}}
   };
   try{
     startDomainController();
@@ -93,12 +93,12 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     order.length=0;offline=false;preference='cloud';await refresh();order.length=0;signingDelay=1200;
     let release;const promise=new Promise(r=>release=r);pullGate={promise,resolve:release};
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),address);
+    assert.equal(order.filter(x=>x===address).length,1);
     assert.ok(order.includes('pull')&&order.includes('open-direct'));
     assert.equal(data.books[0].progress.page,86);
     pullGate=null;signingDelay=0;
     assert.equal(data.books[0].url,online.url);
-    const cloud=await readerState(order.at(-1));
+    const cloud=await readerState(address);
     assert.equal(cloud.recordId,online.id);
     assert.equal(cloud.downloadUrl,cloudURL);
     assert.equal(cloud.page,86);
@@ -117,20 +117,40 @@ test('continue reading pulls selected online PDF before opening, but remains loc
     chrome.tabs.query=async()=>[];
     order.length=0;preference='cloud';await refresh();order.length=0;
     assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),address);
-    assert.equal((await readerState(order.at(-1))).page,86);
+    assert.equal(order.filter(x=>x===address).length,1);
+    assert.equal((await readerState(address)).page,86);
     // Another device can move backward immediately after our last pull.
     // Fresh configuration must never make cached progress authoritative.
     remotePage=2;remoteRevision=2;order.length=0;
-    assert.equal((await open('online')).ok,true);
-    assert.equal(order.at(-1),address);
-    assert.equal((await readerState(order.at(-1))).page,2);
+    const gate=Promise.withResolvers(),created=Promise.withResolvers();
+    pullGate={promise:gate.promise,resolve(){}};
+    chrome.tabs.create=async({url})=>{order.push(url);created.resolve();return {id:17,url};};
+    const opening=open('online');
+    try{
+      await Promise.race([created.promise,opening.then(()=>assert.fail('opened without a tab'))]);
+      assert.equal(data.books[0].progress.page,86,'navigation starts before the pull resolves');
+      assert.equal(order.filter(x=>x===address).length,1);
+      const state=readerState(address);
+      gate.resolve();
+      assert.equal((await opening).ok,true);
+      assert.equal((await state).page,2);
+    }finally{gate.resolve();pullGate=null;}
     assert.equal(data.books[0].progress.page,2);
     assert.ok(order.includes('pull'));
     assert.ok(!order.includes('settings'));
     assert.ok(order.includes('open-direct'),'fresh signing for every new cloud reader');
-    order.length=0;mode='off';
+    // A failed grant must not replace a user's subsequent navigation.
+    order.length=0;offline=true;
+    chrome.tabs.get=async()=>({...savedTab,pendingUrl:'https://example.test/elsewhere'});
+    const updates=[];
+    chrome.tabs.update=async(id,{url})=>{assert.equal(id,17);updates.push(url);order.push(url);};
     assert.equal((await open('online')).ok,true);
+    assert.deepEqual(order,[address]);
+    assert.deepEqual(updates,[]);
+    chrome.tabs.get=async()=>savedTab;
+    offline=false;order.length=0;mode='off';
+    assert.equal((await open('online')).ok,true);
+    assert.deepEqual(updates,[online.url]);
     assert.equal(order.at(-1),online.url,'discard signed cloud URL if pull reports inactive mode');
     for(let i=0;i<100&&data[CLOUD_KEY].mode!=='off';i++)await new Promise(r=>setTimeout(r,10));
     assert.equal(data[CLOUD_KEY].mode,'off','mode denial triggers background settings refresh');
