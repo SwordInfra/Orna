@@ -26,13 +26,16 @@ await writeFile(join(output,'manifest.json'),JSON.stringify(manifest,null,2)+'\n
 const options={minify:true,format:'esm',target:'chrome120',legalComments:'inline',sourcemap:false};
 // Collapse the deep startup and locale graphs. Keep singletons shared with other
 // page scripts, optional UI lazy, and PDF.js in its original vendor module.
-const entries=new Set(['src/library.js','src/reader/entry.mjs','src/i18n.mjs'].map(path=>resolve(root,path)));
+const entries=new Set(['src/library.js','src/reader/entry.mjs','src/i18n.mjs',
+  'src/reader/reading-tools.mjs','src/reader/mime.mjs','src/reader/pdf-cache.mjs'].map(path=>resolve(root,path)));
 async function compile(path){
   const file=resolve(root,path);
   if(!entries.has(file))return (await transform(await readFile(file,'utf8'),options)).code;
   // Resolve external paths against the original tree, mirrored in the payload.
   const result=await build({...options,absWorkingDir:root,entryPoints:[file],bundle:true,
-    write:false,outfile:file,external:['./vendor/*','./src/core.mjs','./src/account-client.mjs',
+    write:false,outfile:file,external:['./vendor/*','./src/core.mjs',
+      ...(path==='src/reader/entry.mjs'?[]:['./src/account-client.mjs']),
+      './src/reader/parser.mjs','./src/reader/reading-tools.mjs',
       './src/theme.mjs','./src/i18n.mjs','./src/onboarding.mjs','./src/reader/chat-markdown.mjs',
       './src/reader/colors.mjs','./src/reader/mime.mjs','./src/reader/pdf-cache.mjs']});
   return result.outputFiles[0].contents;

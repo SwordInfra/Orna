@@ -1,3 +1,4 @@
+import {parser,disposeParser} from './parser.mjs';
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readCachedPdf} from './pdf-cache.mjs';
@@ -20,18 +21,7 @@ import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
 const abort=new AbortController(),activity=new AbortController();
 let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength,setTitle;
-let closing=false,painted=false,worker,opening;
-// Start only packaged code here. No URL, grant or bytes enter PDF.js until
-// the usual source, account and cache checks have all completed.
-const parser=import('../../vendor/pdf.mjs').then(async({PDFWorker,GlobalWorkerOptions,getDocument,TextLayer})=>{
-  abort.signal.throwIfAborted();
-  GlobalWorkerOptions.workerSrc=chrome.runtime.getURL('vendor/pdf.worker.mjs');
-  worker=new PDFWorker();
-  await worker.promise;
-  return {TextLayer,getDocument:options=>getDocument({...options,worker})};
-});
-// A denied source or closed tab may never reach the await below.
-parser.catch(()=>{});
+let closing=false,painted=false,opening;
 const loading=installReaderLoading(document,t);
 const authorize=()=>chrome.runtime.sendMessage({namespace:'orna-reader',type:'authorize'});
 const command=(type,fields={})=>chrome.runtime.sendMessage({namespace:'weblibrary',type,...fields,accessId,sourceUrl:stream.source});
@@ -44,6 +34,10 @@ const observations=createReaderObservations({send:async sample=>{
 function annotations(){
   if(!record?.tracked)return;
   return createAnnotationBridge({pdf:session.pdf,byteLength,recordId:record.recordId,createdAt:record.createdAt,accessId,command,signal:abort.signal});
+}
+function reportVisit(){
+  if(!cloudSource||!painted||!record?.tracked||activity.signal.aborted||document.visibilityState!=='visible')return;
+  void command('reader-painted',{recordId:record.recordId,createdAt:record.createdAt}).catch(()=>{});
 }
 function sampleActivity(){
   if(!painted||!record?.tracked)return;
@@ -91,9 +85,11 @@ async function bindSavedRecord(){
   if(!view)return;
   void followBookTitle().catch(()=>{});
   openingAnchor=rememberAnchor();
-  view.attachHighlights(annotations());
-  sampleActivity();
-  if(painted)openingAnchor?.painted?.();
+  if(painted){
+    view.attachHighlights(annotations());
+    sampleActivity();
+    openingAnchor?.painted?.();
+  }
   observations.capture(Number(document.getElementById('page-number').value));
 }
 function rememberAnchor(){
@@ -142,7 +138,7 @@ function stop(){
   clearInterval(monitor);libraryLease?.dispose();observations.close();view?.close();abort.abort();
   // A caller-supplied PDFWorker is not owned by the loading task. Wait for
   // its transport to shut down even if pagehide interrupted getDocument.
-  void Promise.resolve(opening).then(doc=>doc?.close()).catch(()=>{}).finally(()=>worker?.destroy());
+  void Promise.resolve(opening).then(doc=>doc?.close()).catch(()=>{}).finally(disposeParser);
 }
 async function checkAccess(){
   const grant=await authorize().catch(()=>null);
@@ -196,7 +192,10 @@ try{
     abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onStorage),{once:true});
     monitor=setInterval(()=>{void checkAccess();},30000);
     addEventListener('focus',()=>{void checkAccess();},{signal:abort.signal});
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')observations.flush();},{signal:abort.signal});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='hidden')observations.flush();
+      else reportVisit();
+    },{signal:abort.signal});
     listenForEnrollment();
     if(cloudSource||normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})){
       const state=await (cloudState??command('reader-state').catch(()=>null));
@@ -236,7 +235,7 @@ try{
   const useAI=authorized&&grant.signedIn===true;
   document.getElementById('chat-toggle').hidden=!useAI;
   view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:(messages,options)=>chatCompletion(messages,{...options,accessId})},
-    pdf:session.pdf,highlights:annotations(),source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
+    pdf:session.pdf,source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
     targetLanguage,translate:useAI&&(async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
       if(!await requestPermission())return {ok:false,error:'translation_permission'};
@@ -244,7 +243,11 @@ try{
     }),openTranslationSettings:()=>chrome.tabs.create({url:'https://swordlab.dev/console/orna/reading/#ai-model'}),
     savePalette:readerPalette=>chrome.storage.local.set({readerPalette}),onPage:page=>{if(record?.tracked)observations.capture(page);},onFirstPaint(){
       loading.complete();
+    },onPresented(){
+      if(closing)return;
       painted=true;
+      reportVisit();
+      view.attachHighlights(annotations());
       void save?.();
       openingAnchor?.painted?.();
       sampleActivity();
