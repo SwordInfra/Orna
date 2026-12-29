@@ -20,7 +20,7 @@ const event=()=>{
 // Load the real page bootstrap with a disposable DOM. Stub PDF.js, the canvas
 // view and account storage only. Neither an account nor a server is contacted.
 async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false,
-  permitted=true,outerUrl=source,wrapper=true}={}){
+  permitted=true,outerUrl=source,wrapper=true,startWorker}={}){
   const entry=new URL('../src/reader/entry.mjs',import.meta.url);
   const dom=new JSDOM(await readFile(new URL('./reader.html',entry),'utf8'),{url:'https://reader.test/',pretendToBeVisual:true});
   const {window}=dom,{document}=window;
@@ -85,7 +85,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     '../application-library.mjs':'export const openApplicationLibrary=async()=>globalThis.fixture.lease;',
     '../../vendor/pdf.mjs':`export const GlobalWorkerOptions={}, getDocument=o=>o;
       export class PDFWorker {
-        constructor(){globalThis.fixture.worker=this;this.promise=Promise.resolve();}
+        constructor({port}={}){this.port=port;globalThis.fixture.worker=this;this.promise=Promise.resolve();}
         destroy(){this.destroyed=(this.destroyed||0)+1;}
       }`,
     './document.mjs':'export const openReaderDocument=(...args)=>globalThis.fixture.openDocument(...args);',
@@ -102,6 +102,13 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
   }});
   const globals={fixture:result,chrome,document,fetch,AbortController:window.AbortController,
     sessionStorage:window.sessionStorage,addEventListener:window.addEventListener.bind(window)};
+  if(startWorker)globals.Worker=class {
+    constructor(url,options){
+      result.port=this;this.url=url;this.type=options.type;this.stops=0;
+      queueMicrotask(()=>startWorker(this));
+    }
+    terminate(){this.stops++;}
+  };
   const previous=Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis,globals);
   t.after(()=>{
@@ -127,6 +134,55 @@ test('prepares a single local parser during download and releases it after close
   await settled();
   assert.equal(f.closed,true);
   assert.equal(f.worker.destroyed,1);
+});
+
+test('adopts the packaged worker only after its typed-array handshake and releases the port once',async t=>{
+  const f=await open(t,{startWorker:port=>port.onmessage({data:{
+    sourceName:'worker',targetName:'main',action:'ready',data:new Uint8Array(1)
+  }})});
+  assert.equal(f.port.url,'chrome-extension://extension/vendor/pdf.worker.mjs');
+  assert.equal(f.port.type,'module');
+  assert.equal(f.usedWorker.port,f.port);
+  assert.equal(f.port.onmessage,null);
+  assert.equal(f.port.stops,0);
+  f.document.defaultView.dispatchEvent(new f.document.defaultView.Event('pagehide'));
+  await settled();
+  assert.equal(f.port.stops,1);
+  assert.equal(f.worker.destroyed,1);
+});
+
+test('a failed worker bootstrap falls back to PDF.js without repeating the authorized download',async t=>{
+  const f=await open(t,{startWorker:port=>port.onerror()});
+  assert.equal(f.port.stops,1);
+  assert.equal(f.usedWorker.port,undefined);
+  assert.equal(f.requests.length,1);
+  assert.equal(f.bytes,'archive');
+});
+
+test('a silent worker times out and falls back without repeating the download',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await open(t,{startWorker:()=>t.mock.timers.tick(3000)});
+  assert.equal(f.port.stops,1);
+  assert.equal(f.usedWorker.port,undefined);
+  assert.equal(f.requests.length,1);
+  assert.equal(f.bytes,'archive');
+});
+
+test('a malformed worker reply cannot be accepted as a usable PDF.js port',async t=>{
+  const f=await open(t,{startWorker:port=>port.onmessage({data:{
+    sourceName:'worker',targetName:'main',action:'ready',data:{}
+  }})});
+  assert.equal(f.usedWorker.port,undefined);
+  assert.equal(f.port.stops,1);
+});
+
+test('authorization failure terminates a still starting worker without scheduling a fallback',async t=>{
+  const f=await open(t,{grant:{allowed:false},startWorker:()=>{}});
+  await settled();
+  assert.equal(f.port.stops,1);
+  assert.equal(f.port.onmessage,null);
+  assert.equal(f.worker,undefined);
+  assert.equal(f.requests.length,0);
 });
 
 test('a visible cloud Reader reports a return only after painting and while open',async t=>{

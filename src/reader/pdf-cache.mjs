@@ -72,26 +72,21 @@ async function readIndex(entries){
 
 async function lookup(key,version){
   let epoch;
-  const cached=await transact(async(entries,bodies)=>{
-    const index=await readIndex(entries);
+  const hit=await transact(async(entries,bodies)=>{
+    // Fetch the immutable handle with its metadata in the same transaction.
+    // Only a matching version and size may trigger a read of the PDF bytes.
+    const [index,blob]=await Promise.all([readIndex(entries),request(bodies.get(key))]);
     epoch=index.epoch;
-    const all=index.all;
-    const item=all.find(entry=>matches(entry,key));
-    if(item?.version!==version||!(item.size>0&&item.size<=READER_BYTE_LIMIT))return;
-    const blob=await request(bodies.get(key));
-    if(!(blob instanceof Blob)||blob.size!==item.size)return;
-    entries.put({...item,used:nextUse(all)},key);
-    // The Blob is immutable. Start reading while the LRU update commits,
-    // but never return bytes before both commit and checksum verification.
-    const data=blob.arrayBuffer();
-    data.catch(()=>{});
-    return {data,hash:item.hash};
+    const item=index.all.find(entry=>matches(entry,key));
+    if(item?.version!==version||!(item.size>0&&item.size<=READER_BYTE_LIMIT)||
+       !(blob instanceof Blob)||blob.size!==item.size)return;
+    entries.put({...item,used:nextUse(index.all)},key);
+    // All writes have been queued. Overlap the checksum with the LRU commit.
+    // transact waits for both, including an abort after a successful digest.
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    if(await digest(bytes)===item.hash)return bytes;
   });
-  if(cached){
-    const bytes=new Uint8Array(await cached.data);
-    if(await digest(bytes)===cached.hash)return {hit:bytes,epoch};
-  }
-  return {epoch};
+  return {hit,epoch};
 }
 
 async function store(key,version,epoch,blob,hash,maxBytes,maxBooks){
