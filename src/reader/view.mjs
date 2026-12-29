@@ -5,7 +5,6 @@ import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
-import {installHighlightUI} from './highlight-ui.mjs';
 import {installReaderSearch} from './search-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
@@ -38,9 +37,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }).catch(()=>{if(!closed&&chat)el('chat-toggle').hidden=true;});
   }
   let marks;
-  function attachHighlights(bridge){
+  async function attachHighlights(bridge){
     if(!bridge||marks||closed)return;
-    marks=installHighlightUI({document,scroller,signal:controller.signal,highlights:bridge,hideSelection});
+    const tools=await import('./reading-tools.mjs').catch(()=>null);
+    if(!tools||closed||marks)return;
+    marks=tools.installHighlightUI({document,scroller,signal:controller.signal,highlights:bridge,hideSelection});
     for(const [number,state] of active){
       if(state.viewport)marks.attach(number,{node:slots[number-1].node,text:state.text,viewport:state.viewport},state.abort.signal);
     }

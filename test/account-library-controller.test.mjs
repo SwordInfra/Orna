@@ -14,6 +14,8 @@ import {validateCoverJob} from '../src/cover-job-access.mjs';
 import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
 async function coverJobAccess(f,message,{cache}={}){const lease=await f.openLibrary(f.raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
+import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {cloudReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
 function lockManager(){
@@ -323,6 +325,66 @@ test('a global PDF stream is read-only until saved, then bound to the current re
   tab.pendingUrl='https://docs.test/next.pdf';
   assert.equal((await request('reader-progress',{...progress,page:12,operationAt:Date.now()+2})).ok,false);
   assert.equal((await books())[0].progress.page,9);
+});
+
+test('only the live cloud MIME tab can obtain a first grant and record in one reply',async t=>{
+  const f=fixture(t);await initializeAccountLibraries(f.raw);
+  const book={id:'pdf',tracked:true,type:'online',kind:'pdf',url:'https://docs.test/book.pdf',progress:{page:19}};
+  const key=await libraryKey('A',{kind:'record',source:'online_pdf',url:book.url});
+  const tab={id:7,url:cloudReaderUrl(key)},sourceUrl=tab.url+'#page=9';
+  const reader={id:'test',url:f.browser.runtime.getURL('src/reader/reader.html'),frameId:3,tab};
+  f.browser.tabs.get=async()=>tab;
+  const request=(fields={},sender=reader)=>new Promise(resolve=>{
+    const pending=f.browser.runtime.onMessage.emit({namespace:'weblibrary',type:'reader-open',sourceUrl,...fields},sender,resolve);
+    if(!pending.includes(true))resolve({ok:false});
+  });
+  const deny=async(...args)=>{
+    const result=await request(...args);
+    assert.equal(result.ok,false);
+    assert.equal(result.grant,undefined);
+    assert.equal(result.downloadUrl,undefined);
+  };
+  const guest=await f.open();
+  await deny();
+  guest.dispose();
+  await f.login('A','a1');
+  const a=await f.open();t.after(()=>a.dispose());
+  await a.services.records.replace([book]);
+  await a.services.storage.set({[LIBRARY_KEY]:{known:{[key]:{bookId:book.id}}}});
+  const url='https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=a.b.c';
+  const source={url,key,scope:await a.services.pdfStorage.sessionScope()};
+  let calls=0;
+  // Cover recovery can race this test. Keep it separate from Reader
+  // grants, including the account and navigation changes below.
+  let openReader=async()=>{calls++;return source;};
+  a.services.pdfStorage.open=async(_book,options)=>options?.forCover?null:openReader();
+  await deny({accessId:'stale'});
+  await deny({type:'reader-state'});
+  await deny({sourceUrl:book.url},{...reader,tab:{...tab,url:book.url}});
+  await deny({},{...reader,url:f.browser.runtime.getURL('src/library.html')});
+  await deny({},{...reader,tab:{...tab,url:book.url}});
+  assert.equal(calls,0);
+  const result=await request();
+  assert.deepEqual(result.grant,{allowed:true,signedIn:true,accessId:a.accessId});
+  assert.equal(result.recordId,book.id);
+  assert.equal(result.page,19);
+  assert.equal(result.downloadUrl,url);
+  assert.equal(calls,1);
+  openReader=async()=>{
+    f.browser.tabs.get=async()=>({...tab,pendingUrl:book.url});
+    return source;
+  };
+  await deny();
+  f.browser.tabs.get=async()=>tab;
+  const credential=f.data[ACCOUNT_KEY];
+  openReader=async()=>{
+    await f.raw.set({[ACCOUNT_KEY]:{...credential,onlineLeaseBlocked:true}});
+    return source;
+  };
+  await deny();
+  await f.raw.set({[ACCOUNT_KEY]:credential});
+  openReader=async()=>{await f.login('A','a2');return source;};
+  await deny();
 });
 
 test('removing a book or ending a session discards its cached PDF',async t=>{

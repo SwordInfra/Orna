@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {IDBFactory,IDBObjectStore} from 'fake-indexeddb';
-import {clearPdfCache,readCachedPdf} from '../src/reader/pdf-cache.mjs';
+import {clearPdfCache,prepareCachedPdf,readCachedPdf} from '../src/reader/pdf-cache.mjs';
 import {pdfStream} from '../src/reader/mime.mjs';
 
 const cloudKey='k'.repeat(43),cacheVersion='v'.repeat(42)+'A';
 const record={recordId:'book',createdAt:1,tracked:true,sourceKind:'cloud',cacheVersion};
+const book={id:record.recordId,tracked:true,firstOpenedAt:record.createdAt};
+const cloud={key:cloudKey,cacheVersion};
 const stream={source:'https://example.org/x.pdf?private=query#page=3'};
 const bytes=()=>new TextEncoder().encode('%PDF-archive');
 function fixture(t){
@@ -33,6 +35,39 @@ test('an authorized version survives PDF.js transfer and reload, with separate a
     await f.open(options);
   }
   assert.equal(f.count(),6);
+});
+
+test('preparation only reads a matching cloud version for the same session and enrollment',async t=>{
+  const f=fixture(t);
+  await f.save();
+  const read=t.mock.method(Blob.prototype,'arrayBuffer');
+  for(const args of [['other',book,cloud],['session',{...book,tracked:false},cloud],
+    ['session',{...book,firstOpenedAt:2},cloud],['session',book,{key:cloudKey}],
+    ['session',book,{...cloud,key:'A'.repeat(43)}],['session',book,{...cloud,cacheVersion:'C'.repeat(43)}]]){
+    assert.equal(await prepareCachedPdf(...args),undefined);
+  }
+  assert.equal(read.mock.callCount(),0);
+  assert.deepEqual(await prepareCachedPdf('session',book,cloud),bytes());
+});
+
+test('prepared bytes still require a live book and cannot bypass cancellation or explicit refusal',async t=>{
+  const f=fixture(t),prepared=async()=>bytes();
+  assert.deepEqual(await f.open({prepared}),{bytes:bytes(),hit:true});
+  await assert.rejects(f.open({prepared,current:async()=>false}),/无法读取 PDF/);
+  const abort=new AbortController();
+  await assert.rejects(f.open({prepared,signal:abort.signal,current:async()=>{
+    abort.abort();return true;
+  }}),{name:'AbortError'});
+  await assert.rejects(f.open({prepared:async()=>{throw Error('refused');}}),/refused/);
+  assert.equal(f.count(),0);
+});
+
+test('an empty handoff falls back to the local cache, but a refusal cannot use it',async t=>{
+  const f=fixture(t);
+  await f.save();
+  assert.deepEqual(await f.open({prepared:async()=>undefined}),{bytes:bytes(),hit:true});
+  await assert.rejects(f.open({prepared:async()=>{throw Error('refused');}}),/refused/);
+  assert.equal(f.count(),1);
 });
 
 test('a missing or malformed grant, guest document or unsupported source cannot populate the cache',async t=>{
@@ -147,6 +182,7 @@ test('a corrupt body of the same length falls back to a single authorized read a
   tx.objectStore('bodies').put(new Blob([new Uint8Array(bytes().length)]),['session','book']);
   await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
   db.close();
+  assert.equal(await prepareCachedPdf('session',book,cloud),undefined);
   await f.save();
   assert.deepEqual((await f.open()).bytes,bytes());
   assert.equal(f.count(),2);
@@ -185,6 +221,7 @@ test('an aborted recency transaction cannot release a cache hit',async t=>{
     return request;
   });
   const replacement=new TextEncoder().encode('%PDF-replacement');
+  assert.equal(await prepareCachedPdf('session',book,cloud),undefined);
   const download=t.mock.fn(async()=>replacement);
   const fresh=await f.open({download});
   assert.equal(fresh.hit,undefined);

@@ -16,11 +16,14 @@ export async function bindEnrolledPdf({api,tab,book,assertActive}){
 
 // streamUrl is a single-use browser capability. Never derive it from the
 // visible URL or expose it to the library, history or model provider.
-export async function pdfStream(api){
+export async function pdfStream(api,onSource){
   const info=await mimeApi(api)?.getStreamInfo();
   if(!info||info.embedded||info.mimeType!=='application/pdf'||!info.streamUrl||!info.originalUrl||
     !Number.isInteger(info.tabId)||info.tabId<0)throw Error('无法读取 PDF。');
   const {tabId,streamUrl,originalUrl}=info;
+  // The tab lookup only restores the fragment. The validated response URL
+  // is already sufficient for the background's independent route checks.
+  onSource?.(originalUrl);
   const tab=await api.tabs.get(tabId).catch(()=>null);
   const source=tab?.url?.split('#')[0]===originalUrl.split('#')[0]&&tab.url.includes('#')?tab.url:originalUrl;
   return {tabId,streamUrl,source,etag:streamTag(info)};

@@ -95,6 +95,11 @@ try{
   const readerEntry=join(payload,'src/reader/entry.mjs');
   const originalEntry=await readFile(readerEntry,'utf8');
   await writeFile(readerEntry,`const fixtureFetch=globalThis.fetch.bind(globalThis);
+const openDatabase=indexedDB.open.bind(indexedDB);
+indexedDB.open=(name,...args)=>{
+  if(name==='orna-reader-pdf')globalThis.localPdfLookup=true;
+  return openDatabase(name,...args);
+};
 const handler=chrome.mimeHandler??globalThis.browser?.mimeHandler;
 const getStreamInfo=handler.getStreamInfo.bind(handler);
 handler.getStreamInfo=async()=>{
@@ -723,13 +728,24 @@ globalThis.fetch=(url,options)=>{
   await finishArchive(reloadedCloud,7);
   assert.notEqual(await reloadedCloud.evaluate('performance.timeOrigin'),firstLoad);
   assert.deepEqual(downloads,['r2'],'a new signed URL for the same version reuses the archive');
-  // A third-party archive uses exactly the same browser address, with the
-  // temporary read ticket confined to the authenticated download.
+  assert.equal(await reloadedCloud.evaluate('globalThis.localPdfLookup===true'),true);
   await ctl('chrome.tabs.remove('+cloudTabId+')');
   await wait(noReaderFrame,'R2 reader closed');
+  // Unlike reload, a shelf reopen can reuse the bytes already checked
+  // during navigation. Verify the actual transfer, not just a cache hit.
+  await openCloud();
+  const reopened=await cloudView(3,true);
+  await finishArchive(reopened,7);
+  assert.deepEqual(downloads,['r2'],'a shelf hit does not download the archive again');
+  if(await reopened.evaluate('Boolean(navigator.serviceWorker?.controller)'))
+    assert.equal(await reopened.evaluate('globalThis.localPdfLookup===true'),false,'the MIME page did not read the PDF twice');
+  await ctl('chrome.tabs.remove('+reopened.tab.id+')');
+  await wait(noReaderFrame,'cached reader closed');
+  // A third-party archive uses exactly the same browser address, with the
+  // temporary read ticket confined to the authenticated download.
   signedUrl=externalTicket;cacheVersion='e'.repeat(42)+'A';
   await openCloud();
-  const external=await cloudView(3),externalRead=external.evaluate;
+  const external=await cloudView(4),externalRead=external.evaluate;
   await finishArchive(external,7);
   assert.equal((await openCloud()).timings?.reusedTab,true);
   assert.deepEqual(downloads,['r2','external'],'a changed archive version requires fresh bytes');

@@ -353,8 +353,8 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   async function readerBook(key,id){
     if(!id)id=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY]?.known?.[key]?.bookId;
     if(!id)return null;
-    const book=await recordStore.get(id),d=descriptor(book);
-    const user=(await credential())?.user?.id;
+    const [book,c]=await Promise.all([recordStore.get(id),credential()]);
+    const d=descriptor(book),user=c?.user?.id;
     return user&&d&&await libraryKey(user,d)===key?book:null;
   }
   async function preferredKey(book){

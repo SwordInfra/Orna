@@ -70,7 +70,7 @@ async function readIndex(entries){
   return {epoch:rows.find(row=>row.epoch)?.epoch,all:rows.filter(row=>row.key)};
 }
 
-async function lookup(key,version){
+async function lookup(key,version,limit=READER_BYTE_LIMIT){
   let epoch;
   const hit=await transact(async(entries,bodies)=>{
     // Fetch the immutable handle with its metadata in the same transaction.
@@ -78,7 +78,7 @@ async function lookup(key,version){
     const [index,blob]=await Promise.all([readIndex(entries),request(bodies.get(key))]);
     epoch=index.epoch;
     const item=index.all.find(entry=>matches(entry,key));
-    if(item?.version!==version||!(item.size>0&&item.size<=READER_BYTE_LIMIT)||
+    if(item?.version!==version||!(item.size>0&&item.size<=limit)||
        !(blob instanceof Blob)||blob.size!==item.size)return;
     entries.put({...item,used:nextUse(index.all)},key);
     // All writes have been queued. Overlap the checksum with the LRU commit.
@@ -87,6 +87,19 @@ async function lookup(key,version){
     if(await digest(bytes)===item.hash)return bytes;
   });
   return {hit,epoch};
+}
+
+// The shelf has the signed version before the MIME document starts.
+// A miss never downloads anything here. Larger books stay on the normal
+// Reader path to bound temporary memory even if navigation is abandoned.
+export async function prepareCachedPdf(accessId,book,source){
+  if(!source?.key||!source.cacheVersion||!book?.tracked)return;
+  const record={recordId:book.id,tracked:true,createdAt:book.firstOpenedAt??0,
+    sourceKind:'cloud',cacheVersion:source.cacheVersion};
+  try{
+    const version=await binding(accessId,record,null,source.key);
+    if(version)return (await lookup([accessId,book.id],version,16*1024*1024)).hit;
+  }catch{/* The Reader can retry a local lookup after a transient failure. */}
 }
 
 async function store(key,version,epoch,blob,hash,maxBytes,maxBooks){
@@ -110,15 +123,21 @@ async function store(key,version,epoch,blob,hash,maxBytes,maxBooks){
 
 // The caller supplies the already authorized single-use download. Only a
 // successful first paint may commit a snapshot. Cache failure is a miss.
-export async function readCachedPdf({accessId,record,stream,cloudKey,signal,download,current},
+export async function readCachedPdf({accessId,record,stream,cloudKey,signal,download,current,prepared},
   {maxBytes=256*1024*1024,maxBooks=32}={}){
   signal?.throwIfAborted();
   const key=[accessId,record?.recordId];
-  let version,hit,epoch;
-  try{
-    version=await binding(accessId,record,stream,cloudKey);
-    if(version)({hit,epoch}=await lookup(key,version));
-  }catch{version=undefined;}
+  // Only a matching cloud handoff can provide the checked bytes. Recheck
+  // the live book below on either path. Never turn a denial into a download.
+  let version,epoch;
+  let hit=cloudKey&&prepared?await prepared():undefined;
+  signal?.throwIfAborted();
+  if(!hit){
+    try{
+      version=await binding(accessId,record,stream,cloudKey);
+      if(version)({hit,epoch}=await lookup(key,version));
+    }catch{version=undefined;}
+  }
   signal?.throwIfAborted();
   if(hit){
     if(!await current())throw Error('无法读取 PDF。');
