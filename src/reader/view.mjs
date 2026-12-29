@@ -306,7 +306,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     jump(current,{restore:true});
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);stopResolution=watchReaderResolution({changed:resolutionChanged});
     resolutionChanged(globalThis.devicePixelRatio||1);
-    schedule();
+    void update();
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   })();
   return {ready,attachHighlights,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};

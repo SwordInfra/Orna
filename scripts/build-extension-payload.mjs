@@ -24,9 +24,9 @@ if(fixture){
 }
 await writeFile(join(output,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
 const options={minify:true,format:'esm',target:'chrome120',legalComments:'inline',sourcemap:false};
-// Collapse the two deep startup graphs. Keep singletons shared with other
+// Collapse the deep startup and locale graphs. Keep singletons shared with other
 // page scripts, optional UI lazy, and PDF.js in its original vendor module.
-const entries=new Set(['src/library.js','src/reader/entry.mjs'].map(path=>resolve(root,path)));
+const entries=new Set(['src/library.js','src/reader/entry.mjs','src/i18n.mjs'].map(path=>resolve(root,path)));
 async function compile(path){
   const file=resolve(root,path);
   if(!entries.has(file))return (await transform(await readFile(file,'utf8'),options)).code;

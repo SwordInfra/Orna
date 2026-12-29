@@ -155,7 +155,12 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
     activityDays(){return locked('shared',async()=>await route()==='legacy'?lease.activityDays():library.activityDays());},
     get(keys){
       const list=keysFor(keys);
-      return locked('shared',async()=>await route()==='legacy'?lease.get(list):(await library.readKeys(list)).data);
+      // Check cutover and read the selected records in one guarded transaction.
+      // Both readKeys and the legacy lease verify the account on both sides.
+      return withLocks('shared',async()=>{
+        const result=await library.readKeys(list,{routed:true});
+        return result?result.data:lease.get(list);
+      });
     },
     set(patch,options){
       const values=structuredClone(patch),sync=structuredClone(options);

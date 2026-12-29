@@ -117,8 +117,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     // refreshes settings. A stale snapshot remains usable offline; every
     // progress endpoint independently enforces the authoritative cloud mode.
     if(useCachedSettings&&!attach&&pdfStorage){
-      const cfg=(await storage.get(CLOUD_KEY))[CLOUD_KEY];
-      const scope=await pdfStorage.sessionScope();
+      const [{[CLOUD_KEY]:cfg},scope]=await Promise.all([storage.get(CLOUD_KEY),pdfStorage.sessionScope()]);
       if(scope&&!cfg?.readingReset?.clearing&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
         signal?.throwIfAborted();
         const state=cfg.mode==='off'?'disabled':Object.hasOwn(providers,cfg.mode)?'enabled':'unsupported';
@@ -199,7 +198,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     return runSync(prepared,options);
   }
-  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false,catalogOnly=false}={}){
+  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false,catalogOnly=false,onPull}={}){
     try{
       let catalog={},quotaError=null;
       if(library&&bookIds===undefined){
@@ -220,7 +219,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
         catalog=status;
       }
-      const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all,pullOnly,localAllowed:!library||catalog.consentRequired===false});
+      const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all,pullOnly,onPull,localAllowed:!library||catalog.consentRequired===false});
       if(progress.state!=='enabled')return {...progress,mode:prepared.mode};
       if(quotaError)throw quotaError;
       return {...progress,mode:prepared.mode,
@@ -240,7 +239,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
   }
   // Caller serializes all library and sync mutations using the background queue.
-  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,localAllowed=false}){
+  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,onPull,localAllowed=false}){
     const identities=await records.identities();
     const index=await progressIndex.get(userId,identities,signal,cfg.localEnabled===true&&localAllowed);
     if(!index.byKey.size)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
@@ -265,8 +264,12 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     const byId=new Map((await records.getMany(chosen.map(e=>e.id))).map(b=>[b.id,b]));
     const batch=chosen.filter(e=>{const b=byId.get(e.id),i=identities[e.position];return b?.tracked&&b.url===i.url&&recordKind(b)===recordKind(i)&&b.cloudLocalId===i.cloudLocalId;}).map(e=>({book:byId.get(e.id),key:e.key}));
     if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
-    const active=async()=>{const current=(await storage.get(CLOUD_KEY))[CLOUD_KEY];return sameCredential(await credential(),c)&&current?.userId===userId;};
+    const active=async()=>{
+      const {[CLOUD_KEY]:current,[ACCOUNT_KEY]:account}=await storage.get([CLOUD_KEY,ACCOUNT_KEY]);
+      return sameCredential(cloudCredential(account),c)&&current?.userId===userId;
+    };
     if(!await active())return {state:'signed-out'};
+    onPull?.();
     const pulled=await request('progress/pull',c,{keys:batch.map(e=>e.key)},signal,cfg.readingReset?.version);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');

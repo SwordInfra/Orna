@@ -81,10 +81,14 @@ async function lookup(key,version){
     const blob=await request(bodies.get(key));
     if(!(blob instanceof Blob)||blob.size!==item.size)return;
     entries.put({...item,used:nextUse(all)},key);
-    return {blob,hash:item.hash};
+    // The Blob is immutable. Start reading while the LRU update commits,
+    // but never return bytes before both commit and checksum verification.
+    const data=blob.arrayBuffer();
+    data.catch(()=>{});
+    return {data,hash:item.hash};
   });
   if(cached){
-    const bytes=new Uint8Array(await cached.blob.arrayBuffer());
+    const bytes=new Uint8Array(await cached.data);
     if(await digest(bytes)===cached.hash)return {hit:bytes,epoch};
   }
   return {epoch};

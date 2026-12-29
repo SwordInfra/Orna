@@ -94,3 +94,13 @@ test('record quota stays visible through settings refresh and targeted sync unti
   assert.equal((await s.monitor.sync()).reason,undefined);
   assert.ok(!JSON.stringify(s.data[CLOUD_STATUS_KEY]).includes('private context'));
 });
+
+test('opening one book persists the outcome without a transient full-sync write',async()=>{
+  const s=setup();
+  await s.monitor.status();
+  const previous=s.data[CLOUD_STATUS_KEY];
+  s.hook(()=>assert.equal(s.data[CLOUD_STATUS_KEY],previous));
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:123,batchSize:1});
+  await s.monitor.sync({pullOnly:true,bookIds:['one']});
+  assert.equal((await s.monitor.snapshot()).lastSyncAt,123);
+});

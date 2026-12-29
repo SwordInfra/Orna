@@ -29,7 +29,7 @@ const ready=(async()=>{
 })();
 const openLibrary=createWorkerLibrary();
 const controller=createAccountLibraryRouter(chrome,accountClient,{schemaReadyPromise:ready,openLibrary});
-installReaderRuntime(chrome,ready,accountClient,{openLibrary});
+installReaderRuntime(chrome,ready,accountClient,{openLibrary:controller.readerSession});
 async function pageReady(){
   const version=await ready;
   const raw=chrome.storage.local;
