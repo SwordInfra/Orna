@@ -50,3 +50,39 @@ test('a failed list read does not block later refreshes', async()=>{
   await refresh();
   assert.equal(calls,2);
 });
+
+test('Tab within a newly mounted group keeps its destination until the observer catches up',async t=>{
+  const {JSDOM}=await import('jsdom');
+  const {mountPopupRecords}=await import('../src/popup-records.mjs');
+  const {window}=new JSDOM('<main><div id="list"></div></main>');
+  const doc=window.document;
+  const previous=globalThis.IntersectionObserver;
+  // Hold the first observer notification until after keyboard navigation.
+  globalThis.IntersectionObserver=class {observe(){} disconnect(){}};
+  t.after(()=>{
+    if(previous)globalThis.IntersectionObserver=previous;
+    else delete globalThis.IntersectionObserver;
+    window.close();
+  });
+  const list=doc.querySelector('#list');
+  const dispose=mountPopupRecords(list,Array.from({length:20},(_,i)=>i),()=>{
+    const row=doc.createElement('article');
+    row.className='compact-record';
+    row.append(doc.createElement('button'),doc.createElement('button'));
+    return row;
+  },()=>{});
+  const last=list.firstChild.lastChild.lastChild;
+  last.focus();
+  const [from,to]=list.lastChild.firstChild.children;
+  // Chromium can run a microtask between focusout and focusin while
+  // activeElement is still the document body.
+  from.dispatchEvent(new window.FocusEvent('focusout',{bubbles:true,relatedTarget:to}));
+  await Promise.resolve();
+  assert.ok(to.isConnected);
+  to.focus();
+  assert.equal(doc.activeElement,to);
+  to.blur();
+  await Promise.resolve();
+  assert.equal(to.isConnected,false);
+  dispose();
+});

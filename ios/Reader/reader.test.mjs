@@ -92,6 +92,55 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     return {page,messages};
   }
 
+  await t.test('worker and authorized PDF reads overlap before the first canvas',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      const fetch=window.fetch;
+      let release;
+      const gate=new Promise(resolve=>{release=resolve;});
+      window.fetch=async(url,options)=>{
+        if(String(url).endsWith('/vendor/pdf.worker.mjs'))await gate;
+        if(String(url).endsWith('/document.pdf'))release();
+        return fetch(url,options);
+      };
+    }});
+    await page.waitForSelector('.pdf-page[data-page="2"][data-rendered=true]');
+    const times=await page.evaluate(()=>performance.getEntriesByName('orna.reader.firstPaint').map(m=>m.duration));
+    assert.equal(times.length,1);
+    assert.ok(times[0]>0);
+    assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
+    assert.deepEqual(await messages('painted'),[{type:'painted'}]);
+    await page.tap('#next');
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    assert.equal((await messages('painted')).length,1);
+    assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+  });
+
+  await t.test('closing during a read never starts the parser or retains a worker URL',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      const fetch=window.fetch,create=URL.createObjectURL;
+      window.createdURLs=0;
+      URL.createObjectURL=(...args)=>{window.createdURLs++;return create(...args);};
+      window.fetch=async(url,options)=>{
+        const response=await fetch(url,options);
+        if(String(url).endsWith('/document.pdf')){
+          const data=await response.arrayBuffer();
+          await new Promise(resolve=>{window.finishRead=resolve;});
+          return {ok:true,arrayBuffer:async()=>data};
+        }
+        return response;
+      };
+    }});
+    await page.waitForFunction(()=>!!window.finishRead);
+    await page.tap('#back');
+    await page.evaluate(async()=>{
+      window.finishRead();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    assert.equal(await page.evaluate(()=>window.createdURLs),0);
+    assert.deepEqual(await messages('document'),[]);
+    assert.deepEqual(await messages('failure'),[]);
+  });
+
   await t.test('touch navigation, outline, search and appearance',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:'true'}); // Only a boolean can opt in.
     await page.waitForSelector('.pdf-page[data-page="2"][data-rendered=true]');
@@ -407,7 +456,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.waitForSelector('[data-page="3"] button,#status[data-stage=error]');
       assert.equal(await page.isHidden('#status'),true);
       await box(page,2);
-      if(initial===3)await page.tap('#previous');
+      if(initial===3){
+        await page.waitForSelector('#outline-toggle:enabled');
+        await page.tap('#previous');
+      }
       await page.tap('#previous');
       await box(page,1);
       assert.deepEqual(await messages('failure'),[]);

@@ -181,6 +181,26 @@ test('read-only foreground sync pulls a remote page or defers the local push wit
   assert.equal(s.data.books[0].progress.page,27);
 });
 
+test('unchanged foreground pulls keep the durable baseline but still check the server',async()=>{
+  const s=setup({pdfStorage:{sessionScope:async()=>'session',configure:async()=>{}}});
+  s.setMode('orna_cloud');
+  await s.client.sync();
+  const pull=()=>s.client.sync({bookIds:['local'],pullOnly:true});
+  const cfg=s.data[CLOUD_KEY];
+  s.calls.length=0;
+  await pull();
+  assert.equal(s.data[CLOUD_KEY],cfg,'no storage write for timestamps alone');
+  assert.equal(s.calls.filter(([path])=>path.endsWith('/pull')).length,1);
+  const remote=s.getRemote();
+  s.setRemote({...remote,revision:remote.revision+1});
+  await pull();
+  assert.equal(s.data[CLOUD_KEY].known[remote.key].revision,remote.revision+1);
+  const next=s.data[CLOUD_KEY];
+  next.pending[remote.key]={bookId:'local',base_revision:remote.revision+1,page:45};
+  await pull();
+  assert.ok(!s.data[CLOUD_KEY].pending[remote.key],'persist reconciliation even on the same page');
+});
+
 test('targeted progress reuses account-scoped key index across cloned snapshots and invalidates changed identities',async()=>{
   const s=setup();s.setMode('orna_cloud');
   const selected=book();

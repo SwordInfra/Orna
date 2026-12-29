@@ -1,0 +1,85 @@
+import os
+import unittest
+from unittest.mock import patch
+
+import check
+import distribute as signing
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        self.checks = [dict(name=name, conclusion="success", app=dict(slug="github-actions"))
+                       for name in ("validate", "validate", "reader", "simulator")]
+        self.pr = dict(merged_at="now", base=dict(ref="main"), merge_commit_sha="release",
+                       head=dict(ref="release/ios-1.0.1", sha="pr", repo=dict(full_name=check.REPO)))
+        self.runs = [dict(path=f".github/workflows/{name}.yml", event=event, head_sha="pr",
+                          conclusion="success") for name, event in
+                     (("ios", "pull_request"), ("validate", "pull_request"), ("validate", "push"))]
+        self.responses = {
+            "releases/tags/ios-v1.0.1": dict(draft=False, prerelease=True, target_commitish="release"),
+            "git/ref/tags/ios-v1.0.1": dict(object=dict(type="commit", sha="release")),
+            "compare/release...main?per_page=1": dict(status="ahead"),
+            "commits/release/pulls": [self.pr],
+            "git/commits/release": dict(tree=dict(sha="same")),
+            "git/commits/pr": dict(tree=dict(sha="same")),
+            "commits/pr/check-runs?filter=latest&per_page=100": dict(total_count=4, check_runs=self.checks),
+            "actions/runs?head_sha=pr&per_page=100": dict(workflow_runs=self.runs),
+        }
+
+    def verify(self, tag="ios-v1.0.1", build="2"):
+        with patch.object(check, "api", side_effect=self.responses.__getitem__):
+            return check.verify(tag, build, "main")
+
+    def test_verified_release(self):
+        self.assertEqual(self.verify(), "release")
+        for tag, build in (("main", "2"), ("ios-v1.0.1", "2x"), ("ios-v1.0.1", "0")):
+            with self.assertRaises(ValueError):
+                self.verify(tag, build)
+
+    def test_untrusted_revision(self):
+        for target, key, value in (
+            (self.responses["git/commits/release"]["tree"], "sha", "untested"),
+            (self.responses["compare/release...main?per_page=1"], "status", "diverged"),
+            (self.pr, "merged_at", None), (self.pr["head"]["repo"], "full_name", "fork"),
+            (self.responses["releases/tags/ios-v1.0.1"], "draft", True),
+            (self.runs[0], "head_sha", "old"), (self.runs[2], "conclusion", "failure"),
+        ):
+            with patch.dict(target, {key: value}), self.assertRaises(ValueError):
+                self.verify()
+
+    def test_incomplete_ci(self):
+        for result in (None, "cancelled", "failure", "skipped"):
+            with patch.dict(self.checks[-1], conclusion=result), self.assertRaises(ValueError):
+                self.verify()
+        self.checks.pop()
+        with self.assertRaises(ValueError):
+            self.verify()
+
+
+class Signing(unittest.TestCase):
+    def test_environment_not_configured(self):
+        with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "Missing IOS_"):
+            signing.distribute()
+
+    def test_app_and_extension_profiles(self):
+        ent = {"application-identifier": "T." + signing.APP, "beta-reports-active": True}
+        profile = dict(Entitlements=ent, TeamIdentifier=["T"], UUID="fixture")
+        self.assertEqual(signing.profile_id(profile, "T", signing.APP, False), "fixture")
+        with self.assertRaises(ValueError):
+            signing.profile_id(profile, "T", signing.APP, True)
+        ent["com.apple.security.application-groups"] = [signing.GROUP]
+        with self.assertRaises(ValueError):
+            signing.profile_id(profile, "T", signing.SHARE, True)
+        ent["application-identifier"] = "T." + signing.SHARE
+        self.assertEqual(signing.profile_id(profile, "T", signing.SHARE, True), "fixture")
+        profile["ProvisionedDevices"] = ["phone"]
+        with self.assertRaises(ValueError):
+            signing.profile_id(profile, "T", signing.SHARE, True)
+
+    def test_internal_only(self):
+        profiles = {signing.APP: "app", signing.SHARE: "share"}
+        options = signing.export_options("T", profiles)
+        self.assertTrue(options["testFlightInternalTestingOnly"])
+        self.assertFalse(options["manageAppVersionAndBuildNumber"])
+        self.assertEqual(options["provisioningProfiles"], profiles)
+        self.assertEqual(options["destination"], "upload")

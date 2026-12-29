@@ -2,6 +2,8 @@
 
 Internal test build for iOS and iPadOS 17 or later. This universal app opens the PDFs already in an authorized Orna Cloud library. Use the iOS share sheet to [add a web link, PDF URL or PDF file](SHARING.md). Web pages open externally. There is no public mobile download, sign-up, purchase, general catalog editor or embedded browser.
 
+[TestFlight internal distribution and Apple signing setup](TESTFLIGHT.md)
+
 ## Run from Xcode
 
 Use a Mac with Xcode, the iPhone and iPad simulator runtimes, Node 24 and XcodeGen. From the repository root run

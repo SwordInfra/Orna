@@ -45,6 +45,37 @@ extension ModelTests {
         await model.signOut()
     }
 
+    static func pendingOnAnotherBook() async throws {
+        for sameBook in [false, true] {
+            let server = Fixture(), model = server.model(pending: true)
+            server.pages["library?after=0"] = try page(1, records: [row("book"), row("other")])
+            server.pages["library?key=other"] = try page(2, records: [row("other", page: 63, revision: 2)])
+            let target = sameBook ? "book" : "other"
+            var opening: Task<Void, Never>?
+            server.beforeWrite = {
+                guard let selected = model.books.first(where: { $0.id == target }) else {
+                    check(false, "missing target on shelf")
+                    return
+                }
+                opening = Task { await model.open(selected) }
+                for _ in 0..<1000 where model.document == nil { await Task.yield() }
+                if sameBook {
+                    check(!server.paths.contains("library?key=book"), "wait for this book's pending write")
+                } else {
+                    check(model.document?.book.page == 63 && model.syncPending,
+                          "open another book at its live page before the previous write finishes")
+                }
+            }
+            await model.start()
+            for _ in 0..<1000 where opening == nil { await Task.yield() }
+            await opening?.value
+            for _ in 0..<1000 where model.syncPending { await Task.yield() }
+            check(model.document?.book.page == (sameBook ? 57 : 63) && server.writes.map(\.page) == [57] &&
+                  !model.syncPending, "keep each book's progress and send exactly once")
+            await model.signOut()
+        }
+    }
+
     static func unfinishedShelf() async throws {
         try await pagingDuringDownload()
         for mode in ["ready", "removed", "suspend", "interrupt"] {
