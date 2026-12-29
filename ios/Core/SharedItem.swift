@@ -49,12 +49,17 @@ struct SharedItem: Codable {
     }
 
     static func validatePDF(_ file: URL) throws {
-        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, let count = values.fileSize,
-              count > 0 else { throw ServiceError("invalid_pdf") }
-        guard count <= maxBytes else { throw ServiceError("pdf_too_large") }
+        guard file.isFileURL else { throw ServiceError("invalid_pdf") }
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw ServiceError("invalid_pdf") }
+        // URL resource values may retain an earlier size after the provider
+        // changes a file. Inspect the length and header on the same open file.
         let stream = try FileHandle(forReadingFrom: file)
         defer { try? stream.close() }
+        let count = try stream.seekToEnd()
+        guard count > 0 else { throw ServiceError("invalid_pdf") }
+        guard count <= UInt64(maxBytes) else { throw ServiceError("pdf_too_large") }
+        try stream.seek(toOffset: 0)
         guard let header = try stream.read(upToCount: 1024), header.range(of: Data("%PDF-".utf8)) != nil
         else { throw ServiceError("invalid_pdf") }
     }

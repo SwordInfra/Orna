@@ -111,8 +111,18 @@ final class ShareTests: XCTestCase {
         XCTAssertThrowsError(try item.checkFileAccess(plan: "pro", sync: false))
         try item.checkFileAccess(plan: "pro", sync: true)
         let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(SharedItem.maxBytes))
+        try SharedItem.validatePDF(file)
         try handle.truncate(atOffset: UInt64(SharedItem.maxBytes + 1))
         try handle.close()
-        XCTAssertThrowsError(try SharedItem.validatePDF(file))
+        XCTAssertThrowsError(try SharedItem.validatePDF(file)) { error in
+            XCTAssertEqual((error as? ServiceError)?.error, "pdf_too_large")
+        }
+        let alias = file.appendingPathExtension("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
+        defer { try? FileManager.default.removeItem(at: alias) }
+        XCTAssertThrowsError(try SharedItem.validatePDF(alias)) { error in
+            XCTAssertEqual((error as? ServiceError)?.error, "invalid_pdf")
+        }
     }
 }
