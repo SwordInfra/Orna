@@ -73,7 +73,10 @@ export function mountPopupRecords(list, books, buildRow, releaseRow) {
   }
   function releaseFocus(event) {
     const group = event.target.closest('[data-start]');
-    if (group) queueMicrotask(() => { if (!disposed) unmount(group); });
+    // Chromium can flush microtasks before focusin. Keep a just-mounted
+    // group alive when the next control is in it, even before observation.
+    if (group && !group.contains(event.relatedTarget))
+      queueMicrotask(() => { if (!disposed) unmount(group); });
   }
   for (let start = 0; start < books.length; start += GROUP_SIZE) {
     const group = doc.createElement('div');
