@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixtureSpec,fixtureFiles,updateXml,verifyDownload} from './r2-fixture.mjs';
+import {fixtureSpec,fixtureFiles,forEachFixture,updateXml,verifyDownload} from './r2-fixture.mjs';
 const account='a'.repeat(32),nonce='b'.repeat(32),base='https://assets.swordlab.dev/orna/crx-ci/'+nonce+'/';
 const meta={url:base,installUrl:'https://swordlab.dev/products/orna/download/ci/'+nonce+'/',id:'a'.repeat(32),versions:['0.0.57','0.0.58','0.0.59','0.0.60','0.0.61','0.0.62'],browser:'edge',r2Account:account};
 test('fixtures cannot address production, arbitrary keys or alternate domains',()=>{
@@ -45,6 +45,27 @@ test('fixture transport retries only bounded transient failures, never retries i
  }
 });
 
+test('fixture batches overlap at most three independent operations and drain before failing',async()=>{
+ const names=fixtureFiles(fixtureSpec(meta)),done=[];
+ let active=0,peak=0;
+ await forEachFixture(names,async name=>{
+  peak=Math.max(peak,++active);
+  await new Promise(resolve=>setImmediate(resolve));
+  done.push(name);active--;
+ });
+ assert.equal(peak,3);
+ assert.deepEqual(done.sort(),[...names].sort());
+ const started=[],finished=[];
+ await assert.rejects(forEachFixture(names,async name=>{
+  started.push(name);
+  if(name===names[0])throw Error('PUT rejected');
+  await new Promise(resolve=>setImmediate(resolve));
+  finished.push(name);
+ }),/PUT rejected/);
+ assert.deepEqual(started,names.slice(0,3));
+ assert.deepEqual(finished,names.slice(1,3));
+});
+
 test('fixture cleanup retries only the exact disposable object and reports permanent failures',async()=>{
  const {cleanupFixtureObjects}=await import('./r2-fixture.mjs');
  const spec=fixtureSpec(meta),calls=[];
@@ -53,14 +74,13 @@ test('fixture cleanup retries only the exact disposable object and reports perma
   calls.push(name);
   if(name===failed&&calls.filter(v=>v===name).length===1)throw new Error('temporary CLI failure');
  },{pause:async()=>{}});
- assert.deepEqual(calls,[failed,failed,...fixtureFiles(spec).slice(1)]);
+ assert.deepEqual(calls.sort(),[failed,...fixtureFiles(spec)].sort());
  const permanent=[];
  await assert.rejects(cleanupFixtureObjects(spec,async name=>{
   permanent.push(name);
   if(name===failed)throw new Error('permanent CLI failure');
  },{pause:async()=>{}}),/cleanup incomplete.*Orna-0\.0\.57\.crx/);
- assert.equal(permanent.filter(n=>n===failed).length,3);
- assert.equal(new Set(permanent).size,fixtureFiles(spec).length);
+ assert.deepEqual(permanent.sort(),[failed,failed,...fixtureFiles(spec)].sort());
 });
 
 test('signed fixture verification reacquires a redirect after a transient R2 response but rejects invalid bytes and forbidden access immediately',async()=>{

@@ -91,7 +91,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 1
+      # Each browser has a separate VM, signing identity, R2 prefix and evidence.
       matrix:
         browser: [edge, chrome]
     steps:
@@ -110,14 +110,25 @@ jobs:
       - name: Install actual branded browser and experiment tools
         shell: bash
         run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/crx-test/evidence"
+          # Reap both background jobs even if a foreground install fails.
+          trap 'wait' EXIT
+          swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/crx-test/recognize" &
+          compiler=$!
+          npm install --prefix "$RUNNER_TEMP/wrangler" --no-save --no-package-lock --no-audit --no-fund wrangler@4.169.1 &
+          installer=$!
           if [[ "${{ matrix.browser }}" == edge ]]; then
             test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" || brew install --cask microsoft-edge
           else
             test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || brew install --cask google-chrome
           fi
           command -v cliclick || brew install cliclick
-          mkdir -p "$RUNNER_TEMP/crx-test/evidence"
-          swiftc test/crx-acceptance/recognize.swift -o "$RUNNER_TEMP/crx-test/recognize"
+          wait "$compiler"
+          wait "$installer"
+          cli="$RUNNER_TEMP/wrangler/node_modules/wrangler/bin/wrangler.js"
+          test -f "$cli"
+          echo "ORNA_CRX_CI_WRANGLER_JS=$cli" >> "$GITHUB_ENV"
       - name: Stage isolated fixtures and verify real signed R2 downloads
         env:
           ORNA_CRX_CI_R2_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
