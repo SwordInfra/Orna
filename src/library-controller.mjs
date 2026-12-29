@@ -486,10 +486,16 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       if(message.type==='reader-state'){
         if(!key)return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title};
         const pending=readerHandoffs.take(key,book);
-        const usePending=pending&&pending.scope===await pdfStorage.sessionScope()&&await pdfStorage.preferredKey(book)===key;
+        // These checks are independent reads. Confirm the current session
+        // again after choosing the handoff or obtaining a fresh grant.
+        const [scope,preferred]=pending?await Promise.all([pdfStorage.sessionScope(),pdfStorage.preferredKey(book)]):[];
+        const usePending=pending&&pending.scope===scope&&preferred===key;
         const cloud=usePending?pending:await pdfStorage.open(book,{signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
-        if(!cloud||cloud.key!==key||cloud.scope!==await pdfStorage.sessionScope())throw Error('无法读取 PDF。');
-        const [latest,stillAllowed]=await Promise.all([chrome.tabs.get(tab.id),scopedReaderAllowed(chrome.storage.local)]);
+        if(!cloud||cloud.key!==key)throw Error('无法读取 PDF。');
+        const [confirmed,latest,stillAllowed]=await Promise.all([
+          pdfStorage.sessionScope(),chrome.tabs.get(tab.id),scopedReaderAllowed(chrome.storage.local)
+        ]);
+        if(cloud.scope!==confirmed)throw Error('无法读取 PDF。');
         if(!tabHasKey(latest,key)||!stillAllowed)throw Error('Reader source changed');
         await assertActive();
         return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
