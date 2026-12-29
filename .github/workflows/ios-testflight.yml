@@ -1,0 +1,114 @@
+name: Orna iOS · TestFlight Internal Only
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published iOS GitHub prerelease (ios-vX.Y.Z)
+        type: string
+        required: true
+      build:
+        description: Positive, unused Apple build number for this version
+        type: string
+        required: true
+      upload:
+        description: Sign and upload for internal testers
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'SwordInfra/Orna'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      reader: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ios-testflight
+      - run: python3 -m unittest discover -s scripts/ios-testflight
+      - name: Require merged release, exact tested tree and green checks
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          BUILD: ${{ inputs.build }}
+        run: python3 -I scripts/ios-testflight/check.py
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ steps.release.outputs.commit }}
+          path: release
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Generate bundled Reader without signing credentials
+        working-directory: release
+        run: |
+          npm ci --ignore-scripts
+          node ios/Reader/build.mjs
+          test -s ios/Generated/OrnaReader/reader.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: bundle
+        if: inputs.upload
+        with:
+          name: reader-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/ios/Generated/OrnaReader/
+          if-no-files-found: error
+          retention-days: 1
+
+  distribute:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload && needs.prepare.outputs.reader != ''
+    needs: prepare
+    concurrency: orna-ios-testflight
+    environment: ios-testflight
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ios-testflight
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: release
+          sparse-checkout: ios
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.reader }}
+          merge-multiple: true
+          path: release/ios/Generated/OrnaReader
+      - name: Verify the native toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -help > "$RUNNER_TEMP/options" 2>&1
+          grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/options"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+      - name: Sign app and optional Share extension, upload only to internal TestFlight
+        env:
+          TAG: ${{ inputs.tag }}
+          BUILD: ${{ inputs.build }}
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_SHARE_PROFILE_BASE64: ${{ secrets.IOS_SHARE_PROFILE_BASE64 }}
+        run: python3 -I scripts/ios-testflight/distribute.py

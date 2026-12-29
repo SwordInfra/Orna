@@ -1,0 +1,19 @@
+name: Check iOS TestFlight controls
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ios-testflight*.yml'
+      - 'scripts/ios-testflight/**'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/ios-testflight
