@@ -104,6 +104,13 @@ pull reads the identity index and selected record in one snapshot. It still
 checks the remote revision on every open. If only timestamps differ, the
 last persisted sync time stays unchanged.
 
+For a cloud notice the MIME document requests the opening grant and book
+state together while resolving the tab fragment and opening its local
+library. The controller checks the live tab, account and current book.
+The Reader also requires a matching local session. Ordinary source URLs
+keep the separate enrollment path. Reading tools and their styles are not
+required to draw the first page.
+
 Completing navigation to the cloud notice does not count as a visit.
 After the first page paints, the Reader reports its record identity. The
 background controller checks the live tab, session and enrollment before
@@ -114,7 +121,21 @@ has had a chance to reach the screen.
 
 ## Local PDF cache
 
-On a lookup the Reader obtains metadata and an immutable Blob handle in
+When an online book opens a cloud copy from the shelf, the background
+worker can start a local lookup once the tab exists and a fresh signed
+version is available. This overlaps progress selection and Reader startup.
+The worker prepares at most one book of up to 16 MiB, never downloads on
+a miss and retains an unclaimed result for up to five seconds. Larger
+books use the Reader's normal lookup.
+
+Only a matching tab, enrollment and grant can obtain a one-use ticket.
+The worker checks the Reader client, live tab and account again before
+transferring the verified buffer over a private message port. A denied
+transfer stops the open. If the port is lost or silent for 250 ms, the
+Reader must obtain a fresh grant for the same book and version before
+retrying. A reset, removal or logout invalidates the pending transfer.
+
+On a lookup the extension obtains metadata and an immutable Blob handle in
 the same IndexedDB transaction. Only a matching version and size permit a
 byte read. The SHA-256 check overlaps the recency write. Both must succeed
 before the final live book check and before PDF.js can see the bytes.

@@ -2,6 +2,7 @@ import {parser,disposeParser} from './parser.mjs';
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readCachedPdf} from './pdf-cache.mjs';
+import {receiveCachedPdf} from './cache-transfer.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {createAnnotationBridge} from './annotation-bridge.mjs';
@@ -17,7 +18,6 @@ import {cloudReaderPath,normalizePdfUrl} from '../core.mjs';
 import {LANGUAGE_KEY,resolveLanguage,setLocale,localizeStatic,t} from '../i18n.mjs';
 import {DEEPSEEK_ORIGIN} from './ai-transport.mjs';
 import {chatSource} from './chat-context.mjs';
-import {chatCompletion} from './chat-client.mjs';
 const status=document.getElementById('status');
 const abort=new AbortController(),activity=new AbortController();
 let session,view,record,accessId,monitor,libraryLease,openingAnchor,stream,cloudSource,byteLength,setTitle;
@@ -158,8 +158,22 @@ try{
   };
   chrome.storage.onChanged.addListener(onLanguage);
   abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onLanguage),{once:true});
-  const [stored,sourceInfo,grant]=await Promise.all([
-    chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']),pdfStream(chrome),authorize().catch(()=>null)
+  // Start the session and book checks while the tab fragment, language and
+  // palette resolve. Never forward the browser's one-use stream URL.
+  let permission,leaseReady;
+  function prepareSource(sourceUrl){
+    if(!cloudReaderKey(sourceUrl)){
+      permission=authorize().catch(()=>null);
+      return;
+    }
+    permission=chrome.runtime.sendMessage({namespace:'weblibrary',type:'reader-open',sourceUrl}).catch(()=>null);
+    leaseReady=openApplicationLibrary(chrome.storage.local).then(lease=>{
+      if(closing)lease.dispose();
+      else libraryLease=lease;
+    }).catch(()=>{});
+  }
+  const [stored,sourceInfo]=await Promise.all([
+    chrome.storage.local.get([LANGUAGE_KEY,'readerPalette']),pdfStream(chrome,prepareSource)
   ]);
   targetLanguage??=languageFor(stored[LANGUAGE_KEY]);
   setLocale(targetLanguage);localizeStatic(document);
@@ -173,16 +187,18 @@ try{
   if(cloudSource&&!key)throw Error(t('无法读取 PDF。'));
   // The cloud entry stream is only a lock notice. Never render or replay it
   // in place of the private document, even if the account cannot be opened.
+  const reply=await permission;
+  abort.signal.throwIfAborted();
+  const grant=cloudSource?reply?.grant:reply;
   const authorized=grant?.allowed&&typeof grant.accessId==='string'&&grant.accessId.length>0;
   if(cloudSource&&(!authorized||grant.signedIn!==true))throw Error(t('Orna Reader 已关闭。'));
-  let downloadUrl;
+  let downloadUrl,cacheTicket;
   if(authorized){
     accessId=grant.accessId;
-    const cloudState=cloudSource?command('reader-state').catch(()=>null):null;
     if(cloudSource){
-      libraryLease=await openApplicationLibrary(chrome.storage.local);
-      if(closing){libraryLease.dispose();abort.signal.throwIfAborted();}
-      if(libraryLease.accessId!==accessId)throw Error(t('Orna Reader 已关闭。'));
+      await leaseReady;
+      abort.signal.throwIfAborted();
+      if(libraryLease?.accessId!==accessId)throw Error(t('Orna Reader 已关闭。'));
       libraryLease.onChanged.addListener(changes=>{if(changes.libraryReset)void checkAccess();});
     }
     const onStorage=(changes,area)=>{
@@ -198,8 +214,12 @@ try{
     },{signal:abort.signal});
     listenForEnrollment();
     if(cloudSource||normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})){
-      const state=await (cloudState??command('reader-state').catch(()=>null));
-      if(!record?.tracked&&state?.ok&&state.tracked)({downloadUrl,...record}=state);
+      const state=cloudSource?reply:await command('reader-state').catch(()=>null);
+      if(!record?.tracked&&state?.ok&&state.tracked){
+        ({downloadUrl,cacheTicket}=state);
+        const {recordId,createdAt,page,title,sourceKind,cacheVersion}=state;
+        record={tracked:true,recordId,createdAt,page,title,sourceKind,cacheVersion};
+      }
     }
   }
   abort.signal.throwIfAborted();
@@ -208,8 +228,23 @@ try{
   loading.stage('download');
   if(!cloudSource&&record?.tracked&&stream.etag)
     libraryLease=await openApplicationLibrary(chrome.storage.local).catch(()=>null);
+  async function takePrepared(){
+    const bytes=await receiveCachedPdf(cacheTicket,abort.signal);
+    if(bytes!==undefined)return bytes;
+    // No verified reply (expired ticket, worker restart or lost port).
+    // Recheck the route and grant before retrying locally or downloading.
+    abort.signal.throwIfAborted();
+    const fresh=await command('reader-state');
+    abort.signal.throwIfAborted();
+    if(!fresh?.ok||!fresh.tracked||fresh.recordId!==record.recordId||fresh.createdAt!==record.createdAt||
+       fresh.sourceKind!=='cloud'||fresh.cacheVersion!==record.cacheVersion||!matchesCloudDownload(fresh.downloadUrl,key))
+      throw Error(t('无法读取 PDF。'));
+    downloadUrl=fresh.downloadUrl;
+  }
   const {bytes,hit,save}=await readCachedPdf({accessId,record:libraryLease?.accessId===accessId?record:null,
+    prepared:cacheTicket&&record?.cacheVersion?takePrepared:undefined,
     stream,cloudKey:key,signal:abort.signal,current:currentRecord,async download(){
+      if(cacheTicket&&!await currentRecord())throw Error(t('无法读取 PDF。'));
       const response=cloudSource?
         await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
         await fetch(stream.streamUrl,{signal:abort.signal});
@@ -234,7 +269,10 @@ try{
   const requestPermission=()=>chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]});
   const useAI=authorized&&grant.signedIn===true;
   document.getElementById('chat-toggle').hidden=!useAI;
-  view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:(messages,options)=>chatCompletion(messages,{...options,accessId})},
+  view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:async(messages,options)=>{
+      const {chatCompletion}=await import('./reading-tools.mjs');
+      return chatCompletion(messages,{...options,accessId});
+    }},
     pdf:session.pdf,source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
     targetLanguage,translate:useAI&&(async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
@@ -246,6 +284,7 @@ try{
     },onPresented(){
       if(closing)return;
       painted=true;
+      for(const sheet of document.querySelectorAll('link[media="not all"]'))sheet.media='all';
       reportVisit();
       view.attachHighlights(annotations());
       void save?.();

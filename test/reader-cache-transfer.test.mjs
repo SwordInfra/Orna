@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCacheTransfer,receiveCachedPdf} from '../src/reader/cache-transfer.mjs';
+
+const readerUrl='chrome-extension://ext/src/reader/reader.html',reader={type:'window',url:readerUrl};
+const book={id:'book',firstOpenedAt:10},source={scope:'A',key:'k'.repeat(43),cacheVersion:'v'.repeat(43)};
+const bytes=()=>new Uint8Array([37,80,68,70]);
+
+function fixture(t,check=async()=>true){
+  const worker=new EventTarget(),account=new AbortController();
+  const transfer=createCacheTransfer({worker,readerUrl,signal:account.signal,check,ttl:1000});
+  t.after(()=>account.abort());
+  function relay(data,ports,client=reader){
+    let pending;
+    worker.dispatchEvent(Object.assign(new Event('message'),{
+      data,ports,source:client,waitUntil(task){pending=task;}
+    }));
+    return pending;
+  }
+  async function probe(ticket,client){
+    let reply;
+    const port={postMessage(data){reply=data;},close(){}};
+    await relay({type:'orna-reader-cache',ticket},[port],client);
+    return reply?.bytes;
+  }
+  function offer(load=async()=>bytes()){
+    transfer.prepare(7,book,source,load);
+    return transfer.offer(7,book,source);
+  }
+  const receive=ticket=>receiveCachedPdf(ticket,new AbortController().signal,{postMessage:relay},5000);
+  return {transfer,account,offer,probe,receive};
+}
+
+test('only the matching tab, book incarnation and original grant can issue a ticket',t=>{
+  const {transfer}=fixture(t);
+  transfer.prepare(7,book,source,async()=>bytes());
+  assert.equal(transfer.offer(8,book,source),undefined);
+  assert.equal(transfer.offer(7,{...book,id:'other'},source),undefined);
+  assert.equal(transfer.offer(7,{...book,firstOpenedAt:11},source),undefined);
+  assert.equal(transfer.offer(7,book,{...source}),undefined);
+  assert.equal(typeof transfer.offer(7,book,source),'string');
+  assert.equal(transfer.offer(7,book,source),undefined);
+});
+
+test('only the Reader can claim bytes and the transfer is single-use even during loading',async t=>{
+  const {offer,probe,receive}=fixture(t,async(tab,grant)=>tab===7&&grant===source);
+  const pending=Promise.withResolvers(),ticket=offer(()=>pending.promise);
+  assert.equal(await probe(ticket,{...reader,url:readerUrl+'?other'}),undefined);
+  assert.equal(await probe(ticket,{...reader,type:'worker'}),undefined);
+  assert.equal(await probe(ticket+'x'),undefined);
+  const first=receive(ticket),second=probe(ticket),payload=bytes();
+  pending.resolve(payload);
+  assert.deepEqual(await first,bytes());
+  assert.equal(payload.byteLength,0,'the original buffer was transferred');
+  assert.equal(await second,undefined);
+  assert.equal(await probe(ticket),undefined);
+});
+
+test('expiry, removal, reset and sign-out revoke an outstanding transfer',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {transfer,account,offer,probe}=fixture(t);
+  for(const revoke of [()=>t.mock.timers.tick(1001),()=>transfer.clear(book.id),()=>transfer.clear(),()=>account.abort()]){
+    const ticket=offer();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(typeof ticket,'string');
+    revoke();
+    assert.equal(await probe(ticket),undefined);
+  }
+});
+
+test('a reset or removal during a successful live check denies the transfer',async t=>{
+  for(const id of [undefined,book.id]){
+    const {transfer,offer,receive}=fixture(t,async()=>{transfer.clear(id);return true;});
+    const payload=bytes();
+    await assert.rejects(receive(offer(async()=>payload)));
+    assert.deepEqual(payload,bytes(),'no buffer transferred');
+  }
+});
+
+test('expiry or opening another book during a valid transfer permits a local retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const expire of [true,false]){
+    const {transfer,offer,receive}=fixture(t,async()=>{
+      if(expire)t.mock.timers.tick(1001);
+      else transfer.prepare(8,{...book,id:'other'},source,async()=>bytes());
+      return true;
+    });
+    const payload=bytes();
+    assert.equal(await receive(offer(async()=>payload)),null);
+    assert.deepEqual(payload,bytes(),'no stale buffer transferred');
+    if(!expire)assert.equal(typeof transfer.offer(8,{...book,id:'other'},source),'string');
+  }
+});
+
+test('a failed live check or a Reader abort must not fall back to downloading',async t=>{
+  const {offer,receive}=fixture(t,async()=>false);
+  await assert.rejects(receive(offer()));
+  const reader=new AbortController();
+  const pending=receiveCachedPdf('ticket',reader.signal,{postMessage(){}});
+  reader.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+});
+
+test('cache miss and unavailable, broken or silent service workers permit a local retry',async t=>{
+  const {offer,receive}=fixture(t);
+  assert.equal(await receive(offer(async()=>undefined)),null);
+  const {signal}=new AbortController();
+  for(const controller of [null,{postMessage(){throw Error('closed');}},{postMessage(){}}])
+    assert.equal(await receiveCachedPdf('ticket',signal,controller,5),undefined);
+});
+
+test('a second book cannot steal an issued ticket or start another speculative read',async t=>{
+  const {transfer,offer,receive}=fixture(t),load=t.mock.fn(async()=>bytes());
+  const ticket=offer();
+  await new Promise(resolve=>setImmediate(resolve));
+  transfer.prepare(8,{...book,id:'new'},source,load);
+  assert.equal(transfer.offer(8,{...book,id:'new'},source),undefined);
+  assert.deepEqual(await receive(ticket),bytes());
+  assert.equal(load.mock.callCount(),0);
+});

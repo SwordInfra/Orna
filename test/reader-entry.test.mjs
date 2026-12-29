@@ -20,7 +20,7 @@ const event=()=>{
 // Load the real page bootstrap with a disposable DOM. Stub PDF.js, the canvas
 // view and account storage only. Neither an account nor a server is contacted.
 async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false,
-  permitted=true,outerUrl=source,wrapper=true,startWorker}={}){
+  permitted=true,fallbackState,outerUrl=source,wrapper=true,startWorker}={}){
   const entry=new URL('../src/reader/entry.mjs',import.meta.url);
   const dom=new JSDOM(await readFile(new URL('./reader.html',entry),'utf8'),{url:'https://reader.test/',pretendToBeVisual:true});
   const {window}=dom,{document}=window;
@@ -52,7 +52,8 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
       sendMessage:async message=>{
         commands.push(message);
         if(message.type==='authorize')return result.grant;
-        if(message.type==='reader-state')return result.state;
+        if(message.type==='reader-open')return {...result.state,grant:result.grant};
+        if(message.type==='reader-state')return fallbackState??result.state;
         return {ok:true,items:[]};
       }}
   };
@@ -120,6 +121,23 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
 }
 
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
+
+const offered={...record,cacheVersion:'v'.repeat(42)+'A',cacheTicket:'expired'};
+test('a lost cache port needs a fresh bound grant before retrying the local lookup',async t=>{
+  const f=await open(t,{state:offered,fallbackState:{...offered,downloadUrl:r2}});
+  assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);
+  assert.deepEqual(f.requests.map(r=>r.url),[r2]);
+  assert.equal(f.bytes,'archive');
+});
+
+for(const change of [{tracked:false},{recordId:'other'},{createdAt:11},{cacheVersion:'new'},{downloadUrl:cloud}]){
+  test('a lost cache port cannot retry after a change to '+Object.keys(change)[0],async t=>{
+    const f=await open(t,{state:offered,fallbackState:{...offered,...change}});
+    assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);
+    assert.equal(f.requests.length,0);
+    assert.equal(f.bytes,undefined);
+  });
+}
 
 test('prepares a single local parser during download and releases it after close',async t=>{
   const f=await open(t);
@@ -231,7 +249,7 @@ test('only the authorized MIME document receives a private shelf title and later
   assert.equal(f.document.title,f.book.title);
   assert.deepEqual(f.injections[1].target,{tabId:7,documentIds:['outer-pdf']});
   assert.equal(f.requests.length,1);
-  assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);
+  assert.equal(f.commands.filter(m=>m.type==='reader-open').length,1);
   assert.ok(!JSON.stringify(f.commands).includes(f.book.title));
   assert.ok(!JSON.stringify(f.injections).includes(signed));
   f.grant={...account,accessId:'new-session'};
@@ -326,10 +344,12 @@ test('the cloud MIME frame renders only the authorized document and answers for 
   Object.defineProperty(f.document,'visibilityState',{value:'hidden'});
   f.document.dispatchEvent(new f.document.defaultView.Event('visibilitychange'));
   assert.ok(f.commands.some(m=>m.type==='reader-progress'&&m.sourceUrl===cloud&&m.page===5&&m.recordId===record.recordId));
-  const states=f.commands.filter(m=>m.type==='reader-state');
+  const states=f.commands.filter(m=>m.type==='reader-open');
   assert.equal(states.length,1);
   assert.equal(states[0].sourceUrl,cloud);
-  assert.equal(states[0].accessId,account.accessId);
+  assert.equal(Object.hasOwn(states[0],'accessId'),false);
+  assert.ok(!f.commands.some(m=>m.type==='authorize'||m.type==='reader-state'));
+  assert.ok(!JSON.stringify(f.commands).includes('blob:one-use-stream'));
   assert.ok(!JSON.stringify(f.commands).includes(signed));
   f.grant={...account,accessId:'different-session'};
   f.changes.emit({[ACCOUNT_EPOCH_KEY]:{}},'local');

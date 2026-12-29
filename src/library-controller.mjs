@@ -6,7 +6,8 @@ import {describeCurrentTab,bindEnrolledPdf} from './reader/mime.mjs';
 import {prepareReadingTick} from './cloud-reading-activity.mjs';
 import {readerForegroundPeriod} from './reader/activity.mjs';
 import {readingSampleInterval} from './reading-activity.mjs';
-import {clearPdfCache} from './reader/pdf-cache.mjs';
+import {clearPdfCache,prepareCachedPdf} from './reader/pdf-cache.mjs';
+import {createCacheTransfer} from './reader/cache-transfer.mjs';
 import {readerProgress} from './reader/progress.mjs';
 import {limitsExpanded} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
@@ -49,6 +50,16 @@ const SETTINGS_ALARM='orna-cloud-settings';
 const {records,cloudLibrary,pdfStorage,pdfMetadata,cloudProgress,cloudReadingActivity}=services;
 const readerHandoffs=createCloudReaderHandoffs();
 const {accessId:readerAccessId}=services.lease;
+const cacheTransfer=createCacheTransfer({
+  readerUrl:chrome.runtime.getURL('src/reader/reader.html'),signal:services.signal,
+  async check(tabId,source){
+    const [tab,scope,allowed]=await Promise.all([
+      chrome.tabs.get(tabId),pdfStorage.sessionScope(),scopedReaderAllowed(chrome.storage.local)
+    ]);
+    await assertActive();
+    return allowed&&scope===source.scope&&tabHasKey(tab,source.key);
+  }
+});
 services.signal.addEventListener('abort',()=>void clearPdfCache(readerAccessId),{once:true});
 const annotations=createPdfAnnotations({
   store:services.annotationStore,storage:services.storage,authorizedFetch:services.authorizedFetch,
@@ -278,6 +289,7 @@ function libraryChanged(changes,area){
   const reset=changes.libraryReset||settings?.newValue?.readingReset?.version!==settings?.oldValue?.readingReset?.version;
   if(reset){
     readerHandoffs.clear();
+    cacheTransfer.clear();
     void clearPdfCache(readerAccessId);
   }
   if(changes.libraryReset){void recoverCovers().catch(reportError);return;}
@@ -295,6 +307,7 @@ function libraryChanged(changes,area){
   for(const [key,{oldValue,newValue:book}] of Object.entries(changes)){
     if(!key.startsWith(BOOK_PREFIX))continue;
     if(!reset&&oldValue?.tracked&&recordKind(oldValue)==='pdf'&&(!book?.tracked||book.firstOpenedAt!==oldValue.firstOpenedAt)){
+      cacheTransfer.clear(oldValue.id);
       void clearPdfCache(readerAccessId,oldValue.id);
     }
     if(book?.tracked){
@@ -460,6 +473,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
   switch (message.type) {
     case 'reader-painted':
     case 'reader-annotations':
+    case 'reader-open':
     case 'reader-state':
     case 'reader-progress': {
       if(!Number.isInteger(sender?.tab?.id))throw Error('Reader source changed');
@@ -483,7 +497,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         return annotations.handle(book,message).catch(()=>({ok:false,error:'storage'}));
       }
       if(!book?.tracked||recordKind(book)!=='pdf')return {tracked:false};
-      if(message.type==='reader-state'){
+      if(message.type==='reader-state'||message.type==='reader-open'){
         if(!key)return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title};
         const pending=readerHandoffs.take(key,book);
         // These checks are independent reads. Confirm the current session
@@ -498,7 +512,10 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         if(cloud.scope!==confirmed)throw Error('无法读取 PDF。');
         if(!tabHasKey(latest,key)||!stillAllowed)throw Error('Reader source changed');
         await assertActive();
+        const opening=message.type==='reader-open';
         return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
+          ...(opening?{grant:{allowed:true,signedIn:true,accessId:readerAccessId},
+            cacheTicket:usePending?cacheTransfer.offer(tab.id,book,cloud):undefined}:{}),
           downloadUrl:cloud.url,sourceKind:'cloud',...(cloud.cacheVersion?{cacheVersion:cloud.cacheVersion}:{})};
       }
       if(message.recordId!==book.id||message.createdAt!==(book.firstOpenedAt??0))return {tracked:false};
@@ -545,7 +562,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       const useCloud=online&&Boolean(loginScope);
       const route=recordKind(existing)==='pdf'?{accessId:readerAccessId,cloudKey:useCloud?await pdfStorage.preferredKey(existing):null}:undefined;
       if(await focusOpenRecord(existing,chrome,assertActive,route)){timings.reusedTab=true;return finish();}
-      let freshness={settings:false},needsSync=false,cloud=null,earlyTab;
+      let freshness={settings:false},needsSync=false,cloud=null,earlyTab,book;
       if(useCloud){
         freshness=await readingFreshness(existing,loginScope);
         timings.settingsCache=freshness.settings;
@@ -577,12 +594,23 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
             await assertActive();
             return chrome.tabs.create({url:cloudReaderUrl(route.cloudKey)});
           }):null;
+          // Navigation and the fresh signed version can precede progress.
+          // Read only local bytes while the MIME document starts. Delivery
+          // still waits for the final book, route and session checks below.
+          if(navigation)void Promise.all([navigation,signing]).then(async([tab,source])=>{
+            if(!tab||!source?.cacheVersion||source.key!==route.cloudKey||source.scope!==loginScope)return;
+            if(!await scopedReaderAllowed(chrome.storage.local))return;
+            await assertActive();
+            cacheTransfer.prepare(tab.id,existing,source,()=>prepareCachedPdf(readerAccessId,existing,source));
+          }).catch(()=>{});
           const [pulled,signed,opened]=await Promise.allSettled([progress,signing,navigation]);
           if(opened.status==='rejected')throw opened.reason;
           if(opened.value)earlyTab={id:opened.value.id,url:cloudReaderUrl(route.cloudKey)};
           const state=pulled.status==='fulfilled'?pulled.value.state:null;
           needsSync=state!=='enabled'&&state!=='disabled';
-          freshness=await readingFreshness(await records.get(existing.id)||existing,loginScope);
+          book=await records.get(existing.id);
+          if(!book?.tracked)throw Error('记录不存在。');
+          freshness=await readingFreshness(book,loginScope);
           // Never use a signed URL if progress rejected the account/mode,
           // or if the account/cache changed while the requests were in flight.
           if(signed.status==='fulfilled'&&freshness.settings&&!freshness.disabled&&
@@ -593,7 +621,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       }
       timings.progressMs??=0;
       timings.signingMs??=0;
-      const book=await records.get(message.bookId);
+      book??=await records.get(message.bookId);
       if(!book?.tracked)throw Error('记录不存在。');
       if(cloud){
         const [scope,key]=await Promise.all([pdfStorage.sessionScope(),pdfStorage.preferredKey(book)]);
@@ -759,11 +787,19 @@ async function scheduleLibrarySync(){
 }
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
-  if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
+  // Only a cloud MIME frame can request its first grant with its book state.
+  // The controller supplies the session identity after the live route checks.
+  const opening=message.type==='reader-open';
+  if(opening){
+    if(!isMimeSender(_sender,chrome))return false;
+    if(message.accessId!==undefined||services.lease.owner==='guest'||!cloudReaderKey(message.sourceUrl)){
+      sendResponse({ok:false,error:'Reader source changed'});return false;
+    }
+  }else if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
   if(['reader-state','reader-progress','reader-annotations','reader-painted'].includes(message.type)&&!isMimeSender(_sender,chrome))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
-  const foreground=enrollmentActions.has(message.type)||message.type==='open-record'||
+  const foreground=opening||enrollmentActions.has(message.type)||message.type==='open-record'||
     message.type==='reader-annotations'&&message.action!=='read';
   serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground,background:message.type==='refresh-cloud-progress'})
     .then(async result => {
