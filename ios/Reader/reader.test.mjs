@@ -407,7 +407,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.waitForSelector('[data-page="3"] button,#status[data-stage=error]');
       assert.equal(await page.isHidden('#status'),true);
       await box(page,2);
-      if(initial===3)await page.tap('#previous');
+      if(initial===3){
+        await page.waitForSelector('#outline-toggle:enabled');
+        await page.tap('#previous');
+      }
       await page.tap('#previous');
       await box(page,1);
       assert.deepEqual(await messages('failure'),[]);

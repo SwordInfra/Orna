@@ -485,12 +485,13 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
   const signed='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/orna-storage/user/'+row.key+'/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/local.pdf?X-Amz-Signature='+'b'.repeat(64);
   const data={books:[],shelves:[{id:'reading',name:'未分类'}],[ACCOUNT_KEY]:{user:{id:'user'},token:'a'.repeat(43),expiresAt:Date.now()+100000}};
   const urls=[],originalFetch=globalThis.fetch;
+  let denyDownload=false;
   globalThis.fetch=async(url,options)=>{
     if(url.endsWith('/settings'))return Response.json({user_id:'user',sync_mode:'orna_cloud',updated_at:1,sync_local_pdfs:true,store_online_pdfs:false});
     if(url.endsWith('/library/list'))return Response.json({records:[row],next_cursor:1,has_more:false});
     if(url.endsWith('/progress/pull')){assert.deepEqual(JSON.parse(options.body),{keys:[key]});return Response.json({records:[{key,page:86,revision:1}]});}
     if(url.endsWith('/pdf/'+row.key))return Response.json({status:'stored'});
-    if(url.endsWith('/open-direct'))return Response.json({url:signed,cache_version:'v'.repeat(42)+'A'});
+    if(url.endsWith('/open-direct'))return denyDownload?new Response(null,{status:403}):Response.json({url:signed,cache_version:'v'.repeat(42)+'A'});
     assert.fail('Unexpected request '+url);
   };
   globalThis.chrome={
@@ -516,6 +517,10 @@ test('restored local PDF opens the cloud copy at synced page without a device pa
     assert.equal(state.page,86);
     assert.equal(data.books[0].url,'');assert.equal(data.books[0].cloudLocalId,localId);
     assert.ok(!JSON.stringify(data.books).includes('X-Amz-Signature'));
+    denyDownload=true;
+    const denied=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
+    assert.equal(denied.ok,false);
+    assert.equal(urls.length,1,'no orphaned public tab when the only copy is denied');
     delete data[ACCOUNT_KEY];
     const missing=await new Promise(resolve=>chrome.runtime.onMessage.emit({namespace:'weblibrary',type:'open-record',bookId:data.books[0].id},{},resolve));
     assert.equal(missing.ok,false);

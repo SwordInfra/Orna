@@ -562,11 +562,10 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
             .finally(()=>{catalogReady.resolve(false);timings.progressMs=Math.round(performance.now()-progressStart);});
           const signing=pdfStorage.open(existing,{signal:AbortSignal.timeout(3000)})
             .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
-          // Wait for the catalog check, then overlap navigation with selection.
-          // Navigate to the public notice while both responses are in flight.
-          // Reader-state is serialized behind this action and still waits for
-          // the confirmed page, account and private grant.
-          const navigation=route?.cloudKey?catalogReady.promise.then(async allowed=>{
+          // Only an online original provides a reliable fallback if signing
+          // fails. A restored local PDF may have no path or file permission.
+          // Reader-state still waits for the confirmed page and private grant.
+          const navigation=route?.cloudKey&&cloudPdfUrl(existing)?catalogReady.promise.then(async allowed=>{
             if(!allowed)return null;
             if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Orna Reader 已关闭。');
             await assertActive();

@@ -93,7 +93,9 @@ The Reader starts its per-document PDF.js worker from the document head.
 The entry module shares that worker and releases it on failure or close.
 Only packaged code starts early. Document bytes still require the active
 session, matching source and cache checks. Once the catalog check passes,
-navigation to the public notice overlaps progress selection. A single-book
+online PDFs can navigate to the public notice during progress selection.
+Local PDF copies wait for a grant before opening a cloud tab because the
+device may have no usable fallback path. A single-book
 pull reads the identity index and selected record in one snapshot. It still
 checks the remote revision on every open. If only timestamps differ, the
 last persisted sync time stays unchanged.

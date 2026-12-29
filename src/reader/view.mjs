@@ -27,7 +27,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     if(closed)return;
     onPresented();
-    loadOutline();
+    if(!onPageError)loadOutline();
     if(!el('selection-toolbar'))return;
     void import('./reading-tools.mjs').then(({installChatUI,installSelectionUI})=>{
       if(closed)return;
@@ -322,6 +322,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);stopResolution=watchReaderResolution({changed:resolutionChanged});
     resolutionChanged(globalThis.devicePixelRatio||1);
     void update();
+    // A recoverable error on the opening page must not prevent the user
+    // from navigating to a readable chapter via the outline.
+    if(onPageError)loadOutline();
   })();
   function loadOutline(){
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
