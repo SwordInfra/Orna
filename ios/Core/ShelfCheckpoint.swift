@@ -16,12 +16,12 @@ struct ShelfCheckpoint {
     init?(_ page: LibraryPage, books: [String: Book]) {
         guard let version = page.shelfVersion, let cursor = page.catalogCursor,
               version >= 0, cursor >= 0 else { return nil }
-        if let scope = page.shelfScope, scope != "library" && scope != "export" { return nil }
+        if let scope = page.shelfScope, !["library", "export", "library-web", "export-web"].contains(scope) { return nil }
         self.scope = page.shelfScope
         self.version = version
         self.cursor = cursor
         var index = [String: (String, Int)]()
-        for (id, book) in books {
+        for (id, book) in books where !book.isWeb {
             guard let key = book.row.progressKey, index[key] == nil else { return nil }
             index[key] = (id, book.row.revision)
         }

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 extension Book {
-    var shelfSource: String { local ? "本地 PDF" : "在线 PDF" }
+    var shelfSource: String { isWeb ? "网页" : local ? "本地 PDF" : "在线 PDF" }
     var shelfAuthor: String? {
         guard let name = author?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return name
@@ -10,12 +10,13 @@ extension Book {
     var shelfCredit: String { shelfAuthor.map { "\($0) · \(shelfSource)" } ?? shelfSource }
 
     var pageDescription: String {
+        if isWeb { return webURL?.host ?? "网页链接不可用" }
         guard let page, page > 0 else { return "尚未阅读" }
         if let pageCount, pageCount >= page { return "第 \(page) / \(pageCount) 页" }
         return "第 \(page) 页"
     }
 
-    var readAction: String { (page ?? 0) > 0 ? "继续阅读" : "开始阅读" }
+    var readAction: String { isWeb ? "在系统浏览器中打开" : (page ?? 0) > 0 ? "继续阅读" : "开始阅读" }
 }
 
 /// Keep the same paper proportions whether the server supplied an image or only a title.
@@ -26,7 +27,7 @@ private struct DocumentJacket: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             VStack(alignment: .leading, spacing: width * 0.055) {
-                Text("ORNA     /     PDF")
+                Text(book.isWeb ? "ORNA     /     WEB" : "ORNA     /     PDF")
                     .font(.system(size: width * 0.053, weight: .bold))
                     .tracking(width * 0.004)
                     .foregroundStyle(Color(red: 0.44, green: 0.26, blue: 0.75))

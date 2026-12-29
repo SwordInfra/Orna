@@ -51,6 +51,7 @@ private struct ProtectedShelfPanel<Content: View>: View {
 @MainActor
 struct ShelfView: View {
     @ObservedObject var model: MobileModel
+    @Environment(\.openURL) private var openURL
     @State private var panel: ShelfPanel?
     @State private var pendingRetry: (book: Book, source: Book.Source)?
     @Environment(\.scenePhase) private var scenePhase
@@ -311,7 +312,7 @@ struct ShelfView: View {
                     .font(.system(size: 36))
                     .foregroundStyle(OrnaStyle.subtle)
                 Text(term.isEmpty ? "书架还是空的" : "没找到这本书").font(.headline)
-                Text(term.isEmpty ? "在其他设备上用 Orna 阅读 PDF 后，下拉同步书架。" : (hasAuthors ? "试试书名，作者仅限已打开且有作者信息的 PDF。" : "试试书名中的其他关键词。"))
+                Text(term.isEmpty ? "从「文件」或浏览器轻点分享，选择 Orna 即可添加 PDF 或网页。" : (hasAuthors ? "试试书名，作者仅限已打开且有作者信息的 PDF。" : "试试书名中的其他关键词。"))
                     .foregroundStyle(OrnaStyle.muted)
                     .font(.subheadline)
                 if !term.isEmpty {
@@ -326,7 +327,15 @@ struct ShelfView: View {
 
     private func select(_ book: Book) {
         searchFocused = false
-        if book.unavailableReason != nil {
+        if book.isWeb {
+            guard !privacyLocked, let url = book.webURL else {
+                model.errorMessage = "网页链接不可用。"
+                return
+            }
+            openURL(url) { accepted in
+                if !accepted { model.errorMessage = "无法打开网页，请检查浏览器设置。" }
+            }
+        } else if book.unavailableReason != nil {
             panel = .blocked(book)
         } else {
             Task { await model.open(book) }
@@ -336,6 +345,7 @@ struct ShelfView: View {
     private func refreshIfIdle() async {
         guard model.openingID == nil, !model.busy else { return }
         await model.refresh()
+        await model.finishPendingShare()
     }
 
     private func retryAfterDismissal() {

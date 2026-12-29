@@ -84,7 +84,7 @@ final class MobileService {
         }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         r.httpShouldHandleCookies = false
-        r.setValue("2", forHTTPHeaderField: "X-Orna-Mobile-Version")
+        r.setValue("3", forHTTPHeaderField: "X-Orna-Mobile-Version")
         if let token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let version { r.setValue(String(version), forHTTPHeaderField: "X-Orna-Reset-Version") }
         if let created { r.setValue(String(created), forHTTPHeaderField: "X-Orna-Record-Created-At") }
@@ -114,6 +114,43 @@ final class MobileService {
         try verify(response, data: data)
         return try Wire.decode(T.self, data)
     }
+    static func shareRequest(_ item: SharedItem, token: String, reset: Int) throws -> URLRequest {
+        if item.source != .local {
+            guard let raw = item.url, let url = SharedItem.link(raw) else { throw ServiceError("invalid_link") }
+            let body = try SharedItem.online(url, title: item.title, pdf: item.source == .online, at: item.sharedAt)
+            return try request("share", token: token, version: reset, body: Wire.encode(body))
+        }
+        var request = try Self.request("share", token: token, version: reset)
+        request.httpMethod = "PUT"
+        request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(item.sharedAt), forHTTPHeaderField: "X-Orna-Shared-At")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        request.setValue(item.title.addingPercentEncoding(withAllowedCharacters: allowed), forHTTPHeaderField: "X-Orna-Title")
+        return request
+    }
+
+    func share(_ item: SharedItem, file: URL?, token: String, reset: Int) async throws -> ShareReceipt {
+        let request = try Self.shareRequest(item, token: token, reset: reset)
+        let data: Data, response: URLResponse
+        if item.source == .local {
+            guard let file else { throw ServiceError("invalid_pdf") }
+            try SharedItem.validatePDF(file)
+            // Recheck the live plan before any private file bytes leave the device.
+            let grant: Admission = try await call("heartbeat", token: token, version: reset)
+            guard grant.resetVersion == reset else { throw ServiceError("reading_reset_required") }
+            try item.checkFileAccess(plan: grant.plan, sync: grant.syncLocalPdfs)
+            try Task.checkCancellation()
+            (data, response) = try await api.upload(for: request, fromFile: file)
+        } else {
+            (data, response) = try await api.data(for: request)
+        }
+        try verify(response, data: data)
+        let receipt = try Wire.decode(ShareReceipt.self, data)
+        guard ["added", "existing"].contains(receipt.status), !receipt.key.isEmpty,
+              receipt.status == "existing" || receipt.source == item.source else { throw ServiceError("invalid_request") }
+        return receipt
+    }
+
     func revoke(_ refresh: String) async {
         let _: [String: Bool]? = try? await call("logout", body: Wire.encode(["refresh_token":refresh]))
     }

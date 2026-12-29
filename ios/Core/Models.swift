@@ -51,7 +51,7 @@ struct LibraryPage: Codable {
     let syncLocalPdfs: Bool
     let resetVersion: Int
     var books: [Book] {
-        records.filter { ["online_pdf", "local_pdf"].contains($0.source) }.map {
+        records.filter { ["online_pdf", "local_pdf", "web"].contains($0.source) }.map {
             Book($0, plan: plan, syncLocal: syncLocalPdfs, cloudFirst: onlinePdfPreference == "cloud")
         }
     }
@@ -144,7 +144,10 @@ struct Book: Identifiable, Hashable {
     var createdAt: Int { row.createdAt }
     var local: Bool { row.source == "local_pdf" }
     var hasCover: Bool { row.cover }
+    var isWeb: Bool { row.source == "web" }
+    var webURL: URL? { isWeb ? row.url.flatMap(SharedItem.link) : nil }
     var unavailableReason: String? {
+        if isWeb { return webURL == nil ? "网页链接不可用" : nil }
         if let sourceFailure { return sourceFailure.title }
         if local {
             if plan != "pro" { return "仅原设备可读" }
@@ -154,6 +157,7 @@ struct Book: Identifiable, Hashable {
         return sources.isEmpty ? "原链接不可用" : nil
     }
     var sources: [Source] {
+        if isWeb { return [] }
         if local { return plan == "pro" && syncLocal && row.stored ? [.cloud] : [] }
         var list: [Source] = row.stored ? [.cloud] : []
         if let address = row.url, let url = URL(string: address),
@@ -176,8 +180,8 @@ struct Book: Identifiable, Hashable {
 
     // The model keeps books in recent-first order regardless of the visible sort.
     static func resumeCandidate(in books: [Book]) -> Book? {
-        books.first { ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
-            ?? books.first { $0.unavailableReason == nil }
+        books.first { !$0.isWeb && ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
+            ?? books.first { !$0.isWeb && $0.unavailableReason == nil }
     }
 
     var alternateSource: Source? {
