@@ -165,3 +165,29 @@ test('a quota error rolls back replacement metadata and leaves the reader usable
   assert.deepEqual((await f.open()).bytes,bytes());
   assert.equal(f.count(),2);
 });
+
+test('a stale version must not materialize a prefetched blob',async t=>{
+  const f=fixture(t);
+  await f.save();
+  const read=t.mock.method(Blob.prototype,'arrayBuffer');
+  await f.open({record:{...record,cacheVersion:'C'.repeat(43)}});
+  assert.equal(read.mock.callCount(),0);
+  assert.equal(f.count(),2);
+});
+
+test('an aborted recency transaction cannot release a cache hit',async t=>{
+  const f=fixture(t);
+  await f.save();
+  const put=IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype,'put',function(...args){
+    const request=put.apply(this,args);
+    if(this.name==='entries')this.transaction.abort();
+    return request;
+  });
+  const replacement=new TextEncoder().encode('%PDF-replacement');
+  const download=t.mock.fn(async()=>replacement);
+  const fresh=await f.open({download});
+  assert.equal(fresh.hit,undefined);
+  assert.equal(download.mock.callCount(),1);
+  assert.deepEqual(fresh.bytes,replacement);
+});
