@@ -1,6 +1,7 @@
 import Foundation
 
 enum Wire {
+    static let clientId = "orna-ios-v1"
     static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -35,6 +36,14 @@ struct Admission: Decodable {
     let plan: String
     let resetVersion: Int
 }
+struct ShelfQuery: Encodable, Equatable {
+    let view = "shelf"
+    var after: Int? = nil
+    var since: Int? = nil
+    var scope: String? = nil
+    var key: String? = nil
+}
+
 struct LibraryPage: Codable {
     var storeOnlinePdfs: Bool? = nil
     var shelfVersion: Int? = nil
@@ -223,6 +232,30 @@ struct ProgressResult: Decodable {
     let status: String
     let record: Position?
 }
+struct ProgressWrite: Encodable {
+    let key, recordKey, deviceId, mutationId: String
+    let createdAt, page, operationAt, baseRevision: Int
+
+    init(key: String, deviceId: String, change: Change) {
+        self.key = key
+        self.deviceId = deviceId
+        recordKey = change.key
+        mutationId = change.mutationId
+        createdAt = change.createdAt
+        page = change.page
+        operationAt = change.operationAt
+        baseRevision = change.baseRevision
+    }
+}
+
+struct ProgressReply: Decodable {
+    struct Result: Decodable {
+        let key, status: String
+        let record: Position?
+    }
+    let results: [Result]
+}
+
 struct Change: Codable, Equatable {
     let key: String
     let createdAt, page, operationAt: Int

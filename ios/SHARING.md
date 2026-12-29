@@ -10,9 +10,10 @@
 
 ## 构建与部署
 
-- 先部署 [移动接口 v3](https://github.com/SwordInfra/swordlab-website/pull/340)。原有 v2 客户端继续只获取 PDF。v3 的书架版本范围独立，避免复用不含网页的快照。
+- 先部署 [公共设备和书架接口](https://github.com/SwordInfra/swordlab-website/pull/341)。登录、续期、登出和心跳使用 account 下的公共端点。书架与进度使用 library/list 和 progress/push。封面和文件从 pdf-metadata 和 pdf 读取。旧版 iOS 需重新安装新版才能联网。
+- 链接通过 library/push 提交一条变更。本地 PDF 使用同一账号的书架键，通过 PUT pdf/{key} 一次提交文件和记录。两种请求都设置 X-Orna-Create-Only，避免重复分享覆盖进度。
 - 在 Apple Developer 注册主应用 `dev.swordlab.orna` 和扩展 `dev.swordlab.orna.Share`。为两者启用同一 App Group `group.dev.swordlab.orna`，各自创建新的分发描述文件。主应用与扩展版本及构建号必须一致。
-- 分享扩展仅通过 App Group 钥匙串读取当前已验证的短期访问凭据。刷新令牌和进度队列由主应用独占。文件只从本地临时副本上传，直接请求移动接口，不向外部站点转发凭据。
+- 分享扩展仅通过 App Group 钥匙串读取当前已验证的短期访问凭据。刷新令牌和进度队列由主应用独占。文件只从本地临时副本上传，直接请求公共接口，不向外部站点转发凭据。
 - 分享前后的模拟器校验涵盖扩展嵌入、版本、链接分类、临时文件复制、重复项及不同账号隔离。系统分享菜单、App Group 签名和真实云端结果需用 TestFlight 在 iPhone 与 iPad 验收。
 
 ## 真机清单

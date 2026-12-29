@@ -106,7 +106,7 @@ extension ModelTests {
         server.pages[since100] = try page(100, delta: true)
         await model.start()
         await model.heartbeat()
-        check(server.paths == [first, "heartbeat"], "unchanged shelf still checks admission without another catalog read")
+        check(server.paths == [first, "account/heartbeat"], "unchanged shelf still checks admission without another catalog read")
         server.paths = []
         await model.refresh()
         check(server.paths == [since100] && model.books.count == 2, "unchanged pull-to-refresh retains the snapshot")
@@ -116,7 +116,7 @@ extension ModelTests {
         server.pages[since100] = try page(101, delta: true, hints: #"[{"key":"pos-book","revision":2}]"#)
         server.pages["library?key=book"] = try page(101, records: [row("book", page: 57, revision: 2)])
         await model.heartbeat()
-        check(server.paths == ["heartbeat", since100, "library?key=book"] && model.books.count == 2 &&
+        check(server.paths == ["account/heartbeat", since100, "library?key=book"] && model.books.count == 2 &&
               model.books.first(where: { $0.id == "book" })?.page == 57,
               "a progress-only delta looks up just the changed book")
 
@@ -146,7 +146,7 @@ extension ModelTests {
         server.shelfVersion = 104
         server.pages[first] = try page(104, cursor: 11, records: [row("other", page: 31, revision: 2)], plan: "plus")
         await model.heartbeat()
-        check(server.paths == ["heartbeat", first] && model.plan == "plus",
+        check(server.paths == ["account/heartbeat", first] && model.plan == "plus",
               "a permission change invalidates a matching checkpoint")
         await model.signOut()
     }
@@ -157,29 +157,29 @@ extension ModelTests {
         let server = Fixture(), model = server.model()
         let first = "library?after=0", since = "library?after=9&since=100"
         var snapshot = try page(100, records: [row("book")])
-        snapshot.shelfScope = "export"
+        snapshot.shelfScope = nil
         server.pages[first] = snapshot
         server.shelfVersion = 100
-        server.shelfScope = "library"
-        snapshot.shelfScope = "library"
-        server.pages[since + "&scope=export"] = snapshot
+        server.shelfScope = "library-web"
+        snapshot.shelfScope = "library-web"
+        server.pages[since] = snapshot
         await model.start()
         await model.heartbeat()
-        check(server.paths == [first, "heartbeat", since + "&scope=export"],
+        check(server.paths == [first, "account/heartbeat", since],
               "an equal number in a different version scope must still refresh the shelf")
 
         var delta = try page(101, delta: true, hints: #"[{"key":"pos-book","revision":2}]"#)
-        delta.shelfScope = "library"
-        server.pages[since + "&scope=library"] = delta
+        delta.shelfScope = "library-web"
+        server.pages[since + "&scope=library-web"] = delta
         let lookup = "library?key=book"
         var latest = try page(101, records: [row("book", page: 44, revision: 2)])
         latest.shelfScope = "export"
         server.pages[lookup] = latest
-        latest.shelfScope = "library"
+        latest.shelfScope = "library-web"
         server.pages[first] = latest
         server.paths = []
         await model.refresh()
-        check(server.paths == [since + "&scope=library", lookup, first],
+        check(server.paths == [since + "&scope=library-web", lookup, first],
               "a changed scope during a progress lookup requires a fresh snapshot")
         await model.signOut()
     }

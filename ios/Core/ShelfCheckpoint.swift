@@ -16,7 +16,7 @@ struct ShelfCheckpoint {
     init?(_ page: LibraryPage, books: [String: Book]) {
         guard let version = page.shelfVersion, let cursor = page.catalogCursor,
               version >= 0, cursor >= 0 else { return nil }
-        if let scope = page.shelfScope, !["library", "export", "library-web", "export-web"].contains(scope) { return nil }
+        if let scope = page.shelfScope, scope != "library-web" { return nil }
         self.scope = page.shelfScope
         self.version = version
         self.cursor = cursor
@@ -28,8 +28,8 @@ struct ShelfCheckpoint {
         positions = index
     }
 
-    var query: String {
-        "library?after=\(cursor)&since=\(version)" + (scope.map { "&scope=\($0)" } ?? "")
+    var query: ShelfQuery {
+        ShelfQuery(after: cursor, since: version, scope: scope)
     }
 
     /// The server ranks candidates by update time, which can tie. Accept

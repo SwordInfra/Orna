@@ -149,7 +149,7 @@ private struct ShareForm: View {
                 result = "已暂存，请打开 Orna 完成添加。"
             } else {
                 transferring = true
-                let receipt = try await MobileService().share(item, file: input.file, token: current.token,
+                let receipt = try await MobileService().share(item, file: input.file, user: current.owner.user, token: current.token,
                                                                reset: current.owner.reset)
                 try Task.checkCancellation()
                 result = receipt.status == "existing" ? "已在书架中" : "已添加到书架"

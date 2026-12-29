@@ -30,7 +30,7 @@ struct ShelfSnapshot {
     }
 
     static func save(_ first: LibraryPage, books: [String: Book], for auth: Credential) {
-        guard first.shelfScope == "library" || first.shelfScope == "library-web", let cursor = first.catalogCursor,
+        guard first.shelfScope == "library-web", let cursor = first.catalogCursor,
               first.storeOnlinePdfs != nil else { clear(); return }
         queue.async {
             let complete = LibraryPage(storeOnlinePdfs: first.storeOnlinePdfs, shelfVersion: first.shelfVersion,
@@ -73,7 +73,7 @@ struct ShelfSnapshot {
         guard let archive = try? PropertyListDecoder().decode(Archive.self, from: data),
               archive.schema == 1, archive.account == auth.user.id, archive.device == auth.deviceId else { return nil }
         let page = archive.page
-        guard page.resetVersion == auth.resetVersion, (page.shelfScope == "library" || page.shelfScope == "library-web"), !page.hasMore,
+        guard page.resetVersion == auth.resetVersion, page.shelfScope == "library-web", !page.hasMore,
               page.records.count == archive.count, page.storeOnlinePdfs != nil else { return nil }
         var books = [String: Book]()
         for book in page.books { books[book.id] = book }
