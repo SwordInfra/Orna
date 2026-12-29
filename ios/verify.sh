@@ -23,6 +23,21 @@ build=(-project ios/Orna.xcodeproj -scheme Orna -derivedDataPath "$work" CODE_SI
 check_bundle() {
   local file
   test -s "$1/Orna"
+  test -s "$1/PlugIns/OrnaShare.appex/OrnaShare"
+  python3 - "$1" <<'PY'
+from pathlib import Path
+import plistlib, sys
+root = Path(sys.argv[1])
+app = plistlib.loads((root / 'Info.plist').read_bytes())
+share = plistlib.loads((root / 'PlugIns/OrnaShare.appex/Info.plist').read_bytes())
+assert share['CFBundleIdentifier'] == app['CFBundleIdentifier'] + '.Share'
+for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
+    assert share[key] == app[key]
+extension = share['NSExtension']
+assert extension['NSExtensionPointIdentifier'] == 'com.apple.share-services'
+assert extension['NSExtensionPrincipalClass'] == 'OrnaShare.ShareViewController'
+assert 'com.adobe.pdf' in extension['NSExtensionAttributes']['NSExtensionActivationRule']
+PY
   for file in index.html reader.js mobile.css reader/view.css vendor/pdf.worker.mjs \
               vendor/cmaps/Adobe-GB1-UCS2.bcmap vendor/standard_fonts/FoxitSerif.pfb vendor/LICENSE; do
     test -s "$1/OrnaReader/$file" || { echo "Missing $1/OrnaReader/$file" >&2; return 1; }

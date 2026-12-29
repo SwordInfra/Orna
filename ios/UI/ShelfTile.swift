@@ -89,6 +89,8 @@ struct ShelfTile: View {
     private var trailingIcon: some View {
         if opening {
             ProgressView()
+        } else if book.webURL != nil {
+            Image(systemName: "arrow.up.right.square").foregroundStyle(OrnaStyle.purple)
         } else if book.unavailableReason != nil {
             Image(systemName: "lock").foregroundStyle(OrnaStyle.subtle)
         } else if let fraction = book.readFraction, let label = book.percentageText {

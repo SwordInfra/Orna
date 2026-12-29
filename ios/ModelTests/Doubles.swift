@@ -50,37 +50,34 @@ import Foundation
 
     func call<T: Decodable>(_ path: String, token: String? = nil, version: Int? = nil,
                             body: Data? = nil) async throws -> T {
-        server.paths.append(path)
+        let fixturePath: String
+        if path == "library/list" {
+            let query = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
+            precondition(query["view"] as? String == "shelf")
+            if let key = query["key"] as? String {
+                fixturePath = "library?key=\(key)"
+            } else {
+                var label = "library?after=\(query["after"] as! Int)"
+                if let since = query["since"] as? Int { label += "&since=\(since)" }
+                if let scope = query["scope"] as? String { label += "&scope=\(scope)" }
+                fixturePath = label
+            }
+        } else { fixturePath = path }
+        server.paths.append(fixturePath)
         if server.offline { throw URLError(.timedOut) }
         if token == "expired" { throw ServiceError("sign_in_required") }
         switch path {
-        case "session":
+        case "account/token":
             if let code = server.loginError { throw ServiceError(code) }
             return server.token("new", "newRefresh", user: server.loginUser) as! T
-        case "refresh":
+        case "account/refresh":
             if let code = server.rotationError { throw ServiceError(code) }
             let proposal = try Wire.decode(Rotation.self, body!)
             precondition(Vault.saved?.rotation?.nextRefreshToken == proposal.nextRefreshToken)
             precondition(Vault.saved?.credential.refreshToken == proposal.refreshToken)
             server.rotations.append(proposal)
             return server.token(proposal.nextAccessToken, proposal.nextRefreshToken) as! T
-        case "progress":
-            let change = try Wire.decode(Change.self, body!)
-            server.writes.append(change)
-            let callback = server.beforeWrite
-            server.beforeWrite = nil
-            await callback?()
-            if let code = server.writeError {
-                server.writeError = nil
-                throw ServiceError(code)
-            }
-            if server.failWrites { throw URLError(.timedOut) }
-            server.row.page = change.page
-            server.row.operationAt = change.operationAt
-            server.row.revision += 1
-            return ProgressResult(status: "applied", record: Position(page: change.page, revision: server.row.revision,
-                                                                      operationAt: change.operationAt)) as! T
-        case "heartbeat":
+        case "account/heartbeat":
             if let code = server.admissionError { throw ServiceError(code) }
             var grant = try Wire.decode(Admission.self, Data("""
             {"plan":"\(server.plan)","reset_version":1,"sync_local_pdfs":\(server.syncLocal),
@@ -90,11 +87,11 @@ import Foundation
             grant.shelfScope = server.shelfScope
             return grant as! T
         default:
-            precondition(path.hasPrefix("library?"))
+            precondition(path == "library/list")
             if server.shelfDelay > 0 { try await Task.sleep(for: .milliseconds(server.shelfDelay)) }
             if let code = server.admissionError { throw ServiceError(code) }
             server.fetchedDuringRotation = server.expireAll
-            let snapshot = server.pages[path] ?? LibraryPage(
+            let snapshot = server.pages[fixturePath] ?? LibraryPage(
                 storeOnlinePdfs: server.storeOnline, records: [server.row], nextCursor: 1, hasMore: false,
                 plan: server.plan, onlinePdfPreference: server.cloudFirst ? "cloud" : "source",
                 syncLocalPdfs: server.syncLocal, resetVersion: server.resetVersion
@@ -106,6 +103,25 @@ import Foundation
         }
     }
 
+    func sendPage(_ change: Change, progressKey: String?, auth: Credential) async throws -> ProgressResult {
+        server.paths.append("progress/push")
+        if server.offline { throw URLError(.timedOut) }
+        if auth.accessToken == "expired" { throw ServiceError("sign_in_required") }
+        server.writes.append(change)
+        let callback = server.beforeWrite
+        server.beforeWrite = nil
+        await callback?()
+        if let code = server.writeError {
+            server.writeError = nil
+            throw ServiceError(code)
+        }
+        if server.failWrites { throw URLError(.timedOut) }
+        server.row.page = change.page
+        server.row.operationAt = change.operationAt
+        server.row.revision += 1
+        return ProgressResult(status: "applied", record: Position(page: change.page, revision: server.row.revision,
+                                                                  operationAt: change.operationAt))
+    }
     func revoke(_ refresh: String) async { server.revoked.append(refresh) }
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         server.coverReads += 1

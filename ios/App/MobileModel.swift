@@ -53,6 +53,10 @@ final class MobileModel: ObservableObject {
     @Published private(set) var starting = true
     @Published private(set) var shielded = false
 
+    #if os(iOS)
+    private var importingShare = false
+    private var publishedShare: ShareAccess?
+    #endif
     private var session: SavedSession?
     private var service = MobileService()
     private let pdfCache = PDFCache()
@@ -98,6 +102,9 @@ final class MobileModel: ObservableObject {
         try? FileManager.default.removeItem(at: dir)
         await retrySavedSession()
         starting = false
+        #if os(iOS)
+        await finishPendingShare()
+        #endif
     }
 
     func retrySavedSession() async {
@@ -105,7 +112,12 @@ final class MobileModel: ObservableObject {
         if session == nil {
             do {
                 session = try Vault.load()
-                if session == nil { pdfCache.clear() }
+                if session == nil {
+                    pdfCache.clear()
+                    #if os(iOS)
+                    ShareAccess.clear()
+                    #endif
+                }
                 hasSavedSession = session != nil
                 updateSyncStatus()
                 if session == nil { ShelfSnapshot.clear() }
@@ -130,9 +142,9 @@ final class MobileModel: ObservableObject {
         errorMessage = nil
         accessDenied = false
         do {
-            let body = ["email":email, "password":password,
+            let body = ["client_id": Wire.clientId, "grant_type": "password", "email": email, "password": password,
                         "platform":UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"]
-            let credential: Credential = try await client.call("session", body: Wire.encode(body))
+            let credential: Credential = try await client.call("account/token", body: Wire.encode(body))
             guard generation == epoch else {
                 await client.revoke(credential.refreshToken)
                 return
@@ -171,6 +183,10 @@ final class MobileModel: ObservableObject {
     }
 
     private func lock(keepingSession: Bool = false) {
+        #if os(iOS)
+        publishedShare = nil
+        ShareAccess.clear()
+        #endif
         pdfCache.clear()
         epoch = UUID()
         expiry?.cancel()
@@ -255,7 +271,10 @@ final class MobileModel: ObservableObject {
                 let proposal = current.rotation ?? Rotation.propose(current.credential)
                 session?.rotation = proposal
                 try persist()
-                let next: Credential = try await service.call("refresh", body: Wire.encode(proposal))
+                let next: Credential = try await service.call("account/refresh", body: Wire.encode([
+                    "client_id": Wire.clientId, "refresh_token": proposal.refreshToken,
+                    "next_access_token": proposal.nextAccessToken, "next_refresh_token": proposal.nextRefreshToken
+                ]))
                 guard generation == epoch else { throw CancellationError() }
                 guard next.deviceId == saved.credential.deviceId, next.user.id == saved.credential.user.id,
                       next.resetVersion == saved.credential.resetVersion else { throw ServiceError("reading_reset_required") }
@@ -314,6 +333,15 @@ final class MobileModel: ObservableObject {
         guard reset == auth.resetVersion else { throw ServiceError("reading_reset_required") }
         guard version == accessVersion else { throw CancellationError() }
         try updateAccess(incoming)
+        #if os(iOS)
+        if session?.credential.accessToken == auth.accessToken {
+            let grant = ShareAccess(auth, plan: incoming.plan, syncLocal: incoming.syncLocal)
+            if publishedShare != grant {
+                grant.publish()
+                publishedShare = ShareAccess.load()
+            }
+        }
+        #endif
         renewLease()
     }
 
@@ -363,10 +391,11 @@ final class MobileModel: ObservableObject {
         try persist()
     }
 
-    private func libraryPage(_ path: String, _ generation: UUID) async throws -> LibraryPage {
+    private func libraryPage(_ query: ShelfQuery, _ generation: UUID) async throws -> LibraryPage {
         try await authorized(generation) { auth in
             let version = accessVersion
-            let page: LibraryPage = try await service.call(path, token: auth.accessToken)
+            let page: LibraryPage = try await service.call("library/list", token: auth.accessToken,
+                version: auth.resetVersion, body: Wire.encode(query))
             try validate(page, auth, generation, version)
             return page
         }
@@ -382,7 +411,7 @@ final class MobileModel: ObservableObject {
         for (id, revision) in lookups {
             guard let old = results[id] else { return nil }
             if old.row.revision == revision { continue }
-            let latest = try await libraryPage("library?key=\(id)", generation)
+            let latest = try await libraryPage(.init(key: id), generation)
             guard version == accessVersion, latest.shelfVersion == page.shelfVersion,
                   latest.shelfScope == page.shelfScope,
                   let book = latest.books.first, book.id == id, book.createdAt == old.createdAt,
@@ -398,7 +427,7 @@ final class MobileModel: ObservableObject {
         guard generation == epoch else { throw CancellationError() }
         let base = checkpoint ?? cached?.checkpoint
         let version = accessVersion
-        var page = try await libraryPage(base?.query ?? "library?after=0", generation)
+        var page = try await libraryPage(base?.query ?? .init(after: 0), generation)
         if let base, page.delta != false {
             // Disk rows stay private until this request verifies the live
             // account, permissions, scope and every revision since the save.
@@ -408,7 +437,7 @@ final class MobileModel: ObservableObject {
             }
             // Legacy servers may return an ordinary page at the old cursor.
             if cached != nil { ShelfSnapshot.clear() }
-            page = try await libraryPage("library?after=0", generation)
+            page = try await libraryPage(.init(after: 0), generation)
         }
         let snapshot = accessVersion
         var first = page
@@ -423,10 +452,10 @@ final class MobileModel: ObservableObject {
             guard page.nextCursor > cursor else { throw ServiceError("invalid_cursor") }
             if user == nil && cursor == 0 && foreground {
                 // Opening one verified row is safe. Only a complete catalog may reconcile the queue.
-                initialPreview = Array(page.books.sorted(by: Book.recent).prefix(6))
+                initialPreview = Array(page.books.filter { !$0.isWeb }.sorted(by: Book.recent).prefix(6))
             }
             cursor = page.nextCursor
-            page = try await libraryPage("library?after=\(cursor)", generation)
+            page = try await libraryPage(.init(after: cursor), generation)
         }
     }
 
@@ -529,7 +558,7 @@ final class MobileModel: ObservableObject {
     }
 
     func open(_ book: Book, preferredSource: Book.Source? = nil) async {
-        guard !shielded, foreground, openingID == nil, document == nil else { return }
+        guard !book.isWeb, !shielded, foreground, openingID == nil, document == nil else { return }
         if user == nil {
             guard busy, initialPreview.contains(where: { $0.canResume(book) }) else { return }
         } else {
@@ -599,7 +628,7 @@ final class MobileModel: ObservableObject {
                 await sender?.value
             }
             try Task.checkCancellation()
-            let page = try await libraryPage("library?key=\(book.id)", generation)
+            let page = try await libraryPage(.init(key: book.id), generation)
             try Task.checkCancellation()
             guard generation == epoch else { return }
             if user == nil {
@@ -732,7 +761,7 @@ final class MobileModel: ObservableObject {
             books[index] = book.retainingDetails(from: books[index])
             try persist()
         }
-        let page = try await libraryPage("library?key=\(book.id)", generation)
+        let page = try await libraryPage(.init(key: book.id), generation)
         guard generation == epoch else { return }
         let latest = page.books.first { $0.canResume(book) }
         if latest == nil || latest?.row.fileVersion != book.row.fileVersion {
@@ -760,8 +789,7 @@ final class MobileModel: ObservableObject {
                         guard session?.pending.entries[change.key]?.mutationId == change.mutationId else {
                             throw CancellationError()
                         }
-                        return try await service.call("progress", token: auth.accessToken,
-                            version: auth.resetVersion, body: Wire.encode(change))
+                        return try await service.sendPage(change, progressKey: confirmed[change.key]?.row.progressKey, auth: auth)
                     }
                     guard generation == epoch, let remote = response.record,
                           ["applied", "conflict"].contains(response.status),
@@ -830,7 +858,46 @@ final class MobileModel: ObservableObject {
     func resume() async {
         foreground = true
         await heartbeat()
+        #if os(iOS)
+        await finishPendingShare()
+        #endif
     }
+
+    #if os(iOS)
+    /// A refresh token never leaves the app. Finish a deferred share only after
+    /// the original owner and reset generation have passed a live admission.
+    func finishPendingShare() async {
+        guard !importingShare, foreground, !shielded, user != nil, let auth = session?.credential,
+              let inbox = ShareAccess.inbox,
+              let entry = try? inbox.next(for: ShareOwner(auth)) else { return }
+        let generation = epoch
+        importingShare = true
+        defer { importingShare = false }
+        do {
+            let _: ShareReceipt = try await authorized(generation) { current in
+                guard ShareOwner(current) == entry.owner, foreground, !shielded else { throw CancellationError() }
+                return try await service.share(entry.item, file: inbox.file(for: entry),
+                                               user: current.user.id, token: current.accessToken, reset: current.resetVersion)
+            }
+            guard generation == epoch else { return }
+            inbox.remove(entry)
+            await refresh()
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == epoch else { return }
+            if let issue = error as? ServiceError {
+                if issue.blocked { fail(issue, generation); return }
+                if !["mobile_unavailable", "pdf_storage_unavailable", "rate_limited", "not_found"].contains(issue.error) {
+                    inbox.remove(entry)
+                    errorMessage = issue.shareMessage
+                    return
+                }
+            }
+            errorMessage = "分享尚未同步。请检查网络，再下拉刷新书架。"
+        }
+    }
+    #endif
 
     func heartbeat() async {
         guard foreground, !checking else { return }
@@ -843,7 +910,7 @@ final class MobileModel: ObservableObject {
         defer { if generation == epoch { checking = false } }
         do {
             if let active = document {
-                let page = try await libraryPage("library?key=\(active.book.id)", generation)
+                let page = try await libraryPage(.init(key: active.book.id), generation)
                 guard generation == epoch else { return }
                 if document?.file == active.file {
                     let latest = page.books.first { $0.canResume(active.book) }
@@ -865,7 +932,8 @@ final class MobileModel: ObservableObject {
             } else {
                 let (auth, version, grant) = try await authorized(generation) { auth in
                     let version = accessVersion
-                    let grant: Admission = try await service.call("heartbeat", token: auth.accessToken)
+                    let grant: Admission = try await service.call("account/heartbeat", token: auth.accessToken,
+                        version: auth.resetVersion, body: Wire.encode(["view": "shelf"]))
                     return (auth, version, grant)
                 }
                 let changed = LibraryAccess(plan: grant.plan, syncLocal: grant.syncLocalPdfs,

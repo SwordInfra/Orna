@@ -14,15 +14,15 @@ final class ShelfCheckpointTests: XCTestCase {
     func testShelfVersionsCannotCrossScopesEvenWhenEqual() throws {
         let legacy = try page(0)
         var current = legacy
-        current.shelfScope = "library"
+        current.shelfScope = "library-web"
         let checkpoint = try XCTUnwrap(ShelfCheckpoint(current, books: [:]))
-        XCTAssertEqual(checkpoint.query, "library?after=9&since=100&scope=library")
+        XCTAssertEqual(checkpoint.query, ShelfQuery(after: 9, since: 100, scope: "library-web"))
         XCTAssertEqual(checkpoint.lookups(for: current), [:])
         XCTAssertNil(checkpoint.lookups(for: legacy))
         XCTAssertNil(ShelfCheckpoint(legacy, books: [:])?.lookups(for: current))
         current.shelfScope = "export"
         XCTAssertNil(checkpoint.lookups(for: current))
-        XCTAssertEqual(ShelfCheckpoint(current, books: [:])?.query, "library?after=9&since=100&scope=export")
+        XCTAssertNil(ShelfCheckpoint(current, books: [:]))
         current.shelfScope = "other"
         XCTAssertNil(ShelfCheckpoint(current, books: [:]))
     }
@@ -33,7 +33,7 @@ final class ShelfCheckpointTests: XCTestCase {
                              page: 57, pageCount: 71, operationAt: 1, stored: false, cover: false)
         let book = Book(row, plan: "plus", syncLocal: false, cloudFirst: false)
         let checkpoint = try XCTUnwrap(ShelfCheckpoint(try page(0), books: ["book": book]))
-        XCTAssertEqual(checkpoint.query, "library?after=9&since=100")
+        XCTAssertEqual(checkpoint.query, ShelfQuery(after: 9, since: 100))
         XCTAssertEqual(try checkpoint.lookups(for: page(0)), [:])
         XCTAssertEqual(try checkpoint.lookups(for: page(1, catalog: 1)), [:])
         let repeated = #"[{"key":"opaque","revision":5}]"#
