@@ -117,13 +117,13 @@ extension ModelTests {
             let end = min(start+80, count)
             server.pages["library?after=\(start)"] = shelfPage(Array(rows[start..<end]), total: count, next: end)
         }
-        let since = "library?after=\(count)&since=100&scope=library"
+        let since = "library?after=\(count)&since=100&scope=library-web"
         server.pages[since] = shelfPage([], total: count, delta: true)
         return (since, rows)
     }
 
     private static func shelfPage(_ rows: [LibraryRow], total: Int, next: Int? = nil, delta: Bool = false) -> LibraryPage {
-        LibraryPage(storeOnlinePdfs: true, shelfVersion: 100, shelfScope: "library", removedKeys: [],
+        LibraryPage(storeOnlinePdfs: true, shelfVersion: 100, shelfScope: "library-web", removedKeys: [],
                     catalogCursor: total, delta: delta, catalogChanges: 0, progressHints: [],
                     records: rows, nextCursor: next ?? total, hasMore: (next ?? total) < total,
                     plan: "pro", onlinePdfPreference: "cloud", syncLocalPdfs: true, resetVersion: 1)

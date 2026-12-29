@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -59,7 +62,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class MobileService {
-    private static let prefix = "https://swordlab.dev/api/orna/v1/mobile/"
+    private static let prefix = "https://swordlab.dev/api/orna/v1/"
     private let api: URLSession
     init(configuration: URLSessionConfiguration = MobileService.isolated()) {
         api = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
@@ -84,7 +87,6 @@ final class MobileService {
         }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         r.httpShouldHandleCookies = false
-        r.setValue("2", forHTTPHeaderField: "X-Orna-Mobile-Version")
         if let token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let version { r.setValue(String(version), forHTTPHeaderField: "X-Orna-Reset-Version") }
         if let created { r.setValue(String(created), forHTTPHeaderField: "X-Orna-Record-Created-At") }
@@ -114,11 +116,108 @@ final class MobileService {
         try verify(response, data: data)
         return try Wire.decode(T.self, data)
     }
+    static func localKey(file: URL, user: String) throws -> String {
+        #if canImport(CryptoKit)
+        try SharedItem.validatePDF(file)
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var digest = SHA256(), total = 0
+        while let part = try handle.read(upToCount: 128 * 1024), !part.isEmpty {
+            try Task.checkCancellation()
+            total += part.count
+            guard total <= SharedItem.maxBytes else { throw ServiceError("pdf_too_large") }
+            digest.update(data: part)
+        }
+        var bytes = Array(digest.finalize().prefix(16))
+        bytes[6] = (bytes[6] & 15) | 64
+        bytes[8] = (bytes[8] & 63) | 128
+        let id = bytes.enumerated().map { index, byte in
+            ([4, 6, 8, 10].contains(index) ? "-" : "") + String(format: "%02x", byte)
+        }.joined()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let identity = try encoder.encode(["orna-library-v1", user, "local_pdf", id])
+        return Data(SHA256.hash(data: identity)).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        #else
+        throw ServiceError("share_unavailable")
+        #endif
+    }
+
+    static func shareRequest(_ item: SharedItem, token: String, reset: Int, localKey: String? = nil) throws -> URLRequest {
+        var request: URLRequest
+        if item.source == .local {
+            guard let key = localKey, key.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+            else { throw ServiceError("invalid_pdf") }
+            request = try Self.request("pdf/\(key)", token: token, version: reset, created: item.sharedAt)
+            request.httpMethod = "PUT"
+            request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
+            let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            request.setValue(item.title.addingPercentEncoding(withAllowedCharacters: allowed), forHTTPHeaderField: "X-Orna-Title")
+        } else {
+            guard let raw = item.url, let url = SharedItem.link(raw) else { throw ServiceError("invalid_link") }
+            let link = try SharedItem.online(url, title: item.title, pdf: item.source == .online, at: item.sharedAt)
+            guard let address = link.url else { throw ServiceError("invalid_link") }
+            let payload: [String: Any] = ["kind": "record", "source": link.source.rawValue,
+                "url": address, "title": link.title, "created_at": link.sharedAt, "reading_status": "unread",
+                "category_id": NSNull(), "local_id": NSNull(), "content_hash": NSNull()]
+            let change: [String: Any] = ["payload": payload, "mutation_id": UUID().uuidString.lowercased(), "base_revision": 0]
+            let body = try JSONSerialization.data(withJSONObject: ["changes": [change]])
+            request = try Self.request("library/push", token: token, version: reset, body: body)
+        }
+        request.setValue("1", forHTTPHeaderField: "X-Orna-Create-Only")
+        return request
+    }
+
+    func share(_ item: SharedItem, file: URL?, user: String, token: String, reset: Int) async throws -> ShareReceipt {
+        if item.source == .local {
+            guard let file else { throw ServiceError("invalid_pdf") }
+            let key = try Self.localKey(file: file, user: user)
+            // Recheck the live plan before any private file bytes leave the device.
+            let grant: Admission = try await call("account/heartbeat", token: token, version: reset,
+                                                  body: Wire.encode(["view": "shelf"]))
+            guard grant.resetVersion == reset else { throw ServiceError("reading_reset_required") }
+            try item.checkFileAccess(plan: grant.plan, sync: grant.syncLocalPdfs)
+            let request = try Self.shareRequest(item, token: token, reset: reset, localKey: key)
+            try Task.checkCancellation()
+            let (data, response) = try await api.upload(for: request, fromFile: file)
+            try verify(response, data: data)
+            struct Upload: Decodable { let status, key: String; let created: Bool }
+            let result = try Wire.decode(Upload.self, data)
+            guard result.status == "stored", result.key == key else { throw ServiceError("invalid_request") }
+            return ShareReceipt(status: result.created ? "added" : "existing", key: key, source: item.source)
+        }
+        let request = try Self.shareRequest(item, token: token, reset: reset)
+        let (data, response) = try await api.data(for: request)
+        try verify(response, data: data)
+        struct Push: Decodable {
+            struct Result: Decodable { let status, key: String }
+            let results: [Result]
+        }
+        let results = try Wire.decode(Push.self, data).results
+        guard results.count == 1, let result = results.first, !result.key.isEmpty else { throw ServiceError("invalid_request") }
+        if result.status == "quota" { throw ServiceError("record_quota_exceeded") }
+        guard ["applied", "conflict"].contains(result.status) else { throw ServiceError("invalid_request") }
+        return ShareReceipt(status: result.status == "applied" ? "added" : "existing", key: result.key, source: item.source)
+    }
+
+    func sendPage(_ change: Change, progressKey: String?, auth: Credential) async throws -> ProgressResult {
+        guard let key = progressKey else { throw ServiceError("record_unavailable") }
+        let write = ProgressWrite(key: key, deviceId: auth.deviceId, change: change)
+        let reply: ProgressReply = try await call("progress/push", token: auth.accessToken,
+            version: auth.resetVersion, body: Wire.encode(["changes": [write]]))
+        guard reply.results.count == 1, let result = reply.results.first, result.key == key else {
+            throw ServiceError("invalid_request")
+        }
+        return ProgressResult(status: result.status, record: result.record)
+    }
+
     func revoke(_ refresh: String) async {
-        let _: [String: Bool]? = try? await call("logout", body: Wire.encode(["refresh_token":refresh]))
+        let _: [String: Bool]? = try? await call("account/logout", body: Wire.encode(["client_id":Wire.clientId, "refresh_token":refresh]))
     }
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
-        let req = try Self.request("pdf/\(book.id)/cover", token: session.accessToken,
+        let req = try Self.request("pdf-metadata/\(book.id)/cover", token: session.accessToken,
                                    version: session.resetVersion, created: book.createdAt)
         let (data, response) = try await api.data(for: req)
         try verify(response, data: data)

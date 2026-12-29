@@ -1,6 +1,7 @@
 import Foundation
 
 enum Wire {
+    static let clientId = "orna-ios-v1"
     static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
@@ -35,6 +36,14 @@ struct Admission: Decodable {
     let plan: String
     let resetVersion: Int
 }
+struct ShelfQuery: Encodable, Equatable {
+    let view = "shelf"
+    var after: Int? = nil
+    var since: Int? = nil
+    var scope: String? = nil
+    var key: String? = nil
+}
+
 struct LibraryPage: Codable {
     var storeOnlinePdfs: Bool? = nil
     var shelfVersion: Int? = nil
@@ -51,7 +60,7 @@ struct LibraryPage: Codable {
     let syncLocalPdfs: Bool
     let resetVersion: Int
     var books: [Book] {
-        records.filter { ["online_pdf", "local_pdf"].contains($0.source) }.map {
+        records.filter { ["online_pdf", "local_pdf", "web"].contains($0.source) }.map {
             Book($0, plan: plan, syncLocal: syncLocalPdfs, cloudFirst: onlinePdfPreference == "cloud")
         }
     }
@@ -144,7 +153,10 @@ struct Book: Identifiable, Hashable {
     var createdAt: Int { row.createdAt }
     var local: Bool { row.source == "local_pdf" }
     var hasCover: Bool { row.cover }
+    var isWeb: Bool { row.source == "web" }
+    var webURL: URL? { isWeb ? row.url.flatMap(SharedItem.link) : nil }
     var unavailableReason: String? {
+        if isWeb { return webURL == nil ? "网页链接不可用" : nil }
         if let sourceFailure { return sourceFailure.title }
         if local {
             if plan != "pro" { return "仅原设备可读" }
@@ -154,6 +166,7 @@ struct Book: Identifiable, Hashable {
         return sources.isEmpty ? "原链接不可用" : nil
     }
     var sources: [Source] {
+        if isWeb { return [] }
         if local { return plan == "pro" && syncLocal && row.stored ? [.cloud] : [] }
         var list: [Source] = row.stored ? [.cloud] : []
         if let address = row.url, let url = URL(string: address),
@@ -176,8 +189,8 @@ struct Book: Identifiable, Hashable {
 
     // The model keeps books in recent-first order regardless of the visible sort.
     static func resumeCandidate(in books: [Book]) -> Book? {
-        books.first { ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
-            ?? books.first { $0.unavailableReason == nil }
+        books.first { !$0.isWeb && ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
+            ?? books.first { !$0.isWeb && $0.unavailableReason == nil }
     }
 
     var alternateSource: Source? {
@@ -219,6 +232,30 @@ struct ProgressResult: Decodable {
     let status: String
     let record: Position?
 }
+struct ProgressWrite: Encodable {
+    let key, recordKey, deviceId, mutationId: String
+    let createdAt, page, operationAt, baseRevision: Int
+
+    init(key: String, deviceId: String, change: Change) {
+        self.key = key
+        self.deviceId = deviceId
+        recordKey = change.key
+        mutationId = change.mutationId
+        createdAt = change.createdAt
+        page = change.page
+        operationAt = change.operationAt
+        baseRevision = change.baseRevision
+    }
+}
+
+struct ProgressReply: Decodable {
+    struct Result: Decodable {
+        let key, status: String
+        let record: Position?
+    }
+    let results: [Result]
+}
+
 struct Change: Codable, Equatable {
     let key: String
     let createdAt, page, operationAt: Int
