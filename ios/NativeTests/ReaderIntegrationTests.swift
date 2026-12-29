@@ -130,6 +130,11 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
         XCTAssertEqual(pageCount, 3)
+        let paint = try await web.evaluateJavaScript("performance.getEntriesByName('orna.reader.firstPaint')[0].duration")
+        let milliseconds = try XCTUnwrap(paint as? NSNumber)
+        XCTAssertGreaterThan(milliseconds.doubleValue, 0)
+        print("Orna Reader navigation to first canvas (ms): \(milliseconds)")
+        for _ in 0..<100 where author == nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(author, "Orna QA")
         let renderedTitle = try await web.evaluateJavaScript("document.getElementById('reader-title').textContent")
         XCTAssertEqual(renderedTitle as? String, title)

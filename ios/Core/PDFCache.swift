@@ -9,6 +9,7 @@ struct PDFCopy {
     static let maxBytes = 128 * 1024 * 1024
     let file: URL
     let checksum: Data?
+    var restoredFrom: URL? = nil
 
     static func checksum(of file: URL) -> Data? {
         guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
@@ -41,7 +42,9 @@ struct PDFCandidate {
             #if os(iOS)
             try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
             #endif
-            if PDFCopy.checksum(of: target) == checksum { return PDFCopy(file: target, checksum: checksum) }
+            if PDFCopy.checksum(of: target) == checksum {
+                return PDFCopy(file: target, checksum: checksum, restoredFrom: file)
+            }
         } catch {}
         try? fm.removeItem(at: target)
         return nil
@@ -117,6 +120,18 @@ final class PDFCache {
         guard let key = Key(book, auth), let checksum = copy.checksum,
               let bytes = try? copy.file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               maxCount > 0, bytes > 0, bytes <= maxBytes else { invalidate(book); return }
+        // A hit already has its own verified reading copy. Only update the
+        // eviction order. A fresh download must still replace a corrupt entry.
+        if let source = copy.restoredFrom,
+           let index = entries.firstIndex(where: { $0.key == key && url($0) == source }) {
+            if index != entries.count - 1 {
+                var next = entries
+                let hit = next.remove(at: index)
+                next.append(hit)
+                replace(with: next)
+            }
+            return
+        }
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             let entry = Entry(key: key, id: UUID(), bytes: bytes, checksum: checksum)
@@ -151,8 +166,8 @@ final class PDFCache {
     }
 
     private func replace(with next: [Entry]) {
+        guard !entries.elementsEqual(next, by: { $0.id == $1.id }) else { return }
         let live = Set(next.map(\.id))
-        guard entries.contains(where: { !live.contains($0.id) }) || entries.count != next.count else { return }
         var options: Data.WritingOptions = [.atomic]
         #if os(iOS)
         options.insert(.completeFileProtection)

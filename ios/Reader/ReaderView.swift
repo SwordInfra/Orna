@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import ImageIO
 import UniformTypeIdentifiers
+import OSLog
 
 /// The app owns authorization and download. WebKit only sees an opaque, local
 /// resource for the already authorized file and this build's Orna Reader assets.
@@ -18,6 +19,7 @@ struct ReaderView: UIViewRepresentable {
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
+    var timing: (start: TimeInterval, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
     // then verify the dimensions of the actual decoded JPEG.
@@ -90,6 +92,8 @@ struct ReaderView: UIViewRepresentable {
         private var closed = false
         private var total = 0
         private var failed = false
+        private var bridgeAt: TimeInterval?
+        private var receivedAuthor = false
         private var receivedThumbnail = false
         private var handshake: Task<Void, Never>?
         private var bridgeTimeout: Duration?
@@ -159,6 +163,7 @@ struct ReaderView: UIViewRepresentable {
                   let body = message.body as? [String: Any] else { return (nil, "inactive") }
             switch body["type"] as? String {
             case "open":
+                bridgeAt = ProcessInfo.processInfo.systemUptime
                 cancelHandshake()
                 let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
@@ -177,7 +182,22 @@ struct ReaderView: UIViewRepresentable {
                 guard let count = body["pages"] as? Int, (1...20_000).contains(count),
                       !waitingForOpen, !failed, total == 0 else { return (nil, "invalid document") }
                 total = count
-                reader.onMetadata((body["author"] as? String).map { String($0.prefix(200)) }, count)
+                reader.onMetadata(nil, count)
+            case "painted":
+                guard total > 0, let bridgeAt else { return (nil, "invalid paint") }
+                self.bridgeAt = nil
+                // Fixed source labels only. Never log a title, URL, book or account ID.
+                if let timing = reader.timing {
+                    let bridgeMS = Int((bridgeAt - timing.start) * 1000)
+                    let paintMS = Int((ProcessInfo.processInfo.systemUptime - timing.start) * 1000)
+                    let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
+                    log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
+                }
+            case "author":
+                guard total > 0, !receivedAuthor, let name = body["name"] as? String,
+                      !name.isEmpty, name.count <= 200 else { return (nil, "invalid author") }
+                receivedAuthor = true
+                reader.onMetadata(name, total)
             case "thumbnail":
                 guard reader.needsThumbnail, total > 0, !receivedThumbnail,
                       let encoded = body["jpeg"] as? String,

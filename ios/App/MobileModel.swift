@@ -6,7 +6,11 @@ struct ReadingDocument: Identifiable {
     var file: URL { copy.file }
     let book: Book
     let source: Book.Source
+    let startedAt: TimeInterval
     var id: URL { file }
+    var timing: (start: TimeInterval, source: String) {
+        (startedAt, source == .cloud ? (copy.restoredFrom == nil ? "cloud" : "cache") : "origin")
+    }
 }
 
 private struct LibraryAccess: Equatable {
@@ -531,9 +535,12 @@ final class MobileModel: ObservableObject {
         } else {
             guard !busy, confirmed[book.id]?.createdAt == book.createdAt else { return }
         }
+        let startedAt = ProcessInfo.processInfo.systemUptime
         openingID = book.id
         let generation = epoch
-        let task = Task { await performOpen(book, preferredSource: preferredSource, generation: generation) }
+        let task = Task {
+            await performOpen(book, preferredSource: preferredSource, generation: generation, startedAt: startedAt)
+        }
         opening = task
         await withTaskCancellationHandler {
             await task.value
@@ -583,9 +590,14 @@ final class MobileModel: ObservableObject {
         return current
     }
 
-    private func performOpen(_ book: Book, preferredSource: Book.Source?, generation: UUID) async {
+    private func performOpen(_ book: Book, preferredSource: Book.Source?, generation: UUID,
+                             startedAt: TimeInterval) async {
         do {
-            await sender?.value
+            // A pending write or rejection for this book can affect its opening
+            // position. Other books need not delay the live access check.
+            if session?.pending.entries[book.id] != nil || session?.hasFailure(for: book.id) == true {
+                await sender?.value
+            }
             try Task.checkCancellation()
             let page = try await libraryPage("library?key=\(book.id)", generation)
             try Task.checkCancellation()
@@ -639,7 +651,7 @@ final class MobileModel: ObservableObject {
                         return
                     }
                     books[index].sourceFailure = nil
-                    document = ReadingDocument(copy: copy, book: books[index], source: source)
+                    document = ReadingDocument(copy: copy, book: books[index], source: source, startedAt: startedAt)
                     return
                 } catch let error as ServiceError where error.blocked || error.error == "record_unavailable" {
                     if generation == epoch { pdfCache.invalidate(book) }
