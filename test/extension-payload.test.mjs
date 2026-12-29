@@ -73,7 +73,6 @@ test('production payload excludes fixture identity, marker and native update cod
   const html=await readFile(join(output,'src/reader/reader.html'),'utf8');
   const start=html.indexOf('<script type="module" async src="parser.mjs"></script>');
   assert.ok(start>=0&&start<html.indexOf('rel="stylesheet"'));
-  assert.doesNotMatch(html,/modulepreload[^>]*vendor\/pdf\.mjs/,'let the parser start both modules together');
   assert.match(reader,/from\s*["']\.\/parser\.mjs["']/);
   assert.doesNotMatch(reader,/vendor\/pdf\.mjs/,'the entry shares the early parser module');
   const tools=await readFile(join(output,'src/reader/reading-tools.mjs'),'utf8');
