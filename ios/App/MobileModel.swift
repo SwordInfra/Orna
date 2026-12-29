@@ -6,9 +6,9 @@ struct ReadingDocument: Identifiable {
     var file: URL { copy.file }
     let book: Book
     let source: Book.Source
-    let startedAt: TimeInterval
+    let startedAt: ContinuousClock.Instant
     var id: URL { file }
-    var timing: (start: TimeInterval, source: String) {
+    var timing: (start: ContinuousClock.Instant, source: String) {
         (startedAt, source == .cloud ? (copy.restoredFrom == nil ? "cloud" : "cache") : "origin")
     }
 }
@@ -535,7 +535,7 @@ final class MobileModel: ObservableObject {
         } else {
             guard !busy, confirmed[book.id]?.createdAt == book.createdAt else { return }
         }
-        let startedAt = ProcessInfo.processInfo.systemUptime
+        let startedAt = ContinuousClock.now
         openingID = book.id
         let generation = epoch
         let task = Task {
@@ -591,7 +591,7 @@ final class MobileModel: ObservableObject {
     }
 
     private func performOpen(_ book: Book, preferredSource: Book.Source?, generation: UUID,
-                             startedAt: TimeInterval) async {
+                             startedAt: ContinuousClock.Instant) async {
         do {
             // A pending write or rejection for this book can affect its opening
             // position. Other books need not delay the live access check.

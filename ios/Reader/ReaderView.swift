@@ -19,7 +19,7 @@ struct ReaderView: UIViewRepresentable {
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
-    var timing: (start: TimeInterval, source: String)? = nil
+    var timing: (start: ContinuousClock.Instant, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
     // then verify the dimensions of the actual decoded JPEG.
@@ -92,7 +92,7 @@ struct ReaderView: UIViewRepresentable {
         private var closed = false
         private var total = 0
         private var failed = false
-        private var bridgeAt: TimeInterval?
+        private var bridgeAt: ContinuousClock.Instant?
         private var receivedAuthor = false
         private var receivedThumbnail = false
         private var handshake: Task<Void, Never>?
@@ -163,7 +163,7 @@ struct ReaderView: UIViewRepresentable {
                   let body = message.body as? [String: Any] else { return (nil, "inactive") }
             switch body["type"] as? String {
             case "open":
-                bridgeAt = ProcessInfo.processInfo.systemUptime
+                bridgeAt = ContinuousClock.now
                 cancelHandshake()
                 let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
@@ -188,8 +188,8 @@ struct ReaderView: UIViewRepresentable {
                 self.bridgeAt = nil
                 // Fixed source labels only. Never log a title, URL, book or account ID.
                 if let timing = reader.timing {
-                    let bridgeMS = Int((bridgeAt - timing.start) * 1000)
-                    let paintMS = Int((ProcessInfo.processInfo.systemUptime - timing.start) * 1000)
+                    let bridgeMS = Int(timing.start.duration(to: bridgeAt) / .milliseconds(1))
+                    let paintMS = Int(timing.start.duration(to: ContinuousClock.now) / .milliseconds(1))
                     let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
                     log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
                 }
