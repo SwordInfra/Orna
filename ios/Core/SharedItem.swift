@@ -86,6 +86,7 @@ extension ServiceError {
         case "record_quota_exceeded": return "书架已达到记录上限。"
         case "storage_quota_exceeded": return "云端空间不足，清理后请重新分享。"
         case "record_unavailable": return "这条记录已变更，请刷新书架后重试。"
+        case "single_share_only": return "每次请选择一个网页链接或一份 PDF。"
         case "share_changed": return "账号或书架已变更，请重新分享。"
         case "share_pending": return "请先打开 Orna 完成上一次添加。"
         case "share_unavailable": return "分享暂不可用，请打开 Orna 检查登录状态。"

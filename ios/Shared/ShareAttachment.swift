@@ -43,7 +43,17 @@ final class ShareAttachment {
             $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) ||
             $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
         }
-        guard matches.count == 1, let provider = matches.first else { throw ServiceError("invalid_request") }
+        guard matches.count == 1, let provider = matches.first else { throw ServiceError("single_share_only") }
+        // Browsers may add a page title as plain text. Never drop a second file
+        // or silently import one item from a mixed selection.
+        let browser = !provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) &&
+            !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        if providers.count > 1 {
+            guard browser, providers.allSatisfy({ other in
+                other === provider || (!other.registeredTypeIdentifiers.isEmpty &&
+                    other.registeredTypeIdentifiers.allSatisfy { UTType($0)?.conforms(to: .plainText) == true })
+            }) else { throw ServiceError("single_share_only") }
+        }
         let name = provider.suggestedName
         return try await withCheckedThrowingContinuation { continuation in
             if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {

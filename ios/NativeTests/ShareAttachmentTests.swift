@@ -11,11 +11,18 @@ final class ShareAttachmentTests: XCTestCase {
         XCTAssertTrue(item.isOnlinePDF)
         XCTAssertEqual(item.url, url)
         XCTAssertNil(item.file)
-        do {
-            _ = try await ShareAttachment.load([provider, provider])
-            XCTFail("A multiple selection must not silently import its first item")
-        } catch {
-            XCTAssertEqual((error as? ServiceError)?.error, "invalid_request")
+        let title = NSItemProvider(item: "A title" as NSString, typeIdentifier: UTType.plainText.identifier)
+        let titled = try await ShareAttachment.load([provider, title])
+        XCTAssertEqual(titled.url, url)
+        let image = NSItemProvider(item: Data() as NSData, typeIdentifier: UTType.png.identifier)
+        let pdf = NSItemProvider(item: Data() as NSData, typeIdentifier: UTType.pdf.identifier)
+        for providers in [[provider, provider], [provider, image], [pdf, image], [pdf, title]] {
+            do {
+                _ = try await ShareAttachment.load(providers)
+                XCTFail("A multiple selection must not silently import its first item")
+            } catch {
+                XCTAssertEqual((error as? ServiceError)?.error, "single_share_only")
+            }
         }
     }
 

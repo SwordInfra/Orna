@@ -32,6 +32,8 @@ private struct ShareForm: View {
     @State private var error: String?
     @State private var result: String?
     @State private var saving = false
+    @State private var transferring = false
+    @State private var confirmStop = false
     @State private var task: Task<Void, Never>?
 
     var body: some View {
@@ -84,10 +86,19 @@ private struct ShareForm: View {
             .toolbar {
                 if result == nil {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { task?.cancel(); close(false) }.disabled(saving)
+                        Button(transferring ? "停止" : "取消") {
+                            if transferring { confirmStop = true }
+                            else { task?.cancel(); close(false) }
+                        }.disabled(saving && !transferring)
                     }
                 }
             }
+        }
+        .confirmationDialog("停止添加？", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("停止请求", role: .destructive) { task?.cancel() }
+            Button("继续添加", role: .cancel) {}
+        } message: {
+            Text("请求可能已送达。停止后请先检查书架，重复分享不会覆盖进度。")
         }
         .privacySensitive()
         .tint(OrnaStyle.purple)
@@ -110,7 +121,12 @@ private struct ShareForm: View {
 
     @MainActor
     private func submit(_ input: ShareAttachment, _ original: ShareAccess) async {
-        defer { saving = false }
+        defer {
+            confirmStop = false
+            transferring = false
+            saving = false
+            task = nil
+        }
         do {
             guard let current = ShareAccess.load(), current.owner == original.owner else {
                 throw ServiceError("share_changed")
@@ -132,6 +148,7 @@ private struct ShareForm: View {
                 }.value
                 result = "已暂存，请打开 Orna 完成添加。"
             } else {
+                transferring = true
                 let receipt = try await MobileService().share(item, file: input.file, token: current.token,
                                                                reset: current.owner.reset)
                 try Task.checkCancellation()
@@ -139,7 +156,11 @@ private struct ShareForm: View {
             }
             attachment = nil
         } catch {
-            self.error = (error as? ServiceError)?.shareMessage ?? "未能确认添加结果，请检查网络后重试。"
+            if Task.isCancelled {
+                self.error = "已停止请求，请检查书架。若尚未添加，可以重试。"
+            } else {
+                self.error = (error as? ServiceError)?.shareMessage ?? "未能确认添加结果，请检查网络后重试。"
+            }
         }
     }
 }

@@ -108,7 +108,12 @@ final class MobileModel: ObservableObject {
         if session == nil {
             do {
                 session = try Vault.load()
-                if session == nil { pdfCache.clear() }
+                if session == nil {
+                    pdfCache.clear()
+                    #if os(iOS)
+                    ShareAccess.clear()
+                    #endif
+                }
                 hasSavedSession = session != nil
                 updateSyncStatus()
                 if session == nil { ShelfSnapshot.clear() }
@@ -868,7 +873,7 @@ final class MobileModel: ObservableObject {
             guard generation == epoch else { return }
             if let issue = error as? ServiceError {
                 if issue.blocked { fail(issue, generation); return }
-                if !["mobile_unavailable", "rate_limited", "not_found"].contains(issue.error) {
+                if !["mobile_unavailable", "pdf_storage_unavailable", "rate_limited", "not_found"].contains(issue.error) {
                     inbox.remove(entry)
                     errorMessage = issue.shareMessage
                     return

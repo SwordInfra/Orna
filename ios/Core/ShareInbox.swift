@@ -20,6 +20,8 @@ struct ShareInbox {
         let id: UUID
         let owner: ShareOwner
         let item: SharedItem
+        // Even an upload waiting on a heartbeat must never pick up a later share’s bytes.
+        var filename: String { id.uuidString + ".pdf" }
     }
 
     func enqueue(_ item: SharedItem, file: URL?, owner: ShareOwner) throws {
@@ -40,7 +42,7 @@ struct ShareInbox {
         if item.source == .local {
             guard let file else { throw ServiceError("invalid_pdf") }
             try SharedItem.validatePDF(file)
-            let target = staging.appendingPathComponent("book.pdf")
+            let target = staging.appendingPathComponent(envelope.filename)
             try fm.copyItem(at: file, to: target)
             #if os(iOS)
             try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
@@ -65,7 +67,7 @@ struct ShareInbox {
     }
 
     func file(for entry: Envelope) -> URL? {
-        entry.item.source == .local ? pending.appendingPathComponent("book.pdf") : nil
+        entry.item.source == .local ? pending.appendingPathComponent(entry.filename) : nil
     }
 
     func remove(_ entry: Envelope) {
