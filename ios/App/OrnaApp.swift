@@ -41,7 +41,8 @@ struct OrnaApp: App {
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
                                    onFailure: { model.readerFailure($0, file: document.file) },
                                    needsThumbnail: model.needsThumbnail(document.book),
-                                   onThumbnail: { model.thumbnail($0, file: document.file) })
+                                   onThumbnail: { model.thumbnail($0, file: document.file) },
+                                   timing: document.timing)
                             .id(document.file)
                     }
                 }

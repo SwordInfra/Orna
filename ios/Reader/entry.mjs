@@ -177,10 +177,12 @@ async function open(){
     return r.arrayBuffer();
   };
   // A blob worker avoids WebKit's module worker origin restrictions for app schemes.
-  const workerBytes=await read('vendor/pdf.worker.mjs');
+  // The native bridge exposes only the already authorized reading copy.
+  const [workerBytes,documentBytes]=await Promise.all([read('vendor/pdf.worker.mjs'),read('document.pdf')]);
+  if(closed)return;
   worker=URL.createObjectURL(new Blob([workerBytes],{type:'text/javascript'}));
   GlobalWorkerOptions.workerSrc=worker;
-  const bytes=new Uint8Array(await read('document.pdf'));
+  const bytes=new Uint8Array(documentBytes);
   try{
     session=await openReaderDocument(bytes,{getDocument,resourceUrl,signal:abort.signal,onPassword:password});
   }catch(error){
@@ -201,13 +203,20 @@ async function open(){
   }
   loading.stage('render');
   const initial=Number.isInteger(page)&&page>=1&&page<=count?page:1;
-  const author=await pdf.getMetadata().then(data=>data.info?.Author).catch(()=>null);
-  if(closed)return;
-  const name=typeof author==='string'?author.trim().slice(0,200):'';
-  await send('document',{pages:count,author:name});
+  // Native page validation needs the count before navigation starts. Author
+  // lookup can wait until the restored page is visible.
+  await send('document',{pages:count});
   if(closed)return;
   const pages=({'zh-CN':'共 '+count+' 页','zh-TW':'共 '+count+' 頁',ja:'全 '+count+' ページ',en:count+' pages'})[getLocale()];
-  el('outline-credit').textContent=[name,pages].filter(Boolean).join('　·　');
+  el('outline-credit').textContent=pages;
+  const loadAuthor=async()=>{
+    if(closed)return;
+    const author=await pdf.getMetadata().then(data=>data.info?.Author).catch(()=>null);
+    const name=typeof author==='string'?author.trim().slice(0,200):'';
+    if(closed||!name)return;
+    el('outline-credit').textContent=name+'　·　'+pages;
+    notify('author',{name});
+  };
   // Deduplicate scrolling against the last report, not the page label.
   // An explicit jump is a new operation even if it targets the saved page.
   let coverTask,pendingPage,reportedPage=initial;
@@ -235,7 +244,10 @@ async function open(){
     onFirstPaint(){
       painted=true;
       loading.complete();
+      performance.measure('orna.reader.firstPaint');
+      notify('painted');
       if(pendingPage)report(pendingPage);
+      requestAnimationFrame(loadAuthor);
       if(needsThumbnail===true)scheduleThumbnail(cover);
     },
     onPageError(node,retry){
@@ -255,4 +267,7 @@ async function open(){
   await view.ready;
   if(!closed)installTouchControls(count,initial);
 }
-open().catch(()=>{if(!closed)loading.error(t('无法读取 PDF。'));});
+open().catch(()=>{
+  abort.abort();
+  if(!closed)loading.error(t('无法读取 PDF。'));
+});

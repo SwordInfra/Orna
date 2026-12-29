@@ -15,7 +15,11 @@ extension ModelTests {
         server.row.url = nil
         await model.start()
         await readAndClose(model)
+        let firstCache = PDFCache().candidate(model.books[0], Vault.saved!.credential)
         await readAndClose(model)
+        let nextCache = PDFCache().candidate(model.books[0], Vault.saved!.credential)
+        check(firstCache != nil && firstCache?.file == nextCache?.file,
+              "reopening a validated file avoids replacing the same cache entry")
         check(server.downloads.count == 1 && server.probes == 1 &&
               server.paths.filter { $0 == "library?key=book" }.count == 2,
               "two online book checks need just one full transfer")
@@ -121,7 +125,15 @@ extension ModelTests {
         }
         for (count, bytes) in [(2, 100), (20, 16)] {
             let cache = PDFCache(maxCount: count, maxBytes: bytes)
-            for key in ["a", "b", "a", "c"] { cache.keep(copy, book: book(key), auth: auth) }
+            for key in ["a", "b"] { cache.keep(copy, book: book(key), auth: auth) }
+            let restored = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: restored) }
+            guard let hit = cache.candidate(book("a"), auth)?.restore(to: restored) else {
+                check(false, "expected a validated hit")
+                return
+            }
+            cache.keep(hit, book: book("a"), auth: auth)
+            cache.keep(copy, book: book("c"), auth: auth)
             check(cache.candidate(book("a"), auth) != nil && cache.candidate(book("b"), auth) == nil &&
                   cache.candidate(book("c"), auth) != nil, "evict least recent by count or bytes")
             check(cache.candidate(book("c"), server.token("a", "b", user: "another")) == nil,
