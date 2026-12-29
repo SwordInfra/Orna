@@ -112,7 +112,8 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   }
   async function sessionScope(){const c=await credential();return credentialScope(c);}
   async function rawSnapshot(){
-    const scope=await sessionScope(),state=(await storage.get(PDF_STORAGE_KEY))[PDF_STORAGE_KEY];
+    const {[ACCOUNT_KEY]:account,[PDF_STORAGE_KEY]:state}=await storage.get([ACCOUNT_KEY,PDF_STORAGE_KEY]);
+    const scope=await credentialScope(cloudCredential(account));
     return scope&&state?.scope===scope?state:{records:{},enabled:false,preference:'source'};
   }
   async function snapshot(){

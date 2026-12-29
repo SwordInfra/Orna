@@ -69,8 +69,10 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
   };
   result.installView=options=>{
     result.view=options;
+    assert.ok(!commands.some(m=>m.type==='reader-painted'));
     options.onFirstPaint();
-    return {ready:Promise.resolve(),close(){},attachHighlights(){}};
+    assert.ok(!commands.some(m=>m.type==='reader-painted'));
+    return {ready:Promise.resolve().then(()=>options.onPresented()),close(){},attachHighlights(bridge){options.highlights=bridge;}};
   };
   const fetch=async(url,options)=>{
     await new Promise(resolve=>setImmediate(resolve));
@@ -90,7 +92,10 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     './view.mjs':'export const installReaderView=(...args)=>globalThis.fixture.installView(...args);'
   };
   const hooks=registerHooks({resolve(specifier,context,next){
-    if(context.parentURL?.startsWith(entry.href)&&Object.hasOwn(stubs,specifier)){
+    const parser=new URL('./parser.mjs',entry);
+    if(context.parentURL?.startsWith(entry.href)&&specifier==='./parser.mjs')
+      return {url:parser.href+'?fixture='+crypto.randomUUID(),shortCircuit:true};
+    if((context.parentURL?.startsWith(entry.href)||context.parentURL?.startsWith(parser.href))&&Object.hasOwn(stubs,specifier)){
       return {url:'data:text/javascript,'+encodeURIComponent(stubs[specifier]),shortCircuit:true};
     }
     return next(specifier,context);
@@ -111,6 +116,10 @@ const settled=()=>new Promise(resolve=>setImmediate(resolve));
 
 test('prepares a single local parser during download and releases it after close',async t=>{
   const f=await open(t);
+  assert.deepEqual(f.commands.filter(m=>m.type==='reader-painted'),[{
+    namespace:'weblibrary',type:'reader-painted',sourceUrl:cloud,recordId:record.recordId,
+    accessId:account.accessId,createdAt:record.createdAt
+  }]);
   assert.ok(f.workerDuringFetch);
   assert.equal(f.usedWorker,f.workerDuringFetch);
   assert.equal(f.worker.destroyed,undefined);
@@ -120,9 +129,26 @@ test('prepares a single local parser during download and releases it after close
   assert.equal(f.worker.destroyed,1);
 });
 
+test('a visible cloud Reader reports a return only after painting and while open',async t=>{
+  const f=await open(t);
+  const visits=()=>f.commands.filter(m=>m.type==='reader-painted').length;
+  const visibility=value=>{
+    Object.defineProperty(f.document,'visibilityState',{configurable:true,value});
+    f.document.dispatchEvent(new f.document.defaultView.Event('visibilitychange'));
+  };
+  visibility('hidden');
+  assert.equal(visits(),1);
+  visibility('visible');
+  assert.equal(visits(),2);
+  f.document.defaultView.dispatchEvent(new f.document.defaultView.Event('pagehide'));
+  visibility('visible');
+  assert.equal(visits(),2);
+});
+
 test('a failed download releases the prepared parser without opening a document',async t=>{
   const f=await open(t,{failDownload:true});
   await settled();
+  assert.ok(!f.commands.some(m=>m.type==='reader-painted'));
   assert.equal(f.workerDuringFetch?.destroyed,1);
   assert.equal(f.bytes,undefined);
 });
