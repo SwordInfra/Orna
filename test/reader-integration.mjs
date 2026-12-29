@@ -115,7 +115,7 @@ globalThis.fetch=(url,options)=>{
   const html=await readFile(join(readerDir,'reader.html'),'utf8');
   const script='<script type="module" src="entry.mjs"></script>';
   assert.ok(html.includes(script));
-  await writeFile(join(readerDir,'_raster.html'),html.replace(script,''));
+  await writeFile(join(readerDir,'_raster.html'),html.replace('<script type="module" async src="parser.mjs"></script>','').replace(script,''));
   await writeFile(join(readerDir,'_raster.pdf'),pdf);
   // Observe the actual unmodified getImageData strips in the disposable
   // payload, before the production mapper writes them back. Independent
@@ -676,6 +676,8 @@ globalThis.fetch=(url,options)=>{
     await checkTabTitle(view.tab.id,cloudUrl,cloudName);
     assert.equal(await ctl('chrome.tabs.get('+view.tab.id+').then(t=>t.url)'),cloudUrl);
   }
+  const lastVisit=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.get("+JSON.stringify(reenroll.book.id)+")).then(book=>book.lastOpenedAt||0)");
+  const previousVisit=await lastVisit();
   await openCloud();
   const firstCloud=await cloudView(1);
   const {top,evaluate:cloudRead,tab:{id:cloudTabId}}=firstCloud;
@@ -687,7 +689,12 @@ globalThis.fetch=(url,options)=>{
   // document must only answer after the visible canvas has been painted.
   const probe=()=>ctl(`chrome.runtime.sendMessage({namespace:'orna-reader',type:'reading-sample',tabId:${cloudTabId}}).then(r=>r??null,()=>null)`);
   assert.equal(await probe(),null);
+  assert.equal(await lastVisit(),previousVisit,'a pending cloud download is not a visit');
   await finishArchive(firstCloud,1);
+  const firstVisit=await wait(async()=>{
+    const time=await lastVisit();
+    return time>previousVisit&&time;
+  },'visible archive updates recency');
   await send('Target.activateTarget',{targetId:top.targetId});
   const painted=await wait(probe,'painted Reader answers the foreground sample');
   assert.equal(painted.tabId,cloudTabId);
@@ -700,6 +707,7 @@ globalThis.fetch=(url,options)=>{
   assert.equal((await openCloud()).timings?.reusedTab,true,'reuse the existing cloud MIME tab');
   assert.notEqual((await wait(probe,'Reader returned to foreground')).period,painted.period);
   assert.equal(await ctl('chrome.tabs.get('+cloudTabId+').then(t=>t.active)'),true);
+  await wait(async()=>await lastVisit()>firstVisit,'reactivated archive updates recency');
   assert.deepEqual(downloads,['r2']);
   const firstLoad=await cloudRead('performance.timeOrigin');
   await cloudRead(`(()=>{

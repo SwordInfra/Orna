@@ -198,7 +198,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     return runSync(prepared,options);
   }
-  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false,catalogOnly=false,onPull}={}){
+  async function runSync(prepared,{bookIds,signal,all=false,consent=false,attach=false,pullOnly=false,catalogOnly=false,onCatalogReady}={}){
     try{
       let catalog={},quotaError=null;
       if(library&&bookIds===undefined){
@@ -219,7 +219,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
         catalog=status;
       }
-      const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all,pullOnly,onPull,localAllowed:!library||catalog.consentRequired===false});
+      // Navigation can start once the signed-in catalog is resolved. Only
+      // the progress request needs the duplicate check and selected page.
+      onCatalogReady?.();
+      const progress=await providers[prepared.mode]({...prepared,bookIds,signal,all,pullOnly,localAllowed:!library||catalog.consentRequired===false});
       if(progress.state!=='enabled')return {...progress,mode:prepared.mode};
       if(quotaError)throw quotaError;
       return {...progress,mode:prepared.mode,
@@ -239,8 +242,11 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
   }
   // Caller serializes all library and sync mutations using the background queue.
-  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,onPull,localAllowed=false}){
-    const identities=await records.identities();
+  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,localAllowed=false}){
+    // Opening a single book needs both membership (including duplicate
+    // detection) and the page. Read them from one storage snapshot.
+    const single=pullOnly&&bookIds?.length===1?await records.readIndex([bookKey(bookIds[0])]):null;
+    const identities=single?.index??await records.identities();
     const index=await progressIndex.get(userId,identities,signal,cfg.localEnabled===true&&localAllowed);
     if(!index.byKey.size)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const targets=bookIds!==undefined;
@@ -261,7 +267,8 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     const start=(cfg.cursor||0)%index.byKey.size;
     const chosen=targets?selected.slice(0,20):selected.slice(start,start+20);
-    const byId=new Map((await records.getMany(chosen.map(e=>e.id))).map(b=>[b.id,b]));
+    const books=single?[single[bookKey(bookIds[0])]]:await records.getMany(chosen.map(e=>e.id));
+    const byId=new Map(books.filter(Boolean).map(b=>[b.id,b]));
     const batch=chosen.filter(e=>{const b=byId.get(e.id),i=identities[e.position];return b?.tracked&&b.url===i.url&&recordKind(b)===recordKind(i)&&b.cloudLocalId===i.cloudLocalId;}).map(e=>({book:byId.get(e.id),key:e.key}));
     if(!batch.length)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};
     const active=async()=>{
@@ -269,7 +276,6 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
       return sameCredential(cloudCredential(account),c)&&current?.userId===userId;
     };
     if(!await active())return {state:'signed-out'};
-    onPull?.();
     const pulled=await request('progress/pull',c,{keys:batch.map(e=>e.key)},signal,cfg.readingReset?.version);
     if(!pulled)return {state:'signed-out'};
     if(!Array.isArray(pulled.records)||pulled.records.some(r=>!validRemote(r)||!batch.some(e=>e.key===r.key))||new Set(pulled.records.map(r=>r.key)).size!==pulled.records.length)throw Error('Invalid cloud response');
@@ -358,6 +364,17 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
     if(!await active())return {state:'signed-out'};
     signal?.throwIfAborted();
+    // Opening the same page still pulls and checks the server revision.
+    // Avoid rewriting the entire sync state for timestamps alone. Never
+    // skip a new baseline, a pending acknowledgement or catalog cleanup.
+    if(single&&!replacements.size){
+      const {key}=batch[0],before=cfg.known?.[key],after=known[key];
+      if(before&&after&&before.bookId===after.bookId&&before.page===after.page&&before.revision===after.revision&&
+         !cfg.pending?.[key]&&Object.keys(known).length===Object.keys(cfg.known).length&&
+         Object.keys(pending).length===Object.keys(cfg.pending??{}).length){
+        return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:1};
+      }
+    }
     const lastSyncAt=Date.now();
     await storage.set({[CLOUD_KEY]:{...cfg,known,pending,cursor:targets?cfg.cursor:(start+batch.length)%index.byKey.size,lastSyncAt},...Object.fromEntries([...replacements].map(([id,book])=>[bookKey(id),book]))});
     return {state:'enabled',lastSyncAt,batchSize:batch.length};

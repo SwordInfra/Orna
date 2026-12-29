@@ -84,6 +84,13 @@ if pid <= 0:
 time.sleep(6)
 os.kill(pid, 0)
 simctl("terminate", bundle, timeout=90)
+
+# Keep the first-boot launch check. On hosted runners, separate the
+# simulator's initial migration and install from the WebKit tests. The
+# same temporary device retains the app, with no Reader process warmed up.
+if os.environ.get("GITHUB_ACTIONS") == "true":
+    simctl("shutdown", timeout=240)
+    simctl("bootstatus", "-b", timeout=240)
 PYBOOT
   xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO test-without-building

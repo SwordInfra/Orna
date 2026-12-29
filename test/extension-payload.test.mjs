@@ -70,7 +70,15 @@ test('production payload excludes fixture identity, marker and native update cod
     assert.ok(modules.size<=10,[...modules].join(', '));
     assert.ok([...modules].some(path=>path.endsWith('/i18n.mjs')));
   }
-  assert.match(reader,/import\("\.\/chat-markdown\.mjs"\)/);
+  const html=await readFile(join(output,'src/reader/reader.html'),'utf8');
+  const start=html.indexOf('<script type="module" async src="parser.mjs"></script>');
+  assert.ok(start>=0&&start<html.indexOf('rel="stylesheet"'));
+  assert.match(reader,/from\s*["']\.\/parser\.mjs["']/);
+  assert.doesNotMatch(reader,/vendor\/pdf\.mjs/,'the entry shares the early parser module');
+  const tools=await readFile(join(output,'src/reader/reading-tools.mjs'),'utf8');
+  assert.match(reader,/import\("\.\/reading-tools\.mjs"\)/);
+  assert.doesNotMatch(reader,/chat-compose/);
+  assert.match(tools,/import\("\.\/chat-markdown\.mjs"\)/);
   assert.match(shelf,/import\("\.\/onboarding\.mjs"\)/);
   assert.doesNotMatch(shelf,/from\s*["'][^"']*vendor\/pdf\.mjs/);
   const paths=await readdir(output,{recursive:true});

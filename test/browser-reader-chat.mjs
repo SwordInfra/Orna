@@ -14,7 +14,7 @@ try{
   await page.route('**/*',route=>{
     const url=new URL(route.request().url());
     if(url.origin!==origin){outbound.push(url.href);return route.abort();}
-    if(url.pathname==='/src/reader/reader.html')return route.fulfill({contentType:'text/html',body:html.replace('<script type="module" src="entry.mjs"></script>','')});
+    if(url.pathname==='/src/reader/reader.html')return route.fulfill({contentType:'text/html',body:html.replace('<script type="module" async src="parser.mjs"></script>','').replace('<script type="module" src="entry.mjs"></script>','')});
     if(!/^\/(src|vendor)\//.test(url.pathname))return route.abort();
     return route.fulfill({path:'.'+url.pathname,...(url.pathname.endsWith('.mjs')?{contentType:'text/javascript'}:{})});
   });

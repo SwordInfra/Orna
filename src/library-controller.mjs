@@ -431,14 +431,12 @@ async function recoverBatch(books,coverStatuses){
 ready.then(recoverCovers).catch(reportError);
 async function updateKnownTab(tab) {
   const raw = tab?.url || tab?.pendingUrl;
-  const key=cloudReaderKey(raw);
-  // Activation and URL changes can both precede completion of the same
-  // cloud navigation. Record the visit once the catalog tab has committed.
-  if(key&&tab.status==='loading')return;
-  if (!key&&!describeRecordUrl(raw)) return;
+  // The public cloud notice is not a visit. A visible Reader reports
+  // its own binding after paint, including when the user returns to it.
+  if(cloudReaderKey(raw)||!describeRecordUrl(raw))return;
   await serialWrite(async () => {
     await ready;
-    const book=key?await cloudBook(key):await records.findTracked(raw);
+    const book=await records.findTracked(raw);
     if(book?.tracked)await records.update({...book,lastOpenedAt:Date.now()},book);
   });
 }
@@ -460,6 +458,7 @@ async function currentEnrollment(message,invalid){
 async function handleAction(message,signal,receivedAt=performance.now(),sender) {
   await ready;
   switch (message.type) {
+    case 'reader-painted':
     case 'reader-annotations':
     case 'reader-state':
     case 'reader-progress': {
@@ -497,6 +496,11 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           downloadUrl:cloud.url,sourceKind:'cloud',...(cloud.cacheVersion?{cacheVersion:cloud.cacheVersion}:{})};
       }
       if(message.recordId!==book.id||message.createdAt!==(book.firstOpenedAt??0))return {tracked:false};
+      if(message.type==='reader-painted'){
+        if(!key||tab.active===false)return {tracked:false};
+        await records.update({...book,lastOpenedAt:Date.now()},book);
+        return {tracked:true,recordId:book.id};
+      }
       const observed=readerProgress(book,message.page,message.operationAt);
       const next=observed===book?book:promoteReadingStatus(observed,book);
       if(next!==book){
@@ -552,18 +556,17 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           // Signing has no progress dependency; start both using the same
           // account snapshot. Only the progress path mutates record state.
           const progressStart=performance.now(),signingStart=performance.now();
-          const readyToPull=Promise.withResolvers();
-          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,onPull:()=>readyToPull.resolve(true),
+          const catalogReady=Promise.withResolvers();
+          const progress=cloudProgress.sync({bookIds:[existing.id],pullOnly:true,onCatalogReady:()=>catalogReady.resolve(true),
             signal:AbortSignal.timeout(Number.isSafeInteger(existing.progress?.page)?650:1500)})
-            .finally(()=>{readyToPull.resolve(false);timings.progressMs=Math.round(performance.now()-progressStart);});
+            .finally(()=>{catalogReady.resolve(false);timings.progressMs=Math.round(performance.now()-progressStart);});
           const signing=pdfStorage.open(existing,{signal:AbortSignal.timeout(3000)})
             .finally(()=>{timings.signingMs=Math.round(performance.now()-signingStart);});
-          // Finish local selection before Chrome starts competing for storage.
-          // Navigate to the public notice while both responses are in flight.
-          // Reader-state is serialized behind this action and still waits for
-          // the confirmed page, account and private grant.
-          const navigation=route?.cloudKey?readyToPull.promise.then(async selected=>{
-            if(!selected)return null;
+          // Only an online original provides a reliable fallback if signing
+          // fails. A restored local PDF may have no path or file permission.
+          // Reader-state still waits for the confirmed page and private grant.
+          const navigation=route?.cloudKey&&cloudPdfUrl(existing)?catalogReady.promise.then(async allowed=>{
+            if(!allowed)return null;
             if(!await scopedReaderAllowed(chrome.storage.local))throw Error('Orna Reader 已关闭。');
             await assertActive();
             return chrome.tabs.create({url:cloudReaderUrl(route.cloudKey)});
@@ -751,7 +754,7 @@ async function scheduleLibrarySync(){
 listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   if (!message || message.namespace !== 'weblibrary') return false;
   if(!trustedScopedMessage(message,_sender)){sendResponse({ok:false,error:'Account library scope changed'});return false;}
-  if(['reader-state','reader-progress','reader-annotations'].includes(message.type)&&!isMimeSender(_sender,chrome))return false;
+  if(['reader-state','reader-progress','reader-annotations','reader-painted'].includes(message.type)&&!isMimeSender(_sender,chrome))return false;
   if(message.type==='resolve-pdf-reader'&&(_sender.id!==chrome.runtime.id||_sender.url!==chrome.runtime.getURL('src/popup.html')))return false;
   const receivedAt=performance.now();
   const foreground=enrollmentActions.has(message.type)||message.type==='open-record'||
