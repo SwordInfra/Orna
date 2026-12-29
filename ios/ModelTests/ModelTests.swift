@@ -226,6 +226,7 @@ import Foundation
         await temporaryRecoveryBoundaries()
         await alternateSource()
         try await shelfScope()
+        try await pendingOnAnotherBook()
         try await unfinishedShelf()
         try await incrementalShelf()
         await restartShelf()
