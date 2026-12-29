@@ -23,7 +23,8 @@ concurrency:
 jobs:
   reader:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Allow for slow system package downloads during Playwright setup.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
