@@ -67,6 +67,6 @@ On macOS, run `bash ios/verify.sh` to generate the project, compile an unsigned 
 
 The download tests use a temporary in-process HTTP listener bound to loopback. It deliberately leaves responses open to test cancellation and size enforcement before end of file. The model tests use the production Swift model with deterministic service and Keychain substitutes. They also type-check it against the real transport.
 
-The [Orna iOS workflow](../.github/workflows/ios.yml) runs the Chromium and WebKit checks on Linux before allocating a Mac for Xcode. It runs on relevant pull requests and can be started manually. It does not sign, upload or distribute the app.
+The [Orna iOS workflow](../.github/workflows/ios.yml) queues Linux Reader checks and the macOS Xcode job in parallel. Both must pass. The simulator's 45-minute timeout limits execution. If GitHub reports that no hosted runner acquired the job and no steps ran, rerun only the affected job on the current commit. It runs on relevant pull requests and can be started manually. It does not sign, upload or distribute the app.
 
 For internal acceptance, start at page 42 on desktop, continue to 57 on iPad, reopen on iPhone and turn back to 36. Verify page 36 on desktop. Repeat after network interruption, device revocation, Pro to Plus downgrade, cloud reset and switching users. Check split view, rotation, large PDFs and CJK text on real hardware before distribution.
