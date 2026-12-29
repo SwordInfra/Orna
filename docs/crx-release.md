@@ -106,6 +106,14 @@ the protected `orna-production` job sign and publish the immutable CRX and
 advance update.xml. No production signing key is passed to either acceptance
 workflow. No new version means no release-triggered native runs.
 
+Each macOS browser can start as soon as a runner is available. The two jobs
+use separate VMs, disposable keys, random R2 prefixes and evidence artifacts.
+Each installs the pinned Wrangler CLI once while building the OCR helper.
+Independent fixture transfers and cleanup run in batches of up to three.
+All in-flight uploads settle before cleanup, even on failure. The initial
+update XML follows the payload uploads. The five subsequent update offers
+remain sequential and each requires verified activation before the next.
+
 Standalone scoped PR and manual workflows retain their existing coverage,
 including both browsers. Chrome is now a public release requirement. Native platform runners are necessary for actual policy,
 consent, installation and activation behavior. Routine PRs still use Linux
