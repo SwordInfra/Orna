@@ -1,0 +1,45 @@
+{
+  "version": "1.0.114",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "Reopening a saved PDF from the library now starts the Reader earlier. Reading tools load after the first page appears.",
+        "Large libraries open faster and respond more quickly as you type in the search box."
+      ],
+      "fixes": [
+        "Fixed a keyboard navigation issue that could skip records when you pressed Tab in the toolbar popup."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "从书架继续阅读已收藏的 PDF 时，阅读器会更早启动，划词和 AI 聊天工具在正文显示后加载。",
+        "优化了大书架的首次打开速度和连续输入时的搜索响应。"
+      ],
+      "fixes": [
+        "修复了在工具栏弹窗中按 Tab 键浏览时可能跳过部分记录的问题。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "從書架繼續閱讀已收藏的 PDF 時，閱讀器會更早啟動，選取文字和 AI 聊天工具會在內文顯示後載入。",
+        "改善大型書架首次開啟的速度，以及連續輸入時的搜尋反應。"
+      ],
+      "fixes": [
+        "修正了在工具列彈出視窗中按 Tab 鍵瀏覽時可能跳過部分記錄的問題。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "本棚から保存済みの PDF を再び開くときに、リーダーの起動を早めました。テキスト選択ツールと AI チャットは本文が表示された後に読み込みます。",
+        "蔵書が多い本棚の初回表示と、続けて文字を入力したときの検索応答を改善しました。"
+      ],
+      "fixes": [
+        "ツールバーのポップアップで Tab キーを押したときに、一部の項目を飛ばしてしまう問題を修正しました。"
+      ]
+    }
+  }
+}
