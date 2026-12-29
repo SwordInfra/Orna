@@ -13,6 +13,11 @@ test('native CRX acceptance runs for scoped PR changes, manual dispatch or relea
  assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
  assert.match(workflow,/^    runs-on: macos-15-intel$/m);
  assert.match(workflow,/browser: \[edge, chrome\]/);
+ assert.doesNotMatch(workflow,/max-parallel:\s*1\b/);
+ assert.match(workflow,/fail-fast: false/);
+ assert.match(workflow,/nonce=\$\(openssl rand -hex 16\)/);
+ assert.ok(workflow.includes('crx-macos-${{ matrix.browser }}-https-evidence'));
+ assert.match(workflow,/ORNA_CRX_CI_WRANGLER_JS=\$cli/);
  assert.doesNotMatch(workflow,/continue-on-error:\s*true/);
  assert.match(workflow,/run\.mjs/);
 });
