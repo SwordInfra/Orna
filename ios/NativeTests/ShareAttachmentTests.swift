@@ -26,6 +26,21 @@ final class ShareAttachmentTests: XCTestCase {
         }
     }
 
+    func testBrowserWebpageFromURLObjectAndDataRepresentation() async throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/a?view=web#section"))
+        let bytes = NSItemProvider()
+        bytes.registerDataRepresentation(forTypeIdentifier: UTType.url.identifier, visibility: .all) { complete in
+            complete(url.dataRepresentation, nil)
+            return nil
+        }
+        for source in [NSItemProvider(object: url as NSURL), bytes] {
+            let page = try await ShareAttachment.load([source])
+            XCTAssertEqual(page.url, url)
+            XCTAssertNil(page.file)
+            XCTAssertFalse(page.isOnlinePDF)
+        }
+    }
+
     @MainActor
     func testFilesImportOwnsProtectedCopyAfterProviderReturns() async throws {
         let provider = NSItemProvider()

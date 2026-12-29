@@ -46,8 +46,7 @@ final class ShareAttachment {
         guard matches.count == 1, let provider = matches.first else { throw ServiceError("single_share_only") }
         // Browsers may add a page title as plain text. Never drop a second file
         // or silently import one item from a mixed selection.
-        let browser = !provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) &&
-            !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        let browser = !provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
         if providers.count > 1 {
             guard browser, providers.allSatisfy({ other in
                 other === provider || (!other.registeredTypeIdentifiers.isEmpty &&
@@ -65,21 +64,41 @@ final class ShareAttachment {
                     continuation.resume(with: Result { try copyPDF(url, name: name) })
                 }
             } else {
-                let isFile = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-                let type = isFile ? UTType.fileURL : .url
-                provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { value, error in
+                // NSURL may advertise multiple URL representations. Select by
+                // the actual scheme, not by the list of types a provider offers.
+                let allowsFile = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                let finish: (Any?, Error?) -> Void = { value, error in
                     continuation.resume(with: Result {
                         if let error { throw error }
                         if let url = value as? URL, url.isFileURL {
-                            guard isFile else { throw ServiceError("invalid_link") }
+                            guard allowsFile else { throw ServiceError("invalid_link") }
+                            guard providers.count == 1 else { throw ServiceError("single_share_only") }
                             return try copyPDF(url, name: name)
                         }
-                        let raw = (value as? URL)?.absoluteString ?? (value as? String) ?? ""
-                        guard !isFile, let url = SharedItem.link(raw) else { throw ServiceError("invalid_link") }
+                        let raw: String
+                        if let url = value as? URL {
+                            raw = url.absoluteString
+                        } else if let string = value as? String {
+                            raw = string
+                        } else if let data = value as? Data, data.count <= 16_384,
+                                  let string = String(data: data, encoding: .utf8) {
+                            raw = string
+                        } else {
+                            throw ServiceError("invalid_link")
+                        }
+                        guard let url = SharedItem.link(raw) else { throw ServiceError("invalid_link") }
                         let label = url.pathExtension.lowercased() == "pdf"
                             ? url.deletingPathExtension().lastPathComponent : url.host ?? "Orna"
                         return ShareAttachment(url: url, title: name ?? label)
                     })
+                }
+                if provider.canLoadObject(ofClass: NSURL.self) {
+                    provider.loadObject(ofClass: NSURL.self) { object, error in finish(object, error) }
+                } else {
+                    let type: UTType = allowsFile ? .fileURL : .url
+                    provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { value, error in
+                        finish(value, error)
+                    }
                 }
             }
         }
