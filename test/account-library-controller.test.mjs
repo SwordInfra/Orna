@@ -354,7 +354,10 @@ test('only the live cloud MIME tab can obtain a first grant and record in one re
   const url='https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=a.b.c';
   const source={url,key,scope:await a.services.pdfStorage.sessionScope()};
   let calls=0;
-  a.services.pdfStorage.open=async()=>{calls++;return source;};
+  // Cover recovery can race this test. Keep it separate from Reader
+  // grants, including the account and navigation changes below.
+  let openReader=async()=>{calls++;return source;};
+  a.services.pdfStorage.open=async(_book,options)=>options?.forCover?null:openReader();
   await deny({accessId:'stale'});
   await deny({type:'reader-state'});
   await deny({sourceUrl:book.url},{...reader,tab:{...tab,url:book.url}});
@@ -367,20 +370,20 @@ test('only the live cloud MIME tab can obtain a first grant and record in one re
   assert.equal(result.page,19);
   assert.equal(result.downloadUrl,url);
   assert.equal(calls,1);
-  a.services.pdfStorage.open=async()=>{
+  openReader=async()=>{
     f.browser.tabs.get=async()=>({...tab,pendingUrl:book.url});
     return source;
   };
   await deny();
   f.browser.tabs.get=async()=>tab;
   const credential=f.data[ACCOUNT_KEY];
-  a.services.pdfStorage.open=async()=>{
+  openReader=async()=>{
     await f.raw.set({[ACCOUNT_KEY]:{...credential,onlineLeaseBlocked:true}});
     return source;
   };
   await deny();
   await f.raw.set({[ACCOUNT_KEY]:credential});
-  a.services.pdfStorage.open=async()=>{await f.login('A','a2');return source;};
+  openReader=async()=>{await f.login('A','a2');return source;};
   await deny();
 });
 

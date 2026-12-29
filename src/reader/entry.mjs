@@ -270,7 +270,7 @@ try{
   const useAI=authorized&&grant.signedIn===true;
   document.getElementById('chat-toggle').hidden=!useAI;
   view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:async(messages,options)=>{
-      const {chatCompletion}=await import('./reading-tools.mjs');
+      const {chatCompletion}=await import('./chat-client.mjs');
       return chatCompletion(messages,{...options,accessId});
     }},
     pdf:session.pdf,source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
