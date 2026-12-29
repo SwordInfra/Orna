@@ -98,7 +98,26 @@ test('continue reading opens the cloud tab before the pull completes and waits f
     assert.equal(data.books[0].progress.page,86);
     pullGate=null;signingDelay=0;
     assert.equal(data.books[0].url,online.url);
+    const tab={id:17,url:address,status:'complete'};
+    const previousVisit=data.books[0].lastOpenedAt;
+    chrome.tabs.onUpdated.emit(tab.id,{status:'complete'},tab);
+    chrome.tabs.get=async()=>tab;
+    chrome.tabs.onActivated.emit({tabId:tab.id});
     const cloud=await readerState(address);
+    assert.equal(data.books[0].lastOpenedAt,previousVisit,'the public lock page is not a visit');
+    const paint=(createdAt,sourceUrl=address)=>new Promise(resolve=>chrome.runtime.onMessage.emit(
+      {namespace:'weblibrary',type:'reader-painted',sourceUrl,recordId:cloud.recordId,createdAt},
+      {url:readerBase(),frameId:2,tab},resolve));
+    assert.equal((await paint(cloud.createdAt+1)).tracked,false,'reject a different enrollment');
+    assert.equal((await paint(cloud.createdAt,online.url)).ok,false,'reject a different document');
+    assert.equal(data.books[0].lastOpenedAt,previousVisit);
+    chrome.tabs.get=async()=>({...tab,active:false});
+    assert.equal((await paint(cloud.createdAt)).tracked,false,'ignore a tab hidden before delivery');
+    assert.equal(data.books[0].lastOpenedAt,previousVisit);
+    chrome.tabs.get=async()=>({...tab,active:true});
+    assert.equal((await paint(cloud.createdAt)).tracked,true);
+    assert.ok(data.books[0].lastOpenedAt>0);
+    assert.equal(data.books[0].progress.page,86);
     assert.equal(cloud.recordId,online.id);
     assert.equal(cloud.downloadUrl,cloudURL);
     assert.equal(cloud.page,86);

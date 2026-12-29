@@ -5,25 +5,38 @@ import {readerInitialObservation} from './observations.mjs';
 import {installToolbarOverlay} from './toolbar.mjs';
 import {createReaderOutline} from './outline.mjs';
 import {watchReaderResolution} from './resolution.mjs';
-import {installSelectionUI} from './selection-ui.mjs';
-import {installChatUI} from './chat-ui.mjs';
 import {installHighlightUI} from './highlight-ui.mjs';
 import {installReaderSearch} from './search-ui.mjs';
 
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
-  onPage=()=>{},onFirstPaint=()=>{},onSearchHit,onError=()=>{},onPageError,
-  translate,openTranslationSettings,targetLanguage,highlights,chat}){
+  onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onError=()=>{},onPageError,
+  translate,openTranslationSettings,targetLanguage,chat}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
-  const assistant=chat&&installChatUI({...chat,document,pdf,signal:controller.signal,getPage:()=>current,
-    getLanguage:()=>targetLanguage,isActive:n=>active.has(n),openSettings:openTranslationSettings,
-    beforeOpen(){toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}});
-  const selection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage,quoteSelection:assistant?.quoteSelection});
-  const hideSelection=selection.hide;
-  function setTargetLanguage(language){targetLanguage=language;selection.setTargetLanguage(language);}
+  let selection;
+  const hideSelection=()=>selection?.hide();
+  function setTargetLanguage(language){targetLanguage=language;selection?.setTargetLanguage(language);}
+  async function firstPaint(){
+    painted=true;
+    onFirstPaint();
+    // Give the browser a chance to present the canvas before building
+    // the text layer, loading tools or starting background writes.
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    if(closed)return;
+    onPresented();
+    loadOutline();
+    if(!el('selection-toolbar'))return;
+    void import('./reading-tools.mjs').then(({installChatUI,installSelectionUI})=>{
+      if(closed)return;
+      const assistant=chat&&installChatUI({...chat,document,pdf,signal:controller.signal,getPage:()=>current,
+        getLanguage:()=>targetLanguage,isActive:n=>active.has(n),openSettings:openTranslationSettings,
+        beforeOpen(){toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}});
+      selection=installSelectionUI({document,scroller,signal:controller.signal,translate,openTranslationSettings,targetLanguage,quoteSelection:assistant?.quoteSelection});
+    }).catch(()=>{if(!closed&&chat)el('chat-toggle').hidden=true;});
+  }
   let marks;
   function attachHighlights(bridge){
     if(!bridge||marks||closed)return;
@@ -39,7 +52,6 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
   const failed=new Set();
   const slots=[],active=new Map();let outlineTree;
-  attachHighlights(highlights);
   let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
@@ -138,7 +150,10 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(state.abort.signal.aborted||version!==epoch)return;
       state.capped=outputScale<raster.dpr;
       state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
-      if(!painted&&number===current){painted=true;onFirstPaint();}
+      if(!painted&&number===current){
+        await firstPaint();
+        if(state.abort.signal.aborted||version!==epoch)return;
+      }
       state.viewport=viewport;
       marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
@@ -204,7 +219,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }
     const number=pinnedPage??visiblePage(rects,top,bottom);
     if(number)setCurrent(number);
-    if(!painted&&slots[current-1]?.node.dataset.painted==='true'){painted=true;onFirstPaint();}
+    if(!painted&&slots[current-1]?.node.dataset.painted==='true')void firstPaint().catch(onError);
     // Give visible pages priority. Only prefetch when the normal window has room.
     wanted=new Set([current,...rects.map(r=>r.page)]);
     for(const n of [current-1,current+1]){
@@ -307,7 +322,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);stopResolution=watchReaderResolution({changed:resolutionChanged});
     resolutionChanged(globalThis.devicePixelRatio||1);
     void update();
-    void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   })();
+  function loadOutline(){
+    void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
+  }
   return {ready,attachHighlights,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
 }

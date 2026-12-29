@@ -87,6 +87,25 @@ Exercise direct links, local files, embedded documents, untracked and saved
 PDFs, refresh, explicit enrollment, resume, account transitions and cloud
 sources on both branded browsers.
 
+## Opening a saved PDF
+
+The Reader starts its per-document PDF.js worker from the document head.
+The entry module shares that worker and releases it on failure or close.
+Only packaged code starts early. Document bytes still require the active
+session, matching source and cache checks. Once the catalog check passes,
+navigation to the public notice overlaps progress selection. A single-book
+pull reads the identity index and selected record in one snapshot. It still
+checks the remote revision on every open. If only timestamps differ, the
+last persisted sync time stays unchanged.
+
+Completing navigation to the cloud notice does not count as a visit.
+After the first page paints, the Reader reports its record identity. The
+background controller checks the live tab, session and enrollment before
+updating the last-opened time. This does not advance progress. Switching
+back to an open tab still updates recency. The text layer, highlights,
+outline, selection, translation and chat initialize after the first canvas
+has had a chance to reach the screen.
+
 ## Local PDF cache
 
 After the first page paints, the extension may retain the bytes of a saved
