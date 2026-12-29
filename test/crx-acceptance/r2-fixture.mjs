@@ -1,6 +1,7 @@
 // CI-only isolated fixture staging. Never sign with or read the production CRX key.
 import {readFile,writeFile} from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
@@ -30,12 +31,16 @@ function scopedEnv(){
  const {PATH,HOME,TMPDIR,TEMP,TMP,SystemRoot,USERPROFILE,APPDATA,LOCALAPPDATA,ComSpec,PATHEXT,SystemDrive}=process.env;
  return {PATH,HOME,TMPDIR:TEMP||TMPDIR||TMP,SystemRoot,USERPROFILE,APPDATA,LOCALAPPDATA,ComSpec,PATHEXT,SystemDrive,CLOUDFLARE_API_TOKEN:token,CLOUDFLARE_ACCOUNT_ID:account,CI:'true'};
 }
+const runCLI=promisify(execFile);
 function mutate(spec,name,command,args=[]){
  if(!fixtureFiles(spec).includes(name))throw Error('Invalid fixture object');
- const win=process.platform==='win32';
- const cli=win?process.env.ORNA_CRX_CI_WRANGLER_JS:null;
- if(win&&!cli)throw Error('Pinned Windows Wrangler entry point required');
- execFileSync(win?process.execPath:'npx',[...(win?[cli]:['--yes','wrangler@4.169.1']),'r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args],{env:scopedEnv(),stdio:['ignore','pipe','pipe'],timeout:120000});
+ const cli=process.env.ORNA_CRX_CI_WRANGLER_JS;
+ if(process.platform==='win32'&&!cli)throw Error('Pinned Windows Wrangler entry point required');
+ const params=['r2','object',command,bucket+'/'+spec.prefix+name,'--remote',...args];
+ const options={env:scopedEnv(),timeout:120000};
+ if(cli)return runCLI(process.execPath,[cli,...params],options);
+ // Keep one-off npx installs serialized on Linux to avoid racing the npm cache.
+ execFileSync('npx',['--yes','wrangler@4.169.1',...params],{...options,stdio:['ignore','pipe','pipe']});
 }
 // PUT of the same fixed test object and bytes is idempotent even if the
 // previous process timed out after the server committed the upload.
@@ -50,7 +55,8 @@ function mutationFailure(error){
  if(code==='ENOENT'||code==='EACCES'||code==='ENOSPC')return {reason:code,retry:false};
  if(retryableCodes.has(code))return {reason:code,retry:true};
  if(/\b(?:authentication error|invalid api token|not authorized|unauthorized|forbidden)\b/i.test(output))return {reason:'authorization rejected',retry:false};
- return {reason:Number.isInteger(error?.status)?'CLI exit '+error.status:'unclassified CLI failure',retry:true};
+ const exit=error?.status??code;
+ return {reason:Number.isInteger(exit)?'CLI exit '+exit:'unclassified CLI failure',retry:true};
 }
 export async function putFixtureObject(spec,name,file,{execute=mutate,pause=delay}={}){
  if(!fixtureFiles(spec).includes(name))throw Error('Invalid fixture object');
@@ -129,10 +135,20 @@ export async function offerUpdate(root,v){
   assert.equal(response.status,200);assert.equal(await response.text(),updateXml(spec,v));
  });
 }
+// Drain all in-flight operations before surfacing a failure. Cleanup must
+// never race a late PUT, and a failed batch must not publish the next XML.
+export async function forEachFixture(names,operation){
+ for(let i=0;i<names.length;i+=3){
+  const results=await Promise.allSettled(names.slice(i,i+3).map(async name=>operation(name)));
+  const failed=results.find(result=>result.status==='rejected');
+  if(failed)throw failed.reason;
+ }
+}
 async function stage(root){
  const spec=await load(root);
  if(process.env.CLOUDFLARE_ACCOUNT_ID!==spec.r2Account)throw Error('Fixture R2 account mismatch');
- for(const name of fixtureFiles(spec).filter(name=>/\.(crx|mobileconfig)$/.test(name)))await putFixtureObject(spec,name,join(root,name));
+ const downloads=fixtureFiles(spec).filter(name=>/\.(crx|mobileconfig)$/.test(name));
+ await forEachFixture(downloads,name=>putFixtureObject(spec,name,join(root,name)));
  await offerUpdate(root,spec.versions[0]);
  const file=join(root,'install.json');await writeFile(file,JSON.stringify({initial:spec.versions[0],browser:spec.browser}));await putFixtureObject(spec,'install.json',file);
  await retryFixtureTransport('Verify fixture installation page',async()=>{
@@ -140,10 +156,10 @@ async function stage(root){
   assert.equal(response.status,200,'Deploy the unified Worker fixture route before native acceptance');
   assert.ok((await response.text()).includes('id="install"'));
  });
- for(const name of fixtureFiles(spec).filter(name=>/\.(crx|mobileconfig)$/.test(name))){
+ await forEachFixture(downloads,async name=>{
   const bytes=await verifyDownload(spec,name,await readFile(join(root,name)));
   if(name.endsWith('.mobileconfig'))await writeFile(join(root,'test.mobileconfig'),bytes);
- }
+ });
  console.log('Real Worker/R2 signed download preflight passed');
 }
 // Deleting a fixed disposable object is idempotent. Wrangler does not expose
@@ -151,7 +167,7 @@ async function stage(root){
 // never broaden the prefix and still fail the gate if any object cannot be removed.
 export async function cleanupFixtureObjects(meta,remove,{pause=delay}={}){
  const spec=fixtureSpec(meta),failures=[];
- for(const name of fixtureFiles(spec)){
+ await forEachFixture(fixtureFiles(spec),async name=>{
   for(let attempt=1;attempt<=3;attempt++){
    try{await remove(name);break;}
    catch{
@@ -160,7 +176,7 @@ export async function cleanupFixtureObjects(meta,remove,{pause=delay}={}){
     await pause(1000*attempt);
    }
   }
- }
+ });
  if(failures.length)throw Error('CI fixture cleanup incomplete: '+failures.join(', '));
 }
 async function cleanup(root){
