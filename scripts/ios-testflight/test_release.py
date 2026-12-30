@@ -1,5 +1,8 @@
 import os
+import plistlib
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import check
@@ -75,6 +78,30 @@ class Signing(unittest.TestCase):
         profile["ProvisionedDevices"] = ["phone"]
         with self.assertRaises(ValueError):
             signing.profile_id(profile, "T", signing.SHARE, True)
+
+    def test_signed_entitlements_on_both_products(self):
+        def codesign(*args, capture=False):
+            if "--entitlements" not in args:
+                return
+            self.assertTrue(capture)
+            if "--xml" not in args:
+                return b"[Dict]"  # Human-readable output is not a plist.
+            bundle = signing.SHARE if args[-1].suffix == ".appex" else signing.APP
+            return plistlib.dumps({"application-identifier": "T." + bundle,
+                                   "com.apple.security.application-groups": groups[bundle]})
+
+        groups = {signing.APP: [signing.GROUP], signing.SHARE: [signing.GROUP]}
+        with tempfile.TemporaryDirectory() as root, patch.object(signing, "run", side_effect=codesign):
+            app = Path(root) / "Products/Applications/Orna.app"
+            for bundle, path in ((signing.APP, app), (signing.SHARE, app / "PlugIns/OrnaShare.appex")):
+                path.mkdir(parents=True)
+                (path / "Info.plist").write_bytes(plistlib.dumps(dict(
+                    CFBundleIdentifier=bundle, CFBundleVersion="3", CFBundleShortVersionString="1.0.2")))
+            profiles = {signing.APP: "app", signing.SHARE: "share"}
+            signing.inspect_archive(Path(root), profiles, "T", "1.0.2", "3")
+            for bundle in groups:
+                with patch.dict(groups, {bundle: []}), self.assertRaisesRegex(ValueError, "App Group"):
+                    signing.inspect_archive(Path(root), profiles, "T", "1.0.2", "3")
 
     def test_internal_only(self):
         profiles = {signing.APP: "app", signing.SHARE: "share"}
