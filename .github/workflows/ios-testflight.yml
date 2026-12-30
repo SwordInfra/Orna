@@ -74,7 +74,7 @@ jobs:
     needs: prepare
     concurrency: orna-ios-testflight
     environment: ios-testflight
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -94,7 +94,7 @@ jobs:
           path: release/ios/Generated/OrnaReader
       - name: Verify the native toolchain
         run: |
-          xcodebuild -version
+          python3 -I scripts/ios-testflight/distribute.py --check-sdk
           xcodebuild -help > "$RUNNER_TEMP/options" 2>&1
           grep -q testFlightInternalTestingOnly "$RUNNER_TEMP/options"
           cd "$RUNNER_TEMP"

@@ -11,6 +11,7 @@ on:
       - 'src/assets/icon-128.png'
       - 'package-lock.json'
       - '.github/workflows/ios.yml'
+      - 'scripts/ios-testflight/distribute.py'
   workflow_dispatch:
 
 permissions:
@@ -34,7 +35,10 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Check mobile session and synchronization behavior
-        run: bash ios/ModelTests/run.sh
+        run: |
+          python3 -B -m unittest discover -s scripts/ios-testflight
+          bash ios/ModelTests/run.sh
+          swift test --package-path ios --parallel --num-workers 1
       - run: npx playwright install --with-deps chromium webkit
       - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
       - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
@@ -43,9 +47,9 @@ jobs:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
     needs: reader
     # Use Apple silicon for both the native device and simulator builds.
-    runs-on: macos-26
+    runs-on: xcode-27
     # Both simulators boot from scratch, including the initial data migration.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,7 +60,7 @@ jobs:
           cache: npm
       - name: Prepare Xcode and the pinned universal XcodeGen binary
         run: |
-          xcodebuild -version
+          python3 -I scripts/ios-testflight/distribute.py --check-sdk
           npm ci
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
@@ -67,5 +71,20 @@ jobs:
       - name: Verify Swift package on macOS
         timeout-minutes: 8
         run: swift test --package-path ios --parallel --num-workers 1
-      - name: Compile for devices and verify the app on iPhone and iPad simulators
-        run: bash ios/verify.sh --app-only
+      - name: Compile for devices and prepare both simulator test suites
+        run: bash ios/verify.sh --build
+      - name: Verify iPhone launch, UI and native Reader
+        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPhone
+      - name: Verify iPad launch, UI and native Reader
+        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPad
+      - name: Retain only light and dark simulator previews of the sample library
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-home-previews
+          path: |
+            ${{ runner.temp }}/orna-previews/iPhone.png
+            ${{ runner.temp }}/orna-previews/iPad.png
+            ${{ runner.temp }}/orna-previews/iPhone-Dark.png
+            ${{ runner.temp }}/orna-previews/iPad-Dark.png
+          if-no-files-found: error
+          retention-days: 3

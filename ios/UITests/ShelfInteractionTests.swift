@@ -1,6 +1,15 @@
 import XCTest
+import UIKit
 
 final class ShelfInteractionTests: XCTestCase {
+    @MainActor
+    private func openShelf(_ app: XCUIApplication) {
+        let all = app.buttons["shelf.all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 15))
+        all.tap()
+        XCTAssertTrue(app.buttons["shelf.home"].waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testLayoutAndOrderSurviveRelaunch() {
         let app = XCUIApplication()
@@ -8,6 +17,7 @@ final class ShelfInteractionTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        openShelf(app)
         let layout = app.buttons["shelf.layout"]
         let sort = app.buttons["shelf.order"]
         XCTAssertTrue(layout.waitForExistence(timeout: 15))
@@ -22,6 +32,7 @@ final class ShelfInteractionTests: XCTestCase {
         XCTAssertTrue(option.waitForNonExistence(timeout: 5))
         app.terminate()
         app.launch()
+        openShelf(app)
         XCTAssertTrue(layout.waitForExistence(timeout: 15))
         XCTAssertEqual(layout.label, expected)
         XCTAssertEqual(sort.label, byTitle ? "书架排序，书名排序" : "书架排序，最近阅读")
@@ -37,17 +48,174 @@ final class ShelfInteractionTests: XCTestCase {
         let resume = app.buttons["shelf.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 15))
         for (id, title) in [("shelf.account", "我的账号"), ("shelf.order", "书架排序")] {
+            if id == "shelf.order" { openShelf(app) }
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout: 5))
             // Tap screen coordinates so an overlapping image can't be bypassed
             // by accessibility activation of the intended control.
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+            let heading = app.staticTexts[title]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
             XCTAssertFalse(app.alerts.firstMatch.exists)
             app.buttons["关闭"].firstMatch.tap()
+            XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
         }
+        app.buttons["shelf.home"].tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
         // The illustrated part of the card must still be tappable.
         resume.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.45)).tap()
         XCTAssertTrue(app.alerts.staticTexts["打开示例书籍"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testReadingHomeAndCategoryFilters() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testShelf")
+        app.launch()
+        defer { app.terminate() }
+        let resume = app.buttons["shelf.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        XCTAssertTrue(resume.label.contains("示例书籍"))
+        XCTAssertFalse(app.buttons["recent.sample"].exists)
+        XCTAssertFalse(app.buttons["recent.unread"].exists)
+        for id in ["second", "third", "finished"] {
+            XCTAssertTrue(app.buttons["recent.\(id)"].exists)
+        }
+
+        let fiction = app.buttons["category.fiction"]
+        if !fiction.isHittable { app.swipeUp() }
+        XCTAssertTrue(fiction.waitForExistence(timeout: 5))
+        XCTAssertTrue(fiction.label.contains("2 本"))
+        fiction.tap()
+        let reading = app.buttons["shelf.book.second"]
+        let unread = app.buttons["shelf.book.unread"]
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertTrue(unread.exists)
+        XCTAssertFalse(app.buttons["shelf.book.sample"].exists)
+        XCTAssertFalse(app.buttons["shelf.book.site"].exists)
+        app.buttons["status.unread"].tap()
+        XCTAssertTrue(reading.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(unread.exists)
+        app.buttons["status.reading"].tap()
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertFalse(unread.exists)
+        app.buttons["status.finished"].tap()
+        XCTAssertTrue(app.buttons["清除筛选"].waitForExistence(timeout: 5))
+        app.buttons["shelf.all"].tap()
+        XCTAssertTrue(app.buttons["shelf.book.sample"].waitForExistence(timeout: 5))
+        app.buttons["shelf.home"].tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testCategoryTabsAndSelectedShelfPreserveFilter() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testShelf")
+        app.launch()
+        defer { app.terminate() }
+        openShelf(app)
+        let fiction = app.buttons["tab.category.fiction"]
+        XCTAssertTrue(fiction.waitForExistence(timeout: 5))
+        fiction.tap()
+        let unread = app.buttons["shelf.book.unread"]
+        XCTAssertTrue(unread.waitForExistence(timeout: 5))
+        XCTAssertEqual(fiction.value as? String, "2 项")
+        app.buttons["status.unread"].tap()
+        XCTAssertEqual(fiction.value as? String, "1 项")
+        let picker = app.buttons["shelf.switch"]
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.tap()
+            let choice = app.buttons["choice.category.fiction"]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            XCTAssertEqual(choice.value as? String, "2 项")
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+        } else {
+            XCTAssertFalse(picker.exists)
+            fiction.tap()
+        }
+        XCTAssertEqual(fiction.value as? String, "1 项")
+        XCTAssertFalse(app.buttons["shelf.book.second"].exists)
+        // Only the simulator fixture intercepts open() with the selected title.
+        unread.tap()
+        XCTAssertTrue(app.alerts.staticTexts["打开诗经"].waitForExistence(timeout: 5))
+        app.alerts.buttons["知道了"].tap()
+        XCTAssertEqual(fiction.value as? String, "1 项")
+        app.buttons["tab.shelf.uncategorized"].tap()
+        XCTAssertTrue(app.buttons["shelf.book.sample"].waitForExistence(timeout: 5))
+        XCTAssertFalse(unread.exists)
+    }
+
+    @MainActor
+    func testOverflowingTabRailStaysPinnedAndRevealsPickerChoice() {
+        let app = XCUIApplication()
+        let device = XCUIDevice.shared
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let original = device.orientation
+        app.launchArguments += ["-testShelf", "-testManyShelves"]
+        app.launch()
+        defer {
+            device.orientation = original.isLandscape ? original : .portrait
+            app.terminate()
+        }
+        device.orientation = pad ? .landscapeLeft : .portrait
+        openShelf(app)
+        XCTAssertEqual(app.frame.width > app.frame.height, pad)
+        let picker = app.buttons["shelf.switch"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        let layout = app.buttons["shelf.layout"]
+        if layout.label == "切换为列表" { layout.tap() }
+        let initialY = picker.frame.midY
+        app.swipeUp()
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertLessThan(picker.frame.midY, initialY)
+        XCTAssertFalse(app.buttons["shelf.home"].isHittable)
+
+        let start = picker.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: -20, dy: picker.frame.height / 2))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -180, dy: 0)))
+        XCTAssertFalse(app.buttons["shelf.all"].isHittable)
+        picker.tap()
+        let heading = app.staticTexts["切换书架"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        let last = app.buttons["choice.category.extra14"]
+        for _ in 0..<5 {
+            if last.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(last.isHittable)
+        last.tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["shelf.book.extra14"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tab.category.extra14"].isHittable)
+        XCTAssertTrue(app.buttons["shelf.home"].isHittable)
+    }
+
+    @MainActor
+    func testActivityDetailsShowBothSeries() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testShelf")
+        app.launch()
+        defer { app.terminate() }
+        let details = app.buttons["activity.details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 15))
+        if !details.isHittable { app.swipeUp() }
+        details.tap()
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["最近 30 天"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["activity.year"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testEmptyShelfHasNoSyntheticResume() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-testEmptyShelf", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["书架还是空的"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["shelf.resume"].exists)
+        XCTAssertFalse(app.buttons["activity.details"].exists)
+        XCTAssertTrue(app.buttons["shelf.account"].isHittable)
     }
 }

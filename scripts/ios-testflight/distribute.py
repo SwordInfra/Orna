@@ -31,6 +31,20 @@ def run(*args, capture=False):
     return p.stdout
 
 
+def check_toolchain(xcode, sdk):
+    for label, value in (("Xcode", xcode), ("iPhoneOS SDK", sdk)):
+        require(re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", value) and
+                int(value.split(".")[0]) >= 27, f"Expected {label} 27 or later, got {value!r}")
+
+
+def check_product(info):
+    sdk = info.get("DTSDKName", "")
+    require(re.fullmatch(r"iphoneos[0-9]+(?:\.[0-9]+){0,2}", sdk) and
+            int(sdk[8:].split(".")[0]) >= 27, f"Unexpected device SDK {sdk!r}")
+    require(info.get("MinimumOSVersion") in ("17.0", "17.0.0"), "Minimum iOS must remain 17.0")
+    print(info["CFBundleIdentifier"], sdk, "minimum iOS", info["MinimumOSVersion"])
+
+
 def binary(keys, name):
     require(keys.get(name), "Missing " + name)
     return base64.b64decode("".join(keys[name].split()), validate=True)
@@ -118,6 +132,7 @@ def inspect_archive(archive, profiles, team, version, build):
     require(len(products) == len(profiles), "Incorrect number of extensions")
     for product in products:
         info = plistlib.loads((product / "Info.plist").read_bytes())
+        check_product(info)
         bundle = APP if product == app else SHARE
         require(bundle in profiles and info["CFBundleIdentifier"] == bundle and
                 info["CFBundleVersion"] == build and info["CFBundleShortVersionString"] == version,
@@ -187,7 +202,16 @@ def distribute():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--check-targets"]:
+    if sys.argv[1:] == ["--check-sdk"]:
+        version = run("xcodebuild", "-version", capture=True).decode().strip()
+        sdk = run("xcrun", "--sdk", "iphoneos", "--show-sdk-version", capture=True).decode().strip()
+        print(version, "iPhoneOS SDK", sdk, sep="\n")
+        check_toolchain(version.partition("\n")[0].removeprefix("Xcode "), sdk)
+    elif len(sys.argv) == 3 and sys.argv[1] == "--check-bundle":
+        app = Path(sys.argv[2])
+        for product in (app, app / "PlugIns/OrnaShare.appex"):
+            check_product(plistlib.loads((product / "Info.plist").read_bytes()))
+    elif sys.argv[1:] == ["--check-targets"]:
         print("Signing targets:", ", ".join(signing_targets(read_project("release/ios/project.yml"))))
     else:
         require(len(sys.argv) == 1, "Invalid signing arguments")

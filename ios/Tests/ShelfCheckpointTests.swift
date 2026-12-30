@@ -27,6 +27,15 @@ final class ShelfCheckpointTests: XCTestCase {
         XCTAssertNil(ShelfCheckpoint(current, books: [:]))
     }
 
+    func testCategoryChangesParticipateInDeltaValidation() throws {
+        let base = try XCTUnwrap(ShelfCheckpoint(try page(0), books: [:]))
+        var delta = try page(1)
+        delta.categories = [ShelfCategory(key: "key", id: "uuid", name: "Science")]
+        XCTAssertNil(base.lookups(for: delta))
+        delta.catalogChanges = 1
+        XCTAssertEqual(base.lookups(for: delta), [:])
+    }
+
     func testRevisionProofAndFallback() throws {
         let row = LibraryRow(progressKey: "opaque", key: "book", title: "Book", source: "online_pdf",
                              url: "https://example.org/a.pdf", createdAt: 1, revision: 3,

@@ -7,6 +7,13 @@ struct SavedSession: Codable {
     var credential: Credential
     var rotation: Rotation?
     var pending = PendingPages()
+    private var outbox: ReadingOutbox?
+    var activity: ReadingOutbox {
+        get { outbox ?? ReadingOutbox() }
+        set { outbox = newValue }
+    }
+
+    func overlay(_ book: Book) -> Book { activity.overlay(pending.overlay(book)) }
     // Optional for sessions written by previous versions.
     private var rejected: [String: RejectedPage]?
 
@@ -21,6 +28,7 @@ struct SavedSession: Codable {
         if let old, old.credential.user.id == credential.user.id,
            old.credential.resetVersion == credential.resetVersion {
             pending = old.pending
+            outbox = old.outbox
             rejected = old.rejected
         }
     }
@@ -52,11 +60,13 @@ struct SavedSession: Codable {
 
     mutating func discard(_ key: String) {
         pending.discard(key)
+        activity.discard(key)
         rejected?.removeValue(forKey: key)
     }
 
     mutating func reconcile(_ books: [String: Book]) {
         pending.reconcile(Array(books.values))
+        activity.reconcile(books)
         guard let rejected else { return }
         for key in rejected.keys {
             if let book = books[key] { reconsiderFailure(for: book) }

@@ -37,6 +37,7 @@ struct OrnaApp: App {
                                    onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
                                    onFailure: { model.readerFailure($0, file: document.file) },
+                                   onPainted: { model.readerPainted(file: document.file) },
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
                                    timing: document.timing)
