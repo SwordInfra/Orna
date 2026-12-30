@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pinchZoom} from '../ios/Reader/touch.mjs';
+import {pinchZoom} from './touch.mjs';
 
 function setup(){
   const text={},panel={},selection={isCollapsed:true};

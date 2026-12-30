@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createAnnotationBridge} from '../src/reader/annotation-bridge.mjs';
-import {readHighlights,readerHighlights} from '../ios/Reader/annotations.mjs';
+import {createAnnotationBridge} from '../../src/reader/annotation-bridge.mjs';
+import {readHighlights,readerHighlights} from './annotations.mjs';
 
 const pdf={fingerprints:['deedbaad',null],numPages:3},byteLength=16432;
 const fingerprint=createHash('sha256').update('[["deedbaad",null],16432]').digest('hex');

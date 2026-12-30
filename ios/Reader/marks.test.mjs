@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {readFileSync} from 'node:fs';
-import {installReaderView} from '../src/reader/view.mjs';
-import {installMarks} from '../ios/Reader/marks.mjs';
-import {createHighlightIndex} from '../ios/Reader/highlight-index.mjs';
+import {installReaderView} from '../../src/reader/view.mjs';
+import {installMarks} from './marks.mjs';
+import {createHighlightIndex} from './highlight-index.mjs';
 
 const first='00000000-0000-4000-8000-000000000001',second='00000000-0000-4000-8000-000000000002';
 const items=[{id:first,color:1,rects:[[1,10,160,60,180],[2,10,40,20,60]]},
@@ -196,7 +196,7 @@ test('manual scrolling or closing a document wins over a delayed jump',t=>{
 });
 
 test('the shared reader reports deliberate highlight jumps, including the saved page, never opening or repaint',async t=>{
-  const html=readFileSync(new URL('../ios/Reader/index.html',import.meta.url),'utf8');
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
   const {window:win}=new JSDOM(html),{document}=win;
   win.HTMLElement.prototype.scrollIntoView=()=>{};
   const globals={document,AbortController:win.AbortController,requestAnimationFrame:()=>{},

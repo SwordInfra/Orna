@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
-import {installMobileTranslation,readerTranslation} from '../ios/Reader/translation.mjs';
-import {getLocale,resolveLanguage,setLocale} from '../src/i18n.mjs';
-import {installSelectionUI} from '../src/reader/selection-ui.mjs';
+import {installMobileTranslation,readerTranslation} from './translation.mjs';
+import {getLocale,resolveLanguage,setLocale} from '../../src/i18n.mjs';
+import {installSelectionUI} from '../../src/reader/selection-ui.mjs';
 
 // JSDOM cannot generate a trusted user click. Inject only the capture
 // listener's event while retaining the real selection and panel lifecycle.
@@ -44,7 +44,7 @@ test('the Safari translation adapter leaves transport and credentials outside th
 
 test('the reader sends only an explicit PDF translation and opens settings without a payload',async t=>{
   // Exercise the existing selection controller with a real DOM range.
-  const dom=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
+  const dom=new JSDOM(readFileSync(new URL('../../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
   const {window}=dom,{document}=window,$=id=>document.getElementById(id);
   const abort=new window.AbortController(),calls=[],language=getLocale();
   t.after(()=>{setLocale(language);abort.abort();window.close();});
@@ -175,7 +175,7 @@ test('dismissing the panel revokes the pending bridge operation',async t=>{
 });
 
 function mobilePanel(t,send=async()=>({ok:true,text:'译文'}),custom=true){
-  const dom=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
+  const dom=new JSDOM(readFileSync(new URL('../../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
   const {window}=dom,{document}=window,$=id=>document.getElementById(id);
   const abort=new window.AbortController(),signal=abort.signal,locale=getLocale();
   setLocale('zh-CN');

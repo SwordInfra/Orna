@@ -91,7 +91,7 @@ The editor creates a 1080-pixel-wide PNG locally from the selection, book title 
 ## Checks
 
 ```sh
-node --test test/ios-*.test.mjs test/pdf-annotations.test.mjs test/reader-highlight-ui.test.mjs test/reader-translation.test.mjs
+node --test test/pdf-annotations.test.mjs test/reader-highlight-ui.test.mjs test/reader-translation.test.mjs
 swift test --package-path ios
 bash ios/ModelTests/run.sh
 npx playwright install chromium webkit

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fixturePdf} from './native-pdf-fixture.mjs';
-import {readHighlights} from '../ios/Reader/annotations.mjs';
-import {createHighlightIndex} from '../ios/Reader/highlight-index.mjs';
+import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
+import {readHighlights} from './annotations.mjs';
+import {createHighlightIndex} from './highlight-index.mjs';
 
 const mark=(n,...rects)=>({id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),color:2,rects});
 const run=(str,x,y,width=10)=>({str,dir:'ltr',width,transform:[10,0,0,10,x,y],fontName:'a'});
