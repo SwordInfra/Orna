@@ -182,10 +182,10 @@ button:focus-visible,input:focus-visible { outline:2px solid #b29be5; outline-of
 .highlight-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;mix-blend-mode:multiply}
 .highlight-layer:empty{display:none}
 :root[data-palette=night] .highlight-layer{mix-blend-mode:screen}
-:is(.highlight-layer,#highlight-toolbar) [data-color="0"]{--mark:#ffd750}
-:is(.highlight-layer,#highlight-toolbar) [data-color="1"]{--mark:#63db9d}
-:is(.highlight-layer,#highlight-toolbar) [data-color="2"]{--mark:#72baff}
-:is(.highlight-layer,#highlight-toolbar) [data-color="3"]{--mark:#ff90be}
+:is(.highlight-layer,#highlight-toolbar,#marks-list) [data-color="0"]{--mark:#ffd750}
+:is(.highlight-layer,#highlight-toolbar,#marks-list) [data-color="1"]{--mark:#63db9d}
+:is(.highlight-layer,#highlight-toolbar,#marks-list) [data-color="2"]{--mark:#72baff}
+:is(.highlight-layer,#highlight-toolbar,#marks-list) [data-color="3"]{--mark:#ff90be}
 .highlight-rect{position:absolute;border:0;padding:0;border-radius:2px;background:var(--mark);opacity:.6;pointer-events:none}
 :root[data-palette=night] .highlight-rect{opacity:.35}
 .highlight-rect:focus-visible{outline:2px solid var(--panel-accent);outline-offset:-1px}

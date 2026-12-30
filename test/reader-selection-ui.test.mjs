@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {JSDOM} from 'jsdom';
 import {resolveLanguage} from '../src/i18n.mjs';
-import {installSelectionUI} from '../src/reader/selection-ui.mjs';
+import {installSelectionUI,registerSelectionPresentation} from '../src/reader/selection-ui.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,35));
 test('selection never automatically translates; copy, translate and close discard stale results',async()=>{
  const dom=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
@@ -75,4 +75,26 @@ test('each translation starts in the current extension language and manual choic
  assert.equal($('translation-panel').hidden,false);
  window.CSS=undefined;target.matches=matches;
  escape();assert.equal($('translation-panel').hidden,true);
+});
+
+test('a reflow selection belongs only to its active presentation and never starts a request',async()=>{
+ const dom=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
+ const {window}=dom,{document}=window,$=id=>document.getElementById(id),scroller=$('scroller');
+ $('pages').innerHTML='<div class="flow-text"><span>Same passage</span></div>';
+ window.Range.prototype.getBoundingClientRect=()=>({left:30,right:180,top:100,bottom:120,width:150,height:20});
+ const owner=new window.AbortController(),session=new window.AbortController();
+ let placed=0,calls=0;
+ const ui=installSelectionUI({document,scroller,signal:owner.signal,translate:()=>{calls++;}});
+ async function select(){
+  const range=document.createRange();range.selectNodeContents(scroller.querySelector('span').firstChild);
+  window.getSelection().removeAllRanges();window.getSelection().addRange(range);
+  document.dispatchEvent(new window.Event('selectionchange'));await tick();
+  return !$('selection-toolbar').hidden;
+ }
+ assert.equal(await select(),false);
+ registerSelectionPresentation(document,{textSelector:'.textLayer,.flow-text',capture:()=>true,place(){placed++;},state(){},dismiss(){}},session.signal);
+ assert.equal(await select(),true);assert.ok(placed>0);
+ ui.hide();session.abort();
+ assert.equal(await select(),false);assert.equal(calls,0);
+ owner.abort();window.close();
 });
