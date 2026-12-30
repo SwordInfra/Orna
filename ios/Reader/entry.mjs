@@ -1,4 +1,5 @@
 import {phoneFit} from './content-fit.mjs';
+import {readerHighlights} from './annotations.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {readerTranslation} from './translation.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -14,7 +15,7 @@ const abort=new AbortController();
 const resourceUrl=path=>new URL(path,location.href).href;
 const loading=installReaderLoading(document,t);
 const compact=()=>matchMedia('(max-width: 849px)').matches;
-let view,session,worker,painted=false,closed=false;
+let view,session,worker,highlights,painted=false,closed=false;
 let intentUntil=0;
 
 function stop(){
@@ -22,6 +23,7 @@ function stop(){
   closed=true;
   view?.close();
   abort.abort();
+  highlights=null;
   void session?.close().catch(()=>{});
   if(worker)URL.revokeObjectURL(worker);
 }
@@ -177,6 +179,7 @@ async function open(){
   worker=URL.createObjectURL(new Blob([workerBytes],{type:'text/javascript'}));
   GlobalWorkerOptions.workerSrc=worker;
   const bytes=new Uint8Array(documentBytes);
+  const byteLength=bytes.byteLength; // PDF.js transfers the buffer to its worker.
   try{
     session=await openReaderDocument(bytes,{getDocument,resourceUrl,signal:abort.signal,onPassword:password});
   }catch(error){
@@ -220,6 +223,7 @@ async function open(){
     notify('page',{page});
   };
   const cover=()=>coverTask??=renderCover(pdf);
+  highlights=readerHighlights({pdf,byteLength,send,signal:abort.signal});
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     ...readerTranslation({send,signal:abort.signal,document}),
@@ -236,6 +240,9 @@ async function open(){
       if(!painted)pendingPage=deliberate?page:null;
       else if(deliberate)report(page);
     },
+    // The shared view waits two animation frames after the initial canvas.
+    // Highlight loading must not delay the text layer or reader controls.
+    onPresented(){void highlights?.presented();},
     onFirstPaint(){
       painted=true;
       loading.complete();

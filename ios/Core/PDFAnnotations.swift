@@ -5,6 +5,14 @@ import Foundation
 enum PDFAnnotations {
     static let maxBytes = 32 * 1024
 
+    static func retryable(_ error: Error) -> Bool {
+        if let network = error as? URLError {
+            return [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                    .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code)
+        }
+        return (error as? ServiceError)?.error == "annotations_unavailable"
+    }
+
     static func validIdentity(_ text: String, bytes: Int) -> Bool {
         guard (1...PDFCopy.maxBytes).contains(bytes), text.utf8.count <= 1_100,
               text.hasSuffix(",\(bytes)]") else { return false }

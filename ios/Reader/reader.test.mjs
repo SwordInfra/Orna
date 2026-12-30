@@ -85,6 +85,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
+        if(m.type==='painted')window.onPaint?.();
+        if(m.type==='annotations')return window.onAnnotations?.(m);
         if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
@@ -118,6 +120,38 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
 
+  await t.test('highlights start once after presentation, and a pending read cannot hold navigation or close',async t=>{
+    const pdf=fixture();
+    const {page,messages}=await open(t,{pdf,script:()=>{
+      window.onPaint=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.presented=true;}));
+      window.onAnnotations=()=>new Promise(resolve=>{
+        window.afterPresentation=window.presented===true;
+        window.finishAnnotations=resolve;
+      });
+    }});
+    await page.waitForFunction(()=>!!window.finishAnnotations);
+    assert.equal(await page.evaluate(()=>window.afterPresentation),true);
+    const [request]=await messages('annotations');
+    assert.deepEqual(Object.keys(request).sort(),['identity','type']);
+    const [fingerprints,bytes]=JSON.parse(request.identity);
+    assert.equal(bytes,pdf.byteLength);
+    assert.match(fingerprints[0],/^[0-9a-f]+$/);
+    await page.tap('#next');
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    await page.tap('#palette-toggle');
+    await page.tap('#zoom-in');
+    await page.tap('#palette-close');
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    await page.tap('#back');
+    await page.evaluate(async()=>{
+      window.finishAnnotations(JSON.stringify({version:0,fingerprint:null,items:[]}));
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    });
+    assert.equal((await messages('annotations')).length,1);
+    assert.equal((await messages('close')).length,1);
+    assert.deepEqual(await messages('failure'),[]);
+  });
+
   await t.test('closing during a read never starts the parser or retains a worker URL',async t=>{
     const {page,messages}=await open(t,{script:()=>{
       const fetch=window.fetch,create=URL.createObjectURL;
@@ -141,6 +175,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     });
     assert.equal(await page.evaluate(()=>window.createdURLs),0);
     assert.deepEqual(await messages('document'),[]);
+    assert.deepEqual(await messages('annotations'),[]);
     assert.deepEqual(await messages('failure'),[]);
   });
 

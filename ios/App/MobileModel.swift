@@ -91,6 +91,7 @@ final class MobileModel: ObservableObject {
     private var opening: Task<Void, Never>?
     private var openingSource: Book.Source?
     private var readerPageCount: Int?
+    private var annotationRead: Task<String?, Never>?
     private var translation: Task<String, Error>?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
@@ -242,6 +243,7 @@ final class MobileModel: ObservableObject {
     }
 
     private func lock(keepingSession: Bool = false) {
+        cancelAnnotations()
         translation?.cancel()
         #if os(iOS)
         publishedShare = nil
@@ -816,9 +818,26 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    private func cancelAnnotations() {
+        annotationRead?.cancel()
+        annotationRead = nil
+    }
+
+    func annotations(file: URL, fingerprint: String) async -> String? {
+        guard !Task.isCancelled, annotationRead == nil, document?.file == file else { return nil }
+        let task = Task { await readAnnotations(file: file, fingerprint: fingerprint) }
+        annotationRead = task
+        defer { if annotationRead == task { annotationRead = nil } }
+        let snapshot = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: { task.cancel() }
+        guard !task.isCancelled, annotationRead == task, document?.file == file else { return nil }
+        return snapshot
+    }
+
     // No cache: only the mounted, currently authorized PDF may consume the
     // result. A sign-out, reset or different reading copy invalidates the reply.
-    func annotations(file: URL, fingerprint: String) async -> String? {
+    private func readAnnotations(file: URL, fingerprint: String) async -> String? {
         guard let active = document, active.file == file, painted, readerPageCount != nil,
               let owner = session?.credential, PDFAnnotations.validKey(active.book.id) else { return nil }
         let generation = epoch
@@ -830,18 +849,27 @@ final class MobileModel: ObservableObject {
             return current.canResume(active.book) && current.sources.contains(active.source) &&
                 current.row.fileVersion == active.book.row.fileVersion && current.row.url == active.book.row.url
         }
-        guard allowed(owner) else { return nil }
-        do {
-            let data = try await authorized(generation) { auth in
-                guard allowed(auth) else { throw CancellationError() }
-                return try await service.annotations(active.book, auth)
+        // The bridge accepts one request per document. A credential replay
+        // and a transient network retry share the same two-attempt budget.
+        var attempts = 0
+        while allowed(owner) {
+            do {
+                let data = try await authorized(generation) { auth in
+                    guard attempts < 2, allowed(auth) else { throw CancellationError() }
+                    attempts += 1
+                    return try await service.annotations(active.book, auth)
+                }
+                guard let current = session?.credential, allowed(current) else { return nil }
+                return PDFAnnotations.snapshot(data, fingerprint: fingerprint)
+            } catch {
+                guard attempts == 1, allowed(owner), PDFAnnotations.retryable(error) else {
+                    if !Task.isCancelled { fail(error, generation, quiet: true) }
+                    return nil
+                }
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
             }
-            guard let current = session?.credential, allowed(current) else { return nil }
-            return PDFAnnotations.snapshot(data, fingerprint: fingerprint)
-        } catch {
-            fail(error, generation, quiet: true)
-            return nil
         }
+        return nil
     }
 
     func metadata(author: String?, pages: Int, file: URL) {
@@ -1072,6 +1100,7 @@ final class MobileModel: ObservableObject {
 
     func closeDocument() {
         guard let file = document?.file else { return }
+        cancelAnnotations()
         translation?.cancel()
         pauseReading()
         painted = false
@@ -1189,6 +1218,7 @@ final class MobileModel: ObservableObject {
     }
 
     func suspend() {
+        cancelAnnotations()
         translation?.cancel()
         pauseReading()
         sendActivity()

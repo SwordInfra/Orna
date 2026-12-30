@@ -19,6 +19,7 @@ import Foundation
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
     var annotationReads = 0
+    var annotationErrors: [Error] = []
     var annotationData = Data()
     var duringAnnotationRead: (() async -> Void)?
     var activityRequests: [ReadingOutbox.Batch] = []
@@ -178,6 +179,7 @@ import Foundation
         let callback = server.duringAnnotationRead
         server.duringAnnotationRead = nil
         await callback?()
+        if !server.annotationErrors.isEmpty { throw server.annotationErrors.removeFirst() }
         return server.annotationData
     }
 

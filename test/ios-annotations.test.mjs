@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createAnnotationBridge} from '../src/reader/annotation-bridge.mjs';
-import {readHighlights} from '../ios/Reader/annotations.mjs';
+import {readHighlights,readerHighlights} from '../ios/Reader/annotations.mjs';
 
 const pdf={fingerprints:['deedbaad',null],numPages:3},byteLength=16432;
 const fingerprint=createHash('sha256').update('[["deedbaad",null],16432]').digest('hex');
@@ -49,4 +49,60 @@ test('a late highlight response cannot follow a replaced or closed PDF',async()=
   let called=false;
   assert.equal(await read(()=>{called=true;},abort.signal),null);
   assert.equal(called,false);
+});
+
+test('only presentation starts the shared request, and closing clears the retained index',async()=>{
+  const abort=new AbortController();
+  let calls=0,resolve;
+  const session=readerHighlights({pdf,byteLength,signal:abort.signal,send:()=>{
+    calls++;
+    return new Promise(done=>{resolve=done;});
+  }});
+  assert.equal(calls,0);
+  assert.equal(session.index,null);
+  const pending=session.presented();
+  assert.equal(session.presented(),pending);
+  resolve(JSON.stringify(data));
+  await pending;
+  const index=session.index;
+  assert.deepEqual(index.rows,[{id:mark.id,page:1,endPage:3,color:2}]);
+  await session.presented();
+  assert.equal(session.index,index);
+  abort.abort();
+  assert.equal(session.index,null);
+  assert.equal(index.rows.length,0);
+  assert.equal(index.locate(mark.id),null);
+  await session.presented();
+  assert.equal(calls,1);
+});
+
+test('late, rejected and replaced documents never install an index or restart the bridge',async()=>{
+  for(const outcome of ['abort','failure','replace']){
+    const abort=new AbortController(),copy={...pdf};
+    let calls=0,resolve,reject;
+    const session=readerHighlights({pdf:copy,byteLength,signal:abort.signal,send:()=>{
+      calls++;
+      return new Promise((ok,failed)=>{resolve=ok;reject=failed;});
+    }});
+    const pending=session.presented();
+    if(outcome==='abort')abort.abort();
+    if(outcome==='replace')copy.fingerprints=['beef',null];
+    if(outcome==='failure')reject(Error('offline'));
+    else resolve(JSON.stringify(data));
+    await pending;
+    await session.presented();
+    assert.equal(session.index,null);
+    assert.equal(calls,1);
+  }
+});
+
+test('a broken PDF identity cannot delay or fail the main reader',async()=>{
+  let accesses=0,calls=0;
+  const broken={get fingerprints(){accesses++;throw Error('unavailable');}};
+  const session=readerHighlights({pdf:broken,byteLength,signal:new AbortController().signal,send:()=>{calls++;}});
+  assert.equal(session.index,null);
+  assert.equal(accesses,0);
+  await session.presented();
+  assert.equal(session.index,null);
+  assert.equal(calls,0);
 });

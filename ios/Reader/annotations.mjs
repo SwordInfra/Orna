@@ -1,3 +1,4 @@
+import {createHighlightIndex} from './highlight-index.mjs';
 import {documentIdentity,fingerprintPattern,validSnapshot} from '../../src/reader/annotation-data.mjs';
 
 // Call after the first paint, with the byte length captured before PDF.js
@@ -18,4 +19,26 @@ export async function readHighlights({pdf,byteLength,send,signal}){
     if(items.some(item=>item.rects.some(([page])=>page>pdf.numPages)))return null;
     return {version,items};
   }catch{return null;}
+}
+
+// Own one snapshot for this open PDF. Repaints, layout changes and repeated
+// consumers share a single bridge call. Only the native transport retries.
+export function readerHighlights({pdf,byteLength,signal,send,isActive}){
+  let request,identity,index=null;
+  const active=()=>!signal.aborted&&identity===documentIdentity(pdf,byteLength);
+  signal.addEventListener('abort',()=>{index=null;},{once:true});
+  async function load(){
+    identity=documentIdentity(pdf,byteLength);
+    const snapshot=await readHighlights({pdf,byteLength,signal,send});
+    if(snapshot&&active()){
+      index=createHighlightIndex({pdf,items:snapshot.items,signal,isActive});
+    }
+  }
+  return {
+    get index(){return index&&active()?index:null;},
+    presented(){
+      if(!signal.aborted)request??=load().catch(()=>{});
+      return request;
+    }
+  };
 }

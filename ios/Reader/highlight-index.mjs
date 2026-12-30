@@ -178,6 +178,7 @@ export function createHighlightIndex({pdf,items,signal,isActive=()=>true}){
     return live()&&!rowSignal?.aborted&&text?{id,page:mark.page,text}:null;
   }
   function clear(){
+    rows.length=0;
     waiting.length=0;
     for(const job of jobs.values())job.finish();
     jobs.clear();cache.clear();marks.clear();byPage.clear();
