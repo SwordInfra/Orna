@@ -108,6 +108,30 @@ test('scope-bound storage permits credential reads but never writes credentials,
   a.dispose();
 });
 
+test('credential-only reads check the account and session in one snapshot even without notifications',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const service=await f.open();
+  const read=f.raw.get,reads=[];
+  f.raw.get=keys=>{reads.push(keys);return read(keys);};
+  try{
+    assert.deepEqual(await service.storage.get(ACCOUNT_KEY),{[ACCOUNT_KEY]:f.data[ACCOUNT_KEY]});
+    assert.deepEqual(reads,[[ACCOUNT_KEY,ACCOUNT_EPOCH_KEY]]);
+    f.data[ACCOUNT_EPOCH_KEY]='a2';
+    await assert.rejects(service.storage.get(ACCOUNT_KEY),/scope/i);
+    f.data[ACCOUNT_EPOCH_KEY]='a1';
+    f.data[ACCOUNT_KEY].user.id='B';
+    await assert.rejects(service.storage.get([ACCOUNT_KEY]),/scope/i);
+  }finally{service.dispose();}
+});
+
+test('credential-only reads discard a valid snapshot if the lease is closed in flight',async()=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const service=await f.open();
+  const read=f.raw.get;
+  f.raw.get=async keys=>{const snapshot=await read(keys);service.dispose();return snapshot;};
+  await assert.rejects(service.storage.get(ACCOUNT_KEY),/scope/i);
+});
+
 test('the only reader sample belongs to the active library epoch',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
   const a=await f.open(),sample={tabId:9,bookId:'same',time:42};

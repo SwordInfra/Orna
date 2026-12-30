@@ -111,7 +111,29 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     // Pending renders are cancelled; never call cleanup while a render owns the page.
     if(state.done)state.page?.cleanup();
   }
-  async function render(number,version,maxPixels){
+  function measurePage(slot,number,page){
+    const base=page.getViewport({scale:1});
+    if(slot.width===base.width&&slot.height===base.height)return;
+    const beforeHeight=slot.node.getBoundingClientRect().height;
+    const refit=reference===slot&&number===current&&mode!=='manual';
+    // All slots are centered on the widest page. Discovering a wider
+    // neighbor must preserve the reader's horizontal position, even panned.
+    const anchor=slot.width!==base.width?slots[current-1].node:null;
+    const beforeLeft=anchor?.getBoundingClientRect().left;
+    slot.width=base.width;slot.height=base.height;sizeSlot(slot);
+    if(anchor)scroller.scrollLeft+=anchor.getBoundingClientRect().left-beforeLeft;
+    // Pages above the current reading position can acquire their real
+    // dimensions lazily. Keep the active page at its existing offset.
+    const change=slot.node.getBoundingClientRect().height-beforeHeight;
+    if(change){
+      if(number<current)scroller.scrollTop+=change;
+      schedule();
+    }
+    // The user can request a fit immediately after jumping to a page
+    // whose placeholder still has the opening page's dimensions.
+    if(refit)fitViewport(true);
+  }
+  async function render(number,version,maxPixels,openingPage){
     if(closed||version!==epoch||active.has(number)||failed.has(number))return;
     const slot=slots[number-1],state={abort:new AbortController(),canvas:document.createElement('canvas'),text:document.createElement('div')};
     state.maxPixels=maxPixels;
@@ -119,32 +141,13 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     state.text.className='textLayer';
     active.set(number,state);slot.node.dataset.pending='true';state.canvas.style.visibility='hidden';slot.node.append(state.canvas,state.text);
     try{
-      const page=state.page=await pdf.getPage(number);
+      const page=state.page=openingPage??await pdf.getPage(number);
       if(state.abort.signal.aborted)return;
-      const base=page.getViewport({scale:1});
-      const beforeHeight=slot.node.getBoundingClientRect().height;
-      const refit=reference===slot&&number===current&&mode!=='manual'&&
-        (slot.width!==base.width||slot.height!==base.height);
-      // All slots are centered on the widest page. Discovering a wider
-      // neighbor must preserve the reader's horizontal position, even panned.
-      const anchor=slot.width!==base.width?slots[current-1].node:null;
-      const beforeLeft=anchor?.getBoundingClientRect().left;
-      slot.width=base.width;slot.height=base.height;sizeSlot(slot);
-      if(anchor)scroller.scrollLeft+=anchor.getBoundingClientRect().left-beforeLeft;
-      // Pages above the current reading position can acquire their real
-      // dimensions lazily. Keep the active page at its existing offset.
-      const change=slot.node.getBoundingClientRect().height-beforeHeight;
-      if(change){
-        if(number<current)scroller.scrollTop+=change;
-        schedule();
-      }
-      // The user can request a fit immediately after jumping to a page
-      // whose placeholder still has the opening page's dimensions.
-      if(refit){
-        fitViewport(true);
+      if(!openingPage){
+        measurePage(slot,number,page);
         if(state.abort.signal.aborted)return;
+        alignSlot(slot);
       }
-      alignSlot(slot);
       const colors=READER_PALETTES[palette];
       const {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale,...raster,maxPixels,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
@@ -302,8 +305,12 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   },{signal:controller.signal});
   const ready=(async()=>{
     if(pdf.numPages>READER_MAX_PAGES)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
-    let base;
-    try{base=(await pdf.getPage(current)).getViewport({scale:1});}
+    let base,openingPage;
+    try{
+      const page=await pdf.getPage(current);
+      base=page.getViewport({scale:1});
+      openingPage=page;
+    }
     catch(error){
       if(!onPageError)throw error;
       // Even the saved page may be damaged. Give its error UI a slot and
@@ -313,10 +320,22 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(closed)return;
     reference={width:base.width,height:base.height};fitViewport(true);updateMode();
     const fragment=document.createDocumentFragment();
-    for(let n=1;n<=pdf.numPages;n++){
-      const node=document.createElement('div');node.className='pdf-page';node.dataset.page=String(n);
-      const slot={node,width:base.width,height:base.height};slots.push(slot);sizeSlot(slot);fragment.append(node);
+    const template=document.createElement('div');
+    template.className='pdf-page';
+    sizeSlot({...reference,node:template});
+    function createSlot(n){
+      const node=template.cloneNode();node.dataset.page=String(n);
+      return {node,width:base.width,height:base.height};
     }
+    // A page at least as tall as the viewport always fits the normal
+    // three-canvas budget. Start PDF.js before laying out the other pages.
+    // update() still aligns the canvas and handles scroll or resize.
+    if(openingPage&&availableHeight>0&&base.height*scale>=availableHeight){
+      slots[current-1]=createSlot(current);
+      rendering=true;
+      void render(current,epoch,raster.maxPixels,openingPage).finally(()=>{rendering=false;schedule();});
+    }
+    for(let n=1;n<=pdf.numPages;n++)fragment.append((slots[n-1]??=createSlot(n)).node);
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;
     jump(current,{restore:true});

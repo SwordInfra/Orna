@@ -102,7 +102,11 @@ Local PDF copies wait for a grant before opening a cloud tab because the
 device may have no usable fallback path. A single-book
 pull reads the identity index and selected record in one snapshot. It still
 checks the remote revision on every open. If only timestamps differ, the
-last persisted sync time stays unchanged.
+last persisted sync time stays unchanged. An enabled foreground pull skips
+the diagnostic write when every field is unchanged. After the pull, the
+controller reads the selected book and its sync baseline together. Reads
+of the credential alone validate its owner and session epoch in the same
+storage snapshot.
 
 For a cloud notice the MIME document requests the opening grant and book
 state together while resolving the tab fragment and opening its local
@@ -110,6 +114,11 @@ library. The controller checks the live tab, account and current book.
 The Reader also requires a matching local session. Ordinary source URLs
 keep the separate enrollment path. Reading tools and their styles are not
 required to draw the first page.
+
+When the opening page fills the viewport vertically, the Reader starts
+rendering the measured page while building the other page placeholders.
+Short pages wait for layout so the visible pages share the raster budget.
+Both paths use the same scale and cancel stale renders on a jump or close.
 
 Completing navigation to the cloud notice does not count as a visit.
 After the first page paints, the Reader reports its record identity. The

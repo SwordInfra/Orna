@@ -129,7 +129,7 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
         return {book,added:!previous};
       });
     },
-    owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,
+    owner:lease.owner,accessId:lease.accessId,assertActive:lease.assertActive,readActiveAccount:lease.readActiveAccount,
     commitCatalogPage(input){
       const page=structuredClone(input);
       return indexed('exclusive',async()=>{

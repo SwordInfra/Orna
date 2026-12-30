@@ -27,7 +27,7 @@ import {
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
 
-import {BOOK_PREFIX} from './record-store.mjs';
+import {BOOK_PREFIX,bookKey} from './record-store.mjs';
 import {createAccountLibraryServices} from './account-library-services.mjs';
 import {libraryStorageKey} from './account-library-storage.mjs';
 import {validateCoverJob} from './cover-job-access.mjs';
@@ -369,8 +369,8 @@ function scheduleSettingsRefresh({onlyMissing=false}={}){
   },{background:true}).catch(()=>{}).finally(()=>{settingsRefresh=null;});
   return settingsRefresh;
 }
-async function readingFreshness(book,scope){
-  const {[CLOUD_KEY]:cfg}=await chrome.storage.local.get(CLOUD_KEY);
+async function readingFreshness(book,scope,snapshot){
+  const {[CLOUD_KEY]:cfg}=snapshot??await chrome.storage.local.get(CLOUD_KEY);
   const settings=Boolean(scope&&cfg?.settingsScope===scope&&typeof cfg.mode==='string');
   if(!settings)return {settings:false};
   if(cfg.mode!=='orna_cloud'||cloudLocalPdf(book)&&!cfg.localEnabled)return {settings:true,disabled:true};
@@ -608,9 +608,12 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           if(opened.value)earlyTab={id:opened.value.id,url:cloudReaderUrl(route.cloudKey)};
           const state=pulled.status==='fulfilled'?pulled.value.state:null;
           needsSync=state!=='enabled'&&state!=='disabled';
-          book=await records.get(existing.id);
+          // Read the settled page and sync baseline in one scoped snapshot.
+          const key=bookKey(existing.id);
+          const snapshot=await chrome.storage.local.get([key,CLOUD_KEY]);
+          book=snapshot[key];
           if(!book?.tracked)throw Error('记录不存在。');
-          freshness=await readingFreshness(book,loginScope);
+          freshness=await readingFreshness(book,loginScope,snapshot);
           // Never use a signed URL if progress rejected the account/mode,
           // or if the account/cache changed while the requests were in flight.
           if(signed.status==='fulfilled'&&freshness.settings&&!freshness.disabled&&

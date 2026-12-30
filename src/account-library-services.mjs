@@ -77,6 +77,14 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];
       if(!list.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)||key===ACCOUNT_KEY))throw Error('Invalid account library key');
+      // Validate the exact credential we return against its epoch in
+      // the same storage snapshot. Mixed reads still need both guards.
+      if(list.length===1&&list[0]===ACCOUNT_KEY&&lease.readActiveAccount){
+        controller.signal.throwIfAborted();
+        const account=await lease.readActiveAccount();
+        controller.signal.throwIfAborted();
+        return account===undefined?{}:{[ACCOUNT_KEY]:account};
+      }
       await assertActive();
       const scoped=list.filter(isLibraryStorageKey);
       const values=scoped.length?await lease.get(scoped):{};
