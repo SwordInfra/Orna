@@ -254,7 +254,7 @@ final class ShelfInteractionTests: XCTestCase {
         let back = app.buttons["activity.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertEqual(back.label, "首页")
-        XCTAssertFalse(details.exists)
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["阅读足迹"].exists)
         XCTAssertTrue(app.staticTexts["近 30 天"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["activity.year"].waitForExistence(timeout: 5))
