@@ -252,3 +252,120 @@ test('an aborted recency transaction cannot release a cache hit',async t=>{
   assert.equal(download.mock.callCount(),1);
   assert.deepEqual(fresh.bytes,replacement);
 });
+
+// Small deterministic blocks keep the LRU and last-block boundary observable.
+function ranges(){
+  const requests=[];
+  const block=(begin,end)=>new Uint8Array(end-begin).fill(begin+1);
+  const source={length:14,chunkSize:4,etagHash:'e'.repeat(64)};
+  async function read(begin,end){requests.push([begin,end]);return block(begin,end);}
+  const options={
+    async download(){return Object.freeze({...source,initialData:await read(0,4),read});},
+    resume(metadata){assert.deepEqual(metadata,{...source,initialData:block(0,4)});return Object.freeze({...metadata,read});}
+  };
+  return {options,requests,block};
+}
+
+test('range opens retain verified blocks across PDF.js transfers without replaying a partial document as whole',async t=>{
+  const f=fixture(t),{options,requests,block}=ranges();
+  const opened=await f.open(options);
+  assert.equal(opened.hit,false);
+  const detach=bytes=>structuredClone(bytes,{transfer:[bytes.buffer]});
+  detach(opened.bytes.initialData);
+  detach(await opened.bytes.read(12,14));
+  await f.open(options); // no first paint yet
+  assert.deepEqual(requests,[[0,4],[12,14],[0,4]]);
+  await opened.save();
+  assert.equal(await prepareCachedPdf('session',book,cloud),undefined);
+  const resumed=await f.open(options);
+  assert.equal(resumed.hit,false);
+  assert.deepEqual(resumed.bytes.initialData,block(0,4));
+  assert.deepEqual(await resumed.bytes.read(12,14),block(12,14));
+  await resumed.save();
+  detach(await resumed.bytes.read(4,8));
+  await resumed.save();
+  assert.deepEqual(await (await f.open(options)).bytes.read(4,8),block(4,8));
+  assert.deepEqual(requests,[[0,4],[12,14],[0,4],[4,8]]);
+});
+
+test('range bytes require the same grant and eTag digest, enrollment, live record and session',async t=>{
+  const f=fixture(t),{options,requests}=ranges();
+  const opened=await f.open(options);
+  await opened.bytes.read(4,8);
+  await opened.save();
+  for(const changed of [{accessId:'another'},{record:{...record,createdAt:9}},
+    {cloudKey:'z'.repeat(43)},{record:{...record,cacheVersion:'X'.repeat(43)}},
+    {resume:undefined,download:async()=>({...await options.download(),etagHash:'f'.repeat(64)})}]){
+    const start=requests.length;
+    const next=await f.open({...options,...changed});
+    await next.bytes.read(4,8);
+    assert.deepEqual(requests.slice(start),[[0,4],[4,8]]);
+  }
+  const allowed={active:true},controller=new AbortController();
+  const same={...options,signal:controller.signal,current:async()=>allowed.active};
+  const access=await f.open(same);
+  allowed.active=false;
+  await assert.rejects(access.bytes.read(4,8),/无法读取/);
+  await assert.rejects(f.open(same),/无法读取/);
+  controller.abort();
+  await assert.rejects(access.bytes.read(4,8),{name:'AbortError'});
+});
+
+test('a pending range save cannot revive a cleared record or replace a different cloud version',async t=>{
+  const f=fixture(t),{options,requests}=ranges();
+  const old=await f.open(options);
+  const newer={...options,record:{...record,cacheVersion:'N'.repeat(43)}};
+  await (await f.open(newer)).save();
+  await old.save();
+  await f.open(newer);
+  assert.equal(requests.length,2);
+  const stale=await f.open(options);
+  await clearPdfCache('session',book.id);
+  await stale.save();
+  await f.open(options);
+  assert.equal(requests.length,4);
+});
+
+test('sparse LRU retains the head block, charges actual bytes and shares eviction with full snapshots',async t=>{
+  const f=fixture(t),{options,requests}=ranges();
+  const limited=()=>f.open(options,{maxBytes:10});
+  const first=await limited();
+  await first.bytes.read(4,8);
+  await first.bytes.read(12,14);
+  await first.save();
+  const warm=await limited();
+  await warm.bytes.read(4,8);
+  await warm.bytes.read(12,14);
+  await warm.bytes.read(8,12);
+  await warm.save();
+  assert.deepEqual(requests,[[0,4],[4,8],[12,14],[8,12]]);
+  const partial=await limited();
+  await partial.bytes.read(12,14);
+  await partial.bytes.read(4,8);
+  assert.deepEqual(requests.slice(4),[[4,8]]);
+  await f.save({record:{...record,recordId:'second'}},{maxBooks:1});
+  await limited();
+  assert.deepEqual(requests.slice(5),[[0,4]]);
+});
+
+test('a corrupt block is repaired individually, and a malformed validator never enables persistence',async t=>{
+  const f=fixture(t),{options,requests,block}=ranges();
+  const invalid=await f.open({...options,download:async()=>({...await options.download(),etagHash:'ticket=secret'})});
+  assert.equal(invalid.save,undefined);
+  const first=await f.open(options);
+  await first.bytes.read(4,8);
+  await first.save();
+  const db=await new Promise((resolve,reject)=>{
+    const r=f.storage.open('orna-reader-pdf');
+    r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+  });
+  const tx=db.transaction('bodies','readwrite');
+  tx.objectStore('bodies').put({hash:'broken',blob:new Blob([new Uint8Array(4)])},['session','book',4]);
+  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+  db.close();
+  const repaired=await f.open(options);
+  assert.deepEqual(await repaired.bytes.read(4,8),block(4,8));
+  await repaired.save();
+  await (await f.open(options)).bytes.read(4,8);
+  assert.deepEqual(requests,[[0,4],[0,4],[4,8],[4,8]]);
+});

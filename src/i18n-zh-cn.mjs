@@ -99,7 +99,6 @@ export const ZH_CN = Object.freeze({
   "Orna Reader 已关闭。": "Orna Reader 已关闭。",
   "不支持内嵌 PDF。": "不支持内嵌 PDF。",
   "无法读取 PDF。": "无法读取 PDF。",
-  "暂不支持超过 128 MiB 的 PDF。": "暂不支持超过 128 MiB 的 PDF。",
   "暂不支持超过 20,000 页的 PDF。": "暂不支持超过 20,000 页的 PDF。",
   "密码不正确，请重试。": "密码不正确，请重试。",
   "请输入 PDF 密码。": "请输入 PDF 密码。",

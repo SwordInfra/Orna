@@ -2,6 +2,7 @@ import {parser,disposeParser} from './parser.mjs';
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readCachedPdf} from './pdf-cache.mjs';
+import {openCloudRanges} from './range-source.mjs';
 import {connectCache,receiveCachedPdf} from './cache-transfer.mjs';
 import {openingCanvas} from './opening-canvas.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
@@ -238,31 +239,54 @@ try{
     if(bytes!==undefined)return bytes;
     // No verified reply (expired ticket, worker restart or lost port).
     // Recheck the route and grant before retrying locally or downloading.
+    await renewGrant();
+  }
+  async function renewGrant(objectPath){
     abort.signal.throwIfAborted();
     const fresh=await command('reader-state');
     abort.signal.throwIfAborted();
     if(!fresh?.ok||!fresh.tracked||fresh.recordId!==record.recordId||fresh.createdAt!==record.createdAt||
-       fresh.sourceKind!=='cloud'||fresh.cacheVersion!==record.cacheVersion||!matchesCloudDownload(fresh.downloadUrl,key))
+       fresh.sourceKind!=='cloud'||fresh.cacheVersion!==record.cacheVersion||!matchesCloudDownload(fresh.downloadUrl,key)||
+       objectPath&&cloudReaderPath(fresh.downloadUrl)!==objectPath)
       throw Error(t('无法读取 PDF。'));
     downloadUrl=fresh.downloadUrl;
   }
+  const onProgress=progress=>loading.stage('download',progress);
+  // Only a reusable object grant can serve independent byte ranges. The
+  // provider ticket and the browser's MIME stream are consumed exactly once.
+  function objectPath(){
+    const path=cloudSource&&cloudReaderPath(downloadUrl);
+    return path&&path.startsWith('https://')?path:null;
+  }
+  function ranges(cached){
+    const path=objectPath();
+    if(path)return openCloudRanges({cached,getUrl:()=>downloadUrl,renew:()=>renewGrant(path),
+      current:currentRecord,signal:abort.signal,onProgress});
+  }
   const {bytes,hit,save}=await readCachedPdf({accessId,record:libraryLease?.accessId===accessId?record:null,
     prepared:cacheTicket&&record?.cacheVersion?takePrepared:undefined,
+    resume:ranges,
     stream,cloudKey:key,signal:abort.signal,current:currentRecord,async download(){
+      if(objectPath())return ranges();
       if(cacheTicket&&!await currentRecord())throw Error(t('无法读取 PDF。'));
       const response=cloudSource?
         await fetch(downloadUrl,{signal:abort.signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'}):
         await fetch(stream.streamUrl,{signal:abort.signal});
-      return readReaderBytes(response,{signal:abort.signal,onProgress:progress=>loading.stage('download',progress)});
+      return readReaderBytes(response,{signal:abort.signal,onProgress});
     }});
   // Release the browser's single-use stream without replaying the source.
   if(hit&&!cloudSource)void fetch(stream.streamUrl,{signal:abort.signal}).then(r=>r.body?.cancel()).catch(()=>{});
   loading.stage('parse');
   abort.signal.throwIfAborted();
-  const {getDocument,TextLayer}=await parser;
-  byteLength=bytes.byteLength; // PDF.js transfers the buffer to its worker.
+  const {getDocument,TextLayer,PDFDataRangeTransport}=await parser;
+  byteLength=bytes.byteLength??bytes.length; // Fingerprint the document, not just its first block.
   let passwordRequested=false;
-  opening=openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>{
+  opening=openReaderDocument(bytes,{getDocument,PDFDataRangeTransport,abortPendingRange:disposeParser,
+    onRangeError(){
+      if(closing)return;
+      stop();setTitle();error(t('无法读取 PDF。'),false);
+    },
+    resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>{
     passwordRequested=true;
     return prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'));
   }});

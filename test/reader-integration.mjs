@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {transform} from 'esbuild';
 import {fixturePdf} from './native-pdf-fixture.mjs';
+import {sparsePdf} from './sparse-pdf-fixture.mjs';
 import {closeFixtureTabs} from './reader-tab-cleanup.mjs';
 import {configureCloudFixtureOrigin} from './cloud-fixture-origin.mjs';
 import {cloudReaderUrl,cloudReaderKey} from '../src/reader/route.mjs';
@@ -30,7 +31,7 @@ const locked=fixturePdf('Locked',{pages:1}),archive=fixturePdf('Orna archive');
 const downloads=[];
 const user={id:'reader-fixture',name:'Fixture Reader',email:'reader@example.test'};
 const token='a'.repeat(43);
-let cloudEnabled=false,bookDownloads=0,signedUrl,cloudPath,finishCloudDownload;
+let cloudEnabled=false,bookDownloads=0,signedUrl,cloudPath,finishCloudDownload,largeArchive;
 let annotationRequests=0,cloudGrants=0,cacheVersion='a'.repeat(42)+'A';
 const cloudName='安阳 120年纪念版';
 const server=createServer((req,res)=>{
@@ -42,8 +43,9 @@ const server=createServer((req,res)=>{
     return res.end(locked);
   }
   if(req.url.startsWith('/cloud-fixture.pdf?')){
-    downloads.push(req.url.split('?')[1]);
     assert.equal(req.headers.authorization,undefined);assert.equal(req.headers.cookie,undefined);
+    if(largeArchive)return largeArchive.serve(req,res);
+    downloads.push(req.url.split('?')[1]);
     res.writeHead(200,{'content-type':'application/pdf','content-length':archive.length,'cache-control':'no-store'});
     const half=Math.floor(archive.length/2);res.write(archive.subarray(0,half));
     finishCloudDownload=()=>res.end(archive.subarray(half));return;
@@ -663,7 +665,7 @@ globalThis.fetch=(url,options)=>{
   };
   async function cloudView(grantNumber,cached=false){
     await wait(()=>cloudGrants===grantNumber,'fresh cloud grant '+grantNumber);
-    if(!cached)await wait(()=>finishCloudDownload,'signed cloud download');
+    if(!cached&&!largeArchive)await wait(()=>finishCloudDownload,'signed cloud download');
     const top=await wait(async()=>(await send('Target.getTargets')).targetInfos.find(t=>t.type==='page'&&t.url===cloudUrl),'stable cloud PDF address');
     const tab=await wait(()=>ctl('chrome.tabs.query({}).then(ts=>ts.find(t=>t.url==='+JSON.stringify(cloudUrl)+'))'),'cloud PDF tab');
     const frame=await wait(async()=>(await send('Target.getTargets',{filter:[{}]})).targetInfos.find(t=>t.url===frameUrl),'cloud PDF MIME frame');
@@ -674,9 +676,10 @@ globalThis.fetch=(url,options)=>{
   }
   async function finishArchive(view,page){
     finishCloudDownload?.();finishCloudDownload=undefined;
+    const label=largeArchive?'Sparse archive':'Orna archive';
     await wait(()=>view.evaluate(`document.querySelector('#status').dataset.stage==='ready' &&
       document.querySelector('#status').hidden && document.getElementById('page-number').value==='${page}' &&
-      document.querySelector('[data-page="${page}"][data-rendered=true] .textLayer')?.textContent.includes('Orna archive page ${page}')`),'private archive content at page '+page);
+      document.querySelector('[data-page="${page}"][data-rendered=true] .textLayer')?.textContent.includes('${label} page ${page}')`),'private archive content at page '+page);
     assert.equal(await view.evaluate('document.title'),cloudName);
     await checkTabTitle(view.tab.id,cloudUrl,cloudName);
     assert.equal(await ctl('chrome.tabs.get('+view.tab.id+').then(t=>t.url)'),cloudUrl);
@@ -741,11 +744,45 @@ globalThis.fetch=(url,options)=>{
     assert.equal(await reopened.evaluate('globalThis.localPdfLookup===true'),false,'the MIME page did not read the PDF twice');
   await ctl('chrome.tabs.remove('+reopened.tab.id+')');
   await wait(noReaderFrame,'cached reader closed');
+  // A new cloud version supersedes the small complete cache. Page streams
+  // are far apart, so a jump must request a block the initial view never used.
+  largeArchive=sparsePdf();
+  cacheVersion='r'.repeat(42)+'A';
+  await openCloud();
+  const large=await cloudView(4);
+  await finishArchive(large,7);
+  // Let the adjacent renders finish before counting blocks. Otherwise closing
+  // the tab can interrupt a read that would then complete on the next open.
+  await wait(()=>large.evaluate(`[6,8].every(page=>
+    document.querySelector('[data-page="'+page+'"][data-rendered=true] canvas'))`),'adjacent archive pages');
+  assert.ok(largeArchive.requested(7)&&!largeArchive.requested(11));
+  await wait(async()=>await cachedBodies()===largeArchive.count,'persist requested blocks after first paint');
+  const initialBytes=largeArchive.transferred();
+  await ctl('chrome.tabs.remove('+large.tab.id+')');
+  await wait(noReaderFrame,'large archive closed');
+  await openCloud();
+  const again=await cloudView(5,true);
+  await finishArchive(again,7);
+  assert.equal(largeArchive.transferred(),initialBytes,'reopening the saved page reuses the authorized blocks');
+  for(const page of [11,7]){
+    await again.evaluate(`(()=>{
+      const input=document.getElementById('page-number');
+      input.value='${page}';input.dispatchEvent(new Event('change'));
+    })()`);
+    await finishArchive(again,page);
+    await wait(()=>savedPage(page),'save the jumped page '+page);
+  }
+  assert.ok(largeArchive.requested(11));
+  assert.ok(largeArchive.transferred()<largeArchive.length/10,'opening and jumping must not download the entire file');
+  console.log('PASS cloud PDF ranges',{length:largeArchive.length,initialBytes,totalBytes:largeArchive.transferred()});
+  await ctl('chrome.tabs.remove('+again.tab.id+')');
+  await wait(noReaderFrame,'reopened large archive closed');
+  largeArchive=undefined;
   // A third-party archive uses exactly the same browser address, with the
   // temporary read ticket confined to the authenticated download.
   signedUrl=externalTicket;cacheVersion='e'.repeat(42)+'A';
   await openCloud();
-  const external=await cloudView(4),externalRead=external.evaluate;
+  const external=await cloudView(6),externalRead=external.evaluate;
   await finishArchive(external,7);
   assert.equal((await openCloud()).timings?.reusedTab,true);
   assert.deepEqual(downloads,['r2','external'],'a changed archive version requires fresh bytes');

@@ -34,12 +34,12 @@ function preparePort(){
 
 export const parser=Promise.all([import('../../vendor/pdf.mjs'),preparePort()]).then(async([pdf,readyPort])=>{
   if(disposed)throw new DOMException('Reader closed','AbortError');
-  const {PDFWorker,GlobalWorkerOptions,getDocument,TextLayer}=pdf;
+  const {PDFWorker,GlobalWorkerOptions,getDocument,TextLayer,PDFDataRangeTransport}=pdf;
   GlobalWorkerOptions.workerSrc=src;
   // Preserve PDF.js's own fallback if a native module worker cannot start.
   worker=readyPort?new PDFWorker({port:readyPort}):new PDFWorker();
   await worker.promise;
-  return {TextLayer,getDocument:options=>getDocument({...options,worker})};
+  return {TextLayer,PDFDataRangeTransport,getDocument:options=>getDocument({...options,worker})};
 });
 // A denied source or closed tab may never reach the await in entry.mjs.
 parser.catch(disposeParser);

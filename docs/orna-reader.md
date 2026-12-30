@@ -131,6 +131,33 @@ back to an open tab still updates recency. The text layer, highlights,
 outline, selection, translation and chat initialize after the first canvas
 has had a chance to reach the screen.
 
+## Reading a PDF in blocks
+
+For a reusable signed Orna Cloud object URL, the extension requests bytes
+0 through 1,048,575 on a cache miss, regardless of file size. A PDF up to
+1 MiB fits in that response. Otherwise, the packaged PDF.js worker asks
+for the ranges needed for the page tree, cross-reference table and visible
+pages. Each network read covers one aligned 1 MiB block, with a shorter
+last block when necessary. At most three reads run at once. PDF.js
+streaming and automatic fetching are disabled. Adjacent page rendering
+still reads ahead, and a full-text search can eventually need every block.
+
+Reader checks the interval, size, encoding, total length and strong ETag
+before joining responses. A 401 or 403 allows a single retry after the
+worker confirms the live account, enrollment, version and object path.
+A later change in identity, length or ETag stops the session. If the
+initial range lacks a strong validator, Reader discards it and requests
+one complete response from the reusable URL. A server that ignores Range
+already supplied that response, so Reader consumes it directly.
+
+Browser MIME streams and third-party tickets are single-use. Reader
+consumes the authorized response once and never replays the original
+address. These sources require a complete transfer. Beyond the 128 MiB
+whole-buffer budget, Reader keeps the response in a browser-managed Blob
+and supplies 1 MiB slices to PDF.js. The extension allows documents up
+to 1 GiB, matching the cloud upload ceiling. Block size bounds individual
+reads. PDF.js can still reserve memory for the full document.
+
 ## Local PDF cache
 
 When an online book opens a cloud copy from the shelf, the background
@@ -183,10 +210,16 @@ tickets, raw validators, source URLs and PDF passwords stay out of this cache.
 
 - **Cloud copies.** Every new view still requires a current library grant and
   an authorized `open-direct` response. A matching server `cache_version`
-  lets Reader skip the body download even when the signed URL changes.
+  lets Reader reuse verified bytes even when the signed URL changes.
   A changed or absent version uses the authorized download. This includes
   older servers that do not yet provide a version. A failed grant cannot
   open a cached private document.
+- **Partial copies.** Each saved block has a SHA-256 checksum. The index
+  binds its offsets to the account, record, enrollment, signed version,
+  length and hashed strong ETag. After first paint Reader can store the
+  blocks it used. Reopening can start from the verified first block and
+  retrieve only missing or corrupt blocks. The fast whole-document
+  handoff never treats a partial copy as a complete book.
 - **Original URLs.** The browser still navigates to the original address.
   Reader can reuse bytes only when that navigation exposes a strong ETag for
   the exact URL, excluding the page fragment. Responses marked `no-store`,
@@ -195,8 +228,10 @@ tickets, raw validators, source URLs and PDF passwords stay out of this cache.
   Without a strong validator, Reader consumes the live stream once. Local
   file paths also use the live stream. No additional source request is made.
 - **Retention.** The cache holds up to 32 books and 256 MiB in total, evicting
-  the least recently used entries first. The existing 128 MiB per-document
-  limit applies. Removing a book clears its entry. Library resets, logout
+  the least recently used entries first. Full snapshots are limited to
+  128 MiB each. Larger ranged documents can keep their first block and
+  recently used blocks within the shared budget. Removing a book clears
+  its entry and blocks. Library resets, logout
   and account changes trigger cleanup. If local storage is unavailable, full
   or corrupt, Reader can still use the ordinary authorized source.
 
@@ -305,9 +340,8 @@ centered breathing Orna logo and short localized status, without a card or
 progress bar. Download percentage is based only on actual bytes and a
 trustworthy content length; unknown size shows received bytes. First paint
 dismisses the loader; individual pending pages use a smaller matching logo.
-Reduced-motion preferences disable the animation. The current buffer cap
-and bounded download behavior remain unchanged. Streaming first-page
-render before the entire PDF has arrived is not implemented here.
+Reduced-motion preferences disable the animation. For range reads the
+loader stays indeterminate until the necessary blocks arrive.
 
 
 ## Search and foreground reading (#329)
