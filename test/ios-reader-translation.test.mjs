@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
-import {readerTranslation} from '../ios/Reader/translation.mjs';
+import {installMobileTranslation,readerTranslation} from '../ios/Reader/translation.mjs';
 import {getLocale,resolveLanguage,setLocale} from '../src/i18n.mjs';
 import {installSelectionUI} from '../src/reader/selection-ui.mjs';
 
@@ -172,4 +172,145 @@ test('dismissing the panel revokes the pending bridge operation',async t=>{
   assert.deepEqual(calls,['translate','cancelTranslation']);
   resolve({ok:true,text:'stale'});
   assert.equal((await request).ok,false);
+});
+
+function mobilePanel(t,send=async()=>({ok:true,text:'译文'})){
+  const dom=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'),{pretendToBeVisual:true});
+  const {window}=dom,{document}=window,$=id=>document.getElementById(id);
+  const abort=new window.AbortController(),signal=abort.signal,locale=getLocale();
+  setLocale('zh-CN');
+  t.after(()=>{abort.abort();window.close();setLocale(locale);});
+  const panel=$('translation-panel'),bar=$('selection-toolbar'),scroller=$('scroller');
+  panel.insertAdjacentHTML('afterbegin','<span id="translation-page"></span><button id="translation-locate"></button>'+
+    '<span id="translation-from"></span><div id="translation-source"></div>');
+  $('pages').innerHTML=[2,3].map(page=>'<div class="pdf-page" data-page="'+page+'"><div class="textLayer"><span></span></div></div>').join('');
+  const pages=Array.from($('pages').children);
+  pages[0].getBoundingClientRect=()=>({top:100,height:700});
+  scroller.getBoundingClientRect=()=>({top:80,height:400});
+  window.Range.prototype.getBoundingClientRect=()=>({left:10,right:170,width:160,top:310,bottom:330,height:20});
+  Object.defineProperties(bar,{offsetWidth:{value:180},offsetHeight:{value:48}});
+  const jumps=[],calls=[];
+  const {tap,bridge}=setup({document,signal,send:(...args)=>{calls.push(args);return send(...args);}});
+  const controller=installSelectionUI({document,scroller,signal,...bridge});
+  installMobileTranslation({document,signal,locale:'zh-CN',view:{jump:(...args)=>jumps.push(args)}});
+  const frame=()=>new Promise(resolve=>window.requestAnimationFrame(resolve));
+  async function select(start,end=''){
+    const first=pages[0].querySelector('span'),last=pages[1].querySelector('span');
+    first.textContent=start;last.textContent=end;
+    first.dispatchEvent(new window.Event('pointerdown',{bubbles:true}));
+    const range=document.createRange();
+    range.setStart(first.firstChild,0);
+    range.setEnd(end?last.firstChild:first.firstChild,end?end.length:start.length);
+    const selected=window.getSelection();
+    selected.removeAllRanges();selected.addRange(range);
+    document.dispatchEvent(new window.Event('selectionchange'));
+    first.dispatchEvent(new window.Event('pointercancel',{bubbles:true}));
+    await frame();
+    assert.equal(bar.hidden,false);
+  }
+  function translate(id='selection-translate'){tap(id);return $(id).onclick();}
+  return {window,document,$,select,translate,frame,panel,bar,jumps,pages,calls,controller};
+}
+
+test('mobile translation survives sidebar reflow and returns to the original passage across pages',async t=>{
+  let finish;
+  const ui=mobilePanel(t,async()=>new Promise(resolve=>{finish=resolve;}));
+  const {$,select,translate,frame,panel,bar,window,controller,pages,jumps,calls}=ui;
+  await select('Visit the ','sea.');
+  assert.equal(bar.style.left,'8px');
+  assert.equal(bar.style.top,'342px');
+  assert.equal(bar.dataset.side,'below');
+  assert.deepEqual(calls,[]);
+  const pending=translate();
+  assert.equal(panel.dataset.state,'loading');
+  assert.equal(panel.style.top,'');
+  assert.equal($('translation-page').textContent,'原文 · 第 2–3 页');
+  assert.equal($('translation-source').textContent,'Visit the sea.');
+  assert.equal($('translation-from').textContent,'英语 →');
+  assert.equal(window.getSelection().rangeCount,0);
+  window.dispatchEvent(new window.Event('resize'));
+  $('scroller').dispatchEvent(new window.Event('scroll'));
+  controller.hide(); // view.invalidate() discards the old PDF.js text layers.
+  for(const page of pages)page.replaceChildren();
+  finish({ok:true,text:'看海。'});
+  await pending;
+  assert.equal(panel.hidden,false);
+  assert.equal(panel.dataset.state,'ready');
+  assert.equal($('translation-result').textContent,'看海。');
+  assert.equal($('translation-run').hidden,true);
+  $('translation-locate').click();
+  await frame();
+  assert.equal(panel.hidden,true);
+  assert.equal($('translation-source').textContent,'');
+  assert.deepEqual(jumps,[[2,{restore:true}]]);
+  assert.equal($('scroller').scrollTop,110);
+  assert.equal(calls.length,1);
+});
+
+test('language hints stay local, manual target changes wait for a new action, and errors can be retried',async t=>{
+  let denied=true;
+  const {$,select,translate,panel,calls,window}=mobilePanel(t,async()=>denied?
+    {ok:false,error:'translation_not_configured'}:{ok:true,text:'Recovered'});
+  for(const [sample,label] of [['你好','中文 →'],['これは日本語です','日语 →'],['안녕하세요','韩语 →'],['123 × 4','']]){
+    await select(sample);
+    await translate();
+    assert.equal($('translation-from').textContent,label);
+    assert.equal($('translation-from').hidden,!label);
+    assert.equal($('translation-page').textContent,'原文 · 第 2 页');
+    assert.equal(panel.dataset.state,'error');
+    assert.equal($('translation-settings').hidden,false);
+    if(label)$('translation-close').click();
+  }
+  const target=$('translation-target');
+  target.value='ja';target.dispatchEvent(new window.Event('change'));
+  assert.equal(calls.length,4);
+  assert.equal(panel.dataset.state,'idle');
+  assert.equal($('translation-run').hidden,false);
+  denied=false;
+  await translate('translation-run');
+  assert.equal(calls[4][1].target,'ja');
+  assert.equal($('translation-result').textContent,'Recovered');
+  panel.dispatchEvent(new window.Event('cancel'));
+  assert.equal(panel.hidden,true);
+  assert.equal($('translation-result').textContent,'');
+});
+
+test('the toolbar avoids an iPad sidebar and leaves room for the WebKit selection menu',async t=>{
+  const {$,window,select,bar,translate,panel}=mobilePanel(t);
+  window.webkit={messageHandlers:{reader:{}}};
+  $('scroller').getBoundingClientRect=()=>({left:302,right:910,top:60,bottom:670});
+  window.Range.prototype.getBoundingClientRect=()=>({left:310,right:336,width:26,top:606,bottom:627,height:21});
+  await select('First');
+  assert.equal(bar.dataset.side,'above');
+  assert.equal(bar.style.top,'486px');
+  assert.equal(bar.style.left,'310px');
+  await translate();
+  $('translation-close').click();
+  assert.equal(panel.hidden,true);
+  assert.equal($('translation-source').textContent,'');
+  await select('Second');
+  await translate();
+  assert.equal($('translation-source').textContent,'Second');
+});
+
+test('app-origin copy fallback is local and releases the native selection after copying',async t=>{
+  const {$,document,window,select,translate,bar,calls}=mobilePanel(t);
+  const copies=[];
+  document.execCommand=command=>{
+    assert.equal(command,'copy');
+    copies.push(document.activeElement?.value||window.getSelection().toString());
+    return true;
+  };
+  await select('One sentence.');
+  await $('selection-copy').onclick();
+  assert.deepEqual(copies,['One sentence.']);
+  assert.deepEqual(calls,[]);
+  await new Promise(resolve=>setTimeout(resolve,730));
+  assert.equal(bar.hidden,true);
+  assert.equal(window.getSelection().rangeCount,0);
+  await select('Next sentence.');
+  await translate();
+  await $('translation-copy').onclick();
+  assert.deepEqual(copies,['One sentence.','译文']);
+  assert.equal(document.querySelector('body > textarea'),null);
 });
