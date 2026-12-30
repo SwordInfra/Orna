@@ -11,7 +11,7 @@ const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
   onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onError=()=>{},onPageError,
-  translate,openTranslationSettings,targetLanguage,chat}){
+  translate,openTranslationSettings,targetLanguage,chat,canvasCache}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -149,7 +149,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
         alignSlot(slot);
       }
       const colors=READER_PALETTES[palette];
-      const {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale,...raster,maxPixels,signal:state.abort.signal,
+      const openingCache=openingPage&&palette==='original'?canvasCache:undefined;
+      if(openingCache)state.abort.signal.addEventListener('abort',openingCache.close,{once:true});
+      const {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale,...raster,maxPixels,signal:state.abort.signal,openingCache,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
       state.capped=outputScale<raster.dpr;
@@ -157,6 +159,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!painted&&number===current){
         await firstPaint();
         if(state.abort.signal.aborted||version!==epoch)return;
+        void openingCache?.save(state.canvas,state.abort.signal);
       }
       state.viewport=viewport;
       marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
@@ -334,7 +337,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       slots[current-1]=createSlot(current);
       rendering=true;
       void render(current,epoch,raster.maxPixels,openingPage).finally(()=>{rendering=false;schedule();});
-    }
+    }else canvasCache?.close();
     for(let n=1;n<=pdf.numPages;n++)fragment.append((slots[n-1]??=createSlot(n)).node);
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;

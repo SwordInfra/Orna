@@ -187,6 +187,31 @@ tickets, raw validators, source URLs and PDF passwords stay out of this cache.
   and account changes trigger cleanup. If local storage is unavailable, full
   or corrupt, Reader can still use the ordinary authorized source.
 
+### Reopening the same page
+
+For a cloud PDF delivered over the early port, the active account worker
+can retain one lossless PNG in memory. The first verified byte-cache hit
+can populate it after the opening page reaches the screen. A later open
+can reuse the pixels if the same book, enrollment, version, cache epoch
+and SHA-256 digest match. The worker accepts one response for up to three
+seconds. The image expires 30 seconds after the last successful save or
+reuse. Worker suspension, removal, reset or logout can discard it earlier.
+
+Every open still requires the normal grant, live book check, byte
+verification and a fresh PDF.js document. Only an original-color opening
+page at least as tall as the viewport is eligible. The page number, zoom,
+device pixel ratio and both canvas dimensions must match exactly. Password
+prompts, encrypted files, AcroForm or XFA forms and unconfirmed metadata
+disable reuse. The Reader limits the saved PNG to 2 MiB and the source
+canvas to eight million pixels. It never downsamples a page to fit.
+
+Metadata checks start alongside the page request. If restoration fails
+or takes longer than 80 ms, PDF.js renders normally and a late decoder
+cannot overwrite its result. Reader still builds text, search and
+annotations for the new document. The PNG excludes Reader overlays and
+is never stored in IndexedDB or sent to the cloud. Changing the page
+during reading does not update the saved opening page.
+
 ## Progress reliability (#272)
 
 The view distinguishes a newly requested valid page anchor from restoration of

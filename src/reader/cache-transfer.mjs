@@ -1,8 +1,11 @@
+import {createOpeningCanvasCache} from './opening-canvas.mjs';
+
 // The background and the MIME document are separate extension contexts.
 // An early port only reserves a reply path. The matching reader-open must
 // still authorize the tab, book and grant before any byte can leave.
 export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,ttl=5000}){
   let slot,loading=false;
+  const canvases=createOpeningCanvasCache();
   function closeEarly(item){
     item.early?.port.close();
     item.early?.done();
@@ -16,6 +19,7 @@ export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,tt
     slot=undefined;
   }
   function clear(recordId){
+    canvases.clear(recordId);
     if(!slot||recordId!==undefined&&slot.id!==recordId)return;
     slot.revoked=true;
     drop();
@@ -30,7 +34,7 @@ export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,tt
     worker.addEventListener('message',receive);
     item.timer=setTimeout(drop,ttl);
     loading=true;
-    item.bytes=Promise.resolve().then(load).catch(()=>undefined);
+    item.bytes=Promise.resolve().then(()=>load(proof=>{item.proof=proof;})).catch(()=>undefined);
     void item.bytes.then(bytes=>{
       loading=false;
       if(!bytes&&slot===item&&!item.ticket)drop();
@@ -42,7 +46,7 @@ export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,tt
     if(slot.early&&slot.early.nonce===nonce){
       const {port,done}=slot.early;
       slot.early=null;
-      void send(slot,port).then(done,done);
+      void send(slot,port,true).then(done,done);
       return nonce;
     }
     closeEarly(slot);
@@ -61,7 +65,7 @@ export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,tt
       event.waitUntil(send(slot,port));
     }
   }
-  async function send(item,port){
+  async function send(item,port,connected=false){
     // Consume before any await. A reset during verification invalidates item.
     item.ticket=null;
     item.claimed=true;
@@ -70,7 +74,15 @@ export function createCacheTransfer({worker=globalThis,readerUrl,signal,check,tt
       const bytes=await item.bytes;
       const allowed=await check(item.tabId,item.source).catch(()=>false);
       if(!allowed||item.revoked||signal.aborted)port.postMessage({denied:true});
-      else if(bytes&&slot===item)port.postMessage({bytes},[bytes.buffer]);
+      else if(bytes&&slot===item){
+        try{
+          const canvas=connected?canvases.attach(item.id,item.proof):undefined;
+          port.postMessage({bytes,canvas},canvas?[bytes.buffer,canvas.reply]:[bytes.buffer]);
+        }catch{
+          canvases.clear(item.id);
+          port.postMessage({bytes},[bytes.buffer]);
+        }
+      }
       else port.postMessage({miss:true});
     }finally{
       if(slot===item)drop();
@@ -114,6 +126,7 @@ export async function receiveCachedPdf(ticket,signal,controller=globalThis.navig
       // null is an authenticated miss. An unavailable channel returns
       // undefined and requires a fresh live grant before falling back.
       if(data?.miss)return finish(null);
+      if(early&&data?.canvas)ticket.canvas=data.canvas;
       finish(data?.bytes instanceof Uint8Array&&data.bytes.length?data.bytes:undefined);
     };
     port1.onmessageerror=()=>finish();

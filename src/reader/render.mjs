@@ -3,7 +3,7 @@ import {applyReaderPageColors} from './colors.mjs';
 
 // Paint only an allocated, caller-owned canvas. Logical dimensions are
 // independent of the capped raster resolution. No PDF actions are evaluated.
-export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,signal,pageColors}={}){
+export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,signal,pageColors,openingCache}={}){
   signal?.throwIfAborted();
   const size=boundedViewport(page,scale,dpr,maxPixels);
   const {viewport,pixelWidth,pixelHeight}=size;
@@ -13,6 +13,9 @@ export async function renderReaderPage(page,canvas,{scale=1,dpr=1,maxPixels,sign
   let task;
   const abort=()=>task?.cancel();
   try{
+    const reuse=openingCache?.restore(canvas,page.pageNumber,scale,dpr,signal);
+    if(reuse&&await reuse)return size;
+    signal?.throwIfAborted();
     task=page.render({
       canvas,viewport,
       transform:[pixelWidth/viewport.width,0,0,pixelHeight/viewport.height,0,0]

@@ -604,7 +604,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender,p
             if(!tab||!source?.cacheVersion||source.key!==route.cloudKey||source.scope!==loginScope)return;
             if(!await scopedReaderAllowed(chrome.storage.local))return;
             await assertActive();
-            cacheTransfer.prepare(tab.id,existing,source,()=>prepareCachedPdf(readerAccessId,existing,source));
+            cacheTransfer.prepare(tab.id,existing,source,verified=>prepareCachedPdf(readerAccessId,existing,source,verified));
           }).catch(()=>{});
           const [pulled,signed,opened]=await Promise.allSettled([progress,signing,navigation]);
           if(opened.status==='rejected')throw opened.reason;

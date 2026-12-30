@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import {connectCache,createCacheTransfer,receiveCachedPdf} from '../src/reader/cache-transfer.mjs';
 
@@ -53,6 +54,36 @@ test('a preconnected Reader receives the buffer once only after a matching open'
   assert.equal(check.mock.callCount(),1);
   assert.equal(payload.byteLength,0);
   assert.deepEqual(await receiveCachedPdf(connection,new AbortController().signal,null,5000),bytes());
+});
+
+test('a fresh grant and verified bytes are required to return a saved opening canvas',async t=>{
+  let allowed=true;
+  const {transfer,connect,receive}=fixture(t,async()=>allowed);
+  async function open(){
+    transfer.prepare(7,book,source,async verified=>{verified('same-bytes');return bytes();});
+    const connection=connect();
+    assert.equal(transfer.offer(7,book,source,connection.nonce),connection.nonce);
+    if(allowed)assert.deepEqual(await receive(connection),bytes());
+    else await assert.rejects(receive(connection));
+    return connection.canvas;
+  }
+  const {image,reply}=await open();
+  assert.equal(image,undefined);
+  const value={key:'page',png:bytes().buffer};
+  reply.ref();
+  const saved=once(reply,'close');
+  reply.postMessage(value);
+  await saved;
+  allowed=false;
+  assert.equal(await open(),undefined);
+  allowed=true;
+  const next=await open();
+  assert.deepEqual(next.image,value);
+  next.reply.close();
+  transfer.clear(book.id);
+  const fresh=await open();
+  assert.equal(fresh.image,undefined);
+  fresh.reply.close();
 });
 
 test('a different nonce or non-Reader port falls back to a fresh single-use ticket',async t=>{
