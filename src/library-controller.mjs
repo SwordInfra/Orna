@@ -468,7 +468,10 @@ async function currentEnrollment(message,invalid){
   }
   return {tab,input:{...target,title:deriveRecordTitle(tab,target)}};
 }
-async function handleAction(message,signal,receivedAt=performance.now(),sender) {
+function readerContext(tabId){
+  return Promise.all([scopedReaderAllowed(chrome.storage.local),chrome.tabs.get(tabId)]);
+}
+async function handleAction(message,signal,receivedAt=performance.now(),sender,preflight) {
   await ready;
   switch (message.type) {
     case 'reader-painted':
@@ -477,7 +480,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
     case 'reader-state':
     case 'reader-progress': {
       if(!Number.isInteger(sender?.tab?.id))throw Error('Reader source changed');
-      const [allowed,tab]=await Promise.all([scopedReaderAllowed(chrome.storage.local),chrome.tabs.get(sender.tab.id)]);
+      const [allowed,tab]=await (preflight??readerContext(sender.tab.id));
       if(!allowed)throw Error('Reader is not enabled for this account');
       const key=cloudReaderKey(message.sourceUrl);
       let book;
@@ -515,7 +518,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
         const opening=message.type==='reader-open';
         return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title,
           ...(opening?{grant:{allowed:true,signedIn:true,accessId:readerAccessId},
-            cacheTicket:usePending?cacheTransfer.offer(tab.id,book,cloud):undefined}:{}),
+            cacheTicket:usePending?cacheTransfer.offer(tab.id,book,cloud,message.cacheNonce):undefined}:{}),
           downloadUrl:cloud.url,sourceKind:'cloud',...(cloud.cacheVersion?{cacheVersion:cloud.cacheVersion}:{})};
       }
       if(message.recordId!==book.id||message.createdAt!==(book.firstOpenedAt??0))return {tracked:false};
@@ -617,8 +620,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
           // Never use a signed URL if progress rejected the account/mode,
           // or if the account/cache changed while the requests were in flight.
           if(signed.status==='fulfilled'&&freshness.settings&&!freshness.disabled&&
-             !['mode-changed','account-changed','signed-out','disabled','unsupported'].includes(state)&&
-             await pdfStorage.sessionScope()===loginScope)cloud=signed.value;
+             !['mode-changed','account-changed','signed-out','disabled','unsupported'].includes(state))cloud=signed.value;
         }
         if(freshness.dirty||needsSync)cloudLifecycle.mark([existing.id]);
       }
@@ -627,8 +629,10 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender) 
       book??=await records.get(message.bookId);
       if(!book?.tracked)throw Error('记录不存在。');
       if(cloud){
+        // Recheck both bindings against the settled book before publishing
+        // a handoff, including a credential change during the page pull.
         const [scope,key]=await Promise.all([pdfStorage.sessionScope(),pdfStorage.preferredKey(book)]);
-        if(scope!==loginScope||key!==cloud.key)cloud=null;
+        if(scope!==loginScope||cloud.scope!==scope||key!==cloud.key)cloud=null;
       }
       if(route)route.cloudKey=cloud?.key;
       if(!earlyTab&&await focusOpenRecord(book,chrome,assertActive,route)){timings.reusedTab=true;return finish();}
@@ -804,7 +808,10 @@ listen(chrome.runtime.onMessage,(message, _sender, sendResponse) => {
   const receivedAt=performance.now();
   const foreground=opening||enrollmentActions.has(message.type)||message.type==='open-record'||
     message.type==='reader-annotations'&&message.action!=='read';
-  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender),{foreground,background:message.type==='refresh-cloud-progress'})
+  // Only start independent reads here. The book, progress and single-use
+  // grant still follow the shelf open, with live checks before delivery.
+  const preflight=opening?readerContext(_sender.tab.id).catch(()=>[]):undefined;
+  serialWrite(signal=>handleAction(message,signal,receivedAt,_sender,preflight),{foreground,background:message.type==='refresh-cloud-progress'})
     .then(async result => {
       await assertActive();
       sendResponse({ ok: true, ...result });

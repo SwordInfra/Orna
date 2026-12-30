@@ -2,7 +2,7 @@ import {parser,disposeParser} from './parser.mjs';
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readCachedPdf} from './pdf-cache.mjs';
-import {receiveCachedPdf} from './cache-transfer.mjs';
+import {connectCache,receiveCachedPdf} from './cache-transfer.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {createAnnotationBridge} from './annotation-bridge.mjs';
@@ -160,13 +160,16 @@ try{
   abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onLanguage),{once:true});
   // Start the session and book checks while the tab fragment, language and
   // palette resolve. Never forward the browser's one-use stream URL.
-  let permission,leaseReady;
+  let permission,leaseReady,connection;
   function prepareSource(sourceUrl){
+    abort.signal.throwIfAborted();
     if(!cloudReaderKey(sourceUrl)){
       permission=authorize().catch(()=>null);
       return;
     }
-    permission=chrome.runtime.sendMessage({namespace:'weblibrary',type:'reader-open',sourceUrl}).catch(()=>null);
+    connection=connectCache();
+    if(connection)abort.signal.addEventListener('abort',()=>connection.port.close(),{once:true});
+    permission=chrome.runtime.sendMessage({namespace:'weblibrary',type:'reader-open',sourceUrl,cacheNonce:connection?.nonce}).catch(()=>null);
     leaseReady=openApplicationLibrary(chrome.storage.local).then(lease=>{
       if(closing)lease.dispose();
       else libraryLease=lease;
@@ -188,6 +191,7 @@ try{
   // The cloud entry stream is only a lock notice. Never render or replay it
   // in place of the private document, even if the account cannot be opened.
   const reply=await permission;
+  if(connection&&connection.nonce!==reply?.cacheTicket)connection.port.close();
   abort.signal.throwIfAborted();
   const grant=cloudSource?reply?.grant:reply;
   const authorized=grant?.allowed&&typeof grant.accessId==='string'&&grant.accessId.length>0;
@@ -229,7 +233,7 @@ try{
   if(!cloudSource&&record?.tracked&&stream.etag)
     libraryLease=await openApplicationLibrary(chrome.storage.local).catch(()=>null);
   async function takePrepared(){
-    const bytes=await receiveCachedPdf(cacheTicket,abort.signal);
+    const bytes=await receiveCachedPdf(connection?.nonce===cacheTicket?connection:cacheTicket,abort.signal);
     if(bytes!==undefined)return bytes;
     // No verified reply (expired ticket, worker restart or lost port).
     // Recheck the route and grant before retrying locally or downloading.

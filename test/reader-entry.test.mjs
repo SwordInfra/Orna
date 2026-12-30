@@ -20,7 +20,7 @@ const event=()=>{
 // Load the real page bootstrap with a disposable DOM. Stub PDF.js, the canvas
 // view and account storage only. Neither an account nor a server is contacted.
 async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false,
-  permitted=true,fallbackState,outerUrl=source,wrapper=true,startWorker}={}){
+  permitted=true,fallbackState,outerUrl=source,wrapper=true,startWorker,closeDuringStream=false}={}){
   const entry=new URL('../src/reader/entry.mjs',import.meta.url);
   const dom=new JSDOM(await readFile(new URL('./reader.html',entry),'utf8'),{url:'https://reader.test/',pretendToBeVisual:true});
   const {window}=dom,{document}=window;
@@ -44,6 +44,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     }},
     mimeHandler:{getStreamInfo:async()=>{
       result.streamCalls++;
+      if(closeDuringStream)window.dispatchEvent(new window.Event('pagehide'));
       return {tabId:7,mimeType:'application/pdf',originalUrl:source,streamUrl,embedded:false};
     }},
     tabs:{get:async id=>({id,url:source})},i18n:{getUILanguage:()=>'en'},
@@ -123,6 +124,33 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
 
 const offered={...record,cacheVersion:'v'.repeat(42)+'A',cacheTicket:'expired'};
+test('closing before stream discovery prevents an opening request',async t=>{
+  const f=await open(t,{closeDuringStream:true});
+  assert.equal(f.streamCalls,1);
+  assert.equal(f.commands.length,0);
+  assert.equal(f.requests.length,0);
+});
+
+for(const invalid of [false,true])test('a queued cache reply requires a matching local session, invalid='+invalid,async t=>{
+  const state={...offered},requests=[];
+  const controller={postMessage(data,[port]){
+    requests.push(data);
+    state.cacheTicket=data.nonce;
+    port.postMessage({bytes:new TextEncoder().encode('cached document')});
+    port.close();
+  }};
+  const previous=Object.getOwnPropertyDescriptor(navigator,'serviceWorker');
+  Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller}});
+  t.after(()=>{if(previous)Object.defineProperty(navigator,'serviceWorker',previous);else delete navigator.serviceWorker;});
+  const f=await open(t,{state,leaseAccess:invalid?'another account':account.accessId});
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].type,'orna-reader-connect');
+  assert.equal(f.commands.find(m=>m.type==='reader-open').cacheNonce,requests[0].nonce);
+  assert.equal(f.requests.length,0);
+  assert.equal(f.bytes,invalid?undefined:'cached document');
+  assert.ok(!f.commands.some(m=>m.type==='reader-state'));
+});
+
 test('a lost cache port needs a fresh bound grant before retrying the local lookup',async t=>{
   const f=await open(t,{state:offered,fallbackState:{...offered,downloadUrl:r2}});
   assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);

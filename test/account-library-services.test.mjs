@@ -132,6 +132,19 @@ test('credential-only reads discard a valid snapshot if the lease is closed in f
   await assert.rejects(service.storage.get(ACCOUNT_KEY),/scope/i);
 });
 
+test('mixed reads reject a session change after the scoped data was read',async t=>{
+  const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const service=await f.open();t.after(()=>service.dispose());
+  await service.storage.set({[CLOUD_KEY]:{userId:'A'}});
+  const get=service.lease.get;
+  service.lease.get=async keys=>{
+    const data=await get(keys);
+    f.data[ACCOUNT_EPOCH_KEY]='a2';
+    return data;
+  };
+  await assert.rejects(service.storage.get([CLOUD_KEY,ACCOUNT_KEY]),/scope/i);
+});
+
 test('the only reader sample belongs to the active library epoch',async()=>{
   const f=fixture();await initializeAccountLibraries(f.raw);await f.login('A','a1');
   const a=await f.open(),sample={tabId:9,bookId:'same',time:42};

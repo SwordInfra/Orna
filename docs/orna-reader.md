@@ -99,18 +99,21 @@ Only packaged code starts early. Document bytes still require the active
 session, matching source and cache checks. Once the catalog check passes,
 online PDFs can navigate to the public notice during progress selection.
 Local PDF copies wait for a grant before opening a cloud tab because the
-device may have no usable fallback path. A single-book
-pull reads the identity index and selected record in one snapshot. It still
+device may have no usable fallback path. A single-book pull reads cached
+sync settings, the identity index and the selected record together. It still
 checks the remote revision on every open. If only timestamps differ, the
 last persisted sync time stays unchanged. An enabled foreground pull skips
 the diagnostic write when every field is unchanged. After the pull, the
-controller reads the selected book and its sync baseline together. Reads
-of the credential alone validate its owner and session epoch in the same
-storage snapshot.
+controller reads the selected book and its sync baseline together. When a
+request also needs account credentials, the final check reads the credential
+and its session epoch together, after reading the account's library data.
 
 For a cloud notice the MIME document requests the opening grant and book
 state together while resolving the tab fragment and opening its local
-library. The controller checks the live tab, account and current book.
+library. The controller starts checking the tab and account while the
+shelf pull runs. Reading the settled page and consuming the one-use grant
+stay in the foreground queue behind the pull. The controller confirms
+the live tab and account again before returning the book.
 The Reader also requires a matching local session. Ordinary source URLs
 keep the separate enrollment path. Reading tools and their styles are not
 required to draw the first page.
@@ -137,12 +140,20 @@ The worker prepares at most one book of up to 16 MiB, never downloads on
 a miss and retains an unclaimed result for up to five seconds. Larger
 books use the Reader's normal lookup.
 
-Only a matching tab, enrollment and grant can obtain a one-use ticket.
-The worker checks the Reader client, live tab and account again before
-transferring the verified buffer over a private message port. A denied
-transfer stops the open. If the port is lost or silent for 250 ms, the
-Reader must obtain a fresh grant for the same book and version before
-retrying. A reset, removal or logout invalidates the pending transfer.
+The Reader can send a private message port alongside its opening request.
+A random per-open identifier pairs these two messages. The identifier
+alone grants no access. Only a matching MIME tab, enrollment and grant
+can receive a one-use transfer. The worker checks the Reader client,
+live tab and account before sending the verified buffer. If the port is
+late or the identifiers differ, the authorized Reader can redeem a new
+one-use ticket over a separate channel. The Reader also checks its local
+session and current record before passing any bytes to PDF.js.
+
+A denied transfer stops the open. The 250 ms timeout starts when the
+authorized Reader starts receiving the buffer, so the progress pull
+does not consume that timeout. If the port is lost or silent, the Reader
+must obtain a fresh grant for the same book and version before retrying.
+A reset, removal or logout invalidates the pending transfer.
 
 On a lookup the extension obtains metadata and an immutable Blob handle in
 the same IndexedDB transaction. Only a matching version and size permit a
