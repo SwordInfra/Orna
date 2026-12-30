@@ -1,6 +1,6 @@
 # Orna for iPhone and iPad
 
-Internal test build for iOS and iPadOS 17 or later. This universal app opens the PDFs already in an authorized Orna Cloud library. Use the iOS share sheet to [add a web link, PDF URL or PDF file](SHARING.md). Web pages open externally. There is no public mobile download, sign-up, purchase, general catalog editor or embedded browser.
+Internal test build for iOS and iPadOS 17 or later. This universal app opens the PDFs already in an authorized Orna Cloud library. Use the iOS share sheet to [add a web link, PDF URL or PDF file](SHARING.md). Web pages open externally. There is no public mobile download, purchase, general catalog editor or general-purpose browser.
 
 [TestFlight internal distribution and Apple signing setup](TESTFLIGHT.md)
 
@@ -18,7 +18,14 @@ Select the Orna scheme and an iPhone or iPad simulator. Select a signing team fo
 
 For a signed build with the share extension, follow the [two-target signing instructions](SHARING.md). The free personal-team steps below only apply to builds without App Groups.
 
-The [shared Orna API](https://github.com/SwordInfra/swordlab-website/pull/341) must be available at swordlab.dev before interactive login. Use an existing verified SwordLab account with Orna enabled, a free device slot, active Plus or Pro cloud rights and library sync enabled. This includes effective trial or granted rights. Set up and manage the library on desktop.
+The [shared Orna API](https://github.com/SwordInfra/swordlab-website/pull/341) must be available at swordlab.dev before interactive login. The shelf requires a verified SwordLab account with Orna enabled, a free device slot, active Plus or Pro cloud rights (including trials or grants) and library sync.
+
+### First access on iPhone and iPad
+
+- Sign in with an existing account or follow the current Orna admission policy. Request an invitation by email when required. An invited reader can create a SwordLab account using the invited address. Open admission skips the invitation step.
+- Registration and the waiting list use the same public endpoints as the website. A temporary, isolated web view loads only the SwordLab verification page and its challenge. Credentials and email stay out of that view. Finish email verification in Mail and return to the app to activate Orna. Leaving the flow or waiting ten minutes clears the pending password from the model. After relaunch, sign in to continue.
+- Activation and consent to sync are separate actions on the shared token endpoint. Trial eligibility comes from the server. If prompted, review the scope and opt in to sync the shelf, progress and reading time. This does not switch on local PDF uploads or change the selected file store. A normal sign-in does not alter those settings.
+- Before distribution, test with the matching website deployment. Verify the invitation and open modes, expired links, cancellation and retry of the challenge, email delivery and resend, account switching and a second sign-in with consent already recorded. Simulation tests do not send mail or grant entitlements.
 
 ## 用个人 Apple 账号在自己的设备上测试
 

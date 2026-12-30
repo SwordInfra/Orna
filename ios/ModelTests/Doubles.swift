@@ -4,6 +4,12 @@ import Foundation
     var plan = "pro", syncLocal = true, storeOnline = true
     var offline = false, failWrites = false, expireAll = false
     var loginError: String?, rotationError: String?, loginUser = "reader"
+    var actions: [AccessAction] = []
+    var mode: AdmissionMode = .waitlist
+    var offer: SyncOffer?
+    var registrationError: String?
+    var verificationSent = 0
+    var onApplication: (() async -> Void)?
     var row = LibraryRow(key: "book", title: "Book", source: "online_pdf",
                          url: "https://example.org/book.pdf", createdAt: 1, revision: 1,
                          page: 42, pageCount: 200, operationAt: 100, stored: true, cover: false)
@@ -53,6 +59,22 @@ import Foundation
 @MainActor final class MobileService {
     static var fixture = Fixture()
     let server = MobileService.fixture
+
+    func admissionMode() async throws -> AdmissionMode { server.mode }
+    func apply(email: String, proof: String) async throws {
+        if let hook = server.onApplication { await hook() }
+        if let error = server.registrationError { throw ServiceError(error) }
+    }
+    func register(name: String, email: String, password: String, proof: String) async throws {
+        if let error = server.registrationError { throw ServiceError(error) }
+        server.verificationSent += 1
+    }
+    func resend(email: String) async throws { server.verificationSent += 1 }
+    func login(email: String, password: String, platform: String, action: AccessAction) async throws -> Credential {
+        server.actions.append(action)
+        if let code = server.loginError { throw ServiceError(code, syncOffer: server.offer) }
+        return server.token("new", "newRefresh", user: server.loginUser)
+    }
 
     func call<T: Decodable>(_ path: String, token: String? = nil, version: Int? = nil,
                             created: Int? = nil, body: Data? = nil) async throws -> T {
@@ -112,9 +134,6 @@ import Foundation
         if server.offline { throw URLError(.timedOut) }
         if token == "expired" { throw ServiceError("sign_in_required") }
         switch path {
-        case "account/token":
-            if let code = server.loginError { throw ServiceError(code) }
-            return server.token("new", "newRefresh", user: server.loginUser) as! T
         case "account/refresh":
             if let code = server.rotationError { throw ServiceError(code) }
             let proposal = try Wire.decode(Rotation.self, body!)

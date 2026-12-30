@@ -239,6 +239,7 @@ import Foundation
         await onlineDownload()
         await cancelledDownload()
         await staleGrant()
+        await firstAccess()
         await coldStart()
         await switchAccount()
         await replay()
