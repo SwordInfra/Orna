@@ -1,0 +1,41 @@
+{
+  "version": "1.0.116",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "Orna now loads the parts of a PDF you need from Orna Cloud and reuses cached data when you return to the same document."
+      ],
+      "fixes": [
+        "Fixed an issue that prevented PDFs larger than 128 MiB from opening. Orna Reader now supports PDFs up to 1 GiB."
+      ]
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "Orna Cloud 中的 PDF 支持按需加载，优先读取当前页面需要的内容。再次打开同一份文档时，可复用本地缓存。"
+      ],
+      "fixes": [
+        "修复了超过 128 MiB 的 PDF 无法打开的问题。Orna Reader 现在支持最大 1 GiB 的 PDF。"
+      ]
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "Orna Cloud 中的 PDF 支援按需載入，優先讀取目前頁面需要的內容。再次開啟同一份文件時，可沿用本機快取。"
+      ],
+      "fixes": [
+        "修正了超過 128 MiB 的 PDF 無法開啟的問題。Orna Reader 現在支援最大 1 GiB 的 PDF。"
+      ]
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "Orna Cloud の PDF は、表示するページに必要な部分から読み込みます。同じ文書を再び開くときは、端末に保存したキャッシュを再利用できます。"
+      ],
+      "fixes": [
+        "128 MiB を超える PDF を開けない問題を修正しました。Orna Reader で最大 1 GiB の PDF を開けるようになりました。"
+      ]
+    }
+  }
+}
