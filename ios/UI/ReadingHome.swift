@@ -44,6 +44,8 @@ struct ReadingHome: View {
     let pendingID: String?
     let select: (Book) -> Void
     let browse: (ShelfCollection) -> Void
+    @Binding var activityPeriod: Calendar.Component
+    let openActivity: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var allCategories = false
@@ -69,7 +71,7 @@ struct ReadingHome: View {
                 recentRow(Array(recent), hasResume: hero != nil)
             }
             if !stacks.isEmpty { categories(stacks) }
-            ReadingFootprint(activity: model.readingActivity, wide: wide)
+            ReadingFootprint(activity: model.readingActivity, wide: wide, period: $activityPeriod, openDetails: openActivity)
         }
     }
 

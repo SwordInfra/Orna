@@ -221,7 +221,7 @@ final class ShelfInteractionTests: XCTestCase {
     }
 
     @MainActor
-    func testActivityDetailsShowBothSeries() {
+    func testActivityPageShowsBothSeriesAndReturnsToHome() {
         let app = XCUIApplication()
         app.launchArguments.append("-testShelf")
         app.launch()
@@ -229,10 +229,24 @@ final class ShelfInteractionTests: XCTestCase {
         let details = app.buttons["activity.details"]
         XCTAssertTrue(details.waitForExistence(timeout: 15))
         if !details.isHittable { app.swipeUp() }
+        XCTAssertTrue(details.isHittable)
+        let homeY = details.frame.midY
         details.tap()
-        app.swipeUp()
-        XCTAssertTrue(app.staticTexts["最近 30 天"].waitForExistence(timeout: 5))
+        let back = app.buttons["activity.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.label, "首页")
+        XCTAssertFalse(details.exists)
+        XCTAssertTrue(app.staticTexts["阅读足迹"].exists)
+        XCTAssertTrue(app.staticTexts["近 30 天"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["activity.year"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["activity.day"].label, "当日阅读 10 分钟")
+
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertTrue(details.isHittable)
+        XCTAssertEqual(details.frame.midY, homeY, accuracy: 8)
+        XCTAssertFalse(app.staticTexts["activity.day"].exists)
     }
 
     @MainActor
