@@ -200,19 +200,21 @@ final class ShelfInteractionTests: XCTestCase {
         defer { app.terminate() }
         let details = app.buttons["activity.details"]
         XCTAssertTrue(details.waitForExistence(timeout: 15))
-        app.swipeUp()
+        if !details.isHittable { app.swipeUp() }
         XCTAssertTrue(details.isHittable)
         let homeY = details.frame.midY
         details.tap()
-        let navigation = app.navigationBars["阅读足迹"]
-        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
-        XCTAssertFalse(details.isHittable)
-        XCTAssertTrue(app.staticTexts["最近 30 天"].waitForExistence(timeout: 5))
+        let back = app.buttons["activity.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.label, "首页")
+        XCTAssertFalse(details.exists)
+        XCTAssertTrue(app.staticTexts["阅读足迹"].exists)
+        XCTAssertTrue(app.staticTexts["近 30 天"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["activity.year"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["activity.day"].exists)
+        XCTAssertEqual(app.staticTexts["activity.day"].label, "当日阅读 10 分钟")
 
-        navigation.buttons.firstMatch.tap()
-        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         XCTAssertTrue(details.isHittable)
         XCTAssertEqual(details.frame.midY, homeY, accuracy: 8)

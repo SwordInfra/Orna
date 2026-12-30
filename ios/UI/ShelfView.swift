@@ -72,6 +72,7 @@ struct ShelfView: View {
     @State private var searching = false
     @State private var collection: ShelfCollection?
     @State private var status: ReadingStatus?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingActivity = false
     @State private var activityPeriod = Calendar.Component.month
     @FocusState private var searchFocused: Bool
@@ -103,15 +104,18 @@ struct ShelfView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Keep the live shelf at its scroll position behind the full-page destination.
+        ZStack {
             shelf
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(isPresented: $showingActivity) {
-                    ReadingFootprintPage(model: model, period: $activityPeriod)
-                        .refreshable { await refreshIfIdle() }
-                }
+                .allowsHitTesting(!showingActivity)
+                .accessibilityHidden(showingActivity)
+            if showingActivity {
+                ReadingFootprintPage(model: model, period: $activityPeriod) { showingActivity = false }
+                    .refreshable { await refreshIfIdle() }
+                    .transition(.move(edge: .trailing))
+            }
         }
-        .tint(OrnaStyle.purple)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingActivity)
     }
 
     private func openActivity() {
