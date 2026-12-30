@@ -101,6 +101,14 @@ function installAppearance(pdf,reflow,fontSize){
   el('font-smaller').onclick=()=>resize(font-2);
   el('font-larger').onclick=()=>resize(font+2);
   el('font-default').onclick=()=>resize(20);
+  // The shared palette dismisses after a pick. Keep the iOS sheet open
+  // in the same event so paper and size can be compared side by side.
+  el('palette-grid').addEventListener('click',event=>{
+    const swatch=event.target.closest('button[data-palette]');
+    if(!swatch||!el('palette-panel').hidden)return;
+    el('palette-toggle').click();
+    swatch.focus({preventScroll:true});
+  });
   // Search ranges live in PDF.js coordinates. Reveal the source temporarily
   // for an explicit match without overwriting the saved reading preference.
   document.addEventListener('click',event=>{
