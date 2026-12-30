@@ -100,7 +100,7 @@ def inspect_archive(archive, profiles, team, version, build):
         require(bundle in profiles and info["CFBundleIdentifier"] == bundle and
                 info["CFBundleVersion"] == build and info["CFBundleShortVersionString"] == version,
                 "Incorrect version, build or identifier")
-        ent = plistlib.loads(run("codesign", "-d", "--entitlements", "-", product, capture=True))
+        ent = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", product, capture=True))
         require(ent["application-identifier"] == team + "." + bundle, "Unexpected signing team")
         if SHARE in profiles:
             require(GROUP in ent.get("com.apple.security.application-groups", []),
