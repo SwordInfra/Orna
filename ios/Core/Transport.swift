@@ -8,7 +8,22 @@ import FoundationNetworking
 
 struct ServiceError: Decodable, Error {
     let error: String
-    init(_ code: String) { error = code }
+    let syncOffer: SyncOffer?
+
+    init(_ code: String, syncOffer: SyncOffer? = nil) {
+        error = code
+        self.syncOffer = ["sync_mode_inactive", "library_consent_required"].contains(code)
+            && syncOffer?.isValid == true ? syncOffer : nil
+    }
+
+    init(from decoder: Decoder) throws {
+        struct Failure: Decodable { let error: String }
+        // An absent or malformed offer must not hide the underlying error
+        // or authorize changing settings without complete server evidence.
+        let code = try Failure(from: decoder).error
+        self.init(code, syncOffer: try? SyncOffer(from: decoder))
+    }
+
     var temporaryRestriction: Bool {
         error == "device_limit_reached" || error == "sync_mode_inactive"
     }
@@ -20,13 +35,26 @@ struct ServiceError: Decodable, Error {
     var message: String {
         switch error {
         case "invalid_credentials": return "邮箱或密码不正确。"
+        case "invalid_email": return "请填写有效的邮箱地址。"
+        case "invalid_registration": return "昵称需为 2 至 64 个字符，密码需为 12 至 128 个字符。"
+        case "account_exists": return "这个邮箱已注册，请使用已有账号登录。"
+        case "account_unavailable": return "账号服务暂不可用，请稍后重试。"
+        case "registration_unavailable": return "暂时无法完成注册或申请，请稍后重试。"
+        case "verification_failed": return "人机验证未通过，请重新验证。"
+        case "verification_expired": return "人机验证已过期，请重新验证。"
+        case "verification_configuration_error", "verification_unavailable": return "人机验证暂不可用，请稍后重试。"
+        case "email_unavailable": return "验证邮件暂时无法送达，请稍后重新发送。"
+        case "orna_invitation_required": return "这个邮箱还没有邀请，请先申请体验或使用收到邀请的邮箱登录。"
+        case "orna_invitation_pending": return "申请已收到，请留意邮箱中的邀请。"
+        case "orna_invitation_expired": return "邀请已过期，请重新申请体验。"
+        case "sync_mode_confirmation_required": return "云同步设置已变更，请重新登录并确认。"
         case "email_not_verified": return "请先验证 SwordLab 账号邮箱。"
         case "sign_in_required": return "登录已失效，请重新登录。"
         case "device_limit_reached": return "在线设备已达上限。请在 SwordLab 控制台移除一台设备后再登录。"
         case "orna_activation_required": return "这个账号尚未开通 Orna。"
         case "cloud_sync_not_entitled": return "需要有效的 Plus 或 Pro 云同步权益，才能在此设备上打开书架。"
-        case "sync_mode_inactive": return "云同步未开启，请在 SwordLab 控制台开启后重试。"
-        case "library_consent_required": return "请先在桌面端授权同步书架。"
+        case "sync_mode_inactive": return "云同步尚未开启，请登录后确认同步设置。"
+        case "library_consent_required": return "书架同步需要你的同意，请登录后确认同步范围。"
         case "reading_reset_required", "clear_in_progress": return "云端数据已变更，请稍后重新登录。"
         case "record_unavailable": return "这条记录已发生变化，请刷新书架。"
         case "pdf_storage_inactive", "pdf_storage_not_entitled", "pdf_missing": return "暂无可用的云端文件。"
@@ -62,7 +90,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class MobileService {
-    private static let prefix = "https://swordlab.dev/api/orna/v1/"
+    private static let origin = "https://swordlab.dev"
+    private static let prefix = origin + "/api/orna/v1/"
     private let api: URLSession
     init(configuration: URLSessionConfiguration = MobileService.isolated()) {
         api = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
@@ -85,11 +114,16 @@ final class MobileService {
               let url = URL(string: prefix + route), url.absoluteString.hasPrefix(prefix) else {
             throw ServiceError("invalid_request")
         }
-        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        r.httpShouldHandleCookies = false
+        var r = jsonRequest(url, body: body)
         if let token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let version { r.setValue(String(version), forHTTPHeaderField: "X-Orna-Reset-Version") }
         if let created { r.setValue(String(created), forHTTPHeaderField: "X-Orna-Record-Created-At") }
+        return r
+    }
+
+    private static func jsonRequest(_ url: URL, body: Data?) -> URLRequest {
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        r.httpShouldHandleCookies = false
         if let body {
             r.httpMethod = "POST"
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -116,6 +150,75 @@ final class MobileService {
         try verify(response, data: data)
         return try Wire.decode(T.self, data)
     }
+
+    static func accountRequest(_ form: AccountForm) throws -> URLRequest {
+        // Routes come only from AccountForm, never from an invitation or a
+        // server-provided redirect. No bearer, cookies or device identifiers.
+        guard let url = URL(string: origin + form.path) else { throw ServiceError("invalid_request") }
+        let body = try form.body()
+        var request = jsonRequest(url, body: body)
+        if body != nil { request.setValue(origin, forHTTPHeaderField: "Origin") }
+        return request
+    }
+
+    private struct AccountReply: Decodable {
+        let mode: AdmissionMode?
+        let status: String?
+        let ok: Bool?
+        let error: String?
+    }
+
+    private func account(_ form: AccountForm) async throws -> AccountReply {
+        try Task.checkCancellation()
+        let request = try Self.accountRequest(form)
+        let (data, response) = try await api.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.url == request.url,
+              data.count <= 16_384 else { throw ServiceError("account_unavailable") }
+        if http.statusCode == 429 { throw ServiceError("rate_limited") }
+        guard http.statusCode == 200 else {
+            if (400...599).contains(http.statusCode) {
+                if let failure = try? Wire.decode(ServiceError.self, data) { throw failure }
+                // Better Auth sometimes returns a code and a free-form message.
+                // Never display server-provided text or echo submitted fields.
+                struct AuthFailure: Decodable { let code: String }
+                if case .register = form, let failure = try? Wire.decode(AuthFailure.self, data),
+                   ["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"].contains(failure.code) {
+                    throw ServiceError("account_exists")
+                }
+            }
+            throw ServiceError("account_unavailable")
+        }
+        guard let reply = try? Wire.decode(AccountReply.self, data), reply.error == nil
+        else { throw ServiceError("account_unavailable") }
+        return reply
+    }
+
+    func admissionMode() async throws -> AdmissionMode {
+        guard let mode = try await account(.config).mode else { throw ServiceError("account_unavailable") }
+        return mode
+    }
+
+    func apply(email: String, proof: String) async throws {
+        guard try await account(.apply(email: email, proof: proof)).ok == true
+        else { throw ServiceError("registration_unavailable") }
+    }
+
+    func register(name: String, email: String, password: String, proof: String) async throws {
+        let form = AccountForm.register(name: name, email: email, password: password, proof: proof)
+        guard try await account(form).status == "check_email" else { throw ServiceError("registration_unavailable") }
+    }
+
+    func resend(email: String) async throws {
+        guard try await account(.resend(email: email)).status == "check_email"
+        else { throw ServiceError("email_unavailable") }
+    }
+
+    func login(email: String, password: String, platform: String, action: AccessAction) async throws -> Credential {
+        let grant = try PasswordGrant(email: email, password: password, platform: platform, action: action)
+        return try await call("account/token", body: Wire.encode(grant))
+    }
+
     static func localKey(file: URL, user: String) throws -> String {
         #if canImport(CryptoKit)
         try SharedItem.validatePDF(file)
