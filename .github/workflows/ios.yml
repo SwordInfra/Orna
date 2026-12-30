@@ -42,9 +42,6 @@ jobs:
   simulator:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
     needs: reader
-    env:
-      # 1.0.2 is distributed only through TestFlight, never as a public Actions IPA.
-      RETAIN_UNSIGNED_IPA: ${{ startsWith(github.head_ref, 'release/ios-') && github.head_ref != 'release/ios-1.0.2' }}
     # Use Apple silicon for both the native device and simulator builds.
     runs-on: macos-26
     # Both simulators boot from scratch, including the initial data migration.
@@ -72,12 +69,3 @@ jobs:
         run: swift test --package-path ios --parallel --num-workers 1
       - name: Compile for devices and verify the app on iPhone and iPad simulators
         run: bash ios/verify.sh --app-only
-        env:
-          ORNA_IPA_DIR: ${{ env.RETAIN_UNSIGNED_IPA == 'true' && format('{0}/ios-release', runner.temp) || '' }}
-      - uses: actions/upload-artifact@v4
-        if: env.RETAIN_UNSIGNED_IPA == 'true'
-        with:
-          name: Orna-iOS-unsigned
-          path: ${{ runner.temp }}/ios-release/
-          if-no-files-found: error
-          retention-days: 7
