@@ -1,0 +1,37 @@
+{
+  "version": "1.0.115",
+  "locales": {
+    "en": {
+      "features": [],
+      "improvements": [
+        "When you resume a PDF from your library, Orna starts checking for a local copy earlier and prepares the page while laying out the document.",
+        "If you reopen the same PDF shortly afterward on the same page, Orna can reuse the page image when the file and display settings still match."
+      ],
+      "fixes": []
+    },
+    "zh-CN": {
+      "features": [],
+      "improvements": [
+        "从书架继续阅读 PDF 时，Orna 会更早检查本地缓存，并在排版的同时准备要显示的页面。",
+        "短时间内重新打开同一份 PDF 并回到同一页时，如果文件和显示设置没有变化，Orna 可以复用上次绘制的页面。"
+      ],
+      "fixes": []
+    },
+    "zh-TW": {
+      "features": [],
+      "improvements": [
+        "從書架繼續閱讀 PDF 時，Orna 會更早檢查本機快取，並在排版的同時準備要顯示的頁面。",
+        "短時間內重新開啟同一份 PDF 並回到同一頁時，如果檔案和顯示設定沒有變更，Orna 可以沿用上次繪製的頁面。"
+      ],
+      "fixes": []
+    },
+    "ja": {
+      "features": [],
+      "improvements": [
+        "本棚から PDF の続きを開くときに、ローカルキャッシュの確認を早め、文書のレイアウトと並行して表示するページを準備します。",
+        "同じ PDF の同じページを短時間のうちに開き直すとき、ファイルと表示設定が変わっていなければ、前回描画したページの画像を再利用できます。"
+      ],
+      "fixes": []
+    }
+  }
+}
