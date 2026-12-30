@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {fixturePdf} from './native-pdf-fixture.mjs';
+import {readHighlights} from '../ios/Reader/annotations.mjs';
 import {createHighlightIndex} from '../ios/Reader/highlight-index.mjs';
 
 const mark=(n,...rects)=>({id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),color:2,rects});
@@ -127,4 +129,27 @@ test('a replaced PDF drops pending and queued results and Unicode excerpts stay 
   index.pdf.fingerprints=['changed',null];
   assert.deepEqual(await Promise.all(pending),Array(12).fill(null));
   assert.equal(reads,2);
+});
+
+test('a real PDF retains its plugin highlight and excerpt across rotation, zoom and close',async t=>{
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const bytes=new Uint8Array(fixturePdf('Orna',{pages:2})),byteLength=bytes.length;
+  const task=getDocument({data:bytes,useSystemFonts:true}),abort=new AbortController();
+  t.after(async()=>{abort.abort();await task.destroy();});
+  const pdf=await task.promise,page=await pdf.getPage(2);
+  const item=mark(1,[2,80,694,275,723]);
+  const result=await readHighlights({pdf,byteLength,signal:abort.signal,send:async(type,{identity})=>{
+    assert.equal(type,'annotations');
+    assert.deepEqual(JSON.parse(identity),[pdf.fingerprints,byteLength]);
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity));
+    return JSON.stringify({version:1,fingerprint:Buffer.from(hash).toString('hex'),items:[item]});
+  }});
+  const index=createHighlightIndex({pdf,items:result.items,signal:abort.signal});
+  assert.deepEqual(await index.excerpt(item.id),{id:item.id,page:2,text:'Orna page 2'});
+  const box=(rotation,scale)=>index.locate(item.id,{page:2,viewport:page.getViewport({rotation,scale})}).box;
+  for(const angle of [0,90,180,270])assert.deepEqual(box(angle,2),box(angle,1));
+  assert.notDeepEqual(box(90,1),box(0,1));
+  abort.abort();
+  assert.equal(index.locate(item.id),null);
+  assert.equal(await index.excerpt(item.id),null);
 });
