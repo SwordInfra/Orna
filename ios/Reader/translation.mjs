@@ -1,5 +1,6 @@
 import {getLocale,t} from '../../src/i18n.mjs';
 import {registerSelectionPresentation} from '../../src/reader/selection-ui.mjs';
+import {captureHighlight} from '../../src/reader/highlight-geometry.mjs';
 import {safeModelError} from '../../src/reader/ai-transport.mjs';
 import {validTranslationInput,translationText} from '../../src/reader/translation.mjs';
 
@@ -56,12 +57,129 @@ function placeToolbar(document,bar,rect,range){
   bar.style.left=Math.max(start,Math.min(left,end-width))+'px';
 }
 
+// Keep page-local text offsets instead of a live range. PDF.js can replace
+// every span during a sidebar resize and the same sentence may occur twice.
+function passageParts(document,range){
+  const parts=[];
+  for(const layer of document.querySelectorAll('#pages .pdf-page > .textLayer')){
+    if(!range.intersectsNode(layer))continue;
+    const piece=range.cloneRange(),before=document.createRange();
+    if(!layer.contains(piece.startContainer))piece.setStart(layer,0);
+    if(!layer.contains(piece.endContainer))piece.setEnd(layer,layer.childNodes.length);
+    before.selectNodeContents(layer);before.setEnd(piece.startContainer,piece.startOffset);
+    const text=piece.toString();
+    if(text)parts.push({page:Number(layer.parentElement.dataset.page),start:before.toString().length,text});
+  }
+  return parts;
+}
+
+function passageRange(layer,{start,text}){
+  const document=layer.ownerDocument,walker=document.createTreeWalker(layer,4);
+  const range=document.createRange(),end=start+text.length;
+  let offset=0;
+  for(let node=walker.nextNode();node;node=walker.nextNode()){
+    const next=offset+node.length;
+    if(offset<=start&&start<next)range.setStart(node,start-offset);
+    if(end<=next){
+      range.setEnd(node,end-offset);
+      return range.toString()===text?range:null;
+    }
+    offset=next;
+  }
+}
+
+// Older WebKit versions lack Custom Highlights. Reuse the reader's clipping
+// and run limits, projecting into percentages instead of document coordinates.
+function markBoxes(page,layer,range){
+  const viewport={width:100,height:100,convertToPdfPoint:(x,y)=>[x,y]};
+  const boxes=captureHighlight(range,[[1,{node:page,text:layer,viewport}]]);
+  return (boxes??[]).map(([,left,top,right,bottom])=>{
+    const box=page.ownerDocument.createElement('i');
+    box.className='translation-mark';
+    Object.assign(box.style,{left:left+'%',top:top+'%',width:right-left+'%',height:bottom-top+'%'});
+    page.append(box);return box;
+  });
+}
+
+function trackPassage({document,signal,view,pageNode}){
+  const win=document.defaultView,registry=win.CSS?.highlights,name='orna-translation';
+  const highlight=registry?.set&&registry.delete&&win.Highlight?.prototype.add&&win.Highlight.prototype.clear?new win.Highlight():null;
+  const scroller=document.getElementById('scroller');
+  let current,locating,deadline,pulse,frame,boxes=[];
+  const observer=new win.MutationObserver(()=>{
+    if(!frame)frame=win.requestAnimationFrame(()=>paint());
+  });
+  function clear(){
+    observer.disconnect();
+    if(highlight){highlight.clear();registry.delete(name);}
+    for(const box of boxes)box.remove();
+    boxes=[];
+  }
+  function stop(){
+    win.cancelAnimationFrame(frame);frame=null;
+    win.clearTimeout(deadline);win.clearTimeout(pulse);
+    current=null;locating=false;clear();
+  }
+  function align(page,line){
+    const bounds=page.getBoundingClientRect(),port=scroller.getBoundingClientRect();
+    const y=line?.top??bounds.top+current.y*bounds.height;
+    scroller.scrollTop+=y-port.top-port.height*.3;
+    if(line&&(line.left<port.left||line.right>port.right))
+      scroller.scrollLeft+=line.left-port.left-Math.max(0,(port.width-line.width)/2);
+  }
+  function paint(initial=false){
+    frame=null;
+    clear();
+    if(!current||signal.aborted)return;
+    const first=pageNode(current.page);
+    let line;
+    for(const part of current.parts){
+      const page=pageNode(part.page),layer=page?.querySelector('.textLayer');
+      if(!layer)continue;
+      const range=passageRange(layer,part);
+      if(!range)continue;
+      if(highlight)highlight.add(range);
+      else boxes.push(...markBoxes(page,layer,range));
+      if(page===first)line=range.getClientRects?.()[0]||range.getBoundingClientRect();
+    }
+    if(highlight?.size)registry.set(name,highlight);
+    if(locating&&first&&(initial||line))align(first,line);
+    if(locating){
+      // Closing the sidebar may invalidate a layer after the first frame.
+      win.clearTimeout(pulse);
+      if(line)pulse=win.setTimeout(stop,1500);
+    }
+    observer.observe(document.getElementById('pages'),{childList:true});
+    for(const part of current.parts){
+      const page=pageNode(part.page);
+      if(page)observer.observe(page,{subtree:true,childList:true,characterData:true,attributeFilter:['data-rendered']});
+    }
+  }
+  // A user's next gesture always wins over a late text-layer render.
+  for(const event of ['pointerdown','wheel','keydown','touchmove'])
+    document.addEventListener(event,()=>{if(locating)stop();},{capture:true,passive:true,signal});
+  signal.addEventListener('abort',stop,{once:true});
+  return {
+    stop,
+    show(anchor){stop();current=anchor;paint();},
+    locate(anchor){
+      stop();current=anchor;locating=true;
+      frame=win.requestAnimationFrame(()=>{
+        view.jump(anchor.page,{restore:true});
+        deadline=win.setTimeout(stop,5000);
+        paint(true);
+      });
+    },
+  };
+}
+
 export function installMobileTranslation({document,signal,locale=getLocale(),view}){
   const $=id=>document.getElementById(id),win=document.defaultView;
   const panel=$('translation-panel'),source=$('translation-source'),from=$('translation-from');
   if(signal.aborted||!panel||!source)return;
   const pageNode=page=>$('pages').querySelector('.pdf-page[data-page="'+page+'"]');
   const run=$('translation-run'),close=$('translation-close');
+  const passage=trackPassage({document,signal,view,pageNode});
   let origin;
   registerSelectionPresentation(document,{
     copy:text=>copyText(document,text),
@@ -72,6 +190,7 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
       const line=range.getClientRects?.()[0]||range.getBoundingClientRect();
       // Resizing a sidebar can destroy and rebuild both PDF.js text layers.
       // Keep a page-relative anchor even if the original DOM range is gone.
+      passage.stop();
       origin={page,range:range.cloneRange(),y:Math.max(0,Math.min(1,(line.top-bounds.top)/Math.max(1,bounds.height)))};
       return true;
     },
@@ -82,6 +201,11 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
       source.textContent=text;
       const label=sourceLanguage(text,locale);
       from.hidden=!label;from.textContent=label?label+' →':'';
+      if(origin.range){
+        origin.parts=validTranslationInput(text,$('translation-target').value)?passageParts(document,origin.range):[];
+        origin.range=null;
+        passage.show(origin);
+      }
       win.getSelection()?.removeAllRanges();
     },
     state(state){
@@ -91,6 +215,7 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
       run.textContent=t(state==='error'?'重试':'翻译');
     },
     dismiss(){
+      passage.stop();
       const selected=win.getSelection();
       if(origin&&selected?.rangeCount&&$('pages').contains(selected.anchorNode))selected.removeAllRanges();
       source.textContent=from.textContent=$('translation-page').textContent='';
@@ -101,18 +226,7 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
     const anchor=origin;
     if(!anchor)return;
     close.click();
-    win.requestAnimationFrame(()=>{
-      if(signal.aborted||!panel.hidden)return;
-      view.jump(anchor.page,{restore:true});
-      const page=pageNode(anchor.page),scroller=$('scroller');
-      if(!page)return;
-      const bounds=page.getBoundingClientRect(),port=scroller.getBoundingClientRect();
-      scroller.scrollTop+=bounds.top-port.top+anchor.y*bounds.height-port.height*.3;
-      if(!anchor.range.collapsed&&anchor.range.startContainer.isConnected&&anchor.range.endContainer.isConnected){
-        const selection=win.getSelection();
-        selection.removeAllRanges();selection.addRange(anchor.range);
-      }
-    });
+    passage.locate(anchor);
   },{signal});
   panel.addEventListener('cancel',()=>close.click(),{signal});
   const observer=new win.MutationObserver(()=>{if(panel.hidden&&source.textContent)close.click();});
