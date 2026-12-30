@@ -67,6 +67,25 @@ final class ShelfInteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testReturnFromReaderWhileLoading() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-testShelf", "-testOpening"]
+        app.launch()
+        defer { app.terminate() }
+        let resume = app.buttons["shelf.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        let back = app.buttons["reader.opening.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["示例书籍"].exists)
+        XCTAssertTrue(resume.waitForNonExistence(timeout: 5))
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertFalse(back.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
     func testAccountAndSortDoNotOpenResumeCard() {
         let app = XCUIApplication()
         app.launchArguments.append("-testShelf")

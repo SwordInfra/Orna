@@ -187,6 +187,7 @@ import Foundation
         server.duringDownload = {
             for _ in 0..<100 where model.downloadedBytes == 0 { await Task.yield() }
             check(model.downloadedBytes == 5 && model.downloadTotal == 10, "publish byte counts")
+            check(model.openingBook?.id == model.books.first?.id, "loading shows the tapped record")
             model.cancelOpening()
         }
         await model.open(model.books[0])
@@ -194,6 +195,13 @@ import Foundation
               && model.openingID == nil && model.books[0].sourceFailure == nil,
               "cancellation clears progress without a bogus PDF error")
         check(!FileManager.default.fileExists(atPath: server.lastFile!.path), "delete a completed file after cancellation")
+        server.afterSnapshot = {
+            check(model.openingBook != nil, "show the reader while the record is being checked")
+            model.cancelOpening()
+        }
+        await model.open(model.books[0])
+        check(model.openingBook == nil && model.document == nil && server.downloads.count == 1,
+              "back during authorization cannot open the book later")
         await model.signOut()
     }
 
@@ -240,6 +248,7 @@ import Foundation
         await retryAfterUnlock()
         await onlineDownload()
         await cancelledDownload()
+        try await cancelledBlock()
         await staleGrant()
         await firstAccess()
         await coldStart()

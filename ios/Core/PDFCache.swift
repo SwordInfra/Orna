@@ -10,6 +10,7 @@ struct PDFCopy {
     let file: URL
     let checksum: Data?
     var restoredFrom: URL? = nil
+    var ranges: PDFRanges? = nil
 
     static func checksum(of file: URL) -> Data? {
         guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }

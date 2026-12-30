@@ -1,10 +1,10 @@
 import {phoneFit} from './content-fit.mjs';
 import {textMode} from './text-mode.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
-import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {getDocument, GlobalWorkerOptions, InvalidPDFException, PDFDataRangeTransport, PDFWorker, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
 import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
-import {installReaderLoading} from '../../src/reader/loading.mjs';
+import {installReaderLoading,PDF_BLOCK_SIZE,MAX_DOCUMENT_SIZE} from '../../src/reader/loading.mjs';
 import {setLocale, resolveLanguage, getLocale, localizeStatic, t} from '../../src/i18n.mjs';
 
 const el=id=>document.getElementById(id);
@@ -13,16 +13,25 @@ const notify=(type,values)=>void send(type,values).catch(()=>{});
 const abort=new AbortController();
 const resourceUrl=path=>new URL(path,location.href).href;
 const loading=installReaderLoading(document,t);
+const position=document.createElement('div');
+position.id='loading-position';
+position.hidden=true;
+el('loading-label').after(position);
 const compact=()=>matchMedia('(max-width: 849px)').matches;
-let view,session,worker,appearance,painted=false,closed=false;
+let view,session,worker,parser,appearance,retrying,painted=false,closed=false;
 let intentUntil=0;
+
+function closeDocument(){
+  // A caller-owned PDFWorker outlives its loading task.
+  void session?.close().catch(()=>{}).finally(()=>parser?.destroy());
+}
 
 function stop(){
   if(closed)return;
   closed=true;
   view?.close();
   abort.abort();
-  void session?.close().catch(()=>{});
+  closeDocument();
   if(worker)URL.revokeObjectURL(worker);
 }
 el('back').onclick=()=>{
@@ -35,11 +44,13 @@ window.addEventListener('pagehide',stop,{once:true});
 
 function password(reason){
   const dialog=el('password'),input=el('secret');
+  position.hidden=true;
   el('password-hint').textContent=t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。');
   el('cancel').onclick=()=>dialog.close('cancel');
   dialog.returnValue='';
   return new Promise(resolve=>{
     dialog.onclose=()=>{
+      position.hidden=!!retrying;
       const value=input.value;
       input.value='';
       resolve(dialog.returnValue==='ok'?value:null);
@@ -47,6 +58,21 @@ function password(reason){
     dialog.showModal();
     input.focus();
   });
+}
+
+function layout(stage,page,total){
+  loading.stage(stage);
+  const n=Number.isInteger(page)&&page>0&&page<=READER_MAX_PAGES?page:1;
+  const known=Number.isInteger(total)&&total>=n&&total<=READER_MAX_PAGES;
+  const [label,detail]=({
+    'zh-CN':['正在排版','第 '+n+' 页'+(known?'　/　共 '+total+' 页':'')],
+    'zh-TW':['正在排版','第 '+n+' 頁'+(known?'　/　共 '+total+' 頁':'')],
+    ja:['レイアウト中',n+' ページ'+(known?'　/　全 '+total+' ページ':'')],
+    en:['Preparing layout','Page '+n+(known?' of '+total:'')]
+  })[getLocale()];
+  el('loading-label').textContent=label;
+  position.textContent=detail;
+  position.hidden=false;
 }
 
 function updateSlider(page){
@@ -234,8 +260,60 @@ function scheduleThumbnail(cover){
   });
 }
 
+// PDF.js has no way to resume a failed range transport. Keep its request
+// pending while the reader retries only the missing block, or closes.
+function waitForRetry(){
+  if(retrying)return retrying;
+  const status=el('status'),label=el('loading-label'),button=document.createElement('button');
+  const stage=status.dataset.stage,previous=label.textContent;
+  document.body.classList.remove('quiet');
+  el('workspace').setAttribute('aria-busy','false');
+  status.hidden=false;
+  status.dataset.stage='error';
+  position.hidden=true;
+  label.textContent=t('无法读取 PDF。');
+  button.type='button';
+  button.textContent=t('重试');
+  status.append(button);
+  retrying=new Promise(resolve=>{
+    const finish=()=>{
+      abort.signal.removeEventListener('abort',finish);
+      button.remove();
+      status.dataset.stage=stage;
+      label.textContent=previous;
+      retrying=null;
+      position.hidden=el('password').open;
+      if(painted)loading.complete();
+      else el('workspace').setAttribute('aria-busy','true');
+      resolve();
+    };
+    button.onclick=finish;
+    abort.signal.addEventListener('abort',finish,{once:true});
+  });
+  return retrying;
+}
+
+async function documentSource(length,read){
+  if(!Number.isSafeInteger(length)||length<1||length>MAX_DOCUMENT_SIZE)throw Error();
+  const chunkSize=PDF_BLOCK_SIZE,signal=abort.signal;
+  async function block(begin,end){
+    for(;;){
+      signal.throwIfAborted();
+      try{
+        const bytes=await read('document-block/'+(begin/chunkSize));
+        signal.throwIfAborted();
+        if(bytes.byteLength===end-begin)return new Uint8Array(bytes);
+      }catch{signal.throwIfAborted();}
+      await waitForRetry();
+    }
+  }
+  const initialData=await block(0,Math.min(length,chunkSize));
+  return initialData.length===length?initialData:{length,chunkSize,initialData,read:block};
+}
+
 async function open(){
-  const {title,page,palette,needsThumbnail,reflow,fontSize}=await send('open');
+  const {title,page,pages:knownPages,palette,needsThumbnail,reflow,fontSize,length}=await send('open');
+  if(closed)return;
   setLocale(resolveLanguage('auto',navigator.language));
   localizeStatic(document);
   el('reader-title').textContent=el('outline-title').textContent=title;
@@ -247,7 +325,7 @@ async function open(){
   el('palette-panel').querySelector('strong').textContent=appearanceLabel;
   for(const id of ['palette-panel','palette-toggle'])el(id).setAttribute('aria-label',appearanceLabel);
   el('password').querySelector('[value=ok]').textContent=({'zh-CN':'确定','zh-TW':'確定',ja:'決定',en:'OK'})[getLocale()];
-  loading.stage('parse');
+  layout('parse',page,knownPages);
   const read=async path=>{
     const r=await fetch(resourceUrl(path),{signal:abort.signal,credentials:'omit',cache:'no-store'});
     if(!r.ok&&r.status!==0)throw Error();
@@ -255,13 +333,17 @@ async function open(){
   };
   // A blob worker avoids WebKit's module worker origin restrictions for app schemes.
   // The native bridge exposes only the already authorized reading copy.
-  const [workerBytes,documentBytes]=await Promise.all([read('vendor/pdf.worker.mjs'),read('document.pdf')]);
+  const [workerBytes,bytes]=await Promise.all([read('vendor/pdf.worker.mjs'),documentSource(length,read)]);
   if(closed)return;
   worker=URL.createObjectURL(new Blob([workerBytes],{type:'text/javascript'}));
   GlobalWorkerOptions.workerSrc=worker;
-  const bytes=new Uint8Array(documentBytes);
+  // A worker blocked on a PDF range cannot acknowledge graceful shutdown.
+  const ranged=!(bytes instanceof Uint8Array);
+  if(ranged)parser=new PDFWorker();
   try{
-    session=await openReaderDocument(bytes,{getDocument,resourceUrl,signal:abort.signal,onPassword:password});
+    session=await openReaderDocument(bytes,{resourceUrl,signal:abort.signal,onPassword:password,
+      getDocument:parser?options=>getDocument({...options,worker:parser}):getDocument,
+      PDFDataRangeTransport,abortPendingRange:()=>parser.destroy()});
   }catch(error){
     // A cancelled password dialog, worker failure or aborted session says
     // nothing about the validity of the user's file.
@@ -274,12 +356,13 @@ async function open(){
   if(!Number.isInteger(count)||count<1||count>READER_MAX_PAGES){
     const tooMany=count>READER_MAX_PAGES;
     notify('failure',{reason:tooMany?'too_many_pages':'invalid_pdf'});
+    position.hidden=true;
     loading.error(t(tooMany?'暂不支持超过 20,000 页的 PDF。':'无法读取 PDF。'));
-    void session.close().catch(()=>{});
+    closeDocument();
     return;
   }
-  loading.stage('render');
   const initial=Number.isInteger(page)&&page>=1&&page<=count?page:1;
+  layout('render',initial,count);
   // Native page validation needs the count before navigation starts. Author
   // lookup can wait until the restored page is visible.
   await send('document',{pages:count});
@@ -299,9 +382,20 @@ async function open(){
   let coverTask,pendingPage,reportedPage=initial;
   const report=page=>{
     if(closed)return;
+    pendingPage=null;
     reportedPage=page;
     notify('page',{page});
   };
+  // A jump can arrive well before the destination's PDF block. Only save
+  // the latest deliberate destination, once its canvas actually exists.
+  const paintedPage=n=>el('pages').children[n-1]?.dataset.painted==='true';
+  if(ranged){
+    const observer=new MutationObserver(()=>{
+      if(painted&&pendingPage&&paintedPage(pendingPage))report(pendingPage);
+    });
+    observer.observe(el('pages'),{subtree:true,attributes:true,attributeFilter:['data-painted']});
+    abort.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  }
   const cover=()=>coverTask??=renderCover(pdf);
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
@@ -316,22 +410,23 @@ async function open(){
       const deliberate=fromJump||(page!==reportedPage&&performance.now()<intentUntil);
       // The controls can be used while PDF.js is still painting. Defer only
       // the latest intentional destination until it is actually visible.
-      if(!painted)pendingPage=deliberate?page:null;
+      if(!painted||(ranged&&!paintedPage(page)))pendingPage=deliberate?page:null;
       else if(deliberate)report(page);
+      else pendingPage=null;
     },
     onFirstPaint(){
       painted=true;
-      loading.complete();
+      if(!retrying)loading.complete();
       performance.measure('orna.reader.firstPaint');
       notify('painted');
-      if(pendingPage)report(pendingPage);
+      if(pendingPage&&paintedPage(pendingPage))report(pendingPage);
       requestAnimationFrame(loadAuthor);
       if(needsThumbnail===true)scheduleThumbnail(cover);
     },
     onPageError(node,retry){
       // The initial page can fail before the first successful canvas paint.
       // Uncover the document without marking an unread page as painted.
-      loading.complete();
+      if(!retrying)loading.complete();
       const message=document.createElement('div'),button=document.createElement('button');
       message.className='page-error';
       message.textContent=t('此页面暂时无法渲染。');
@@ -351,5 +446,7 @@ async function open(){
 }
 open().catch(()=>{
   abort.abort();
+  parser?.destroy();
+  position.hidden=true;
   if(!closed)loading.error(t('无法读取 PDF。'));
 });

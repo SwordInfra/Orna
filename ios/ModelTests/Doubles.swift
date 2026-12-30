@@ -17,6 +17,7 @@ import Foundation
     var fetchedDuringRotation = false
     var afterSnapshot: (() async -> Void)?, duringDownload: (() async -> Void)?
     var lastFile: URL?
+    var ranges: PDFRanges?
     var paths = [String]()
     var pages = [String: LibraryPage]()
     var shelfVersion: Int?
@@ -219,6 +220,7 @@ import Foundation
         // Deliberately return a file even if cancellation raced with completion.
         try Data("fixture".utf8).write(to: file)
         server.lastFile = file
-        return PDFCopy(file: file, checksum: source == .cloud && book.row.fileVersion != nil ? PDFCopy.checksum(of: file) : nil)
+        return PDFCopy(file: file, checksum: source == .cloud && book.row.fileVersion != nil ? PDFCopy.checksum(of: file) : nil,
+                       ranges: server.ranges)
     }
 }

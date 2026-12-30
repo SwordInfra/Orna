@@ -158,3 +158,38 @@ body.quiet #scroller { margin-block:0; }
 @media(max-width:849px){
   #jump { margin:auto 0 0; width:100%; max-width:100%; border-radius:24px 24px 0 0; }
 }
+
+/* Match the native progress view until the first canvas or a recovery prompt. */
+body:has(#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render])) {
+  --opening-bg:#fff; --opening-ink:#201e28; --opening-muted:#716f7d; --opening-brand:#7043c0;
+}
+@media (prefers-color-scheme:dark) {
+  body:has(#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render])) {
+    --opening-bg:#1b1a21; --opening-ink:#f6f4fb; --opening-muted:#b2aebd; --opening-brand:#c5a4ff;
+  }
+}
+body:has(#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render])) #toolbar {
+  background:var(--opening-bg); color:var(--opening-ink); --brand:var(--opening-brand);
+  grid-template-columns:50px minmax(0,1fr) 50px; box-shadow:none; height:56px; padding-inline:8px;
+  border-bottom-color:color-mix(in srgb,currentColor 14%,transparent);
+}
+body:has(#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render]))
+  :is(#back-label,#outline-toggle,#toolbar-right,#navigation) {display:none}
+body:has(#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render])) #back::after { display:none }
+#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render]) {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  inset:0; width:100%; padding:0 24px; transform:none; background:var(--opening-bg); color:var(--opening-ink);
+}
+#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render]) #loading-logo {
+  animation:none; width:66px; height:66px; border-radius:16px; margin-bottom:30px; box-shadow:0 5px 18px #7043c023;
+}
+#status:not([hidden]):is([data-stage=opening],[data-stage=parse],[data-stage=render]) #loading-label { font-size:17px; }
+#loading-position { width:min(232px,100%); color:var(--opening-muted); font-size:15px; font-variant-numeric:tabular-nums }
+#loading-position::before {
+  content:""; display:block; height:5px; border-radius:4px; margin:14px 0;
+  background:linear-gradient(var(--opening-brand),var(--opening-brand)) center / 30% 100% no-repeat color-mix(in srgb,currentColor 18%,transparent);
+  animation:opening-read .95s ease-in-out infinite alternate;
+}
+#status:not([data-stage=error]) #loading-detail:empty { display:none }
+@keyframes opening-read { from { background-position:left } to { background-position:right } }
+@media (prefers-reduced-motion:reduce) { #loading-position::before { animation:none } }

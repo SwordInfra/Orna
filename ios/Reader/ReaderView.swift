@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 import OSLog
 import CryptoKit
 
-/// The app owns authorization and download. WebKit only sees an opaque, local
-/// resource for the already authorized file and this build's Orna Reader assets.
+/// The app owns authorization and transport. WebKit can request only numbered
+/// blocks of this document and the Reader assets bundled with this build.
 struct ReaderView: UIViewRepresentable {
     enum CloseReason: Equatable { case back, failed }
 
@@ -23,6 +23,10 @@ struct ReaderView: UIViewRepresentable {
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
     var cachedThumbnail: () async -> Data? = { nil }
+    var rangeLength: Int? = nil
+    var readBlock: ((Int) async throws -> Data)? = nil
+    var knownPages = 0
+    var onReady: () -> Void = {}
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
@@ -128,6 +132,7 @@ struct ReaderView: UIViewRepresentable {
         weak var host: WKWebView?
         private var closed = false
         private var total = 0
+        private var length = 0
         private var failed = false
         private var bridgeAt: ContinuousClock.Instant?
         private var receivedAuthor = false
@@ -203,10 +208,20 @@ struct ReaderView: UIViewRepresentable {
                   let body = message.body as? [String: Any] else { return (nil, "inactive") }
             switch body["type"] as? String {
             case "open":
+                guard waitingForOpen else { return (nil, "inactive") }
+                let size = reader.rangeLength ?? (try? reader.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let limit = reader.rangeLength == nil ? PDFCopy.maxBytes : PDFRanges.maxBytes
+                guard (1...limit).contains(size) else {
+                    close(.failed)
+                    return (nil, "invalid length")
+                }
+                length = size
                 bridgeAt = ContinuousClock.now
                 cancelHandshake()
+                reader.onReady()
                 let palette = appearance?.palette ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
+                         "length": length, "pages": reader.knownPages,
                          "reflow": appearance?.reflow ?? false, "fontSize": appearance?.fontSize ?? 20,
                          "needsThumbnail": reader.needsThumbnail], nil)
             case "failure":
@@ -285,8 +300,12 @@ struct ReaderView: UIViewRepresentable {
             guard url.scheme == "orna", url.host == "reader", url.user == nil,
                   url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
                   let folder else { return nil }
-            if url.path == "/document.pdf" {
-                return reader.file.isFileURL ? (reader.file, "application/pdf") : nil
+            if url.path.hasPrefix("/document-block/") {
+                guard reader.file.isFileURL, length > 0, !failed,
+                      let index = Int(url.lastPathComponent), index >= 0,
+                      index <= (length - 1) / PDFRanges.chunkSize,
+                      url.absoluteString == "orna://reader/document-block/\(index)" else { return nil }
+                return (reader.file, "application/pdf")
             }
             let file = folder.appendingPathComponent(url.path).standardizedFileURL
             guard file.path.hasPrefix(folder.standardizedFileURL.path + "/") else { return nil }
@@ -319,14 +338,33 @@ struct ReaderView: UIViewRepresentable {
             deliveries[id] = Task { @MainActor [weak self] in
                 defer { self?.deliveries.removeValue(forKey: id) }
                 do {
-                    let data = try await Task.detached(priority: .userInitiated) {
-                        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                        guard let size, size > 0, size <= 128 * 1024 * 1024 else {
-                            throw URLError(.dataLengthExceedsMaximum)
+                    guard let self, !self.closed, !Task.isCancelled else { return }
+                    let data: Data
+                    if mime == "application/pdf", let index = Int(url.lastPathComponent) {
+                        let offset = index * PDFRanges.chunkSize
+                        let count = min(PDFRanges.chunkSize, self.length - offset)
+                        if self.reader.rangeLength != nil {
+                            guard let read = self.reader.readBlock else { throw URLError(.unsupportedURL) }
+                            data = try await read(index)
+                        } else {
+                            data = try await Task.detached(priority: .userInitiated) {
+                                let handle = try FileHandle(forReadingFrom: file)
+                                defer { try? handle.close() }
+                                try handle.seek(toOffset: UInt64(offset))
+                                return try handle.read(upToCount: count) ?? Data()
+                            }.value
                         }
-                        return try Data(contentsOf: file, options: .mappedIfSafe)
-                    }.value
-                    guard !Task.isCancelled, self?.closed == false else { return }
+                        guard data.count == count else { throw URLError(.badServerResponse) }
+                    } else {
+                        data = try await Task.detached(priority: .userInitiated) {
+                            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                            guard let size, size > 0, size <= PDFCopy.maxBytes else {
+                                throw URLError(.dataLengthExceedsMaximum)
+                            }
+                            return try Data(contentsOf: file, options: .mappedIfSafe)
+                        }.value
+                    }
+                    guard !Task.isCancelled, !self.closed else { return }
                     let headers = ["Content-Type": mime, "Cache-Control": "no-store",
                                    "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*"]
                     guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
@@ -342,7 +380,9 @@ struct ReaderView: UIViewRepresentable {
                     }
                     if !Task.isCancelled { task.didFinish() }
                 } catch {
-                    if !Task.isCancelled { task.didFailWithError(error) }
+                    if !Task.isCancelled, self?.closed == false {
+                        task.didFailWithError(URLError(.cannotLoadFromNetwork))
+                    }
                 }
             }
         }

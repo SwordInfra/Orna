@@ -61,7 +61,8 @@ final class MobileModel: ObservableObject {
     @Published private(set) var previewVersions = [String: UUID]()
     @Published private(set) var plan = ""
     @Published private(set) var busy = false
-    @Published private(set) var openingID: String?
+    @Published private(set) var openingBook: Book?
+    var openingID: String? { openingBook?.id }
     @Published private(set) var downloadedBytes: Int64 = 0
     @Published private(set) var downloadTotal: Int64?
     @Published private(set) var hasSavedSession = false
@@ -236,6 +237,7 @@ final class MobileModel: ObservableObject {
                 session = try Vault.load()
                 if session == nil {
                     pdfCache.clear()
+                    Task { await PDFBlockCache.shared.clear() }
                     coverCache.clear()
                     #if os(iOS)
                     ShareAccess.clear()
@@ -477,6 +479,7 @@ final class MobileModel: ObservableObject {
         ShareAccess.clear()
         #endif
         pdfCache.clear()
+        Task { await PDFBlockCache.shared.clear() }
         coverCache.clear()
         epoch = UUID()
         expiry?.cancel()
@@ -698,6 +701,7 @@ final class MobileModel: ObservableObject {
         }
         confirmed = next
         pdfCache.retain(confirmed, auth: saved.credential)
+        Task { [auth = saved.credential] in await PDFBlockCache.shared.retain(next, auth: auth) }
         coverCache.retain(confirmed, auth: saved.credential)
         saved.reconcile(confirmed)
         session = saved
@@ -904,6 +908,7 @@ final class MobileModel: ObservableObject {
         guard let document, document.file == file,
               let index = books.firstIndex(where: { $0.canResume(document.book) }) else { return }
         if document.source == .cloud { pdfCache.invalidate(document.book) }
+        discardBlocks(document.book, source: document.source)
         books[index].sourceFailure = .init(source: document.source, kind: kind)
     }
 
@@ -953,6 +958,12 @@ final class MobileModel: ObservableObject {
     func open(_ book: Book, preferredSource: Book.Source? = nil) async {
         #if DEBUG && targetEnvironment(simulator)
         if testingShelf {
+            if ProcessInfo.processInfo.arguments.contains("-testOpening") {
+                openingBook = book
+                downloadedBytes = 64
+                downloadTotal = 100
+                return
+            }
             errorMessage = "打开" + book.title
             return
         }
@@ -964,7 +975,7 @@ final class MobileModel: ObservableObject {
             guard !busy, confirmed[book.id]?.createdAt == book.createdAt else { return }
         }
         let startedAt = ContinuousClock.now
-        openingID = book.id
+        openingBook = book
         let generation = epoch
         let task = Task {
             await performOpen(book, preferredSource: preferredSource, generation: generation, startedAt: startedAt)
@@ -985,11 +996,19 @@ final class MobileModel: ObservableObject {
 
     private func clearOpening() {
         opening = nil
-        openingID = nil
+        openingBook = nil
         openingSource = nil
         downloadID = nil
         downloadedBytes = 0
         downloadTotal = nil
+    }
+
+    private func discardBlocks(_ book: Book, source: Book.Source? = nil) {
+        guard let auth = session?.credential else { return }
+        let keys = (source.map { [$0] } ?? book.sources).map {
+            PDFBlockCache.Key(book: book, auth: auth, source: $0)
+        }
+        Task { for key in keys { await PDFBlockCache.shared.remove(key) } }
     }
 
     private func installBook(_ book: Book, from page: LibraryPage) throws -> Book {
@@ -997,6 +1016,7 @@ final class MobileModel: ObservableObject {
         else { throw ServiceError("record_unavailable") }
         guard let latest = page.books.first(where: { $0.id == book.id && $0.createdAt == book.createdAt }) else {
             pdfCache.invalidate(book)
+            discardBlocks(book)
             discardCover(book)
             books.remove(at: i)
             confirmed.removeValue(forKey: book.id)
@@ -1044,6 +1064,7 @@ final class MobileModel: ObservableObject {
                 confirmed = [latest.id: latest]
             }
             let current = try installBook(book, from: page)
+            openingBook = current
             guard !current.sources.isEmpty else { errorMessage = current.unavailableReason; return }
             // A deliberate retry must never fall back to the copy that failed
             // to parse, nor use a URL that is no longer authorized.
@@ -1085,14 +1106,17 @@ final class MobileModel: ObservableObject {
                     document = ReadingDocument(copy: copy, book: books[index], source: source, startedAt: startedAt)
                     return
                 } catch let error as ServiceError where error.blocked || error.error == "record_unavailable" {
-                    if generation == epoch { pdfCache.invalidate(book); discardCover(book) }
+                    if generation == epoch { pdfCache.invalidate(book); discardBlocks(book); discardCover(book) }
                     throw error
                 } catch is CancellationError {
                     return
                 } catch {
                     guard generation == epoch, downloadID == id, !Task.isCancelled,
                           let index = books.firstIndex(where: { $0.canResume(current) }) else { return }
-                    if source == .cloud { pdfCache.invalidate(book) }
+                    if let issue = error as? ServiceError, issue.invalidatesPDF || issue.error == "invalid_pdf" {
+                        if source == .cloud { pdfCache.invalidate(current) }
+                        discardBlocks(current, source: source)
+                    }
                     if source == sources.last {
                         let failure = Book.SourceFailure(source: source, error: error)
                         books[index].sourceFailure = failure
@@ -1105,10 +1129,49 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    func readBlock(_ index: Int, file: URL) async throws -> Data {
+        guard let active = document, active.file == file, let ranges = active.copy.ranges else {
+            throw CancellationError()
+        }
+        let generation = epoch
+        func checkAccess() throws {
+            try Task.checkCancellation()
+            guard generation == epoch, foreground, !shielded, session != nil, document?.file == file,
+                  let latest = confirmed[active.book.id], latest.canResume(active.book),
+                  latest.sources.contains(active.source), latest.row.url == active.book.row.url,
+                  latest.row.fileVersion == active.book.row.fileVersion else { throw CancellationError() }
+        }
+        try checkAccess()
+        do {
+            let data: Data
+            if index > 0, let read = ranges.readAuthorized {
+                data = try await authorized(generation) { auth in
+                    try checkAccess()
+                    return try await read(index, auth)
+                }
+            } else {
+                data = try await ranges.read(index)
+            }
+            try checkAccess()
+            return data
+        } catch let issue as ServiceError {
+            if issue.blocked {
+                fail(issue, generation)
+            } else if generation == epoch, document?.file == file, issue.invalidatesPDF {
+                pdfCache.invalidate(active.book)
+                discardBlocks(active.book)
+                discardCover(active.book)
+                closeDocument()
+                fail(issue, generation)
+            }
+            throw issue
+        }
+    }
+
     func metadata(author: String?, pages: Int, file: URL) {
         guard let document, file == document.file, (1...20_000).contains(pages),
               let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }) else { return }
-        if readerPageCount == nil, document.source == .cloud, let auth = session?.credential {
+        if readerPageCount == nil, document.copy.ranges == nil, document.source == .cloud, let auth = session?.credential {
             pdfCache.keep(document.copy, book: document.book, auth: auth)
         }
         books[i].author = author
@@ -1378,6 +1441,7 @@ final class MobileModel: ObservableObject {
                                                 "pdf_missing"].contains(code) {
                         guard let book = confirmed[change.key], book.createdAt == change.createdAt else { continue }
                         pdfCache.invalidate(book)
+                        discardBlocks(book)
                         discardCover(book)
                         session?.discard(change.key)
                         if document?.book.id == change.key { closeDocument() }
@@ -1510,6 +1574,7 @@ final class MobileModel: ObservableObject {
                     if latest?.sources.contains(active.source) != true ||
                         latest?.row.fileVersion != active.book.row.fileVersion {
                         pdfCache.invalidate(active.book)
+                        discardBlocks(active.book)
                         discardCover(active.book)
                         closeDocument()
                         await refresh()

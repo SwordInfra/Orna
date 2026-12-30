@@ -7,6 +7,7 @@ import {join,extname} from 'node:path';
 import {chromium,webkit} from 'playwright';
 import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
+import {sparsePdf} from '../../test/sparse-pdf-fixture.mjs';
 
 // Two 10 pt pages and an image-only page, with a real PDF image and no OCR.
 function a4Content(label){
@@ -70,7 +71,20 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const name=req.url.slice(1);
       assert.match(name,/^[A-Za-z0-9_./-]+$/);
       assert.ok(!name.includes('..'));
-      const bytes=name==='document.pdf'?book:await readFile(join(dir,name));
+      const block=/^document-block\/(0|[1-9]\d*)$/.exec(name);
+      if(block){
+        assert.equal(req.method,'GET');
+        assert.equal(req.headers.range,undefined);
+        const size=1024*1024,start=Number(block[1])*size,end=Math.min(start+size,book.length);
+        assert.ok(start<end);
+        res.writeHead(200,{'Content-Type':'application/octet-stream'});
+        // Reuse the sparse fixture's byte generator without exposing Range
+        // or requiring HTTP response headers on the WebKit scheme.
+        if(book.serve)return book.serve({headers:{range:'bytes='+start+'-'+(end-1)}},
+          {writeHead(){},end:bytes=>res.end(bytes)});
+        return res.end(book.subarray(start,end));
+      }
+      const bytes=await readFile(join(dir,name));
       res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
       res.writeHead(200);res.end(bytes);
     }catch{res.writeHead(404);res.end()}
@@ -81,7 +95,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),needsThumbnail,cachedThumbnail,script,initial=2,reflow,fontSize}={}){
+  async function open(t,{pdf=fixture(),length=pdf.length,failBlock,needsThumbnail,cachedThumbnail,script,initial=2,pages=0,reflow,fontSize}={}){
     book=pdf;
     const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
     const errors=[];
@@ -89,11 +103,12 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
     t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
     page.setDefaultTimeout(8000);
-    await page.addInitScript(({needsThumbnail,cachedThumbnail,initial,reflow,fontSize})=>{
+    await page.addInitScript(({length,needsThumbnail,cachedThumbnail,initial,pages,reflow,fontSize})=>{
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
-        if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail,reflow,fontSize};
+        if(m.type==='open')return {title:'<b>River</b>',page:initial,pages,palette:'original',length,needsThumbnail,reflow,fontSize};
+        if(m.type==='document')window.parsedPosition=document.getElementById('loading-position').textContent;
         if(m.type==='cachedThumbnail'){
           if(cachedThumbnail!=='hit')return cachedThumbnail;
           const canvas=document.createElement('canvas');
@@ -102,8 +117,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         }
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
-    },{needsThumbnail,cachedThumbnail,initial,reflow,fontSize});
+    },{length,needsThumbnail,cachedThumbnail,initial,pages,reflow,fontSize});
     if(script)await page.addInitScript(script);
+    if(failBlock!==undefined)
+      await page.route('**/document-block/'+failBlock,route=>route.abort(),{times:1});
     const messages=type=>page.evaluate(type=>window.events.filter(e=>e.type===type),type);
     await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
     return {page,messages};
@@ -116,7 +133,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const gate=new Promise(resolve=>{release=resolve;});
       window.fetch=async(url,options)=>{
         if(String(url).endsWith('/vendor/pdf.worker.mjs'))await gate;
-        if(String(url).endsWith('/document.pdf'))release();
+        if(String(url).endsWith('/document-block/0')){
+          window.openingPosition=document.getElementById('loading-position').textContent;
+          release();
+        }
         return fetch(url,options);
       };
     }});
@@ -124,6 +144,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const times=await page.evaluate(()=>performance.getEntriesByName('orna.reader.firstPaint').map(m=>m.duration));
     assert.equal(times.length,1);
     assert.ok(times[0]>0);
+    assert.equal(await page.evaluate(()=>window.openingPosition),'第 2 页');
+    assert.equal(await page.evaluate(()=>window.parsedPosition),'第 2 页　/　共 3 页');
+    assert.ok(await page.isHidden('#status'));
     assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
     assert.deepEqual(await messages('painted'),[{type:'painted'}]);
     await page.tap('#next');
@@ -132,14 +155,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
 
-  await t.test('closing during a read never starts the parser or retains a worker URL',async t=>{
-    const {page,messages}=await open(t,{script:()=>{
+  await t.test('returning from the restored reading position during loading never starts the parser',async t=>{
+    const {page,messages}=await open(t,{initial:82,pages:208,script:()=>{
       const fetch=window.fetch,create=URL.createObjectURL;
       window.createdURLs=0;
       URL.createObjectURL=(...args)=>{window.createdURLs++;return create(...args);};
       window.fetch=async(url,options)=>{
         const response=await fetch(url,options);
-        if(String(url).endsWith('/document.pdf')){
+        if(String(url).endsWith('/document-block/0')){
           const data=await response.arrayBuffer();
           await new Promise(resolve=>{window.finishRead=resolve;});
           return {ok:true,arrayBuffer:async()=>data};
@@ -148,15 +171,100 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       };
     }});
     await page.waitForFunction(()=>!!window.finishRead);
+    assert.equal(await page.textContent('#reader-title'),'<b>River</b>');
+    assert.equal(await page.textContent('#loading-label'),'正在排版');
+    assert.ok(await page.isVisible('#loading-position'));
+    assert.equal(await page.textContent('#loading-position'),'第 82 页　/　共 208 页');
     await page.tap('#back');
     await page.evaluate(async()=>{
       window.finishRead();
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     });
     assert.equal(await page.evaluate(()=>window.createdURLs),0);
+    assert.equal((await messages('close')).length,1);
+    assert.deepEqual(await messages('page'),[]);
     assert.deepEqual(await messages('document'),[]);
     assert.deepEqual(await messages('failure'),[]);
   });
+
+  await t.test('an invalid length fails before requesting a document block',async t=>{
+    const pdf=sparsePdf(),{page,messages}=await open(t,{pdf,length:0});
+    await page.waitForSelector('#status[data-stage=error]');
+    assert.equal(pdf.count,0);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#back');
+  });
+
+  await t.test('a short first block retries without marking a valid PDF corrupt',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      const fetch=window.fetch;
+      let once=true;
+      window.fetch=(url,options)=>{
+        if(once&&String(url).endsWith('/document-block/0')){
+          once=false;
+          return Promise.resolve(new Response(new Uint8Array(4)));
+        }
+        return fetch(url,options);
+      };
+    }});
+    await page.waitForSelector('#status[data-stage=error] button');
+    assert.ok(await page.isHidden('#loading-position'));
+    assert.deepEqual(await messages('document'),[]);
+    assert.deepEqual(await messages('painted'),[]);
+    await page.tap('#status button');
+    await page.waitForSelector('[data-page="2"][data-rendered=true]');
+    assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+
+  const streamBlock=page=>page*12; // Sparse page streams are 12 MiB apart.
+  await t.test('a sparse archive restores and retries a distant block without downloading the book',async t=>{
+    const pdf=sparsePdf();
+    const {page,messages}=await open(t,{pdf,initial:7,failBlock:streamBlock(11)});
+    await page.waitForSelector('[data-page="7"][data-rendered=true]');
+    assert.match(await page.locator('[data-page="7"]').textContent(),/Sparse archive page 7/);
+    assert.ok(pdf.requested(7)&&!pdf.requested(11));
+    assert.ok(pdf.transferred()<pdf.length/10);
+    await page.tap('#page-number');
+    await page.fill('#target-page','11');
+    await page.tap('#go-page');
+    await page.waitForSelector('#status[data-stage=error] button');
+    assert.deepEqual(await messages('page'),[]);
+    assert.ok(await page.isVisible('#back'));
+    await page.tap('#status button');
+    await page.waitForSelector('[data-page="11"][data-rendered=true]');
+    assert.match(await page.locator('[data-page="11"]').textContent(),/Sparse archive page 11/);
+    assert.ok(pdf.requested(11));
+    await page.tap('#reading-back');
+    await page.waitForSelector('[data-page="7"][data-rendered=true]');
+    assert.equal(await page.inputValue('#page-number'),'7');
+    assert.deepEqual((await messages('page')).map(m=>m.page),[11,7]);
+    assert.equal((await messages('document')).length,1);
+    assert.equal((await messages('painted')).length,1);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.ok(pdf.transferred()<pdf.length/10);
+  });
+
+  for(const missing of ['first','tail','jump']){
+    await t.test('return to library while waiting for a missing '+missing+' block',async t=>{
+      const failBlock={first:0,tail:streamBlock(12),jump:streamBlock(11)}[missing];
+      const {page,messages}=await open(t,{pdf:sparsePdf(),initial:7,failBlock});
+      if(missing==='jump'){
+        await page.waitForSelector('[data-page="7"][data-rendered=true]');
+        await page.tap('#page-number');
+        await page.fill('#target-page','11');
+        await page.tap('#go-page');
+      }
+      await page.waitForSelector('#status[data-stage=error] button');
+      await page.tap('#back');
+      assert.equal((await messages('close')).length,1);
+      assert.deepEqual(await messages('failure'),[]);
+      assert.equal((await messages('document')).length,missing==='jump'?1:0);
+      assert.deepEqual(await messages('page'),[]);
+    });
+  }
 
   await t.test('touch navigation, outline, search and appearance',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:'true'}); // Only a boolean can opt in.
@@ -619,6 +727,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await t.test('reports '+scenario+' before sending metadata',async t=>{
       const {page,messages}=await open(t,{pdf,needsThumbnail:true});
       await page.waitForSelector('#status[data-stage=error]');
+      assert.ok(await page.isHidden('#loading-position'));
       assert.deepEqual(await messages('failure'),[{type:'failure',reason}]);
       assert.deepEqual(await messages('document'),[]);
       assert.deepEqual(await messages('thumbnail'),[]);
@@ -628,6 +737,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   }
   await t.test('canceling the password prompt never marks the PDF as invalid',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({locked:true})});
+    await page.waitForSelector('#cancel');
+    assert.ok(await page.isHidden('#loading-position'));
     await page.tap('#cancel');
     await page.waitForSelector('#status[data-stage=error]');
     assert.deepEqual(await messages('failure'),[]);

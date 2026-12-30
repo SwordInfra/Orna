@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct OrnaApp: App {
     @StateObject private var model = MobileModel()
+    @State private var readyFile: URL?
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = 0
 
@@ -42,8 +43,21 @@ struct OrnaApp: App {
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
                                    cachedThumbnail: { await model.cachedThumbnail(file: document.file) },
+                                   rangeLength: document.copy.ranges?.length,
+                                   readBlock: { try await model.readBlock($0, file: document.file) },
+                                   knownPages: document.book.pageCount ?? 0,
+                                   onReady: {
+                                       if document.file == model.document?.file { readyFile = document.file }
+                                   },
                                    timing: document.timing)
                             .id(document.file)
+                            .allowsHitTesting(readyFile == document.file)
+                            .accessibilityHidden(readyFile != document.file)
+                        if readyFile != document.file {
+                            ReaderOpening(book: document.book, preparing: true) {
+                                if document.file == model.document?.file { model.closeDocument() }
+                            }
+                        }
                     }
                 }
                 .accessibilityHidden(phase != .active || model.shielded)
