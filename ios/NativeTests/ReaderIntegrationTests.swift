@@ -81,6 +81,8 @@ final class ReaderIntegrationTests: XCTestCase {
         let window = try XCTUnwrap(keyWindow())
         var pages: [Int] = []
         var pageCount = 0
+        var painted = false
+        var annotationReads = 0
         var author: String?
         var closed = false
         let title = "<b>Reader fixture</b>"
@@ -94,7 +96,17 @@ final class ReaderIntegrationTests: XCTestCase {
                                     throw CancellationError()
                                 },
                                 onTranslationSettings: { XCTFail("Unexpected account settings request") },
-                                onMetadata: { author = $0; pageCount = $1 })
+                                onMetadata: { author = $0; pageCount = $1 },
+                                onPainted: { painted = true },
+                                onAnnotations: { digest in
+                                    XCTAssertTrue(painted, "Annotations cannot delay first paint")
+                                    XCTAssertEqual(pageCount, 3)
+                                    XCTAssertEqual(digest.count, 64)
+                                    XCTAssertTrue(digest.allSatisfy { $0.isHexDigit })
+                                    annotationReads += 1
+                                    // Offline annotations must not interrupt author lookup or navigation.
+                                    return nil
+                                })
         let coordinator = reader.makeCoordinator()
         let web = reader.makeWebView(coordinator: coordinator)
         web.frame = window.bounds
@@ -147,14 +159,19 @@ final class ReaderIntegrationTests: XCTestCase {
         let milliseconds = try XCTUnwrap(paint as? NSNumber)
         XCTAssertGreaterThan(milliseconds.doubleValue, 0)
         print("Orna Reader navigation to first canvas (ms): \(milliseconds)")
-        for _ in 0..<100 where author == nil { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<100 where author == nil || annotationReads == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertEqual(author, "Orna QA")
+        XCTAssertEqual(annotationReads, 1)
+        XCTAssertTrue(pages.isEmpty)
         let renderedTitle = try await web.evaluateJavaScript("document.getElementById('reader-title').textContent")
         XCTAssertEqual(renderedTitle as? String, title)
         _ = try await web.evaluateJavaScript("document.getElementById('next').click(); true")
         try await waitForPage(3)
         for _ in 0..<50 where pages.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertEqual(pages, [3])
+        XCTAssertEqual(annotationReads, 1, "A page turn must not download all annotations again")
         _ = try await web.evaluateJavaScript("document.getElementById('back').click(); true")
         for _ in 0..<50 where !closed { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(closed)
