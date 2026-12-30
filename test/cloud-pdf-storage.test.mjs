@@ -1,4 +1,5 @@
 import {fixtureStorage} from './record-storage-fixture.mjs';
+import {bookKey} from '../src/record-store.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
@@ -14,6 +15,33 @@ const book={id:'book',title:'My PDF',url:'https://example.test/a.pdf',kind:'pdf'
 const payload={kind:'record',source:'online_pdf',url:book.url,title:book.title};
 const token='a'.repeat(43),userId='user';
 const settings={user_id:userId,sync_mode:'orna_cloud',store_online_pdfs:true,online_pdf_preference:'source'};
+test('Reader checks the settled page, preference and credential together before using a shelf grant',async t=>{
+  const {api,browser,data,key}=await setup();
+  data[ACCOUNT_KEY].user={id:userId};
+  const scope=await api.sessionScope();
+  const stored={userId,scope,enabled:true,preference:'cloud'};
+  data[PDF_STORAGE_KEY]=stored;
+  const record={...book,progress:{page:23}};
+  data.books=[record];
+  const get=t.mock.method(browser.storage.local,'get');
+  const read=()=>api.readerBinding(key,book.id,{opening:true});
+  assert.deepEqual(await read(),{book:record,scope});
+  assert.equal(get.mock.callCount(),1);
+  assert.deepEqual(new Set(get.mock.calls[0].arguments[0]),new Set([bookKey(book.id),ACCOUNT_KEY,PDF_STORAGE_KEY]));
+  assert.deepEqual(await api.readerBinding(key,book.id),{book:record});
+  for(const change of [{scope:'old'},{userId:'other'},{enabled:false},{preference:'source'}]){
+    data[PDF_STORAGE_KEY]={...stored,...change};
+    assert.deepEqual(await read(),{book:record});
+  }
+  data[PDF_STORAGE_KEY]=stored;
+  data[ACCOUNT_KEY].user={id:'other'};
+  assert.equal(await read(),null);
+  data[ACCOUNT_KEY].user={id:userId};
+  data.books=[{...record,url:'https://example.test/other.pdf'}];
+  assert.equal(await read(),null);
+  data.books=[];
+  assert.equal(await read(),null);
+});
 async function setup(bookInput=book){
   const book=bookInput,payload=book.type==='local'?{kind:'record',source:'local_pdf',url:null,local_id:book.cloudLocalId,title:book.title}:{kind:'record',source:'online_pdf',url:book.url,title:book.title};
   const key=await libraryKey(userId,payload),path='https://swordlab.dev/api/orna/v1/pdf/'+key;

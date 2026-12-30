@@ -41,13 +41,35 @@ test('preparation only reads a matching cloud version for the same session and e
   const f=fixture(t);
   await f.save();
   const read=t.mock.method(Blob.prototype,'arrayBuffer');
+  const verified=t.mock.fn();
   for(const args of [['other',book,cloud],['session',{...book,tracked:false},cloud],
     ['session',{...book,firstOpenedAt:2},cloud],['session',book,{key:cloudKey}],
     ['session',book,{...cloud,key:'A'.repeat(43)}],['session',book,{...cloud,cacheVersion:'C'.repeat(43)}]]){
-    assert.equal(await prepareCachedPdf(...args),undefined);
+    assert.equal(await prepareCachedPdf(...args,verified),undefined);
   }
   assert.equal(read.mock.callCount(),0);
-  assert.deepEqual(await prepareCachedPdf('session',book,cloud),bytes());
+  assert.equal(verified.mock.callCount(),0);
+  assert.deepEqual(await prepareCachedPdf('session',book,cloud,verified),bytes());
+  assert.equal(verified.mock.callCount(),1);
+});
+
+test('the canvas binding covers the verified bytes and invalidation epoch even at the same version',async t=>{
+  const f=fixture(t),proofs=[];
+  const read=()=>prepareCachedPdf('session',book,cloud,value=>proofs.push(value));
+  const replacement=await f.open({download:async()=>new TextEncoder().encode('%PDF-changed')});
+  await f.save();
+  await read();await read();
+  assert.ok(proofs[0]);
+  assert.equal(proofs[0],proofs[1]);
+  await replacement.save();
+  assert.equal(new TextDecoder().decode(await read()),'%PDF-changed');
+  assert.notEqual(proofs[1],proofs[2]);
+  await clearPdfCache('session',book.id);
+  assert.equal(await read(),undefined);
+  assert.equal(proofs.length,3);
+  await f.save();
+  assert.deepEqual(await read(),bytes());
+  assert.notEqual(proofs[0],proofs[3]);
 });
 
 test('prepared bytes still require a live book and cannot bypass cancellation or explicit refusal',async t=>{
@@ -221,7 +243,9 @@ test('an aborted recency transaction cannot release a cache hit',async t=>{
     return request;
   });
   const replacement=new TextEncoder().encode('%PDF-replacement');
-  assert.equal(await prepareCachedPdf('session',book,cloud),undefined);
+  const verified=t.mock.fn();
+  assert.equal(await prepareCachedPdf('session',book,cloud,verified),undefined);
+  assert.equal(verified.mock.callCount(),0);
   const download=t.mock.fn(async()=>replacement);
   const fresh=await f.open({download});
   assert.equal(fresh.hit,undefined);

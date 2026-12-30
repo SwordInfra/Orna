@@ -104,6 +104,15 @@ export function enrollBook(books, input, now, shelfId) {
   return { books: [...tracked, book], book, added: true };
 }
 
+export const MAX_RECORD_TITLE_LENGTH = 1024;
+function recordTitle(rawTitle, {optional=false}={}) {
+  const title = typeof rawTitle === 'string' ? rawTitle.trim() : null;
+  if (title === null || (!title && !optional) || title.length > MAX_RECORD_TITLE_LENGTH) {
+    throw new Error('请输入 1–1024 个字符的标题。');
+  }
+  return title;
+}
+
 // Input has already passed describeRecordUrl or normalizePdfUrl.
 export function createEnrolledBook(input, now, shelfId) {
   const {url,kind='pdf'}=input;
@@ -115,7 +124,7 @@ export function createEnrolledBook(input, now, shelfId) {
     // Use the same ID assigned by catalog migration, before indexing the book.
     ...(type==='local'&&kind==='pdf'?{cloudLocalId:id}:{}),
     kind,
-    title: (input.title || '').trim() || deriveRecordTitle(null, {url,kind}),
+    title: recordTitle(input.title ?? '', {optional:true}) || deriveRecordTitle(input.tab, {url,kind}),
     tracked: true,
     shelfId,
     firstOpenedAt: now,
@@ -147,10 +156,8 @@ export function addReadingSeconds(books, raw, seconds, {bookId}={}) {
 
 // A user-supplied title is the existing record's title, not a new record.
 // All background activity and cloud reconciliation preserve this field.
-export const MAX_RECORD_TITLE_LENGTH = 1024;
 export function renameRecord(books, bookId, rawTitle) {
-  const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
-  if (!title || title.length > MAX_RECORD_TITLE_LENGTH) throw new Error('请输入 1–1024 个字符的标题。');
+  const title = recordTitle(rawTitle);
   const index = books.findIndex(book => book.id === bookId && book.tracked === true);
   if (index < 0) throw new Error('记录不存在。');
   if (books[index].title === title) return books;

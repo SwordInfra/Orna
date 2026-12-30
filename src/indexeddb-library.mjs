@@ -252,10 +252,13 @@ function validateMetadata(key){if(!metadataKeys.has(key)&&!isActivityKey(key))th
 function unique(values){
   if(new Set(values).size!==values.length)throw Error('Duplicate mutation key');
 }
+function committedMigration(marker){
+  if(marker&&marker.version!==1)throw Error('Unsupported library migration marker');
+  return marker?.phase==='committed'||marker?.phase==='complete';
+}
 export function libraryRoute(marker){
   if(!marker)return 'legacy';
-  if(marker.version!==1)throw Error('Unsupported library migration marker');
-  if(marker.phase==='committed'||marker.phase==='complete')return 'indexeddb';
+  if(committedMigration(marker))return 'indexeddb';
   // A stopped worker may have copied the old library. Only migration
   // recovery can decide whether the original snapshot is still valid.
   throw Error('Library migration awaiting recovery');
@@ -469,7 +472,13 @@ export function createIndexedLibrary(db,lease,{keyRange=globalThis.IDBKeyRange}=
           result:{previousShelves:oldShelves?.value}};
       });
     },
-    revision:()=>guarded('readonly',(_records,state)=>readRevision(state)),
+    revision:({routed=false}={})=>guarded('readonly',async(_records,state)=>{
+      if(!routed)return readRevision(state);
+      // A subscription needs a baseline only after cutover. A copied
+      // library awaiting recovery has no published revision yet.
+      const [marker,revision]=await Promise.all([request(state.get(stateKey('migration'))),readRevision(state)]);
+      return committedMigration(marker)?revision:null;
+    }),
     catalogCheckpoint:()=>guarded('readonly',(_records,state)=>readCheckpoint(state)),
     async get(id){
       validateId(id);

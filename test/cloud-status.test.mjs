@@ -104,3 +104,18 @@ test('opening one book persists the outcome without a transient full-sync write'
   await s.monitor.sync({pullOnly:true,bookIds:['one']});
   assert.equal((await s.monitor.snapshot()).lastSyncAt,123);
 });
+
+test('a repeated page pull still syncs but only persists a changed status in the same account',async()=>{
+  const s=setup(),pull={pullOnly:true,bookIds:['one']};
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:123,batchSize:1,consentRequired:false});
+  await s.monitor.sync(pull);
+  const saved=s.data[CLOUD_STATUS_KEY];
+  assert.equal((await s.monitor.sync(pull)).syncState,'success');
+  assert.equal(s.calls(),2);
+  assert.equal(s.data[CLOUD_STATUS_KEY],saved);
+  s.result({state:'enabled',mode:'orna_cloud',lastSyncAt:123,batchSize:1,consentRequired:true});
+  await s.monitor.sync(pull);
+  assert.equal(s.data[CLOUD_STATUS_KEY].consentRequired,true);
+  s.hook(()=>{s.data[ACCOUNT_KEY].token='b'.repeat(43);});
+  assert.equal((await s.monitor.sync(pull)).state,'unavailable');
+});

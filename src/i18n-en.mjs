@@ -519,6 +519,7 @@ export const EN = Object.freeze({
   "上一页": "Previous",
   "下一页": "Next",
   "修改标题": "Edit title",
+  "记录名称": "Record title",
   "修改标题：{0}": "Edit title: {0}",
   "新标题": "New title",
   "请输入 1–1024 个字符的标题。": "Enter a title of 1–1024 characters.",

@@ -22,8 +22,12 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
     return status;
   }
   async function snapshot(){return cached(await scope());}
-  async function save(id,status){
+  async function save(id,status,previous){
     if(!id||await scope()!==id)return snapshot();
+    // A repeated page pull may have no new diagnostic state. Still check
+    // the live scope above, and never suppress a full sync's final write.
+    if(previous&&Object.keys(previous).length===Object.keys(status).length&&
+       Object.keys(status).every(key=>Object.hasOwn(previous,key)&&previous[key]===status[key]))return status;
     await storage.set({[CLOUD_STATUS_KEY]:{scope:id,...status}});
     return status;
   }
@@ -57,7 +61,11 @@ export function createCloudStatus(browser,client,{isOffline=()=>globalThis.navig
       // A foreground page pull is part of opening one book. Persist its
       // outcome, without broadcasting a transient full-sync transition.
       if(!options?.pullOnly)await save(id,{...previous,syncState:'syncing'});
-      try{return await save(id,fromResult(await client.sync(options),previous,{targeted:options?.bookIds!==undefined||options?.pullOnly===true}));}
+      try{
+        const result=await client.sync(options);
+        const status=fromResult(result,previous,{targeted:options?.bookIds!==undefined||options?.pullOnly===true});
+        return await save(id,status,options?.pullOnly&&status.state==='enabled'?previous:undefined);
+      }
       catch(error){
         await save(id,options?.signal?.aborted&&options.signal.reason?.name==='AbortError'?previous:failed(previous,error));
         // Preserve existing retry semantics for automatic callers.

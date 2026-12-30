@@ -38,8 +38,10 @@ test('PDF enrollment writes only the new record and an optional new category',as
   for(const create of [false,true]){
     const {send,data,reads,writes}=await fixture(t);
     const old=structuredClone(data.books);
-    const response=await send(create?'create-category-and-enroll':'enroll-current',{tabId:tab.id,name:'Papers'});
+    const response=await send(create?'create-category-and-enroll':'enroll-current',{tabId:tab.id,name:'Papers',title:'  我的读物  '});
     assert.equal(response.added,true,response.error);
+    assert.equal(response.book.title,'我的读物');
+    assert.equal(Object.hasOwn(response.book,'tab'),false);
     assert.equal(response.book.url,'https://example.test/new.pdf');
     assert.equal(response.book.shelfId,create?response.category.id:'reading');
     assert.deepEqual(data.books.slice(0,-1),old);
@@ -48,6 +50,35 @@ test('PDF enrollment writes only the new record and an optional new category',as
     assert.equal(reads.filter(k=>k===BOOK_INDEX||k.startsWith('book:old')).length,0);
     assert.deepEqual(writes[0].sort(),[bookKey(response.book.id),...(create?['shelves']:[])].sort());
   }
+});
+
+test('enrollment accepts an optional title and derives the current title or URL fallback when blank',async t=>{
+  const {send,browser}=await fixture(t);
+  browser.tabs.get=async()=>({...tab,url:'https://example.test/docs',title:'Page title'});
+  const page=await send('enroll-current',{tabId:tab.id,title:'   '});
+  assert.equal(page.book.title,'Page title');
+  const link=await send('enroll-link',{url:'https://example.test/Some_Book.pdf',title:'  '});
+  assert.equal(link.book.title,'Some Book');
+  const titled=await send('enroll-link',{url:'https://example.test/notes',title:'  My notes  '});
+  assert.equal(titled.book.title,'My notes');
+  const longest='字'.repeat(1024);
+  browser.extension={isAllowedFileSchemeAccess:async()=>true};
+  const local=await send('create-category-and-enroll',{name:'Books',url:'file:///tmp/manual.pdf',title:' '+longest+' '});
+  assert.equal(local.added,true,local.error);
+  assert.equal(local.book.title,longest);
+  assert.equal(local.book.shelfId,local.category.id);
+});
+
+test('invalid custom titles cannot leave an orphan record or category',async t=>{
+  const {send,writes}=await fixture(t);
+  for(const title of ['a'.repeat(1025),42]){
+    for(const params of [{tabId:tab.id},{url:tab.url}]){
+      const response=await send('create-category-and-enroll',{...params,name:'Papers',title});
+      assert.equal(response.ok,false);
+      assert.match(response.error,/1–1024/);
+    }
+  }
+  assert.deepEqual(writes,[]);
 });
 
 test('both current-tab actions save a live suffixless MIME stream as a PDF and bind it without navigation',async t=>{
@@ -61,8 +92,9 @@ test('both current-tab actions save a live suffixless MIME stream as a PDF and b
       messages.push(message);
       return message.type==='mime-source'?{tabId:tab.id,accessId:'test',sourceUrl:url}:{accepted:true};
     };
-    const result=await send(type,{tabId:tab.id,expectedUrl:url,name:'Papers'});
+    const result=await send(type,{tabId:tab.id,expectedUrl:url,name:'Papers',title:'Reader title'});
     assert.equal(result.added,true,result.error);
+    assert.equal(result.book.title,'Reader title');
     assert.equal(result.book.kind,'pdf');
     assert.equal(result.book.url,url);
     assert.equal(result.book.shelfId,type==='enroll-current'?'reading':result.category.id);
@@ -101,12 +133,13 @@ test('duplicate add and category move read only the matching record and preserve
   const {send,data,reads,writes}=await fixture(t);
   const original=structuredClone(data.books[9]);
   const url=original.url+'#page=8';
-  const duplicate=await send('enroll-link',{url});
+  const duplicate=await send('enroll-link',{url,title:'Do not rename'});
   assert.equal(duplicate.added,false,duplicate.error);
   assert.deepEqual(duplicate.book,original);
   assert.equal(writes.length,0);
-  const moved=await send('create-category-and-enroll',{name:'Papers',url});
+  const moved=await send('create-category-and-enroll',{name:'Papers',url,title:'Do not rename'});
   assert.equal(moved.added,false,moved.error);
+  assert.equal(moved.book.title,original.title);
   assert.equal(data.books.length,100);
   assert.equal(moved.book.shelfId,moved.category.id);
   assert.deepEqual(moved.book.progress,original.progress);

@@ -71,7 +71,7 @@ async function readIndex(entries){
 }
 
 async function lookup(key,version,limit=READER_BYTE_LIMIT){
-  let epoch;
+  let epoch,verifiedHash;
   const hit=await transact(async(entries,bodies)=>{
     // Fetch the immutable handle with its metadata in the same transaction.
     // Only a matching version and size may trigger a read of the PDF bytes.
@@ -84,21 +84,25 @@ async function lookup(key,version,limit=READER_BYTE_LIMIT){
     // All writes have been queued. Overlap the checksum with the LRU commit.
     // transact waits for both, including an abort after a successful digest.
     const bytes=new Uint8Array(await blob.arrayBuffer());
-    if(await digest(bytes)===item.hash)return bytes;
+    if(await digest(bytes)===item.hash){verifiedHash=item.hash;return bytes;}
   });
-  return {hit,epoch};
+  return {hit,epoch,verifiedHash};
 }
 
 // The shelf has the signed version before the MIME document starts.
 // A miss never downloads anything here. Larger books stay on the normal
 // Reader path to bound temporary memory even if navigation is abandoned.
-export async function prepareCachedPdf(accessId,book,source){
+export async function prepareCachedPdf(accessId,book,source,onVerified){
   if(!source?.key||!source.cacheVersion||!book?.tracked)return;
   const record={recordId:book.id,tracked:true,createdAt:book.firstOpenedAt??0,
     sourceKind:'cloud',cacheVersion:source.cacheVersion};
   try{
     const version=await binding(accessId,record,null,source.key);
-    if(version)return (await lookup([accessId,book.id],version,16*1024*1024)).hit;
+    if(version){
+      const {hit,epoch,verifiedHash}=await lookup([accessId,book.id],version,16*1024*1024);
+      if(hit)onVerified?.(JSON.stringify([version,epoch,verifiedHash]));
+      return hit;
+    }
   }catch{/* The Reader can retry a local lookup after a transient failure. */}
 }
 

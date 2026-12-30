@@ -110,18 +110,23 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     return result;
   }
   const fresh=(userId,mode,updatedAt)=>({userId,mode,settingsUpdatedAt:updatedAt,deviceId:crypto.randomUUID(),known:{},pending:{},cursor:0});
-  async function prepare({attach=false,signal,useCachedSettings=false,cacheOnly=false}={}){
+  async function prepare({attach=false,signal,useCachedSettings=false,cacheOnly=false,selectedId}={}){
     const c=await credential();
     if(!c)return {state:'signed-out'};
     // Cache is account-scoped, not an expiry gate: the independent alarm
     // refreshes settings. A stale snapshot remains usable offline; every
     // progress endpoint independently enforces the authoritative cloud mode.
     if(useCachedSettings&&!attach&&pdfStorage){
-      const [{[CLOUD_KEY]:cfg},scope]=await Promise.all([storage.get(CLOUD_KEY),pdfStorage.sessionScope()]);
+      // A targeted pull has no catalog mutations. Read its settings, index
+      // and selected page together, before the new tab starts competing for I/O.
+      const [snapshot,scope]=await Promise.all([
+        selectedId?records.readIndex([CLOUD_KEY,bookKey(selectedId)]):storage.get(CLOUD_KEY),pdfStorage.sessionScope()
+      ]);
+      const cfg=snapshot[CLOUD_KEY];
       if(scope&&!cfg?.readingReset?.clearing&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
         signal?.throwIfAborted();
         const state=cfg.mode==='off'?'disabled':Object.hasOwn(providers,cfg.mode)?'enabled':'unsupported';
-        return {state,mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId};
+        return {state,mode:cfg.mode,lastSyncAt:cfg.lastSyncAt||null,cfg,c,userId:cfg.userId,single:selectedId?snapshot:null};
       }
     }
     if(cacheOnly){onSettingsInvalidated();return {state:'unavailable'};}
@@ -191,7 +196,8 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
   // Orna Cloud for an unknown provider or an unavailable settings service.
   const providers=Object.freeze({orna_cloud:syncOrnaCloud});
   async function sync(options={}){
-    const prepared=await prepare({signal:options.signal,useCachedSettings:!options.refreshSettings,cacheOnly:(options.pullOnly||options.catalogOnly)&&!!pdfStorage});
+    const selectedId=options.pullOnly&&options.bookIds?.length===1?options.bookIds[0]:undefined;
+    const prepared=await prepare({signal:options.signal,useCachedSettings:!options.refreshSettings,cacheOnly:(options.pullOnly||options.catalogOnly)&&!!pdfStorage,selectedId});
     if(prepared.state!=='enabled'){
       if(library&&!options.catalogOnly&&prepared.userId&&prepared.state==='disabled')await librarySync(prepared,options);
       return publicStatus(prepared);
@@ -242,10 +248,10 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     }
   }
   // Caller serializes all library and sync mutations using the background queue.
-  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,localAllowed=false}){
+  async function syncOrnaCloud({cfg,c,userId,bookIds,signal,all=false,pullOnly=false,localAllowed=false,single}){
     // Opening a single book needs both membership (including duplicate
     // detection) and the page. Read them from one storage snapshot.
-    const single=pullOnly&&bookIds?.length===1?await records.readIndex([bookKey(bookIds[0])]):null;
+    if(!single&&pullOnly&&bookIds?.length===1)single=await records.readIndex([bookKey(bookIds[0])]);
     const identities=single?.index??await records.identities();
     const index=await progressIndex.get(userId,identities,signal,cfg.localEnabled===true&&localAllowed);
     if(!index.byKey.size)return {state:'enabled',lastSyncAt:cfg.lastSyncAt||null,batchSize:0};

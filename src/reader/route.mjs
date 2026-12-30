@@ -24,6 +24,10 @@ export function createCloudReaderHandoffs(now=Date.now){
       entries.set(key,{id:book.id,createdAt:book.firstOpenedAt??0,source,expires:now()+30000});
     },
     id(key){return entries.get(key)?.id;},
+    pending(key){
+      const entry=entries.get(key);
+      return !!entry?.source&&entry.expires>now();
+    },
     take(key,book){
       const entry=entries.get(key);
       if(!entry||entry.id!==book.id||entry.createdAt!==(book.firstOpenedAt??0))return null;

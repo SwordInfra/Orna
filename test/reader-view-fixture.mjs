@@ -4,7 +4,7 @@ import {installReaderView} from '../src/reader/view.mjs';
 // Run the real view and raster sizing with deterministic, uniform page geometry.
 // No timing thresholds, PDF decoding or browser-specific layout are involved.
 export async function readerViewFixture(t,{initialPage,onPage,count=100,width=600,height=800,dpr=1,viewport=800,slowPage}={}){
-  const frames=[],nodes=new Map(),changes=[],cancelled=[],errors=[];
+  const frames=[],nodes=new Map(),changes=[],cancelled=[],errors=[],draws=[];
   let reads=0,peak=0;
   class Node {
     constructor(tag){
@@ -15,6 +15,12 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
       for(const child of children)if(child instanceof Node){this.children.push(child);child.parent=this;}
     }
     replaceChildren(){this.children=[];}
+    cloneNode(){
+      const node=new Node(this.tag);
+      node.className=this.className;
+      Object.assign(node.style,this.style);
+      return node;
+    }
     remove(){this.parent.children=this.parent.children.filter(c=>c!==this);}
     addEventListener(event,fn){this.events[event]=fn;}
     setAttribute(){}
@@ -49,8 +55,11 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
   const painted=()=>slots.filter(n=>n.dataset.painted).map(n=>+n.dataset.page);
   const pdf={numPages:count,getOutline:async()=>[],getPage:async n=>({
     getViewport:({scale})=>({width:width*scale,height:height*scale,scale}),
-    render(){
-      const pixels=slots.flatMap(s=>s.querySelectorAll('canvas')).reduce((sum,c)=>sum+c.width*c.height,0);
+    render({canvas}){
+      draws.push({page:n,slots:slots.length});
+      const canvases=new Set(slots.flatMap(s=>s.querySelectorAll('canvas')));
+      canvases.add(canvas);
+      const pixels=[...canvases].reduce((sum,c)=>sum+c.width*c.height,0);
       peak=Math.max(peak,pixels);
       if(n!==slowPage)return {promise:Promise.resolve()};
       let finish;
@@ -69,7 +78,7 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
     assert.deepEqual(errors,[]);
   }
   await view.ready;await settle();
-  return {el,settle,painted,changes,cancelled,peak:()=>peak,
+  return {el,settle,painted,changes,cancelled,draws,close:view.close,peak:()=>peak,
     async jump(n){el('page-number').value=String(n);el('page-number').onchange();await settle();},
     async refresh(size=scroll.clientHeight){scroll.clientHeight=size;reads=0;scroll.events.scroll();await settle();return reads;}
   };
