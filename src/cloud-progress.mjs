@@ -1,6 +1,7 @@
 import {promoteReadingStatus} from './reading-status.mjs';
 import {entitlementLimits} from './cloud-entitlements.mjs';
 import {createRecordStore,bookKey} from './record-store.mjs';
+import {LIBRARY_KEY} from './cloud-library.mjs';
 import {ACCOUNT_KEY,cloudCredential,sameCredential} from './account-client.mjs';
 import {normalizePdfUrl,recordKind} from './core.mjs';
 import {validPage,pageProgress,validOperationTime} from './pdf-progress.mjs';
@@ -117,10 +118,11 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
     // refreshes settings. A stale snapshot remains usable offline; every
     // progress endpoint independently enforces the authoritative cloud mode.
     if(useCachedSettings&&!attach&&pdfStorage){
-      // A targeted pull has no catalog mutations. Read its settings, index
-      // and selected page together, before the new tab starts competing for I/O.
+      // A targeted pull has no catalog mutations. Read its catalog, settings,
+      // index and selected page before the new tab starts competing for I/O.
       const [snapshot,scope]=await Promise.all([
-        selectedId?records.readIndex([CLOUD_KEY,bookKey(selectedId)]):storage.get(CLOUD_KEY),pdfStorage.sessionScope()
+        selectedId?records.readIndex([CLOUD_KEY,bookKey(selectedId),...(library?[LIBRARY_KEY]:[])]):storage.get(CLOUD_KEY),
+        pdfStorage.sessionScope()
       ]);
       const cfg=snapshot[CLOUD_KEY];
       if(scope&&!cfg?.readingReset?.clearing&&cfg?.settingsScope===scope&&typeof cfg.mode==='string'&&sameCredential(await credential(),c)){
@@ -221,7 +223,7 @@ export function createCloudProgress(browser,fetcher=fetch,{library,pdfStorage,pd
         if(pdfStorage&&!catalog.consentRequired)void pdfStorage.sync().catch(()=>{});
         if(pdfMetadata&&!catalog.consentRequired)void pdfMetadata.sync().catch(()=>{});
       }else if(library){
-        const status=await library.status(prepared.userId);
+        const status=await library.status(prepared.userId,prepared.single);
         if(status.accountChanged)return {state:'account-changed',mode:prepared.mode};
         catalog=status;
       }

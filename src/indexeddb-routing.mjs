@@ -145,11 +145,8 @@ export async function openRoutedAccountLibrary(raw,{db,locks=globalThis.navigato
       return locked('shared',async()=>await route()==='legacy'?null:library.catalogCheckpoint());
     },
     revision(){
-      return locked('shared',async()=>{
-        const marker=await migration.status();
-        if(marker&&marker.version!==1)throw Error('Unsupported library migration marker');
-        return marker?.phase==='committed'||marker?.phase==='complete'?library.revision():null;
-      });
+      // The guarded snapshot checks the lease on both sides under both locks.
+      return withLocks('shared',()=>library.revision({routed:true}));
     },
     activityKeys(){return locked('shared',async()=>await route()==='legacy'?lease.activityKeys():library.activityKeys());},
     activityDays(){return locked('shared',async()=>await route()==='legacy'?lease.activityDays():library.activityDays());},

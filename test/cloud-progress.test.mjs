@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey,createCloudProgress,CLOUD_KEY} from '../src/cloud-progress.mjs';
 import {ACCOUNT_KEY} from '../src/account-client.mjs';
+import {LIBRARY_KEY,createCloudLibrary} from '../src/cloud-library.mjs';
 import {readerProgress} from '../src/reader/progress.mjs';
 const token='a'.repeat(43), url='https://example.test/private.pdf?q=secret';
 const book=(page=12)=>({id:'local',kind:'pdf',type:'online',tracked:true,url,progress:{version:2,page,updatedAt:100}});
@@ -180,6 +181,25 @@ test('read-only foreground sync pulls a remote page or defers the local push wit
   s.setRemote({...s.getRemote(),page:27,revision:s.getRemote().revision+1});
   await s.client.sync({bookIds:['local'],pullOnly:true});
   assert.equal(s.data.books[0].progress.page,27);
+});
+
+test('one foreground snapshot includes catalog consent and rejects another account before navigation',async()=>{
+  const reads=[];
+  const library=createCloudLibrary({get:async()=>{throw Error('duplicate catalog read');}});
+  const s=setup({library,onRead:keys=>reads.push(keys),pdfStorage:{sessionScope:async()=>'scope'}});
+  s.data[CLOUD_KEY]={settingsScope:'scope',userId:'a',mode:'orna_cloud',known:{},pending:{},cursor:0};
+  s.data[LIBRARY_KEY]={userId:'other'};
+  let ready=0;
+  const pull=()=>s.client.sync({bookIds:['local'],pullOnly:true,onCatalogReady:()=>ready++});
+  assert.equal((await pull()).state,'account-changed');
+  assert.equal(ready,0);
+  assert.equal(s.calls.length,0);
+  const group=reads.filter(keys=>keys.includes(LIBRARY_KEY));
+  assert.equal(group.length,1);
+  assert.ok([CLOUD_KEY,BOOK_INDEX,bookKey('local')].every(key=>group[0].includes(key)));
+  s.data[LIBRARY_KEY]={userId:'a',consentRequired:true};
+  assert.equal((await pull()).consentRequired,true);
+  assert.equal(ready,1);
 });
 
 test('unchanged foreground pulls keep the durable baseline but still check the server',async()=>{

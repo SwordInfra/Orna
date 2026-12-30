@@ -140,6 +140,21 @@ The worker prepares at most one book of up to 16 MiB, never downloads on
 a miss and retains an unclaimed result for up to five seconds. Larger
 books use the Reader's normal lookup.
 
+For a targeted pull, catalog consent and the account association come
+from the same scoped read as the sync settings, library index and
+selected book. Navigation still waits for catalog validation. The
+background reads the settled page after progress synchronization. When
+there is a pending grant it reads the cloud preference with that book,
+checks the active credential and recomputes the account-specific PDF
+key. A remembered book ID can outlive the grant. A consumed or expired
+grant cannot be reused.
+
+The Reader subscribes before establishing its library revision. A
+single read-only IndexedDB transaction checks the migration marker
+and revision under the shared account and library locks. The session
+is verified before and after the transaction. Only a committed or
+completed migration can provide a revision.
+
 The Reader can send a private message port alongside its opening request.
 A random per-open identifier pairs these two messages. The identifier
 alone grants no access. Only a matching MIME tab, enrollment and grant

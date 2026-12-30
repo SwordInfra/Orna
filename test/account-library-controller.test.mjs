@@ -15,6 +15,7 @@ import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
 async function coverJobAccess(f,message,{cache}={}){const lease=await f.openLibrary(f.raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
 import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 import {cloudReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
@@ -396,10 +397,13 @@ test('reader-open preflights the tab during a shelf pull but grants the settled 
   const key=await libraryKey('A',{kind:'record',source:'online_pdf',url:book.url});
   const scope=await pdfStorage.sessionScope(),knownKey=await recordKey('A',book);
   await records.replace([book]);
-  await storage.set({[CLOUD_KEY]:{userId:'A',mode:'orna_cloud',settingsScope:scope,known:{[knownKey]:{page:19}}}});
+  await storage.set({
+    [CLOUD_KEY]:{userId:'A',mode:'orna_cloud',settingsScope:scope,known:{[knownKey]:{page:19}}},
+    [PDF_STORAGE_KEY]:{userId:'A',scope,enabled:true,preference:'cloud',records:{}}
+  });
   const created=Promise.withResolvers(),release=Promise.withResolvers();
   let signatures=0,tabReads=0,settled=false;
-  pdfStorage.preferredKey=async()=>key;
+  assert.equal(await pdfStorage.preferredKey(book),key);
   pdfStorage.open=async(_,options)=>{
     if(options?.forCover)return null;
     signatures++;

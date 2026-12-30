@@ -74,7 +74,10 @@ const annotations=createPdfAnnotations({
 function flushAnnotations(){
   if(services.annotationStore&&services.lease.owner!=='guest')void annotations.flush().catch(reportError);
 }
-const cloudBook=key=>pdfStorage.readerBook(key,readerHandoffs.id(key));
+const cloudBinding=(key,opening=false)=>pdfStorage.readerBinding(key,readerHandoffs.id(key),{
+  opening:opening&&readerHandoffs.pending(key)
+});
+const cloudBook=async key=>(await cloudBinding(key))?.book;
 function tabHasKey(tab,key){
   return cloudReaderKey(tab?.url)===key&&(!tab.pendingUrl||cloudReaderKey(tab.pendingUrl)===key);
 }
@@ -483,10 +486,11 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender,p
       const [allowed,tab]=await (preflight??readerContext(sender.tab.id));
       if(!allowed)throw Error('Reader is not enabled for this account');
       const key=cloudReaderKey(message.sourceUrl);
-      let book;
+      let book,binding;
       if(key){
         if(!tabHasKey(tab,key)||!tabHasKey(sender.tab,key))throw Error('Reader source changed');
-        book=await cloudBook(key);
+        binding=await cloudBinding(key,message.type==='reader-open'||message.type==='reader-state');
+        book=binding?.book;
         if(!book)throw Error('Reader source changed');
       }else{
         const url=mimeRecordUrl(tab,message.sourceUrl);
@@ -503,10 +507,7 @@ async function handleAction(message,signal,receivedAt=performance.now(),sender,p
       if(message.type==='reader-state'||message.type==='reader-open'){
         if(!key)return {tracked:true,recordId:book.id,createdAt:book.firstOpenedAt??0,page:book.progress?.page,title:book.title};
         const pending=readerHandoffs.take(key,book);
-        // These checks are independent reads. Confirm the current session
-        // again after choosing the handoff or obtaining a fresh grant.
-        const [scope,preferred]=pending?await Promise.all([pdfStorage.sessionScope(),pdfStorage.preferredKey(book)]):[];
-        const usePending=pending&&pending.scope===scope&&preferred===key;
+        const usePending=pending&&binding.scope&&pending.scope===binding.scope;
         const cloud=usePending?pending:await pdfStorage.open(book,{signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
         if(!cloud||cloud.key!==key)throw Error('无法读取 PDF。');
         const [confirmed,latest,stillAllowed]=await Promise.all([

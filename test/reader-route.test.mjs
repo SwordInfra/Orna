@@ -19,13 +19,17 @@ test('a private PDF has a canonical HTTPS address without access tokens or sessi
 test('a one-use ticket is bound to a record incarnation and expires on timeout or reset',()=>{
  let now=1000;const handoffs=createCloudReaderHandoffs(()=>now);
  const book={id:'record',firstOpenedAt:25},source={url:'signed'};
+ assert.equal(handoffs.pending('key'),false);
  handoffs.put('key',book,source);
  assert.equal(handoffs.take('key',{...book,firstOpenedAt:26}),null);
  assert.equal(handoffs.take('key',{...book,id:'other'}),null);
+ assert.equal(handoffs.pending('key'),true);
  assert.equal(handoffs.take('key',book),source);
+ assert.equal(handoffs.pending('key'),false);
  assert.equal(handoffs.take('key',book),null);
  assert.equal(handoffs.id('key'),book.id);
  handoffs.put('key',book,source);now+=31000;
+ assert.equal(handoffs.pending('key'),false);
  assert.equal(handoffs.take('key',book),null);
  handoffs.clear();assert.equal(handoffs.id('key'),undefined);
 });
