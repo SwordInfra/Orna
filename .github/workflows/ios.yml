@@ -23,7 +23,8 @@ concurrency:
 jobs:
   reader:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Allow for slow system package downloads during Playwright setup.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +42,7 @@ jobs:
 
   simulator:
     # Only Xcode can validate the iOS SDK, resource copy and native launches.
-    needs: reader
+    # Queue immediately alongside Linux Reader checks. Neither job consumes the other's output.
     # Use Apple silicon for both the native device and simulator builds.
     runs-on: macos-26
     # Both simulators boot from scratch, including the initial data migration.
