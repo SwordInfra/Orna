@@ -214,6 +214,7 @@ import Foundation
     }
 
     static func main() async throws {
+        await annotationIsolation()
         try await activitySync()
         try await authorizedPDFCache()
         await cacheBoundaries()

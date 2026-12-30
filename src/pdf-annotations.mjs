@@ -2,16 +2,9 @@ import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from './acco
 import {CLOUD_KEY,resetHeaders} from './reading-reset.mjs';
 import {LIBRARY_KEY,libraryKey,payload as recordPayload} from './cloud-library.mjs';
 import {bookKey} from './record-store.mjs';
+import {idPattern,fingerprintPattern,validItem,fits,validSnapshot} from './reader/annotation-data.mjs';
 
 const API='https://swordlab.dev/api/orna/v1/annotations/';
-const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const fingerprintPattern=/^[a-f0-9]{64}$/;
-const validRect=r=>Array.isArray(r)&&r.length===5&&Number.isInteger(r[0])&&r[0]>=1&&r[0]<=10000000&&
-  r.slice(1).every(x=>Number.isFinite(x)&&Math.abs(x)<=10000000)&&r[1]<r[3]&&r[2]<r[4];
-const validItem=m=>m&&typeof m==='object'&&Object.keys(m).length===3&&typeof m.id==='string'&&idPattern.test(m.id)&&
-  Number.isInteger(m.color)&&m.color>=0&&m.color<=3&&Array.isArray(m.rects)&&m.rects.length>=1&&m.rects.length<=512&&m.rects.every(validRect);
-const fits=({items,version,fingerprint})=>items.length<=100&&
-  JSON.stringify({items,version:version+1,fingerprint}).length<=32768; // all validated fields are ASCII
 const colors=items=>items.map(({id,color})=>[id,color]);
 const failure=error=>({ok:false,error});
 
@@ -74,8 +67,7 @@ export function createPdfAnnotations({storage,store,authorizedFetch,serialize=fn
         else onSettingsInvalidated();
         return;
       }
-      if(!Number.isSafeInteger(remote.version)||remote.version<0||!Array.isArray(remote.items)||
-         !remote.items.every(validItem)||new Set(remote.items.map(m=>m.id)).size!==remote.items.length||!fits(remote))return;
+      if(!validSnapshot(remote))return;
       if(remote.fingerprint!==fingerprint&&!(remote.fingerprint===null&&!remote.version&&!remote.items.length)){
         notify(id,fingerprint,'conflict');return;
       }

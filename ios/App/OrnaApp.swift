@@ -38,6 +38,7 @@ struct OrnaApp: App {
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
                                    onFailure: { model.readerFailure($0, file: document.file) },
                                    onPainted: { model.readerPainted(file: document.file) },
+                                   onAnnotations: { await model.annotations(file: document.file, fingerprint: $0) },
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
                                    timing: document.timing)

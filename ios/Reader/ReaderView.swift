@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import WebKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -18,6 +19,7 @@ struct ReaderView: UIViewRepresentable {
     var onChapter: (String, Int) -> Void = { _, _ in }
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
     var onPainted: () -> Void = {}
+    var onAnnotations: @MainActor (String) async -> String? = { _ in nil }
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
@@ -96,6 +98,7 @@ struct ReaderView: UIViewRepresentable {
         private var bridgeAt: ContinuousClock.Instant?
         private var receivedAuthor = false
         private var receivedThumbnail = false
+        private var requestedAnnotations = false
         private var handshake: Task<Void, Never>?
         private var bridgeTimeout: Duration?
         var waitingForOpen: Bool { handshake != nil }
@@ -195,6 +198,17 @@ struct ReaderView: UIViewRepresentable {
                     let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
                     log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
                 }
+            case "annotations":
+                guard total > 0, bridgeAt == nil, !failed, !requestedAnnotations, body.count == 2,
+                      let identity = body["identity"] as? String,
+                      let bytes = try? reader.file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      PDFAnnotations.validIdentity(identity, bytes: bytes) else { return (nil, "invalid identity") }
+                requestedAnnotations = true
+                // Web Crypto is not guaranteed on the private orna: scheme.
+                let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+                let snapshot = await reader.onAnnotations(digest)
+                guard !closed, message.webView === host else { return (nil, "inactive") }
+                return (snapshot, nil)
             case "author":
                 guard total > 0, !receivedAuthor, let name = body["name"] as? String,
                       !name.isEmpty, name.count <= 200 else { return (nil, "invalid author") }

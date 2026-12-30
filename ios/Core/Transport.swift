@@ -216,6 +216,24 @@ final class MobileService {
     func revoke(_ refresh: String) async {
         let _: [String: Bool]? = try? await call("account/logout", body: Wire.encode(["client_id":Wire.clientId, "refresh_token":refresh]))
     }
+    static func annotationRequest(_ book: Book, _ session: Credential) throws -> URLRequest {
+        guard !book.isWeb, !book.sources.isEmpty, PDFAnnotations.validKey(book.id) else {
+            throw ServiceError("annotations_not_found")
+        }
+        var req = try request("annotations/\(book.id)", token: session.accessToken,
+                              version: session.resetVersion, created: book.createdAt)
+        req.timeoutInterval = 12
+        return req
+    }
+
+    func annotations(_ book: Book, _ session: Credential) async throws -> Data {
+        let req = try Self.annotationRequest(book, session)
+        let (data, response) = try await api.data(for: req)
+        try verify(response, data: data)
+        guard data.count <= PDFAnnotations.maxBytes else { throw ServiceError("annotations_too_large") }
+        return data
+    }
+
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         let req = try Self.request("pdf-metadata/\(book.id)/cover", token: session.accessToken,
                                    version: session.resetVersion, created: book.createdAt)

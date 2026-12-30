@@ -814,6 +814,34 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    // No cache: only the mounted, currently authorized PDF may consume the
+    // result. A sign-out, reset or different reading copy invalidates the reply.
+    func annotations(file: URL, fingerprint: String) async -> String? {
+        guard let active = document, active.file == file, painted, readerPageCount != nil,
+              let owner = session?.credential, PDFAnnotations.validKey(active.book.id) else { return nil }
+        let generation = epoch
+        func allowed(_ auth: Credential) -> Bool {
+            guard !Task.isCancelled, epoch == generation, foreground, !shielded,
+                  user?.id == owner.user.id, auth.user.id == owner.user.id,
+                  auth.deviceId == owner.deviceId, auth.resetVersion == owner.resetVersion,
+                  document?.file == file, let current = confirmed[active.book.id] else { return false }
+            return current.canResume(active.book) && current.sources.contains(active.source) &&
+                current.row.fileVersion == active.book.row.fileVersion && current.row.url == active.book.row.url
+        }
+        guard allowed(owner) else { return nil }
+        do {
+            let data = try await authorized(generation) { auth in
+                guard allowed(auth) else { throw CancellationError() }
+                return try await service.annotations(active.book, auth)
+            }
+            guard let current = session?.credential, allowed(current) else { return nil }
+            return PDFAnnotations.snapshot(data, fingerprint: fingerprint)
+        } catch {
+            fail(error, generation, quiet: true)
+            return nil
+        }
+    }
+
     func metadata(author: String?, pages: Int, file: URL) {
         guard let document, file == document.file, (1...20_000).contains(pages),
               let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }) else { return }
