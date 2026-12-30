@@ -137,6 +137,29 @@ test('the UI replaces an in-flight search, navigates occurrences, and restores o
   assert.equal(highlights.size,0);
 });
 
+test('a pending first match cannot take over after a newer navigation',async t=>{
+  const {window}=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'));
+  const {document}=window,$=id=>document.getElementById(id),jumps=[];
+  const controller=new window.AbortController();
+  t.after(()=>{controller.abort();window.close();});
+  let finish,ended=0;
+  const page=new Promise(resolve=>{finish=resolve;});
+  const search=installReaderSearch({document,pdf:{numPages:1,getPage:()=>page},scroller:$('scroller'),
+    active:new Map(),signal:controller.signal,jump:n=>jumps.push(n),onSearchEnd:()=>ended++});
+  $('search-input').value='chapter';
+  $('search-panel').requestSubmit();
+  search.cancelNavigation();
+  finish({getTextContent:async()=>({items:[{str:'Chapter one'}]}),cleanup(){}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(jumps,[]);
+  assert.equal($('search-count').textContent,'1');
+  $('search-next').click();
+  assert.deepEqual(jumps,[1]);
+  assert.equal(ended,0);
+  $('search-clear').click();
+  assert.equal(ended,1);
+});
+
 test('the desktop search bar keeps the input, status and navigation together and labels every action',()=>{
   const {window}=new JSDOM(readFileSync(new URL('../src/reader/reader.html',import.meta.url),'utf8'));
   const {document}=window,panel=document.getElementById('search-panel');
