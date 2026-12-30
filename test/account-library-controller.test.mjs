@@ -15,6 +15,7 @@ import {createScopedCoverCache} from '../src/scoped-cover-cache.mjs';
 async function coverJobAccess(f,message,{cache}={}){const lease=await f.openLibrary(f.raw);await validateCoverJob(lease,createRecordStore(lease),message);return {lease,cache:createScopedCoverCache(lease,cache)};}
 import {createRecordStore} from '../src/record-store.mjs';
 import {libraryKey,LIBRARY_KEY} from '../src/cloud-library.mjs';
+import {PDF_STORAGE_KEY} from '../src/cloud-pdf-storage.mjs';
 import {cloudReaderUrl} from '../src/reader/route.mjs';
 
 const event=()=>{const listeners=new Set();return {addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn),emit:(...args)=>[...listeners].map(fn=>fn(...args))};};
@@ -385,6 +386,54 @@ test('only the live cloud MIME tab can obtain a first grant and record in one re
   await f.raw.set({[ACCOUNT_KEY]:credential});
   openReader=async()=>{await f.login('A','a2');return source;};
   await deny();
+});
+
+test('reader-open preflights the tab during a shelf pull but grants the settled page and reuses its signature',async t=>{
+  const {CLOUD_KEY,recordKey}=await import('../src/cloud-progress.mjs');
+  const f=fixture(t);await initializeAccountLibraries(f.raw);await f.login('A','a1');
+  const a=await f.open();t.after(()=>a.dispose());
+  const {records,storage,pdfStorage,cloudProgress}=a.services;
+  const book={id:'pdf',tracked:true,type:'online',kind:'pdf',url:'https://docs.test/book.pdf',progress:{page:3}};
+  const key=await libraryKey('A',{kind:'record',source:'online_pdf',url:book.url});
+  const scope=await pdfStorage.sessionScope(),knownKey=await recordKey('A',book);
+  await records.replace([book]);
+  await storage.set({
+    [CLOUD_KEY]:{userId:'A',mode:'orna_cloud',settingsScope:scope,known:{[knownKey]:{page:19}}},
+    [PDF_STORAGE_KEY]:{userId:'A',scope,enabled:true,preference:'cloud',records:{}}
+  });
+  const created=Promise.withResolvers(),release=Promise.withResolvers();
+  let signatures=0,tabReads=0,settled=false;
+  assert.equal(await pdfStorage.preferredKey(book),key);
+  pdfStorage.open=async(_,options)=>{
+    if(options?.forCover)return null;
+    signatures++;
+    return {key,scope,url:'https://swordlab.dev/api/orna/v1/pdf/'+key+'/content?ticket=a.b.c'};
+  };
+  cloudProgress.sync=async({onCatalogReady})=>{
+    onCatalogReady();
+    await release.promise;
+    await records.replace([{...book,progress:{page:19}}]);
+    settled=true;
+    return {state:'enabled'};
+  };
+  f.browser.tabs.create=async({url})=>{const tab={id:7,url};created.resolve(tab);return tab;};
+  const opening=f.send(a,'open-record',{bookId:book.id});
+  const tab=await Promise.race([created.promise,opening.then(()=>null)]);
+  assert.equal(tab?.url,cloudReaderUrl(key));
+  f.browser.tabs.get=async()=>{tabReads++;return tab;};
+  const reader={id:'test',url:f.browser.runtime.getURL('src/reader/reader.html'),frameId:3,tab};
+  const reply=f.send(a,'reader-open',{sourceUrl:tab.url,accessId:undefined},reader).then(result=>{
+    assert.equal(settled,true,'no grant before the new page is persisted');
+    return result;
+  });
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(tabReads>0,'the tab check must not queue behind the pull');
+  release.resolve();
+  assert.equal((await opening).ok,true);
+  const result=await reply;
+  assert.equal(result.grant?.accessId,a.accessId);
+  assert.equal(result.page,19);
+  assert.equal(signatures,1);
 });
 
 test('removing a book or ending a session discards its cached PDF',async t=>{

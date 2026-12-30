@@ -24,7 +24,7 @@ import { installReadingMenuDismiss, createMenuSafeRender } from './reading-statu
 import { renderWebFallback } from './web-covers.mjs';
 import {cloudReaderKey} from './reader/route.mjs';
 import {describeCurrentTab} from './reader/mime.mjs';
-import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel } from './core.mjs';
+import { deriveRecordTitle, findTrackedRecord, recordKind, recordLabel, MAX_RECORD_TITLE_LENGTH } from './core.mjs';
 const isReaderTab=url=>Boolean(cloudReaderKey(url));
 import {validateCategoryName,assertCategoryUnique} from './category-management.mjs';
 import { createOptionPicker } from './categories.mjs';
@@ -91,6 +91,40 @@ function clearAddFeedback(){addQuota.clear();addQuotaBook=addQuotaReason=null;po
 function targetDescriptor() {
   return mode==='current'?currentTarget:resolveAddTarget({mode,url:$('#online-url').value});
 }
+// Each mode owns its draft. A storage refresh or category change must not
+// overwrite typing, and a new URL must never inherit the previous title.
+const currentName=$('#current-title-input'),linkName=$('#link-title');
+const editName=$('#edit-current-title');
+currentName.maxLength=linkName.maxLength=MAX_RECORD_TITLE_LENGTH;
+let currentUrl,linkUrl,beforeEdit;
+function showCurrentTitle(title) {
+  const label=$('#current-title');
+  label.textContent=title;
+  label.classList.toggle('long-title',title.length>10);
+  editName.title=editName.disabled?title:t('修改标题：{0}',title);
+  editName.setAttribute('aria-label',editName.title);
+}
+editName.addEventListener('click',()=>{
+  beforeEdit=currentName.value;
+  editName.hidden=true;
+  currentName.hidden=false;
+  currentName.focus();
+  currentName.select();
+});
+currentName.addEventListener('blur',()=>{
+  if(currentName.hidden)return;
+  currentName.value=currentName.value.trim()||currentName.defaultValue;
+  showCurrentTitle(currentName.value);
+  currentName.hidden=true;
+  editName.hidden=false;
+});
+currentName.addEventListener('keydown',event=>{
+  if(event.isComposing||event.keyCode===229||!['Escape','Enter'].includes(event.key))return;
+  event.preventDefault();
+  if(event.key==='Escape')currentName.value=beforeEdit;
+  currentName.blur();
+  editName.focus();
+});
 function openCategoryEditor() {
   editor.hidden = false;
   categoryInput.disabled = false;
@@ -192,13 +226,29 @@ function renderAdd() {
   } else if (button.classList.contains('is-local-only') || addQuotaBook && addQuotaReason===null) {
     popupFeedback.clear();
   }
-  if (!current) return;
+  if (!current) {
+    const url=!existing&&target?.url;
+    if(linkUrl!==url){
+      linkUrl=url;
+      linkName.value=linkName.defaultValue=url?deriveRecordTitle(null,target):'';
+    }
+    linkName.hidden=$('#link-title-label').hidden=!url;
+    linkName.disabled=busy||!url;
+    $('#link-hint').hidden=Boolean(url);
+    return;
+  }
   const display = existing || target;
   const title = existing?.title || (target ? deriveRecordTitle(activeTab,target) : t('当前页面无法收藏'));
   $('#current-file').classList.toggle('blocked',!display);
-  $('#current-title').textContent = title;
-  $('#current-title').title = title;
-  $('#current-title').classList.toggle('long-title',title.length>10);
+  const url=!existing&&target?.url;
+  if(currentUrl!==url){
+    currentUrl=url;
+    currentName.hidden=true;
+    editName.hidden=false;
+    currentName.value=currentName.defaultValue=url?title:'';
+  }
+  editName.disabled=currentName.disabled=busy||!url||fileBlocked;
+  showCurrentTitle(currentName.value||title);
   const local = display?.type==='local' || display?.url?.startsWith('file:');
   const pdf = display && recordKind(display)==='pdf';
   const kind = $('#current-kind');
@@ -544,11 +594,13 @@ async function add() {
   const name = pendingName;
   const existing = mode === 'current' ? currentBook : linkBook;
   if ($('#add-current').disabled) return;
+  const field=mode==='current'?currentName:linkName;
+  const title=!existing&&field.value!==field.defaultValue?field.value:undefined;
   const action = existing && category !== NEW_CATEGORY
     ? {type:'move-book',params:{bookId:existing.id,shelfId:category}}
     : !target && mode === 'current' && category === NEW_CATEGORY
     ? {type:'create-category',params:{name}}
-    : buildAddAction({target,mode,tabId:activeTab?.id,category,name});
+    : buildAddAction({target,mode,tabId:activeTab?.id,category,name,title});
   clearAddFeedback();
   const startedAt=Date.now();
   busy = true;

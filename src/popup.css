@@ -85,6 +85,20 @@
 #current-file::after { background:var(--scene); }
 #current-kind { color:var(--v); font-size:11.5px; font-weight:560; gap:5px; }
 .popup #current-kind svg { width:14px; height:14px; }
+#edit-current-title {
+  display:flex; align-items:center; gap:8px; width:100%; text-align:start;
+  padding:0; background:none; border:0; border-radius:6px; color:inherit;
+}
+#edit-current-title:disabled { opacity:1; cursor:default; }
+#edit-current-title:disabled svg { display:none; }
+#edit-current-title svg {
+  width:25px; height:25px; padding:5px; border-radius:8px; color:var(--v);
+  background:color-mix(in srgb,var(--pop-bg) 76%,transparent);
+}
+#edit-current-title:is(:hover,:focus-visible) svg { color:var(--pop-bg); background:var(--v); }
+#edit-current-title:focus-visible { outline:none; }
+#edit-current-title:focus-visible svg { outline:2px solid var(--v); outline-offset:2px; }
+#current-title-input { margin:7px 0; font-size:16px; font-weight:600; }
 #current-title {
   font:630 25px/1.32 "Noto Serif CJK SC","Songti SC","STSong",Georgia,serif;
   letter-spacing:1.1px; margin:10px 0; max-width:82%; overflow-wrap:anywhere;
@@ -98,6 +112,8 @@
 #current-source span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .popup #current-source svg { width:13px; height:13px; }
 #link-fields { gap:8px; }
+#link-fields:has(#link-title:not([hidden])) { gap:5px; padding-block:8px; }
+#link-fields:has(#link-title:not([hidden])) input { padding-block:6px; line-height:1.35; }
 .compact-add-form input::placeholder { color:var(--muted); }
 #online-url { line-height:1.5; }
 #link-hint { margin-top:-1px; }

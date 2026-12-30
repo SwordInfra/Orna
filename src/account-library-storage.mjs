@@ -77,11 +77,13 @@ export async function openAccountLibrary(raw){
   // Expose only a one-way access ID to message senders, never the underlying
   // credential used by an old installation without an epoch.
   const accessId=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([identity.owner,identity.session])))),b=>b.toString(16).padStart(2,'0')).join('');
-  const assertActive=async()=>{
+  const readActiveAccount=async()=>{
     const state=await raw.get([ACCOUNT_KEY,ACCOUNT_EPOCH_KEY]);
     const current=currentIdentity(state[ACCOUNT_KEY],state[ACCOUNT_EPOCH_KEY]);
     if(current.owner!==identity.owner||current.session!==identity.session)throw Error('Account library scope changed');
+    return state[ACCOUNT_KEY];
   };
+  const assertActive=async()=>{await readActiveAccount();};
   const keysFor=keys=>{
     const list=Array.isArray(keys)?keys:[keys];
     if(!list.every(isLibraryStorageKey))throw Error('Invalid account library key');
@@ -90,7 +92,7 @@ export async function openAccountLibrary(raw){
   const scoped=key=>libraryStorageKey(identity.owner,key);
   return {
     owner:identity.owner,accessId,
-    assertActive,
+    assertActive,readActiveAccount,
     async activityKeys(){
       await assertActive();
       const prefix=scoped('');

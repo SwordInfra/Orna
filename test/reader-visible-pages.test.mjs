@@ -103,3 +103,29 @@ test('a jump cancels stale paint and finishes the latest visible range',async t=
   assert.deepEqual(f.cancelled,[2]);
   assert.deepEqual(f.painted(),[79,80,81]);
 });
+
+test('opening render starts before placeholder layout and a jump cancels it',async t=>{
+  const f=await fixture(t,{initialPage:7,slowPage:7});
+  assert.deepEqual(f.draws,[{page:7,slots:0}]);
+  assert.deepEqual(f.painted(),[]);
+  await f.jump(80);
+  assert.deepEqual(f.cancelled,[7]);
+  assert.deepEqual(f.painted(),[79,80,81]);
+  assert.deepEqual(f.changes,[80]);
+});
+
+test('closing while the opening canvas is pending discards it without reporting progress',async t=>{
+  const f=await fixture(t,{initialPage:7,slowPage:7});
+  f.close();
+  await f.settle();
+  assert.deepEqual(f.cancelled,[7]);
+  assert.deepEqual(f.painted(),[]);
+  assert.deepEqual(f.changes,[]);
+});
+
+test('short pages wait for layout to establish the shared raster budget',async t=>{
+  const f=await fixture(t,{width:12000,height:800,dpr:16});
+  assert.deepEqual(f.draws[0],{page:1,slots:100});
+  assert.ok(f.painted().length>READER_MAX_ACTIVE_PAGES);
+  assert.ok(f.peak()<=READER_MAX_CANVAS_PIXELS*READER_MAX_ACTIVE_PAGES);
+});

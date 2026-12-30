@@ -1,6 +1,6 @@
 import {entitlementLimits} from './cloud-entitlements.mjs';
 import {hasFileSchemeAccess} from './browser/identity.mjs';
-import {createRecordStore} from './record-store.mjs';
+import {bookKey,createRecordStore} from './record-store.mjs';
 import {ACCOUNT_KEY,cloudCredential,credentialScope,sameCredential} from './account-client.mjs';
 import {LIBRARY_KEY,libraryKey} from './cloud-library.mjs';
 import {cloudPdfUrl,cloudLocalPdf} from './cloud-progress.mjs';
@@ -12,6 +12,7 @@ const LIMIT=1024**3, PART_SIZE=8*1024*1024;
 const localPdf=cloudLocalPdf;
 const descriptor=book=>localPdf(book)?{kind:'record',source:'local_pdf',local_id:book.cloudLocalId}:cloudPdfUrl(book)?{kind:'record',source:'online_pdf',url:book.url}:null;
 const enabledFor=(cfg,book)=>localPdf(book)?cfg?.localEnabled:cfg?.enabled;
+const prefersCloud=(state,book)=>enabledFor(state,book)&&(localPdf(book)||state.preference==='cloud');
 const anyEnabled=cfg=>cfg?.enabled||cfg?.localEnabled;
 const fail=code=>Object.assign(Error(code),{code});
 // A known, currently inaccessible historical locator is not a missing
@@ -350,18 +351,28 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
   }
   // Look up a cold reader after a worker restart through the existing catalog.
   // Recompute the account-scoped key before using any candidate record.
-  async function readerBook(key,id){
+  async function readerBinding(key,id,{opening=false}={}){
+    const handoff=opening&&!!id;
     if(!id)id=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY]?.known?.[key]?.bookId;
     if(!id)return null;
-    const [book,c]=await Promise.all([recordStore.get(id),credential()]);
+    // Take the settled page and cloud preference from one scoped read.
+    // Only a fresh opening can consume a pending private grant.
+    const values=await storage.get([bookKey(id),ACCOUNT_KEY,...(handoff?[PDF_STORAGE_KEY]:[])]);
+    const book=values[bookKey(id)],c=cloudCredential(values[ACCOUNT_KEY]);
     const d=descriptor(book),user=c?.user?.id;
-    return user&&d&&await libraryKey(user,d)===key?book:null;
+    if(!user||!d||book.id!==id||await libraryKey(user,d)!==key)return null;
+    const state=values[PDF_STORAGE_KEY];
+    if(handoff&&state?.userId===user&&prefersCloud(state,book)){
+      const scope=await credentialScope(c);
+      if(scope&&scope===state.scope)return {book,scope};
+    }
+    return {book};
   }
   async function preferredKey(book){
     const d=descriptor(book);
     if(!d)return null;
     const state=await rawSnapshot();
-    return enabledFor(state,book)&&(localPdf(book)||state.preference==='cloud')?libraryKey(state.userId,d):null;
+    return prefersCloud(state,book)?libraryKey(state.userId,d):null;
   }
   async function open(book,{signal,forCover=false}={}){
     const c=await credential();
@@ -381,5 +392,5 @@ export function createPdfStorage(browser,fetcher=fetch,{onSettingsInvalidated=()
       return source;
     }catch(error){if(['pdf_storage_inactive','sync_mode_inactive'].includes(error?.code))onSettingsInvalidated();return null;}
   }
-  return {configure,invalidateForReset,snapshot,sync,retry,open,sessionScope,readerBook,preferredKey};
+  return {configure,invalidateForReset,snapshot,sync,retry,open,sessionScope,readerBinding,preferredKey};
 }

@@ -2,7 +2,8 @@ import {parser,disposeParser} from './parser.mjs';
 import {listenForReadingSamples} from './activity.mjs';
 import {openReaderDocument} from './document.mjs';
 import {readCachedPdf} from './pdf-cache.mjs';
-import {receiveCachedPdf} from './cache-transfer.mjs';
+import {connectCache,receiveCachedPdf} from './cache-transfer.mjs';
+import {openingCanvas} from './opening-canvas.mjs';
 import {readReaderBytes,installReaderLoading} from './loading.mjs';
 import {READER_PALETTES,normalizePalette,readerDocumentTitle} from './model.mjs';
 import {createAnnotationBridge} from './annotation-bridge.mjs';
@@ -160,13 +161,16 @@ try{
   abort.signal.addEventListener('abort',()=>chrome.storage.onChanged.removeListener(onLanguage),{once:true});
   // Start the session and book checks while the tab fragment, language and
   // palette resolve. Never forward the browser's one-use stream URL.
-  let permission,leaseReady;
+  let permission,leaseReady,connection;
   function prepareSource(sourceUrl){
+    abort.signal.throwIfAborted();
     if(!cloudReaderKey(sourceUrl)){
       permission=authorize().catch(()=>null);
       return;
     }
-    permission=chrome.runtime.sendMessage({namespace:'weblibrary',type:'reader-open',sourceUrl}).catch(()=>null);
+    connection=connectCache();
+    if(connection)abort.signal.addEventListener('abort',()=>connection.port.close(),{once:true});
+    permission=chrome.runtime.sendMessage({namespace:'weblibrary',type:'reader-open',sourceUrl,cacheNonce:connection?.nonce}).catch(()=>null);
     leaseReady=openApplicationLibrary(chrome.storage.local).then(lease=>{
       if(closing)lease.dispose();
       else libraryLease=lease;
@@ -188,6 +192,7 @@ try{
   // The cloud entry stream is only a lock notice. Never render or replay it
   // in place of the private document, even if the account cannot be opened.
   const reply=await permission;
+  if(connection&&connection.nonce!==reply?.cacheTicket)connection.port.close();
   abort.signal.throwIfAborted();
   const grant=cloudSource?reply?.grant:reply;
   const authorized=grant?.allowed&&typeof grant.accessId==='string'&&grant.accessId.length>0;
@@ -229,7 +234,7 @@ try{
   if(!cloudSource&&record?.tracked&&stream.etag)
     libraryLease=await openApplicationLibrary(chrome.storage.local).catch(()=>null);
   async function takePrepared(){
-    const bytes=await receiveCachedPdf(cacheTicket,abort.signal);
+    const bytes=await receiveCachedPdf(connection?.nonce===cacheTicket?connection:cacheTicket,abort.signal);
     if(bytes!==undefined)return bytes;
     // No verified reply (expired ticket, worker restart or lost port).
     // Recheck the route and grant before retrying locally or downloading.
@@ -256,7 +261,11 @@ try{
   abort.signal.throwIfAborted();
   const {getDocument,TextLayer}=await parser;
   byteLength=bytes.byteLength; // PDF.js transfers the buffer to its worker.
-  opening=openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'))});
+  let passwordRequested=false;
+  opening=openReaderDocument(bytes,{getDocument,resourceUrl:path=>chrome.runtime.getURL(path),signal:abort.signal,onPassword:reason=>{
+    passwordRequested=true;
+    return prompt(t(reason===2?'密码不正确，请重试。':'请输入 PDF 密码。'));
+  }});
   session=await opening;
   loading.stage('render');
   if(closing)throw Error(t('Orna Reader 已关闭。'));
@@ -268,12 +277,17 @@ try{
   const chatUrl=cloudSource?'':chatSource({sourceKind:'online',downloadUrl:normalizePdfUrl(stream.source,{allowSuffixlessOnline:true})});
   const requestPermission=()=>chrome.permissions.request({origins:[DEEPSEEK_ORIGIN]});
   const useAI=authorized&&grant.signedIn===true;
+  const canvasCache=hit&&!passwordRequested&&palette==='original'?openingCanvas(connection?.canvas,session.pdf,abort.signal):undefined;
+  if(!canvasCache&&connection?.canvas){
+    connection.canvas.reply.close();
+    connection.canvas=null;
+  }
   document.getElementById('chat-toggle').hidden=!useAI;
   view=installReaderView({chat:useAI&&{url:chatUrl,requestPermission,complete:async(messages,options)=>{
       const {chatCompletion}=await import('./chat-client.mjs');
       return chatCompletion(messages,{...options,accessId});
     }},
-    pdf:session.pdf,source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,
+    pdf:session.pdf,source,title:document.title,TextLayer,initialPalette:stored.readerPalette,initialPage:record?.page,canvasCache,
     targetLanguage,translate:useAI&&(async(text,target)=>{
       // Request only the fixed provider origin from the explicit button gesture.
       if(!await requestPermission())return {ok:false,error:'translation_permission'};

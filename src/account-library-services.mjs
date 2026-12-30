@@ -77,10 +77,21 @@ export async function createAccountLibraryServices(browser,accountClient,{fetche
     async get(keys){
       const list=Array.isArray(keys)?keys:[keys];
       if(!list.every(key=>isLibraryStorageKey(key)||deviceKeys.has(key)||key===ACCOUNT_KEY))throw Error('Invalid account library key');
-      await assertActive();
       const scoped=list.filter(isLibraryStorageKey);
-      const values=scoped.length?await lease.get(scoped):{};
       const global=list.filter(key=>key===ACCOUNT_KEY||deviceKeys.has(key));
+      // The final epoch check can also supply the credential, including
+      // for reads of the current book or sync state. Guard both sides
+      // whenever we read library data.
+      const withAccount=global.length===1&&global[0]===ACCOUNT_KEY&&lease.readActiveAccount;
+      if(scoped.length||!withAccount)await assertActive();
+      const values=scoped.length?await lease.get(scoped):{};
+      if(withAccount){
+        controller.signal.throwIfAborted();
+        const account=await lease.readActiveAccount();
+        controller.signal.throwIfAborted();
+        if(account!==undefined)values[ACCOUNT_KEY]=account;
+        return values;
+      }
       if(global.length)Object.assign(values,await raw.get(global));
       await assertActive();
       return values;

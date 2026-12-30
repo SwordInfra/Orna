@@ -81,6 +81,7 @@ test('committed cleanup failure routes to IndexedDB and stale account lease cann
     await store.replace([a]);
     const remove=f.raw.remove;f.raw.remove=async()=>{throw Error('interrupted');};
     await assert.rejects(lease.migrate(),/interrupted/);
+    assert.ok(await lease.revision()>0,'the committed library is visible before cleanup');
     await store.update({...a,title:'new authority'},a);
     f.raw.remove=remove;
     await lease.migrate();assert.equal((await store.get('a')).title,'new authority');
@@ -483,6 +484,32 @@ test('structural edits and missed rewrites replace stale view rows and preserve 
   assert.deepEqual(initial.books,[a,b,c]);
 });
 
+test('a routed revision reads cutover and baseline together and rejects a changed epoch',async()=>{
+  const f=await fixture();
+  try{
+    const lease=await f.open();
+    assert.equal(await lease.revision(),null);
+    await lease.migrate();
+    await createRecordStore(lease).replace([book('a')]);
+    let reads=0,transactions=0,change=false;
+    const get=f.raw.get,transaction=f.db.transaction.bind(f.db);
+    f.raw.get=keys=>{reads++;return get(keys);};
+    f.db.transaction=(...args)=>{
+      const tx=transaction(...args);
+      transactions++;
+      tx.addEventListener('complete',()=>{if(change)f.data[ACCOUNT_EPOCH_KEY]='guest-2';});
+      return tx;
+    };
+    assert.ok(await lease.revision()>0);
+    assert.equal(transactions,1);
+    assert.equal(reads,2);
+    change=true;
+    await assert.rejects(lease.revision(),/scope changed/i);
+    await assert.rejects(lease.revision(),/scope changed/i);
+    assert.equal(transactions,2,'a stale lease cannot start a snapshot');
+  }finally{f.db.close();}
+});
+
 test('routed searches use one guarded snapshot and reject an epoch change before returning',async()=>{
   const f=await fixture();
   try{
@@ -515,6 +542,8 @@ test('an unfinished or unknown cutover cannot return even cached search results'
       const tx=f.db.transaction('state','readwrite');
       tx.objectStore('state').put({version,phase},['guest','migration']);
       await assert.rejects(lease.queryPage({search:'needle'}),error);
+      if(version===1)assert.equal(await lease.revision(),null);
+      else await assert.rejects(lease.revision(),error);
     }
   }finally{f.db.close();}
 });

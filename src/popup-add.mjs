@@ -12,9 +12,10 @@ export function resolveAddTarget({mode,tab,url}) {
   return describeRecordUrl(tab?.url);
 }
 
-export function buildAddAction({target,mode,tabId,category,name}) {
+export function buildAddAction({target,mode,tabId,category,name,title}) {
   if (!target) throw new Error('请选择有效的网页或 PDF。');
   const params = mode === 'link' ? {url:target.url} : {tabId,expectedUrl:target.url};
+  if (title?.trim()) params.title = title.trim();
   // If a live stream disappears, do not silently save its address as a web page.
   if(mode==='current'&&target.kind==='pdf'&&!normalizePdfUrl(target.url))params.expectedKind='pdf';
   if (category === NEW_CATEGORY) {

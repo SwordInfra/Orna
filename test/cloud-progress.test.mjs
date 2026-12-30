@@ -1,4 +1,5 @@
 import {fixtureStorage} from './record-storage-fixture.mjs';
+import {BOOK_INDEX,bookKey} from '../src/record-store.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordKey,createCloudProgress,CLOUD_KEY} from '../src/cloud-progress.mjs';
@@ -10,7 +11,7 @@ function setup(options){
   const data={books:[book()], [ACCOUNT_KEY]:{token,expiresAt:Date.now()+1e6}};
   let user='a', remote=null, fail=false, mode='off', denied=false, updatedAt=100, preference='source',localSettings={};
   const calls=[];
-  const storage=fixtureStorage(data);
+  const storage=fixtureStorage(data,{onRead:options?.onRead});
   const fetcher=async(path,opts)=>{
     calls.push([path,opts.body?JSON.parse(opts.body):null,opts.headers['X-Orna-Dataset-Epoch']]);
     if(fail)throw Error('offline');
@@ -182,13 +183,17 @@ test('read-only foreground sync pulls a remote page or defers the local push wit
 });
 
 test('unchanged foreground pulls keep the durable baseline but still check the server',async()=>{
-  const s=setup({pdfStorage:{sessionScope:async()=>'session',configure:async()=>{}}});
+  const reads=[];
+  const s=setup({onRead:keys=>reads.push(keys),pdfStorage:{sessionScope:async()=>'session',configure:async()=>{}}});
   s.setMode('orna_cloud');
   await s.client.sync();
   const pull=()=>s.client.sync({bookIds:['local'],pullOnly:true});
   const cfg=s.data[CLOUD_KEY];
-  s.calls.length=0;
+  s.calls.length=0;reads.length=0;
   await pull();
+  const selected=reads.filter(keys=>keys.includes(BOOK_INDEX)||keys.includes(bookKey('local')));
+  assert.equal(selected.length,1);
+  assert.ok([CLOUD_KEY,BOOK_INDEX,bookKey('local')].every(key=>selected[0].includes(key)));
   assert.equal(s.data[CLOUD_KEY],cfg,'no storage write for timestamps alone');
   assert.equal(s.calls.filter(([path])=>path.endsWith('/pull')).length,1);
   const remote=s.getRemote();
