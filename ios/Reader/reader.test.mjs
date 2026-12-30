@@ -73,7 +73,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),needsThumbnail,script,initial=2}={}){
+  async function open(t,{pdf=fixture(),needsThumbnail,cachedThumbnail,script,initial=2}={}){
     book=pdf;
     const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
     const errors=[];
@@ -81,14 +81,20 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
     t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
     page.setDefaultTimeout(8000);
-    await page.addInitScript(({needsThumbnail,initial})=>{
+    await page.addInitScript(({needsThumbnail,cachedThumbnail,initial})=>{
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
         if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
+        if(m.type==='cachedThumbnail'){
+          if(cachedThumbnail!=='hit')return cachedThumbnail;
+          const canvas=document.createElement('canvas');
+          canvas.width=12;canvas.height=17;
+          return canvas.toDataURL('image/jpeg').split(',')[1];
+        }
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
-    },{needsThumbnail,initial});
+    },{needsThumbnail,cachedThumbnail,initial});
     if(script)await page.addInitScript(script);
     const messages=type=>page.evaluate(type=>window.events.filter(e=>e.type===type),type);
     await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
@@ -568,8 +574,19 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     });
   }
 
-  await t.test('only an opted-in reader exports the shared outline thumbnail after first paint',async t=>{
-    const {page,messages}=await open(t,{needsThumbnail:true});
+  await t.test('the outline and idle export reuse one cached thumbnail without rendering page one',async t=>{
+    const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'hit'});
+    await page.waitForFunction(()=>window.events.some(m=>m.type==='cachedThumbnail'));
+    await page.tap('#outline-toggle');
+    const canvas=page.locator('#outline-cover:not([hidden])');
+    await canvas.waitFor();
+    assert.deepEqual(await canvas.evaluate(c=>[c.width,c.height]),[12,17]);
+    assert.equal((await messages('cachedThumbnail')).length,1);
+    assert.deepEqual(await messages('thumbnail'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('a corrupt cache hit falls back to one thumbnail export after first paint',async t=>{
+    const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'not-a-jpeg'});
     await page.waitForFunction(()=>window.events.some(m=>m.type==='thumbnail'));
     await page.tap('#outline-toggle');
     await page.waitForSelector('#outline-cover:not([hidden])');

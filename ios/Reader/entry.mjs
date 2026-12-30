@@ -114,11 +114,31 @@ function installTouchControls(total,initial){
 }
 
 async function renderCover(pdf){
+  const canvas=el('outline-cover');
+  // Look up only the current document, after first paint or an explicit
+  // outline tap. A hit needs no PDF page render or new JPEG export.
+  try{
+    const jpeg=await send('cachedThumbnail');
+    if(closed)return;
+    if(typeof jpeg==='string'&&jpeg.length>0&&jpeg.length<=Math.ceil(128*1024/3)*4){
+      const image=new Image();
+      image.src='data:image/jpeg;base64,'+jpeg;
+      await image.decode();
+      if(closed)return;
+      if(image.naturalWidth<=384&&image.naturalHeight<=384){
+        canvas.width=image.naturalWidth;
+        canvas.height=image.naturalHeight;
+        canvas.getContext('2d').drawImage(image,0,0);
+        canvas.hidden=false;
+        return;
+      }
+    }
+  }catch{/* A missing or damaged thumbnail can be regenerated from the active PDF. */}
+  if(closed)return;
   try{
     const page=await pdf.getPage(1),size=page.getViewport({scale:1});
     if(closed)return;
     const viewport=page.getViewport({scale:Math.min(256/size.width,384/size.height)});
-    const canvas=el('outline-cover');
     canvas.width=Math.min(256,Math.ceil(viewport.width));
     canvas.height=Math.min(384,Math.ceil(viewport.height));
     await page.render({canvas,viewport}).promise;
