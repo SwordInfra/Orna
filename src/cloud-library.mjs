@@ -593,8 +593,8 @@ export function createCloudLibrary(storage){
     state.lastSyncAt=Date.now();await save({books,shelves},synced);
     return {consentRequired:false,batchSize:Math.max(count,1),lastSyncAt:state.lastSyncAt};
   }
-  async function status(userId,snapshot){
-    const state=(snapshot??await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
+  async function status(userId){
+    const state=(await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
     return state?.userId===userId?{consentRequired:!!state.consentRequired,lastSyncAt:state.lastSyncAt||null}:state?{accountChanged:true}:{};
   }
   return {sync,status,deletionPatch};

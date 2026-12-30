@@ -140,9 +140,7 @@ The worker prepares at most one book of up to 16 MiB, never downloads on
 a miss and retains an unclaimed result for up to five seconds. Larger
 books use the Reader's normal lookup.
 
-For a targeted pull, catalog consent and the account association come
-from the same scoped read as the sync settings, library index and
-selected book. Navigation still waits for catalog validation. The
+For a targeted pull, navigation waits for catalog validation. The
 background reads the settled page after progress synchronization. When
 there is a pending grant it reads the cloud preference with that book,
 checks the active credential and recomputes the account-specific PDF
