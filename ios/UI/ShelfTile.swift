@@ -12,7 +12,7 @@ struct ShelfTile: View {
 
     var body: some View {
         let jacket = BookJacket(model: model, book: book)
-        let coverWidth: CGFloat = wide ? 64 : 54
+        let coverWidth: CGFloat = wide ? 64 : 56
         let gap: CGFloat = wide ? 18 : 15
         if grid {
             VStack(alignment: .leading, spacing: wide ? 14 : 10) {
@@ -46,7 +46,9 @@ struct ShelfTile: View {
                 .foregroundStyle(OrnaStyle.text)
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .truncationMode(.tail)
-            if !grid {
+            if book.isWeb {
+                Text(book.pageDescription).lineLimit(1)
+            } else if !grid {
                 HStack(spacing: 7) {
                     if let author = book.shelfAuthor {
                         Text(author).lineLimit(1)
@@ -71,6 +73,8 @@ struct ShelfTile: View {
                             .minimumScaleFactor(0.8)
                     }
                 }
+            } else if book.isWeb {
+                Text(book.readAction)
             } else {
                 HStack(spacing: 6) {
                     if grid && wide, let progress = book.readFraction {

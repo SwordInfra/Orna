@@ -4,26 +4,19 @@ import SwiftUI
 enum ShelfCollection: Hashable {
     case all, uncategorized, category(String)
 
-    func name(in categories: [ShelfCategory]) -> String {
-        switch self {
-        case .all: return "全部书籍"
-        case .uncategorized: return "未分类"
-        case .category(let id): return categories.first { $0.id == id }?.name ?? "分类书架"
-        }
-    }
-
     static func group(_ book: Book, known: Set<String>) -> Self {
         guard let id = book.categoryId, known.contains(id) else { return .uncategorized }
         return .category(id)
     }
 }
 
-private struct ShelfStack: Identifiable {
+struct ShelfStack: Identifiable {
     let id: ShelfCollection
     let title: String
     let books: [Book]
 
     var accessibilityID: String {
+        if id == .all { return "shelf.all" }
         if case .category(let value) = id { return "category.\(value)" }
         return "shelf.uncategorized"
     }
@@ -185,22 +178,10 @@ struct ReadingHome: View {
     }
 
     private func categoryCard(_ stack: ShelfStack) -> some View {
-        let covers = Array(stack.books.prefix(3))
         let large = wide && width >= 940
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         return HStack(spacing: large ? 15 : 9) {
-            ZStack {
-                ForEach(covers.indices.reversed(), id: \.self) { index in
-                    let offset = CGFloat(index) - CGFloat(covers.count - 1) / 2
-                    BookJacket(model: model, book: covers[index])
-                        .frame(width: large ? 39 : 30)
-                        .rotationEffect(.degrees(Double(offset) * 10))
-                        .offset(x: offset * (large ? 11 : 8))
-                }
-            }
-            .frame(width: large ? 64 : 48)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            ShelfCoverStack(model: model, stack: stack, large: large)
             VStack(alignment: .leading, spacing: 5) {
                 Text(stack.title)
                     .font(large ? .headline : .subheadline.bold())
@@ -214,10 +195,34 @@ struct ReadingHome: View {
             if large { Image(systemName: "chevron.right").font(.caption).foregroundStyle(OrnaStyle.subtle) }
         }
         .padding(.horizontal, large ? 16 : 10)
-        .padding(.vertical, large ? 18 : 14)
+        .padding(.vertical, large ? 18 : 13)
+        .frame(minHeight: large ? 96 : 86)
         .background(OrnaStyle.card, in: shape)
         .overlay(shape.strokeBorder(OrnaStyle.line))
         .contentShape(shape)
+    }
+}
+
+@MainActor
+struct ShelfCoverStack: View {
+    let model: MobileModel
+    let stack: ShelfStack
+    let large: Bool
+
+    var body: some View {
+        let covers = Array(stack.books.prefix(3))
+        ZStack {
+            ForEach(covers.indices.reversed(), id: \.self) { index in
+                let offset = CGFloat(index) - CGFloat(covers.count - 1) / 2
+                BookJacket(model: model, book: covers[index])
+                    .frame(width: large ? 39 : 30)
+                    .rotationEffect(.degrees(Double(offset) * 10))
+                    .offset(x: offset * (large ? 11 : 8))
+            }
+        }
+        .frame(width: large ? 64 : 48)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

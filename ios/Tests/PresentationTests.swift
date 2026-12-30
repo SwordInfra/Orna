@@ -50,6 +50,27 @@ final class PresentationTests: XCTestCase {
         XCTAssertTrue(Book.recent(first, turned))
     }
 
+    func testReenrolledURLDoesNotResumeOrPromoteAnOldPage() {
+        var item = book("again", 28, time: 500)
+        item.row.categoryId = "new-category"
+        item.row.readingStatus = .unread
+        item.row.operationAt = 499
+        item.row.lastReadAt = 483
+        XCTAssertNil(item.page)
+        XCTAssertNil(item.recentReadingAt)
+        XCTAssertNil(Book.resumeCandidate(in: [item]))
+        XCTAssertEqual(item.readingStatus, .unread)
+        XCTAssertEqual(item.categoryId, "new-category")
+        item.row.operationAt = 501
+        item.row.lastReadAt = Int.max
+        XCTAssertEqual(item.recentReadingAt, 501)
+        XCTAssertEqual(item.readingStatus, .reading)
+        item.row.operationAt = Int.max
+        item.row.lastReadAt = 502
+        XCTAssertEqual(item.recentReadingAt, 502)
+        XCTAssertEqual(item.readingStatus, .unread)
+    }
+
     func testStatusResetAndCompletedBooks() {
         var value = book("a", 12, time: 100)
         value.row.readingStatus = .unread

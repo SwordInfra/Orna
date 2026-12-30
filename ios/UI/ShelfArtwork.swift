@@ -11,7 +11,10 @@ extension Book {
 
     var pageDescription: String {
         if isWeb { return webURL?.host ?? "网页链接不可用" }
-        guard let page, page > 0 else { return recentReadingAt == nil ? "尚未阅读" : "暂无页码" }
+        guard let page, page > 0 else {
+            if let pageCount, pageCount > 0 { return "共 \(pageCount) 页" }
+            return recentReadingAt == nil ? "尚未阅读" : "暂无页码"
+        }
         if let pageCount, pageCount >= page { return "第 \(page) / \(pageCount) 页" }
         return "第 \(page) 页"
     }
@@ -62,7 +65,7 @@ private struct DocumentJacket: View {
             .padding(.horizontal, width * 0.1)
             .padding(.top, width * 0.13)
         }
-        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+        .aspectRatio(0.708, contentMode: .fit)
         .background(.white)
         .clipped()
     }
@@ -106,10 +109,14 @@ struct BookJacket: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .aspectRatio(0.708, contentMode: .fit)
             .overlay {
                 ShelfArtwork(model: model, book: book) { image in
-                    if let image {
+                    if book.isWeb {
+                        OrnaStyle.lavender.overlay {
+                            Image(systemName: "link").font(.title3).foregroundStyle(OrnaStyle.purple)
+                        }
+                    } else if let image {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
                         DocumentJacket(book: book)
@@ -148,7 +155,7 @@ struct ResumeCard: View {
                     Label("继续阅读", systemImage: "book").font(.caption.weight(.medium))
                 }
                 Text(book.title)
-                    .font(.custom("SongtiSC-Bold", size: compact ? 22 : wide ? 38 : 29, relativeTo: .title2))
+                    .font(.custom("SongtiSC-Bold", size: compact ? 22 : wide ? 38 : 31, relativeTo: .title2))
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
                 metadata
@@ -194,7 +201,7 @@ struct ResumeCard: View {
                 }
                 Text(book.pageDescription).layoutPriority(1)
                 if !wide, let percent = book.percentageText {
-                    Text("·")
+                    Rectangle().fill(.white.opacity(0.6)).frame(width: 1, height: 11)
                     Text(percent).bold()
                 }
             }

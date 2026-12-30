@@ -182,24 +182,34 @@ struct Book: Identifiable, Hashable {
     }
     var id: String { row.key }
     var title: String { row.title }
-    var page: Int? { row.page }
+    // A URL may be enrolled again after deletion. Keep the server's revision
+    // for conflict checks, but never restore a page from the previous enrollment.
+    var page: Int? {
+        if let at = operationAt, at < createdAt { return nil }
+        return row.page
+    }
     var pageCount: Int? { row.pageCount }
     var operationAt: Int? { row.operationAt }
     var categoryId: String? { row.categoryId }
     var lastReadAt: Int? { row.lastReadAt }
+    // Match validOperationTime in the shared extension. A bad timestamp must
+    // not hide a different, valid observation for this book.
+    private func readingTime(_ value: Int?) -> Int? {
+        guard let value, (1...9_007_199_254_740_991).contains(value), value >= createdAt else { return nil }
+        return value
+    }
     private var pageAction: Int? {
         guard !isWeb, let page, (1...10_000_000).contains(page) else { return nil }
-        return operationAt
+        return readingTime(operationAt)
     }
     var recentReadingAt: Int? {
-        let timestamp = max(lastReadAt ?? 0, pageAction ?? 0)
-        return timestamp > 0 && timestamp >= createdAt ? timestamp : nil
+        let timestamp = max(readingTime(lastReadAt) ?? 0, pageAction ?? 0)
+        return timestamp > 0 ? timestamp : nil
     }
     var readingStatus: ReadingStatus {
         if let status = row.readingStatus, status != .unread { return status }
         // An explicit reset to unread wins over earlier page observations.
-        if !isWeb, (page ?? 0) > 1, (page ?? 0) <= 10_000_000,
-           row.readingStatusAt == nil || (pageAction ?? 0) > (row.readingStatusAt ?? 0) { return .reading }
+        if (page ?? 0) > 1, let pageAction, pageAction > (row.readingStatusAt ?? 0) { return .reading }
         return .unread
     }
     var createdAt: Int { row.createdAt }
@@ -280,7 +290,7 @@ struct Book: Identifiable, Hashable {
         if x != y { return x > y }
         if x == 0, a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
         let left = a.readingKey, right = b.readingKey
-        return left == right ? a.id < b.id : left.utf16.lexicographicallyPrecedes(right.utf16)
+        return left.utf16.elementsEqual(right.utf16) ? a.id < b.id : left.utf16.lexicographicallyPrecedes(right.utf16)
     }
 }
 

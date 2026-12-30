@@ -20,6 +20,7 @@ import Foundation
     var coverReads = 0
     var activityRequests: [ReadingOutbox.Batch] = []
     var readingMarks: [ReadingOutbox.Mark] = []
+    var markErrors: [String: String] = [:]
     var activityReceipts = Set<String>()
     var days: [String: Int] = [:]
     var dropActivityReply = false
@@ -76,16 +77,18 @@ import Foundation
             if server.offline { throw URLError(.timedOut) }
             let changes = try Wire.decode([String: [ReadingOutbox.Mark]].self, body!)
             let mark = changes["changes"]!.first!
+            if let error = server.markErrors[mark.key] { throw ServiceError(error) }
             guard mark.key == server.row.key, created == server.row.createdAt else {
                 throw ServiceError("record_unavailable")
             }
             precondition(version == server.resetVersion)
             server.readingMarks.append(mark)
             server.row.lastReadAt = max(mark.lastReadAt, server.row.lastReadAt ?? 0)
-            if mark.markReading && server.row.readingStatus != .finished &&
-                mark.lastReadAt > (server.row.readingStatusAt ?? 0) {
+            if let first = mark.readingStartedAt, (server.row.readingStatus ?? .unread) == .unread,
+               first > (server.row.readingStatusAt ?? 0) {
+                precondition(first >= server.row.createdAt && first <= mark.lastReadAt)
                 server.row.readingStatus = .reading
-                server.row.readingStatusAt = mark.lastReadAt
+                server.row.readingStatusAt = first
             }
             let result = ReadingReceipt.Result(key: mark.key, status: "applied", lastReadAt: server.row.lastReadAt,
                                                readingStatusAt: server.row.readingStatusAt,

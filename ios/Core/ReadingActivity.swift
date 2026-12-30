@@ -96,7 +96,17 @@ struct ReadingOutbox: Codable {
     struct Mark: Codable {
         let key, mutationId: String
         let lastReadAt: Int
-        let markReading: Bool
+        let readingStartedAt: Int?
+
+        // The sparse wire contract distinguishes an explicit null from a missing field.
+        enum CodingKeys: String, CodingKey { case key, mutationId, lastReadAt, readingStartedAt }
+        func encode(to encoder: Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(key, forKey: .key)
+            try fields.encode(mutationId, forKey: .mutationId)
+            try fields.encode(lastReadAt, forKey: .lastReadAt)
+            try fields.encode(readingStartedAt, forKey: .readingStartedAt)
+        }
     }
 
     struct PendingMark: Codable {
@@ -138,21 +148,30 @@ struct ReadingOutbox: Codable {
     }
 
     mutating func record(_ book: Book, at time: Int, seconds: Int, advanced: Bool = false) {
-        let previous = threshold[book.id]
-        let same = previous?.createdAt == book.createdAt && previous?.statusAt == book.row.readingStatusAt
-        let total = (same ? previous?.seconds ?? 0 : 0) + seconds
+        guard time > 0, time >= book.createdAt else { return }
+        let previous = threshold.removeValue(forKey: book.id)
+        let statusAt = book.row.readingStatusAt
         let queued = marks[book.id]
-        let promoted = queued?.createdAt == book.createdAt && queued?.change.markReading == true &&
-            (queued?.change.lastReadAt ?? 0) > (book.row.readingStatusAt ?? 0)
-        let eligible = book.row.readingStatus != .finished && book.row.readingStatus != .reading &&
-            time > (book.row.readingStatusAt ?? 0)
-        let mark = eligible && (promoted || advanced || total >= 30)
-        if eligible && !mark && total > 0 {
-            threshold[book.id] = .init(createdAt: book.createdAt, statusAt: book.row.readingStatusAt, seconds: total)
-        } else {
-            threshold.removeValue(forKey: book.id)
+        var started: Int?
+        if book.row.readingStatus != .finished, book.row.readingStatus != .reading, time > (statusAt ?? 0) {
+            // Preserve the first promotion clock even as recency advances. A later
+            // reset starts a fresh window, including only the tail of a crossing tick.
+            if queued?.createdAt == book.createdAt, let first = queued?.change.readingStartedAt,
+               first > (statusAt ?? 0) {
+                started = first
+            } else {
+                let same = previous?.createdAt == book.createdAt && previous?.statusAt == statusAt
+                let sinceReset = (time - max(book.createdAt, statusAt ?? 0)) / 1_000
+                let total = (same ? previous?.seconds ?? 0 : 0) + min(seconds, sinceReset)
+                if total >= 30 { started = time - (total - 30) * 1_000 }
+                else if advanced { started = time }
+                else if total > 0 {
+                    threshold[book.id] = .init(createdAt: book.createdAt, statusAt: statusAt, seconds: total)
+                }
+            }
         }
-        let change = Mark(key: book.id, mutationId: UUID().uuidString.lowercased(), lastReadAt: time, markReading: mark)
+        let change = Mark(key: book.id, mutationId: UUID().uuidString.lowercased(),
+                          lastReadAt: max(time, started ?? 0), readingStartedAt: started)
         marks[book.id] = PendingMark(createdAt: book.createdAt, change: change)
     }
 
@@ -160,7 +179,7 @@ struct ReadingOutbox: Codable {
         guard let entry = marks[book.id], entry.createdAt == book.createdAt else { return book }
         var updated = book
         updated.row.lastReadAt = max(book.lastReadAt ?? 0, entry.change.lastReadAt)
-        if entry.change.markReading, entry.change.lastReadAt > (book.row.readingStatusAt ?? 0),
+        if let started = entry.change.readingStartedAt, started > (book.row.readingStatusAt ?? 0),
            book.row.readingStatus != .finished { updated.row.readingStatus = .reading }
         return updated
     }
@@ -177,8 +196,12 @@ struct ReadingOutbox: Codable {
     }
 
     mutating func reconcile(_ books: [String: Book]) {
-        threshold = threshold.filter { books[$0.key]?.createdAt == $0.value.createdAt }
-        marks = marks.filter { books[$0.key]?.createdAt == $0.value.createdAt }
+        func available(_ id: String, _ created: Int) -> Bool {
+            guard let book = books[id], book.createdAt == created else { return false }
+            return !book.local || !book.sources.isEmpty
+        }
+        threshold = threshold.filter { available($0.key, $0.value.createdAt) }
+        marks = marks.filter { available($0.key, $0.value.createdAt) }
     }
 
     // Freeze the mutation before sending. A lost receipt or relaunch replays

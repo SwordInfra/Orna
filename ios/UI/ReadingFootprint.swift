@@ -51,7 +51,11 @@ struct ReadingFootprint: View {
                 MonthTrend(activity: activity, today: today)
             }
             if expanded {
-                if !wide { YearCalendar(activity: activity, today: today) }
+                if !wide {
+                    let year = ReadingActivity.calendar.component(.year, from: today)
+                    Text("\(String(year)) 年阅读日历").font(.headline).accessibilityAddTraits(.isHeader)
+                    YearCalendar(activity: activity, today: today)
+                }
                 dayDetails(activity, today: today)
             }
         }

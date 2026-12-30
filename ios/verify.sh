@@ -113,9 +113,14 @@ PYBOOT
   # All content comes from the Debug simulator fixture. Never capture a signed-in library.
   if [[ -n "${ORNA_PREVIEWS:-}" ]]; then
     mkdir -p "$ORNA_PREVIEWS"
-    xcrun simctl launch --terminate-running-process "$device" dev.swordlab.orna -testShelf
+    xcrun simctl bootstatus "$device" -b
+    xcrun simctl ui "$device" appearance light
+    xcrun simctl launch --terminate-running-process "$device" dev.swordlab.orna -testShelf -testManyShelves
     sleep 4
     xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family.png"
+    xcrun simctl ui "$device" appearance dark
+    sleep 2
+    xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family-Dark.png"
   fi
   xcrun simctl shutdown "$device"
   xcrun simctl delete "$device"

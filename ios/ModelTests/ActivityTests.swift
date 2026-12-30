@@ -1,7 +1,80 @@
 import Foundation
 
 extension ModelTests {
+    static func promotionClocks() throws {
+        var row = Fixture().row
+        row.readingStatus = .unread
+        row.operationAt = nil
+        row.page = 1
+        var book = Book(row, plan: "pro", syncLocal: true, cloudFirst: true)
+        var outbox = ReadingOutbox()
+        outbox.record(book, at: 15_000, seconds: 14)
+        let early = outbox.marks[book.id]!.change
+        let payload = try JSONSerialization.jsonObject(with: Wire.encode(early)) as! [String: Any]
+        check(Set(payload.keys) == ["key", "mutation_id", "last_read_at", "reading_started_at"] &&
+              payload["reading_started_at"] is NSNull, "a short read sends an explicit null status clock")
+        outbox.record(book, at: 31_000, seconds: 16)
+        outbox.record(book, at: 46_000, seconds: 15)
+        let promoted = outbox.marks[book.id]!.change
+        check(promoted.readingStartedAt == 31_000 && promoted.lastReadAt == 46_000,
+              "later recency cannot re-date an earlier promotion")
+        book.row.readingStatusAt = 36_000
+        check(outbox.overlay(book).readingStatus == .unread && outbox.overlay(book).lastReadAt == 46_000,
+              "a late reset wins over an earlier threshold even if recency is newer")
+        outbox.record(book, at: 51_000, seconds: 15)
+        outbox.record(book, at: 65_000, seconds: 14)
+        check(outbox.overlay(book).readingStatus == .unread, "restart the threshold after a manual reset")
+        outbox.record(book, at: 70_000, seconds: 5)
+        check(outbox.marks[book.id]?.change.readingStartedAt == 66_000,
+              "date the promotion at the actual crossing, not a later sample")
+        book.row.readingStatusAt = 73_000
+        outbox.record(book, at: 85_000, seconds: 15)
+        outbox.record(book, at: 100_000, seconds: 15)
+        check(outbox.overlay(book).readingStatus == .unread, "exclude seconds before a reset inside a tick")
+        outbox.record(book, at: 101_000, seconds: 0, advanced: true)
+        check(outbox.marks[book.id]?.change.readingStartedAt == 101_000, "page evidence starts a new status clock")
+    }
+
+    static func markFailures() async {
+        let server = Fixture(), model = server.model()
+        server.row.page = 1
+        server.row.operationAt = nil
+        server.row.readingStatus = .unread
+        var rows = [server.row]
+        for code in ["pdf_storage_not_entitled", "pdf_storage_inactive", "pdf_missing",
+                     "record_unavailable", "invalid_request", "library_unavailable"] {
+            var row = server.row
+            row.key = code
+            row.source = "local_pdf"
+            row.url = nil
+            rows.append(row)
+            server.markErrors[code] = code
+        }
+        server.pages["library?after=0"] = LibraryPage(
+            storeOnlinePdfs: true, records: rows, nextCursor: rows.count, hasMore: false,
+            plan: "pro", onlinePdfPreference: "cloud", syncLocalPdfs: true, resetVersion: 1)
+        for row in rows {
+            let book = Book(row, plan: "pro", syncLocal: true, cloudFirst: true)
+            Vault.saved?.activity.record(book, at: 40_000, seconds: 30)
+        }
+        let pending = Vault.saved?.activity.marks["library_unavailable"]?.change.mutationId
+        await model.start()
+        for _ in 0..<300 where Vault.saved?.activity.marks.count != 1 { await Task.yield() }
+        check(server.row.readingStatus == .reading && Vault.saved?.activity.marks.count == 1 &&
+              pending != nil && Vault.saved?.activity.marks["library_unavailable"]?.change.mutationId == pending,
+              "permanent errors retire only rejected marks, transient errors preserve their UUID, other books sync")
+        check(model.books.first { $0.id == "pdf_missing" }?.recentReadingAt == nil,
+              "remove the rejected optimistic recency")
+        server.markErrors["library_unavailable"] = "record_unavailable"
+        model.sendActivity(force: true)
+        for _ in 0..<300 where model.syncPending { await Task.yield() }
+        check(!model.syncPending, "no failed edition leaves the queue stuck")
+        await model.signOut()
+    }
+
     static func activitySync() async throws {
+        try promotionClocks()
+        await markFailures()
         let midnight = ReadingActivity.calendar.date(from: DateComponents(year: 2026, month: 12, day: 30))!
         let yesterday = midnight.addingTimeInterval(-5), today = midnight.addingTimeInterval(7)
         var view: ReadingActivity? = ReadingActivity(), queue = ReadingOutbox()

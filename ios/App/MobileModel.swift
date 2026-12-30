@@ -136,6 +136,13 @@ final class MobileModel: ObservableObject {
                 let site = LibraryRow(key: "site", title: "示例网页", source: "web", url: "https://example.org/",
                                       createdAt: 1, revision: 1, stored: false, cover: false, categoryId: "fiction")
                 books.append(Book(site, plan: "pro", syncLocal: true, cloudFirst: true))
+                if ProcessInfo.processInfo.arguments.contains("-testManyShelves") {
+                    for n in 0..<15 {
+                        let id = "extra\(n)"
+                        categories.append(ShelfCategory(key: "key-\(id)", id: id, name: "附加分类 \(n)"))
+                        books.append(sample(id, "附加书目 \(n)", nil, 0, category: id))
+                    }
+                }
                 var activity = ReadingActivity()
                 for offset in 0..<90 where offset % 5 != 1 {
                     let date = ReadingActivity.calendar.date(byAdding: .day, value: -offset, to: clock())!
@@ -952,9 +959,23 @@ final class MobileModel: ObservableObject {
                 for entry in entries {
                     guard generation == epoch, !Task.isCancelled else { return }
                     do { try await pushReading(entry, generation: generation) }
-                    catch let error as ServiceError where error.error == "record_unavailable" {
+                    catch let error as ServiceError {
                         guard generation == epoch else { return }
-                        session?.activity.finish(entry)
+                        if error.blocked || ["vault", "rate_limited"].contains(error.error) { throw error }
+                        // Retire only the rejected edition. Transient errors keep
+                        // their mutation for retry without blocking other books.
+                        guard ["record_unavailable", "pdf_storage_not_entitled", "pdf_storage_inactive",
+                               "pdf_missing", "invalid_request"].contains(error.error) else { continue }
+                        let key = entry.change.key
+                        guard session?.activity.marks[key]?.change.mutationId == entry.change.mutationId else { continue }
+                        session?.activity.discard(key)
+                        if let accepted = confirmed[key], accepted.createdAt == entry.createdAt,
+                           let i = books.firstIndex(where: { $0.id == key }) {
+                            let current = session?.overlay(accepted) ?? accepted
+                            books[i] = current.retainingDetails(from: books[i])
+                            if document == nil { books.sort(by: Book.recent) }
+                        }
+                        checkpoint = nil
                         lastCatalog = .distantPast
                         try persist()
                     }
@@ -1200,7 +1221,8 @@ final class MobileModel: ObservableObject {
                         await refresh()
                         return
                     }
-                    if session?.hasFailure(for: active.book.id) == true {
+                    let statusAt = confirmed[active.book.id]?.row.readingStatusAt ?? 0
+                    if session?.hasFailure(for: active.book.id) == true || (latest?.row.readingStatusAt ?? 0) > statusAt {
                         _ = try installBook(active.book, from: page)
                     }
                 }

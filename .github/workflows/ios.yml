@@ -38,7 +38,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s scripts/ios-testflight
           bash ios/ModelTests/run.sh
-          swift test --package-path ios --filter 'PresentationTests|ShelfCheckpointTests'
+          swift test --package-path ios --parallel --num-workers 1
       - run: npx playwright install --with-deps chromium webkit
       - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
       - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
@@ -75,12 +75,14 @@ jobs:
         run: bash ios/verify.sh --app-only
         env:
           ORNA_PREVIEWS: ${{ runner.temp }}/orna-previews
-      - name: Retain only the two simulator previews of the sample library
+      - name: Retain only light and dark simulator previews of the sample library
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-home-previews
           path: |
             ${{ runner.temp }}/orna-previews/iPhone.png
             ${{ runner.temp }}/orna-previews/iPad.png
+            ${{ runner.temp }}/orna-previews/iPhone-Dark.png
+            ${{ runner.temp }}/orna-previews/iPad-Dark.png
           if-no-files-found: error
           retention-days: 3
