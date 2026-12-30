@@ -186,7 +186,7 @@ struct OrderSheet: View {
                         dismiss()
                     } label: {
                         HStack {
-                            Text(option.rawValue)
+                            Text(option.label)
                             Spacer()
                             if option == order { Image(systemName: "checkmark") }
                         }
@@ -194,6 +194,7 @@ struct OrderSheet: View {
                         .frame(minHeight: 50)
                         .contentShape(Rectangle())
                     }
+                    .accessibilityIdentifier("shelf.order.\(option.rawValue)")
                     .accessibilityAddTraits(option == order ? .isSelected : [])
                 }
             }

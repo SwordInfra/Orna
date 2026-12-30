@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 
 APP = "dev.swordlab.orna"
@@ -54,13 +55,34 @@ def export_options(team, profiles):
                 manageAppVersionAndBuildNumber=False, testFlightInternalTestingOnly=True)
 
 
+def read_project(path):
+    return json.loads(run("/usr/bin/ruby", "-rjson", "-ryaml", "-e",
+                          "puts JSON.dump(YAML.safe_load(File.read(ARGV.fetch(0))))", path, capture=True))
+
+
+def signing_targets(project):
+    targets = project["targets"]
+    bundles = {"Orna": APP}
+    if "OrnaShare" in targets:
+        bundles["OrnaShare"] = SHARE
+    tests = {"OrnaNativeTests": "bundle.unit-test"}
+    if "OrnaUITests" in targets:
+        tests["OrnaUITests"] = "bundle.ui-testing"
+    require(set(targets) == set(bundles) | set(tests), "Unexpected native targets")
+    actions = project["schemes"]["Orna"]["build"]["targets"]
+    for name, kind in tests.items():
+        require(targets[name]["type"] == kind and actions.get(name) == ["test"],
+                "Expected a test-only target for " + name)
+    for product in bundles:
+        require(not any(dep.get("target") in tests for dep in targets[product].get("dependencies", [])),
+                "A release product cannot depend on tests")
+    return bundles
+
+
 def configure(project, team, version, build, directory, keys, installed):
     targets = project["targets"]
-    shared = "OrnaShare" in targets
-    bundles = {"Orna": APP}
-    if shared:
-        bundles["OrnaShare"] = SHARE
-    require(set(targets) == set(bundles) | {"OrnaNativeTests"}, "Unexpected native targets")
+    bundles = signing_targets(project)
+    shared = "OrnaShare" in bundles
     profiles = {}
     for target, bundle in bundles.items():
         base = targets[target]["settings"]["base"]
@@ -100,7 +122,7 @@ def inspect_archive(archive, profiles, team, version, build):
         require(bundle in profiles and info["CFBundleIdentifier"] == bundle and
                 info["CFBundleVersion"] == build and info["CFBundleShortVersionString"] == version,
                 "Incorrect version, build or identifier")
-        ent = plistlib.loads(run("codesign", "-d", "--entitlements", "-", product, capture=True))
+        ent = plistlib.loads(run("codesign", "-d", "--entitlements", "-", "--xml", product, capture=True))
         require(ent["application-identifier"] == team + "." + bundle, "Unexpected signing team")
         if SHARE in profiles:
             require(GROUP in ent.get("com.apple.security.application-groups", []),
@@ -118,8 +140,7 @@ def distribute():
     version, build = os.environ["TAG"][5:], os.environ["BUILD"]
     os.chdir("release/ios")
     require(Path("Generated/OrnaReader/reader.js").is_file(), "Missing Reader")
-    project = json.loads(run("/usr/bin/ruby", "-rjson", "-ryaml", "-e",
-                             "puts JSON.dump(YAML.safe_load(File.read('project.yml')))", capture=True))
+    project = read_project("project.yml")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         directory = Path(tmp)
         installed = []
@@ -166,4 +187,8 @@ def distribute():
 
 
 if __name__ == "__main__":
-    distribute()
+    if sys.argv[1:] == ["--check-targets"]:
+        print("Signing targets:", ", ".join(signing_targets(read_project("release/ios/project.yml"))))
+    else:
+        require(len(sys.argv) == 1, "Invalid signing arguments")
+        distribute()

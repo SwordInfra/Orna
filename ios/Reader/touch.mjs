@@ -33,7 +33,7 @@ export function pinchZoom(scroller,view,idle,scroll){
     pages.style.transformOrigin='';
     idle();
     if(event.type!=='touchcancel'&&Math.abs(pinch.ratio-1)>.025){
-      view.zoom(pinch.ratio);
+      view.zoom(pinch.ratio,Number(pinch.page.dataset.page));
       const box=pinch.page.getBoundingClientRect();
       scroller.scrollLeft+=box.left+pinch.u*box.width-pinch.x;
       scroller.scrollTop+=box.top+pinch.v*box.height-pinch.y;

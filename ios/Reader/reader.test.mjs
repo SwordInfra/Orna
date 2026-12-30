@@ -9,7 +9,7 @@ import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
 // A self-contained fixture with an internal outline and one searchable page.
-function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
+function fixture({paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
@@ -18,7 +18,10 @@ function fixture({wide=false,heavy=false,locked=false,extraPages=0,empty=false,b
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...['Start','River','End'].map(label => {
       const drawing=heavy&&label==='River'?'50 30 30 20 re f '.repeat(30000):'';
-      const body=drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
+      const lines=paragraph?Array.from({length:18},(_,row)=>
+        'BT /F 16 Tf 60 '+(720-row*26)+' Td ('+label+' in a book with wide margins.) Tj ET').join('\n'):'';
+      const edge=paragraph&&label==='Start'?'1 340 12 16 re f ':'';
+      const body=lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
         'BT /F 24 Tf 40 700 Td ('+label+') Tj ET');
       return '<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream';
     }),
@@ -306,6 +309,42 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(Math.abs(width-target.width)<=1,'page '+n+' has width '+width);
     assert.equal(await page.inputValue('#page-number'),String(n));
   };
+  await t.test('phone fits the body without hiding edge notes or overriding manual zoom',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({paragraph:true})});
+    const fitted=await box(page,2);
+    assert.ok(fitted.width>393*1.15&&fitted.width<=393*1.35+1);
+    assert.ok(Math.abs(fitted.x+fitted.width/2-196.5)<2);
+    const text=await page.locator('[data-page="2"] .textLayer span').first().boundingBox();
+    assert.ok(text.x>0&&text.x+text.width<393,'visible line must fit on screen');
+    const first=await box(page,1);
+    assert.equal(first.width,393,'keep the note at the paper edge');
+    await page.setViewportSize({width:852,height:393});
+    await page.waitForFunction(()=>document.querySelector('[data-page="2"]').offsetWidth===812);
+    await assertFitted(page,2);
+    await page.setViewportSize({width:393,height:852});
+    await page.waitForFunction(width=>document.querySelector('[data-page="2"]').offsetWidth===width,fitted.width);
+    await fit(page);
+    await assertFitted(page,2);
+    assert.equal(await page.textContent('#fit'),'适应正文');
+    await fit(page);
+    assert.equal((await box(page,2)).width,fitted.width);
+    await page.tap('#palette-toggle');
+    await page.tap('#zoom-in');
+    await page.tap('#palette-close');
+    const manual=await box(page,2);
+    assert.ok(Math.abs(manual.width-fitted.width*1.15)<2);
+    await page.setViewportSize({width:852,height:393});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal((await box(page,2)).width,manual.width);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('a wide opening chart does not shrink adjacent portrait pages on a phone',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({wide:true}),initial:3});
+    await box(page,2);
+    await page.tap('#previous');
+    await assertFitted(page,2);
+    assert.deepEqual(await messages('page'),[{type:'page',page:2}]);
+  });
   await t.test('prefetch, rotation and split view preserve the restored page beside a wide chart',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true})});
     await box(page,3);

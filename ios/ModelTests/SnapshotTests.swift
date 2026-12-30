@@ -2,6 +2,8 @@ import Foundation
 
 extension ModelTests {
     static func restartShelf() async {
+        await unversionedPreview()
+        await returningToForeground()
         for count in [0, 80, 1000] {
             let server = Fixture(), first = server.model()
             let (since, rows) = populate(server, count: count)
@@ -15,11 +17,23 @@ extension ModelTests {
             let second = MobileModel()
             server.afterSnapshot = {
                 check(second.books.isEmpty && second.user == nil && second.initialPreview.isEmpty,
-                      "no snapshot may be published before admission")
+                      "a saved row is never a live grant")
+                check(second.startupPreview?.count == count && second.displayedBooks.count == count && second.busy,
+                      "paint the complete local shelf before the first network response")
+                if let book = second.displayedBooks.first {
+                    await second.open(book)
+                    _ = await second.cover(book)
+                    check(second.document == nil && server.downloads.isEmpty && server.coverReads == 0 &&
+                          server.paths == [since], "local display cannot open or download content on its own")
+                }
+                second.suspend()
+                check(second.startupPreview == nil && second.displayedBooks.isEmpty, "hide local rows on suspend")
+                await second.resume()
             }
             let restart = Date()
             await second.start()
             let warm = Date().timeIntervalSince(restart)
+            check(second.startupPreview == nil && second.displayedBooks == second.books, "promote only the live list")
             check(server.paths == [since] && second.books.count == count && second.user != nil && !second.busy,
                   "restart \(count) PDFs with one authorized delta")
             print("Shelf \(count) PDFs, 15 ms simulated per request: cold \(requests) / \(Int(cold*1000)) ms, restart \(server.paths.count) / \(Int(warm*1000)) ms")
@@ -38,6 +52,45 @@ extension ModelTests {
         }
     }
 
+    private static func unversionedPreview() async {
+        let server = Fixture(), first = server.model()
+        _ = populate(server, count: 81)
+        for cursor in [0, 80] { server.pages["library?after=\(cursor)"]?.shelfVersion = nil }
+        await first.start()
+        server.paths = []
+        let second = MobileModel()
+        server.afterSnapshot = {
+            check(second.displayedBooks.count == 81 && second.user == nil, "preview without a version")
+            server.afterSnapshot = {
+                check(second.displayedBooks.count == 81, "avoid shrinking to a partial shelf while paging")
+            }
+        }
+        await second.start()
+        check(server.paths == ["library?after=0", "library?after=80"] && second.books.count == 81,
+              "never issue a delta for an unversioned archive")
+        await second.signOut()
+    }
+
+    private static func returningToForeground() async {
+        var time = Date()
+        let server = Fixture(), model = server.model(clock: { time })
+        await model.start()
+        model.suspend()
+        check(model.shielded && !model.reconnectRequired, "a privacy shield is not a connection failure")
+        server.offline = true
+        await model.resume()
+        check(!model.shielded && !model.reconnectRequired, "keep the shelf during a valid lease")
+        model.suspend()
+        time.addTimeInterval(181)
+        check(!model.reconnectRequired, "wait for the next foreground check")
+        await model.resume()
+        check(model.shielded && model.reconnectRequired, "prompt only after a failed check outside the lease")
+        server.offline = false
+        await model.heartbeat()
+        check(!model.shielded && !model.reconnectRequired, "recover after a successful retry")
+        await model.signOut()
+    }
+
     static func restoredDelta() async {
         let server = Fixture(), first = server.model(pending: true)
         server.failWrites = true
@@ -51,6 +104,10 @@ extension ModelTests {
         changed.removedKeys = [rows[80].key]
         server.pages[since] = changed
         let restored = MobileModel()
+        server.afterSnapshot = {
+            check(restored.displayedBooks.first?.page == 57 && restored.syncPending &&
+                  Vault.saved?.pending.entries["book"]?.page == 57, "preview the local page without consuming it")
+        }
         await restored.start()
         check(restored.books.count == 80 && !restored.books.contains { $0.id == rows[80].key },
               "apply deletions against the complete cached shelf")
@@ -92,9 +149,16 @@ extension ModelTests {
             server.pages["library?after=0"] = nil
             server.row.title = "Fresh"
             let restored = MobileModel()
+            if ["account", "reset", "incomplete", "damage", "changedDuringPaging"].contains(change) {
+                server.afterSnapshot = {
+                    check(restored.startupPreview == nil && restored.displayedBooks.isEmpty,
+                          "withhold mismatched or invalid cache on \(change)")
+                }
+            }
             await restored.start()
+            check(restored.startupPreview == nil, "discard local presentation on \(change)")
             if change == "revoked" || change == "offline" {
-                check(restored.books.isEmpty && restored.user == nil, "no cached content when \(change)")
+                check(restored.books.isEmpty && restored.displayedBooks.isEmpty && restored.user == nil, "no cached content when \(change)")
             } else {
                 check(restored.books.count == 1 && restored.books.first?.title == "Fresh" &&
                       server.paths.last == "library?after=0", "reload the shelf on \(change)")
@@ -111,6 +175,7 @@ extension ModelTests {
             var row = server.row
             row.key = n == 0 ? "book" : "other-\(n)"
             row.progressKey = "pos-" + row.key
+            row.cover = true
             return row
         }
         for start in stride(from: 0, to: max(count, 1), by: 80) {

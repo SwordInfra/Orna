@@ -69,12 +69,3 @@ jobs:
         run: swift test --package-path ios --parallel --num-workers 1
       - name: Compile for devices and verify the app on iPhone and iPad simulators
         run: bash ios/verify.sh --app-only
-        env:
-          ORNA_IPA_DIR: ${{ startsWith(github.head_ref, 'release/ios-') && format('{0}/ios-release', runner.temp) || '' }}
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.head_ref, 'release/ios-')
-        with:
-          name: Orna-iOS-unsigned
-          path: ${{ runner.temp }}/ios-release/
-          if-no-files-found: error
-          retention-days: 7

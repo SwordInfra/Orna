@@ -1,9 +1,15 @@
 import SwiftUI
 
 enum ShelfOrder: String, CaseIterable {
-    case recent = "最近阅读"
-    case title = "书名排序"
-    case progress = "阅读进度"
+    case recent, title, progress
+
+    var label: String {
+        switch self {
+        case .recent: return "最近阅读"
+        case .title: return "书名排序"
+        case .progress: return "阅读进度"
+        }
+    }
 }
 
 private enum ShelfPanel: Identifiable {
@@ -53,23 +59,25 @@ struct ShelfView: View {
     @ObservedObject var model: MobileModel
     @Environment(\.openURL) private var openURL
     @State private var panel: ShelfPanel?
+    @State private var pendingSelection: Book?
     @State private var pendingRetry: (book: Book, source: Book.Source)?
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showGrid: Bool?
-    @State private var order = ShelfOrder.recent
+    // First launch follows the available width. Only an explicit choice persists.
+    @AppStorage("shelf.grid") private var showGrid: Bool?
+    @AppStorage("shelf.order") private var order = ShelfOrder.recent
     @State private var query = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var needsSync: Bool { model.syncPending || model.syncFailure != nil }
-    private var hasAuthors: Bool { model.books.contains { $0.shelfAuthor != nil } }
+    private var hasAuthors: Bool { model.displayedBooks.contains { $0.shelfAuthor != nil } }
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var privacyLocked: Bool { scenePhase != .active || model.shielded || model.user == nil }
 
     private var books: [Book] {
         let filter = term
-        let result = filter.isEmpty ? model.books : model.books.filter {
+        let result = filter.isEmpty ? model.displayedBooks : model.displayedBooks.filter {
             $0.title.localizedStandardContains(filter) || $0.shelfAuthor?.localizedStandardContains(filter) == true
         }
         switch order {
@@ -89,14 +97,15 @@ struct ShelfView: View {
                 VStack(spacing: 0) {
                     header(wide: wide, width: width)
                     if term.isEmpty && (wide || !searching),
-                       let book = Book.resumeCandidate(in: model.books) {
+                       let book = Book.resumeCandidate(in: model.displayedBooks) {
                         Button { select(book) } label: {
-                            ResumeCard(model: model, book: book, width: width,
+                            ResumeCard(book: book, width: width,
                                        compact: proxy.size.height < 470 || typeSize.isAccessibilitySize,
-                                       opening: model.openingID == book.id)
+                                       opening: model.openingID == book.id || pendingSelection?.id == book.id)
                         }
+                        .accessibilityIdentifier("shelf.resume")
                         .accessibilityLabel("\(book.readAction)，\(book.title)，\(book.shelfCredit)，\(book.pageDescription)")
-                        .disabled(model.openingID != nil || model.busy)
+                        .disabled(model.openingID != nil || (model.user == nil && model.startupPreview == nil && book.sources.isEmpty))
                         .padding(.bottom, wide ? 28 : 15)
                     }
                     toolbar(wide: wide, grid: grid, count: visible.count)
@@ -146,6 +155,19 @@ struct ShelfView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .onChange(of: model.busy) { _, busy in
+            guard !busy, let pending = pendingSelection else { return }
+            pendingSelection = nil
+            guard !privacyLocked, panel == nil, model.errorMessage == nil,
+                  let current = model.books.first(where: {
+                      $0.id == pending.id && $0.createdAt == pending.createdAt &&
+                      $0.row.source == pending.row.source && $0.row.url == pending.row.url
+                  }) else { return }
+            select(current)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pendingSelection = nil }
+        }
         .onChange(of: model.document?.book) { previous, current in
             guard current == nil, let previous, !privacyLocked,
                   let book = model.books.first(where: { $0.canResume(previous) }),
@@ -180,7 +202,6 @@ struct ShelfView: View {
             } else {
                 OrnaWordmark(wide: wide)
                 Spacer()
-                if model.busy { ProgressView() }
                 if wide {
                     searchBox.frame(width: min(310, width * 0.30))
                 } else {
@@ -207,8 +228,9 @@ struct ShelfView: View {
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("shelf.account")
                 .accessibilityLabel(needsSync ? "账号与外观，有待同步的进度" : "账号与外观")
-                .disabled(model.openingID != nil)
+                .disabled(model.openingID != nil || model.user == nil)
             }
         }
         .frame(minHeight: wide ? 90 : 70)
@@ -259,7 +281,7 @@ struct ShelfView: View {
                     panel = .order
                 } label: {
                     HStack(spacing: 6) {
-                        Text(order.rawValue)
+                        Text(order.label)
                         Image(systemName: "chevron.down").font(.system(size: 9))
                     }
                     .font(.footnote)
@@ -267,7 +289,9 @@ struct ShelfView: View {
                     .frame(minHeight: 44)
                     .padding(.trailing, 12)
                 }
-                .accessibilityLabel("书架排序，\(order.rawValue)")
+                .accessibilityIdentifier("shelf.order")
+                .accessibilityLabel("书架排序，\(order.label)")
+                .disabled(model.user == nil)
                 Rectangle().fill(OrnaStyle.line).frame(width: 1, height: 15)
                 Button { showGrid = !grid } label: {
                     Image(systemName: grid ? "list.bullet" : "square.grid.2x2")
@@ -276,6 +300,7 @@ struct ShelfView: View {
                         .contentShape(Rectangle())
                 }
                 .padding(.trailing, -10)
+                .accessibilityIdentifier("shelf.layout")
                 .accessibilityLabel(grid ? "切换为列表" : "切换为网格")
             }
         }
@@ -291,12 +316,12 @@ struct ShelfView: View {
         return LazyVGrid(columns: tracks, spacing: grid ? (wide ? 34 : 23) : 0) {
             ForEach(visible) { book in
                 Button { select(book) } label: {
-                    ShelfTile(model: model, book: book, grid: grid, wide: wide, opening: model.openingID == book.id)
+                    ShelfTile(model: model, book: book, grid: grid, wide: wide, opening: model.openingID == book.id || pendingSelection?.id == book.id)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("\(book.title)，\(book.shelfCredit)，\(book.pageDescription)")
                 .accessibilityHint(book.unavailableReason ?? book.readAction)
-                .disabled(model.openingID != nil || model.busy)
+                .disabled(model.openingID != nil || (model.user == nil && model.startupPreview == nil && book.sources.isEmpty))
             }
         }
         .padding(.top, grid ? (wide ? 20 : 13) : 0)
@@ -304,8 +329,22 @@ struct ShelfView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if model.busy && term.isEmpty {
-            ProgressView("正在同步书架…").frame(minHeight: 320)
+        if model.user == nil && model.startupPreview == nil && term.isEmpty {
+            VStack(spacing: 18) {
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack(spacing: 16) {
+                        RoundedRectangle(cornerRadius: 5).frame(width: 56, height: 84)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Capsule().frame(maxWidth: 190, maxHeight: 13)
+                            Capsule().frame(maxWidth: 116, maxHeight: 9)
+                        }
+                        Spacer()
+                    }
+                }
+            }
+            .foregroundStyle(OrnaStyle.line)
+            .padding(.vertical, 16)
+            .accessibilityHidden(true)
         } else {
             VStack(spacing: 13) {
                 Image(systemName: term.isEmpty ? "books.vertical" : "magnifyingglass")
@@ -327,6 +366,12 @@ struct ShelfView: View {
 
     private func select(_ book: Book) {
         searchFocused = false
+        if model.busy && (model.user != nil || model.startupPreview != nil) {
+            // A tap during refresh follows the same record once the live list arrives.
+            pendingSelection = pendingSelection?.id == book.id ? nil : book
+            return
+        }
+        pendingSelection = nil
         if book.isWeb {
             guard !privacyLocked, let url = book.webURL else {
                 model.errorMessage = "网页链接不可用。"
