@@ -18,6 +18,7 @@ import Foundation
     var shelfScope: String?
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
+    var duringCover: (() async -> Void)?
     var activityRequests: [ReadingOutbox.Batch] = []
     var readingMarks: [ReadingOutbox.Mark] = []
     var markErrors: [String: String] = [:]
@@ -170,6 +171,9 @@ import Foundation
     func revoke(_ refresh: String) async { server.revoked.append(refresh) }
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         server.coverReads += 1
+        let callback = server.duringCover
+        server.duringCover = nil
+        await callback?()
         return Data("fixture".utf8)
     }
     func pdf(_ source: Book.Source, book: Book, session: Credential, cached: PDFCandidate?,

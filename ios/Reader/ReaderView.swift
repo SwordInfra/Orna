@@ -20,6 +20,7 @@ struct ReaderView: UIViewRepresentable {
     var onPainted: () -> Void = {}
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
+    var cachedThumbnail: () async -> Data? = { nil }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
@@ -200,6 +201,10 @@ struct ReaderView: UIViewRepresentable {
                       !name.isEmpty, name.count <= 200 else { return (nil, "invalid author") }
                 receivedAuthor = true
                 reader.onMetadata(name, total)
+            case "cachedThumbnail":
+                guard total > 0, !failed, let data = await reader.cachedThumbnail(),
+                      !closed, data.count <= CoverCache.maxJPEG else { return (nil, nil) }
+                return (data.base64EncodedString(), nil)
             case "thumbnail":
                 guard reader.needsThumbnail, total > 0, !receivedThumbnail,
                       let encoded = body["jpeg"] as? String,

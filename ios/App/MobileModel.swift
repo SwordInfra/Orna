@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if os(iOS)
+import ImageIO
+#endif
 
 struct ReadingDocument: Identifiable {
     let copy: PDFCopy
@@ -93,7 +96,42 @@ final class MobileModel: ObservableObject {
     private var readerPageCount: Int?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
-    private var covers = NSCache<NSString, UIImage>()
+    private final class Artwork {
+        let image: UIImage
+        let jpeg: Data
+
+        init?(_ jpeg: Data) {
+            guard let image = UIImage(data: jpeg) else { return nil }
+            self.image = image
+            self.jpeg = jpeg
+        }
+
+        // Normalize a remote image just once. Locally generated covers are
+        // already bounded JPEGs validated by the Reader bridge.
+        static func remote(_ data: Data) async -> Artwork? {
+            #if os(iOS)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, width > 0,
+                  let height = info[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
+            let scale = min(1, 256 / Double(width), 384 / Double(height))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(width, height)) * scale))
+            ]
+            guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let jpeg = UIImage(cgImage: bitmap).jpegData(compressionQuality: 0.82),
+                  jpeg.count <= CoverCache.maxJPEG else { return nil }
+            return Artwork(jpeg)
+            #else
+            return Artwork(data)
+            #endif
+        }
+    }
+    private let coverCache = CoverCache()
+    private let covers = NSCache<NSData, Artwork>()
+    private var coverLoads = [CoverCache.Key: Task<Artwork?, Never>]()
     private var activeID: String? { session?.credential.deviceId }
     private let clock: () -> Date
     private var now: Int { Int(clock().timeIntervalSince1970 * 1000) }
@@ -172,6 +210,7 @@ final class MobileModel: ObservableObject {
                 session = try Vault.load()
                 if session == nil {
                     pdfCache.clear()
+                    coverCache.clear()
                     #if os(iOS)
                     ShareAccess.clear()
                     #endif
@@ -246,6 +285,7 @@ final class MobileModel: ObservableObject {
         ShareAccess.clear()
         #endif
         pdfCache.clear()
+        coverCache.clear()
         epoch = UUID()
         expiry?.cancel()
         ticker?.cancel()
@@ -270,7 +310,7 @@ final class MobileModel: ObservableObject {
         if !keepingSession { session = nil }
         hasSavedSession = session != nil
         service = MobileService()
-        covers.removeAllObjects()
+        resetArtwork()
         user = nil
         plan = ""
         access = nil
@@ -425,7 +465,7 @@ final class MobileModel: ObservableObject {
         accessVersion = UUID()
         checkpoint = nil
         previewVersions.removeAll()
-        covers.removeAllObjects()
+        resetArtwork()
         initialPreview = []
         plan = incoming.plan
         lastCatalog = .distantPast
@@ -458,8 +498,15 @@ final class MobileModel: ObservableObject {
     private func installCatalog(_ results: [String: Book]) throws {
         guard var saved = session else { throw CancellationError() }
         let previous = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
-        confirmed = results.mapValues(mergingProgress)
+        let next = results.mapValues(mergingProgress)
+        for (id, old) in confirmed where next[id]?.row != old.row || next[id]?.sources != old.sources {
+            if next[id].flatMap({ CoverCache.Key($0, saved.credential) }) != CoverCache.Key(old, saved.credential) {
+                discardCover(old, removeFile: false)
+            }
+        }
+        confirmed = next
         pdfCache.retain(confirmed, auth: saved.credential)
+        coverCache.retain(confirmed, auth: saved.credential)
         saved.reconcile(confirmed)
         session = saved
         books = confirmed.values.map {
@@ -609,22 +656,56 @@ final class MobileModel: ObservableObject {
         } catch { fail(error, generation) }
     }
 
-    private func coverKey(_ book: Book) -> NSString {
-        let media = book.hasCover ? "cover/" + (book.row.coverVersion ?? "") : "local/" + (book.row.fileVersion ?? "")
-        return "\(activeID ?? "")/\(book.id)/\(book.createdAt)/\(media)" as NSString
+    private func resetArtwork() {
+        for task in coverLoads.values { task.cancel() }
+        coverLoads.removeAll()
+        covers.removeAllObjects()
+    }
+
+    private func discardCover(_ book: Book, removeFile: Bool = true) {
+        if let auth = session?.credential, let key = CoverCache.Key(book, auth) {
+            covers.removeObject(forKey: key.digest as NSData)
+            coverLoads.removeValue(forKey: key)?.cancel()
+        }
+        previewVersions.removeValue(forKey: book.id)
+        if removeFile { coverCache.remove(book.id) }
+    }
+
+    func coverKey(_ book: Book) -> CoverCache.Key? {
+        guard let auth = session?.credential, startupPreview == nil,
+              let current = confirmed[book.id] ?? initialPreview.first(where: { $0.id == book.id }),
+              current.canResume(book), let key = CoverCache.Key(current, auth),
+              key == CoverCache.Key(book, auth) else { return nil }
+        return key
+    }
+
+    private func remember(_ artwork: Artwork, key: CoverCache.Key) {
+        let bitmap = artwork.image.cgImage
+        let pixels = (bitmap?.bytesPerRow ?? 0) * (bitmap?.height ?? 0)
+        covers.setObject(artwork, forKey: key.digest as NSData, cost: pixels + artwork.jpeg.count)
     }
 
     func needsThumbnail(_ book: Book) -> Bool {
-        activeID != nil && !book.hasCover && !book.sources.isEmpty && covers.object(forKey: coverKey(book)) == nil
+        guard !book.hasCover, let key = coverKey(book) else { return false }
+        return covers.object(forKey: key.digest as NSData) == nil
+    }
+
+    func cachedThumbnail(file: URL) async -> Data? {
+        guard let active = document, active.file == file, foreground, !shielded,
+              let image = await artwork(active.book), document?.file == file, foreground, !shielded,
+              confirmed[active.book.id]?.sources.contains(active.source) == true else { return nil }
+        return image.jpeg
     }
 
     func thumbnail(_ data: Data, file: URL) {
-        guard let document, document.file == file, needsThumbnail(document.book),
-              let current = confirmed[document.book.id], current.canResume(document.book),
-              current.sources.contains(document.source), coverKey(current) == coverKey(document.book),
-              let image = UIImage(data: data) else { return }
-        covers.setObject(image, forKey: coverKey(current), cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
-        previewVersions[current.id] = UUID()
+        guard let document, document.file == file, foreground, !shielded,
+              !document.book.hasCover, let key = coverKey(document.book),
+              confirmed[document.book.id]?.sources.contains(document.source) == true,
+              covers.object(forKey: key.digest as NSData) == nil,
+              (1...CoverCache.maxJPEG).contains(data.count), let image = Artwork(data) else { return }
+        remember(image, key: key)
+        coverCache.save(data, for: key)
+        previewVersions[document.book.id] = UUID()
     }
 
     func readerFailure(_ kind: Book.SourceFailure.Kind, file: URL) {
@@ -634,30 +715,45 @@ final class MobileModel: ObservableObject {
         books[index].sourceFailure = .init(source: document.source, kind: kind)
     }
 
-    private func canShowCover(_ book: Book) -> Bool {
-        let current = confirmed[book.id] ?? initialPreview.first(where: { $0.id == book.id })
-        guard let current, current.canResume(book), !book.sources.isEmpty else { return false }
-        return coverKey(current) == coverKey(book)
+    func cover(_ book: Book) async -> UIImage? {
+        await artwork(book)?.image
     }
 
-    func cover(_ book: Book) async -> UIImage? {
-        guard session != nil, canShowCover(book) else { return nil }
-        let generation = epoch
-        let version = accessVersion
-        let key = coverKey(book)
-        if let image = covers.object(forKey: key) { return image }
+    private func artwork(_ book: Book) async -> Artwork? {
+        guard !Task.isCancelled, let key = coverKey(book) else { return nil }
+        if let hit = covers.object(forKey: key.digest as NSData) { return hit }
+        // Recent books, category stacks and the Reader may all request the
+        // same image. A disappearing tile must not cancel other consumers.
+        let generation = epoch, version = accessVersion
+        let load = coverLoads[key] ?? Task { await loadArtwork(book, key, generation, version) }
+        coverLoads[key] = load
+        let result = await load.value
+        if coverLoads[key] == load { coverLoads[key] = nil }
+        guard generation == epoch, version == accessVersion, !Task.isCancelled,
+              !load.isCancelled, coverKey(book) == key else { return nil }
+        return result
+    }
+
+    private func loadArtwork(_ book: Book, _ key: CoverCache.Key, _ generation: UUID, _ version: UUID) async -> Artwork? {
+        let saved = await coverCache.read(key)
+        guard generation == epoch, version == accessVersion, !Task.isCancelled, coverKey(book) == key else { return nil }
+        if let saved, let hit = Artwork(saved) {
+            remember(hit, key: key)
+            return hit
+        }
         guard book.hasCover else { return nil }
         do {
             let data = try await authorized(generation) { auth in
-                guard accessVersion == version, canShowCover(book) else { throw CancellationError() }
+                guard accessVersion == version, coverKey(book) == key else { throw CancellationError() }
                 return try await service.cover(book, auth)
             }
-            guard epoch == generation, accessVersion == version, canShowCover(book),
-                  !Task.isCancelled, let image = UIImage(data: data) else { return nil }
-            covers.setObject(image, forKey: key, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
+            guard !Task.isCancelled, let image = await Artwork.remote(data), generation == epoch,
+                  version == accessVersion, !Task.isCancelled, coverKey(book) == key else { return nil }
+            remember(image, key: key)
+            coverCache.save(image.jpeg, for: key)
             return image
         } catch {
-            fail(error, generation, quiet: true)
+            if version == accessVersion && !Task.isCancelled { fail(error, generation, quiet: true) }
             return nil
         }
     }
@@ -709,6 +805,7 @@ final class MobileModel: ObservableObject {
         else { throw ServiceError("record_unavailable") }
         guard let latest = page.books.first(where: { $0.id == book.id && $0.createdAt == book.createdAt }) else {
             pdfCache.invalidate(book)
+            discardCover(book)
             books.remove(at: i)
             confirmed.removeValue(forKey: book.id)
             session?.discard(book.id)
@@ -717,6 +814,8 @@ final class MobileModel: ObservableObject {
         }
         let accepted = mergingProgress(latest)
         pdfCache.invalidate(accepted, auth: session?.credential)
+        if let old = confirmed[book.id], let auth = session?.credential,
+           CoverCache.Key(old, auth) != CoverCache.Key(accepted, auth) { discardCover(old) }
         confirmed[book.id] = accepted
         session?.reconsiderFailure(for: accepted)
         if accepted.sources.isEmpty || session?.pending.entries[book.id]?.createdAt != accepted.createdAt {
@@ -794,7 +893,7 @@ final class MobileModel: ObservableObject {
                     document = ReadingDocument(copy: copy, book: books[index], source: source, startedAt: startedAt)
                     return
                 } catch let error as ServiceError where error.blocked || error.error == "record_unavailable" {
-                    if generation == epoch { pdfCache.invalidate(book) }
+                    if generation == epoch { pdfCache.invalidate(book); discardCover(book) }
                     throw error
                 } catch is CancellationError {
                     return
@@ -1087,6 +1186,7 @@ final class MobileModel: ObservableObject {
                                                 "pdf_missing"].contains(code) {
                         guard let book = confirmed[change.key], book.createdAt == change.createdAt else { continue }
                         pdfCache.invalidate(book)
+                        discardCover(book)
                         session?.discard(change.key)
                         if document?.book.id == change.key { closeDocument() }
                         if code == "record_unavailable" {
@@ -1217,6 +1317,7 @@ final class MobileModel: ObservableObject {
                     if latest?.sources.contains(active.source) != true ||
                         latest?.row.fileVersion != active.book.row.fileVersion {
                         pdfCache.invalidate(active.book)
+                        discardCover(active.book)
                         closeDocument()
                         await refresh()
                         return

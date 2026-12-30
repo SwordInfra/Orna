@@ -235,6 +235,8 @@ import Foundation
         try await restoreBoundaries()
         await sourceErrors()
         await covers()
+        try await persistentCovers()
+        try await coverCacheLimits()
         await retryAfterUnlock()
         await onlineDownload()
         await cancelledDownload()

@@ -40,6 +40,7 @@ struct OrnaApp: App {
                                    onPainted: { model.readerPainted(file: document.file) },
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
+                                   cachedThumbnail: { await model.cachedThumbnail(file: document.file) },
                                    timing: document.timing)
                             .id(document.file)
                     }
