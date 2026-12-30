@@ -9,12 +9,12 @@ import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
 // A self-contained fixture with an internal outline and one searchable page.
-function fixture({paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
+function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
       `<< /Type /Pages /Kids [3 0 R 4 0 R ${'4 0 R '.repeat(extraPages)}${broken?99:5} 0 R] /Count ${3+extraPages} >>`,
-    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(tall?'400 1700':wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
+    ...[7,8,9].map(ref => '<< /Type /Page /Rotate '+rotation+' /Parent 2 0 R /MediaBox [0 0 '+(tall?'400 1700':wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...['Start','River','End'].map(label => {
       const drawing=heavy&&label==='River'?'50 30 30 20 re f '.repeat(30000):'';
@@ -46,7 +46,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   const html=await readFile(join(dir,'index.html'),'utf8');
   const js=await readFile(join(dir,'reader.js'),'utf8');
   assert.match(html,/Content-Security-Policy/);
-  assert.doesNotMatch(html,/chat-panel|selection-translate|https?:\/\//);
+  assert.doesNotMatch(html,/chat-panel|selection-highlight|highlight-remove|https?:\/\//);
+  assert.match(html,/id="selection-translate"/);
+  assert.match(html,/id="marks-list"/);
   assert.doesNotMatch(js,/chrome\.runtime|chrome\.storage|chrome\.tabs/);
   assert.match(js,/installReaderView/);
   assert.match(js,/openReaderDocument/);
@@ -87,6 +89,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         window.events.push(m);
         if(m.type==='painted')window.onPaint?.();
         if(m.type==='annotations')return window.onAnnotations?.(m);
+        if(m.type==='translate')return window.onTranslate?.(m);
         if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
@@ -150,6 +153,163 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal((await messages('annotations')).length,1);
     assert.equal((await messages('close')).length,1);
     assert.deepEqual(await messages('failure'),[]);
+  });
+
+  function sampleMarks(){
+    window.onAnnotations=()=>JSON.stringify({version:3,fingerprint:'a'.repeat(64),items:[
+      {id:'f2e35e70-1821-4861-9ee1-5213f08d6913',color:2,rects:[[3,40,697,84,719]]},
+      {id:'46747646-45b2-4fe6-b014-67e3bac95619',color:0,rects:[[2,40,697,98,719]]}
+    ]});
+  }
+
+  for(const tablet of [false,true]){
+    await t.test('synced highlights and layout changes on '+(tablet?'iPad':'iPhone'),async t=>{
+      const {page,messages}=await open(t,{script:sampleMarks});
+      if(tablet)await page.setViewportSize({width:1194,height:834});
+      const mark='.pdf-page[data-page="2"] .highlight-rect[data-color="0"]';
+      await page.waitForSelector(mark);
+      assert.equal(await page.locator(mark).evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      await page.tap('#marks-toggle');
+      await page.waitForFunction(()=>document.querySelector('.mark-row span')?.textContent==='River');
+      assert.equal(await page.locator('#marks-count').textContent(),'共 2 处');
+      assert.equal(await page.locator('.mark-row[aria-current=true]').getAttribute('data-page'),'2');
+      assert.equal(await page.isVisible('#reading-veil'),!tablet);
+      const sheet=await page.locator('#marks-panel').boundingBox();
+      const reader=await page.locator('#scroller').boundingBox();
+      if(tablet)assert.ok(reader.x+reader.width<=sheet.x+1);
+      else assert.ok(sheet.y>0&&sheet.width===393);
+      assert.deepEqual(await messages('page'),[]);
+      await page.tap('.mark-row[data-page="3"]');
+      await page.waitForSelector('.pdf-page[data-page="3"] .highlight-rect[data-color="2"]');
+      assert.equal(await page.isVisible('#marks-panel'),tablet);
+      if(tablet){
+        await page.waitForSelector('.mark-row[data-page="3"][aria-current=true]');
+        await page.setViewportSize({width:390,height:844});
+        await page.tap('#reading-veil',{position:{x:30,y:30}});
+        await page.waitForSelector('#marks-panel',{state:'hidden'});
+      }
+      await page.waitForFunction(()=>document.getElementById('page-number').value==='3');
+      assert.equal((await messages('annotations')).length,1);
+      assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+      assert.deepEqual(await messages('translate'),[]);
+    });
+  }
+
+  await t.test('text and highlight share the canvas coordinates after phone fit and PDF rotation',async t=>{
+    for(const rotation of [0,90,180,270]){
+      const {page}=await open(t,{pdf:fixture({rotation}),script:sampleMarks});
+      const slot='.pdf-page[data-page="2"] ';
+      await page.waitForSelector(slot+'.highlight-rect');
+      await page.waitForSelector(slot+'.textLayer span');
+      const box=name=>page.locator(slot+name).first().boundingBox();
+      const canvas=await box('canvas'),text=await box('.textLayer');
+      for(const key of ['x','y','width','height']){
+        assert.ok(Math.abs(canvas[key]-text[key])<1,rotation+'° '+key);
+      }
+      const mark=await box('.highlight-rect'),word=await box('.textLayer span');
+      const cx=word.x+word.width/2,cy=word.y+word.height/2;
+      assert.ok(cx>mark.x&&cx<mark.x+mark.width&&cy>mark.y&&cy<mark.y+mark.height,rotation+'° word');
+    }
+  });
+
+  async function selectRiver(page){
+    await page.waitForSelector('.pdf-page[data-page="2"] .textLayer span');
+    await page.evaluate(()=>{
+      const range=new Range();
+      range.selectNodeContents(document.querySelector('.pdf-page[data-page="2"] .textLayer span'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForSelector('#selection-toolbar');
+  }
+  async function waitForPassage(page){
+    await page.waitForFunction(()=>{
+      const ranges=CSS.highlights?.get('orna-translation');
+      return (ranges&&[...ranges].some(range=>range.toString()==='River'&&range.startContainer.isConnected))||
+        document.querySelector('.pdf-page[data-page="2"] .translation-mark');
+    });
+  }
+  await t.test('copy is local and a missing model has an explicit settings action',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+      window.onTranslate=()=>({ok:false,error:'translation_not_configured'});
+    }});
+    await page.setViewportSize({width:320,height:568});
+    await page.tap('#palette-toggle');
+    await page.tap('button[data-palette=night]');
+    await selectRiver(page);
+    await page.tap('#selection-copy');
+    await page.waitForFunction(()=>window.copied==='River');
+    await page.waitForSelector('#selection-toolbar',{state:'hidden'});
+    assert.deepEqual(await messages('translate'),[]);
+    await selectRiver(page);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=error]');
+    assert.equal(await page.locator('html').getAttribute('data-palette'),'night');
+    assert.equal(await page.isVisible('#translation-copy'),false);
+    assert.deepEqual(await messages('translationSettings'),[]);
+    await page.tap('#translation-settings');
+    assert.deepEqual(await messages('translationSettings'),[{type:'translationSettings'}]);
+    await page.tap('#translation-close');
+    await page.tap('#marks-toggle');
+    await page.waitForSelector('.marks-empty');
+    assert.equal(await page.locator('#marks-status').textContent(),'高亮暂不可用');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#marks-panel'),false);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('translate only on tap, change language explicitly, copy and locate the original',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+      window.onTranslate=({target})=>({ok:true,text:target==='ja'?'川':'河流'});
+    }});
+    await selectRiver(page);
+    assert.deepEqual(await messages('translate'),[]);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=ready]');
+    assert.ok(await page.isVisible('#reading-veil'));
+    assert.equal(await page.locator('#translation-source').textContent(),'River');
+    assert.equal(await page.locator('#translation-page').textContent(),'原文 · 第 2 页');
+    assert.equal(await page.locator('#translation-result').textContent(),'河流');
+    assert.deepEqual(await messages('translate'),[{type:'translate',text:'River',target:'zh-CN',requestId:1}]);
+    await page.selectOption('#translation-target','ja');
+    assert.equal((await messages('translate')).length,1);
+    assert.equal(await page.isVisible('#translation-copy'),false);
+    await page.tap('#translation-run');
+    await page.waitForFunction(()=>document.getElementById('translation-result').textContent==='川');
+    assert.equal((await messages('translate')).at(-1).target,'ja');
+    await page.tap('#translation-copy');
+    await page.waitForFunction(()=>window.copied==='川');
+    await page.tap('#translation-locate');
+    await page.waitForSelector('#translation-panel',{state:'hidden'});
+    await waitForPassage(page);
+    assert.deepEqual(await messages('page'),[]);
+  });
+
+  await t.test('iPad sidebar survives reflow, closing cancels the request and discards its late reply',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      window.onTranslate=()=>new Promise(resolve=>{window.finishTranslation=resolve;});
+    }});
+    await page.setViewportSize({width:1024,height:768});
+    await selectRiver(page);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=loading]');
+    const sheet=await page.locator('#translation-panel').boundingBox();
+    const reader=await page.locator('#scroller').boundingBox();
+    assert.ok(reader.x+reader.width<=sheet.x+1);
+    assert.equal(await page.isVisible('#reading-veil'),false);
+    await page.setViewportSize({width:800,height:1000});
+    await waitForPassage(page);
+    await page.tap('#translation-close');
+    await page.waitForFunction(()=>events.some(m=>m.type==='cancelTranslation'));
+    await page.evaluate(()=>window.finishTranslation({ok:true,text:'LATE'}));
+    assert.equal(await page.locator('#translation-source').textContent(),'');
+    assert.equal(await page.locator('#translation-result').textContent(),'');
+    assert.equal(await page.evaluate(()=>CSS.highlights?.has('orna-translation')||!!document.querySelector('.translation-mark')),false);
+    assert.deepEqual(await messages('cancelTranslation'),[{type:'cancelTranslation',requestId:1}]);
+    assert.deepEqual(await messages('page'),[]);
+    await selectRiver(page);
+    assert.equal((await messages('translate')).length,1);
   });
 
   await t.test('closing during a read never starts the parser or retains a worker URL',async t=>{

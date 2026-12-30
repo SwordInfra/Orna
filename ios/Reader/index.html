@@ -14,6 +14,7 @@
   <div id="toolbar-left" class="toolbar-section">
     <button id="back" aria-label="返回"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span id="back-label">书架</span></button>
     <button id="outline-toggle" aria-label="目录" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16M5 8h1m-1 3h1"/></svg></button>
+    <button id="marks-toggle" aria-controls="marks-panel" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 9-9 4 4-9 9-4-4Zm0 0-4 5 3 3 5-4M6 17l-3 3h4l1-1M13 21h8"/></svg><span>高亮</span></button>
   </div>
   <h1 id="reader-title"></h1>
   <div id="toolbar-right" class="toolbar-section">
@@ -43,6 +44,49 @@
   <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
 </footer>
 <button id="veil" aria-label="关闭"></button>
+<div id="selection-toolbar" class="selection-surface" role="toolbar" aria-label="划词工具栏" hidden>
+  <button id="selection-copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span id="selection-copy-label">复制</span></button>
+  <span class="selection-divider"></span>
+  <button id="selection-translate" aria-controls="translation-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12M9 3v2M5 5c0 5 4 8 8 10M13 5c0 5-4 8-10 11m10 4 4-10 4 10m-6-4h4"/></svg>翻译</button>
+</div>
+<button id="reading-veil" aria-label="关闭"></button>
+<section id="translation-panel" class="reading-sheet" role="dialog" aria-labelledby="translation-title" hidden>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12M9 3v2M5 5c0 5 4 8 8 10M13 5c0 5-4 8-10 11m10 4 4-10 4 10m-6-4h4"/></svg>
+    <h2 id="translation-title">翻译</h2>
+    <div class="language-pair">
+      <span id="translation-from"></span>
+      <label><select id="translation-target" aria-label="目标语言"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option><option value="ja">日本語</option></select>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </label>
+    </div>
+    <button id="translation-close" class="sheet-close" aria-label="关闭">×</button>
+  </header>
+  <div class="translation-body">
+    <small id="translation-page"></small>
+    <p id="translation-source" dir="auto"></p>
+    <small id="result-label">译文</small>
+    <div id="translation-result" dir="auto" role="status" aria-live="polite"></div>
+    <button id="translation-settings" hidden>配置 AI 模型</button>
+  </div>
+  <div class="sheet-actions">
+    <button id="translation-locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/></svg><span>定位原文</span></button>
+    <button id="translation-run" hidden>翻译</button>
+    <button id="translation-copy" hidden>复制译文</button>
+  </div>
+</section>
+<section id="marks-panel" class="reading-sheet" role="dialog" aria-labelledby="marks-title" hidden>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 9-9 4 4-9 9-4-4Zm0 0-4 5 3 3 5-4M6 17l-3 3h4l1-1M13 21h8"/></svg>
+    <h2 id="marks-title">书中高亮</h2><small id="marks-mode">只读</small>
+    <button id="marks-close" class="sheet-close" aria-label="关闭">×</button>
+  </header>
+  <div class="mark-summary" role="status">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19h11a4.5 4.5 0 0 0 .5-9A7 7 0 0 0 5 9a5 5 0 0 0 2 10Z"/></svg>
+    <span id="marks-status"></span><span id="marks-count"></span>
+  </div>
+  <div id="marks-list"></div>
+</section>
 <div id="palette-panel" class="reader-panel" role="dialog" aria-label="阅读配色" hidden>
   <div class="panel-heading"><strong>阅读配色</strong><button id="palette-close" class="panel-close" aria-label="关闭">×</button></div>
   <div id="palette-grid"></div>

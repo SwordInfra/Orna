@@ -217,7 +217,7 @@ final class ReaderIntegrationTests: XCTestCase {
         // must be rejected before the document's translation callback.
         let denied = try await web.callAsyncJavaScript("""
             return await window.webkit.messageHandlers.reader.postMessage({
-              type:'translate', text:'fixture', target:'en', url:'https://invalid.test/'
+              type:'translate', text:'fixture', target:'en', requestId:42, url:'https://invalid.test/'
             })
             """, arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual((denied as? [String: Any])?["ok"] as? Bool, false)

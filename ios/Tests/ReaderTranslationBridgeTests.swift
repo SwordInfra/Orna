@@ -56,10 +56,11 @@ final class ReaderTranslationBridgeTests: XCTestCase {
                         ? ["type":"translate", "text":"test", "target":"ja", "requestId":2]
                         : ["type":action, "requestId":1]
                     // A new script message runs independently of the job it cancels.
-                    let result = await Task { @MainActor in
-                        await bridge.handle(next, translate: { _, _ in "new" }, settings: {})
+                    let accepted = await Task { @MainActor in
+                        let result = await bridge.handle(next, translate: { _, _ in "new" }, settings: {})
+                        return result["ok"] as? Bool == true
                     }.value
-                    XCTAssertEqual(result["ok"] as? Bool, true)
+                    XCTAssertTrue(accepted)
                 }
                 return "stale"
             }, settings: {})

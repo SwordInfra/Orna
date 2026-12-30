@@ -1,7 +1,8 @@
 import {phoneFit} from './content-fit.mjs';
 import {readerHighlights} from './annotations.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
-import {readerTranslation} from './translation.mjs';
+import {installMobileTranslation,readerTranslation} from './translation.mjs';
+import {installReadingSheets} from './reading-sheets.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
 import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
@@ -15,7 +16,7 @@ const abort=new AbortController();
 const resourceUrl=path=>new URL(path,location.href).href;
 const loading=installReaderLoading(document,t);
 const compact=()=>matchMedia('(max-width: 849px)').matches;
-let view,session,worker,highlights,painted=false,closed=false;
+let view,session,worker,highlights,marks,painted=false,closed=false;
 let intentUntil=0;
 
 function stop(){
@@ -87,7 +88,7 @@ function installTouchControls(total,initial){
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
   });
   document.addEventListener('click',e=>{
-    if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel'))idle();
+    if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel,#marks-toggle,.reading-sheet,#reading-veil,#selection-toolbar'))idle();
   },true);
 
   slider.oninput=()=>{
@@ -223,7 +224,7 @@ async function open(){
     notify('page',{page});
   };
   const cover=()=>coverTask??=renderCover(pdf);
-  highlights=readerHighlights({pdf,byteLength,send,signal:abort.signal});
+  highlights=readerHighlights({pdf,byteLength,send,signal:abort.signal,isActive:n=>view?.isPageActive(n)});
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     ...readerTranslation({send,signal:abort.signal,document}),
@@ -242,7 +243,7 @@ async function open(){
     },
     // The shared view waits two animation frames after the initial canvas.
     // Highlight loading must not delay the text layer or reader controls.
-    onPresented(){void highlights?.presented();},
+    onPresented(){void highlights?.presented()?.then(()=>marks?.refresh());},
     onFirstPaint(){
       painted=true;
       loading.complete();
@@ -266,6 +267,9 @@ async function open(){
       node.append(message);
     },
   });
+  const controls={document,signal:abort.signal,locale:getLocale(),view};
+  installMobileTranslation(controls);
+  marks=installReadingSheets({...controls,highlights});
   await view.ready;
   if(!closed)installTouchControls(count,initial);
 }

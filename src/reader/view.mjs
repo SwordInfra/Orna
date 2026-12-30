@@ -196,9 +196,16 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       state.viewport=viewport;
       marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
-      // Selection/search overlay follows the identical rounded canvas mapping.
-      state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+')';
       const layer=state.layer=new TextLayer({textContentSource:page.streamTextContent(),container:state.text,viewport});
+      // PDF.js positions spans as percentages of the unrotated viewport.
+      // Its default style depends on viewer-only CSS rounding variables.
+      // Size the layer explicitly before scaling a measured phone canvas.
+      const rotation=viewport.rotation||0,swap=rotation===90||rotation===270;
+      state.text.style.width=(swap?viewport.height:viewport.width)+'px';
+      state.text.style.height=(swap?viewport.width:viewport.height)+'px';
+      const turn={90:'rotate(90deg) translateY(-100%)',180:'rotate(180deg) translate(-100%,-100%)',
+        270:'rotate(270deg) translateX(-100%)'}[rotation]||'';
+      state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+') '+turn;
       await layer.render();state.done=true;
       if(state.abort.signal.aborted)return;
       search.attach(number);
