@@ -41,7 +41,15 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!bridge||marks||closed)return;
     const tools=await import('./reading-tools.mjs').catch(()=>null);
     if(!tools||closed||marks)return;
-    marks=tools.installHighlightUI({document,scroller,signal:controller.signal,highlights:bridge,hideSelection});
+    observeHighlights(tools.installHighlightUI({document,scroller,signal:controller.signal,highlights:bridge,hideSelection}),controller.signal);
+  }
+  // A read-only client supplies its own decoration without loading editing
+  // controls. Both use the same live viewports and page eviction signals.
+  function observeHighlights(layer,signal){
+    if(marks||closed||signal.aborted)return;
+    marks=layer;
+    marks.pageChanged?.(current);
+    signal.addEventListener('abort',()=>{marks=null;},{once:true});
     for(const [number,state] of active){
       if(state.viewport)marks.attach(number,{node:slots[number-1].node,text:state.text,viewport:state.viewport},state.abort.signal);
     }
@@ -100,7 +108,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     el('zoom-label').textContent=Math.round(slotScale(slots[current-1])/PDF_CSS_SCALE*100)+'%';
     // A deliberate return to the same page can supersede an offline turn.
     // Initial restoration and layout updates leave fromJump false.
-    if(changed||fromJump){observeInitial=false;onPage(number,{fromJump});}
+    if(changed||fromJump){
+      observeInitial=false;
+      onPage(number,{fromJump});
+      marks?.pageChanged?.(number);
+    }
   }
   // Page-relative coordinates survive zoom, rotation, and lazy measurement
   // of preceding pages. Preserve the horizontal center for panned pages.
@@ -247,9 +259,16 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       state.viewport=viewport;
       marks?.attach(number,{node:slot.node,text:state.text,viewport},state.abort.signal);
       state.text.style.setProperty('--total-scale-factor',String(viewport.scale));
-      // Selection/search overlay follows the identical rounded canvas mapping.
-      state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+')';
       const layer=state.layer=new TextLayer({textContentSource:page.streamTextContent(),container:state.text,viewport});
+      // PDF.js positions spans as percentages of the unrotated viewport.
+      // Its default style depends on viewer-only CSS rounding variables.
+      // Size the layer explicitly before scaling a measured phone canvas.
+      const rotation=viewport.rotation||0,swap=rotation===90||rotation===270;
+      state.text.style.width=(swap?viewport.height:viewport.width)+'px';
+      state.text.style.height=(swap?viewport.width:viewport.height)+'px';
+      const turn={90:'rotate(90deg) translateY(-100%)',180:'rotate(180deg) translate(-100%,-100%)',
+        270:'rotate(270deg) translateX(-100%)'}[rotation]||'';
+      state.text.style.transform='scale('+cssWidth/viewport.width+','+cssHeight/viewport.height+') '+turn;
       await layer.render();state.done=true;
       if(state.abort.signal.aborted)return;
       search.attach(number);
@@ -455,7 +474,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function loadOutline(){
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   }
-  return {ready,attachHighlights,setTargetLanguage,zoom,scrub,endScrub,fitWidth:()=>changeFit('width'),close(){
+  return {ready,attachHighlights,observeHighlights,isPageActive:n=>active.has(n),jump,setTargetLanguage,zoom,scrub,endScrub,fitWidth:()=>changeFit('width'),close(){
     closed=true;positions.length=0;back.disabled=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();
     for(const n of [...active.keys()])discard(n);
     pages.replaceChildren();

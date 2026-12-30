@@ -1,9 +1,11 @@
+import {documentIdentity} from './annotation-data.mjs';
+
 // Only the background worker can change stored highlights. Broadcasts carry
 // invalidations, never geometry, document contents or account credentials.
 export const annotationChannel=(accessId,id)=>'orna:annotations:'+accessId+':'+id;
 
 async function documentFingerprint(pdf,byteLength){
-  const identity=new TextEncoder().encode(JSON.stringify([pdf.fingerprints,byteLength]));
+  const identity=new TextEncoder().encode(documentIdentity(pdf,byteLength));
   const hash=await crypto.subtle.digest('SHA-256',identity);
   return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
 }
