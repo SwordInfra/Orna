@@ -33,6 +33,10 @@ private extension MobileService {
     }
 }
 
+enum AccountStep: Equatable {
+    case login, apply, submitted(existingAccount: Bool), register, verify, activate, sync(SyncOffer)
+}
+
 @MainActor
 final class MobileModel: ObservableObject {
     @Published private(set) var user: AccountUser?
@@ -63,6 +67,14 @@ final class MobileModel: ObservableObject {
     @Published private(set) var syncFailure: String?
     @Published var errorMessage: String?
     @Published var accessDenied = false
+    @Published private(set) var accountStep: AccountStep = .login
+    @Published private(set) var accountEmail = ""
+    @Published private(set) var admissionMode: AdmissionMode?
+    // Only used to complete an explicit verification, activation or sync
+    // decision. Never put these credentials in the published UI or Vault.
+    private var accountPassword: String?
+    private var accountDeadline: Date?
+    private var accountExpiry: Task<Void, Never>?
     @Published private(set) var starting = true
     @Published private(set) var shielded = false
     @Published private(set) var reconnectRequired = false
@@ -109,6 +121,9 @@ final class MobileModel: ObservableObject {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    // The unsigned UI test runner has no usable Keychain. Represent a fresh
+    // install explicitly without altering live session recovery or the vault.
+    private let testingAccount = ProcessInfo.processInfo.arguments.contains("-testAccount")
     // A local UI test shelf. No session, credentials, network or saved library.
     private let testingShelf = ProcessInfo.processInfo.arguments.contains {
         $0 == "-testShelf" || $0 == "-testEmptyShelf"
@@ -119,6 +134,11 @@ final class MobileModel: ObservableObject {
         guard !started else { return }
         started = true
         #if DEBUG && targetEnvironment(simulator)
+        if testingAccount {
+            admissionMode = .waitlist
+            starting = false
+            return
+        }
         if testingShelf {
             user = AccountUser(id: "sample", name: "Orna", email: "test@example.invalid")
             func sample(_ key: String, _ title: String, _ page: Int?, _ age: Int, category: String? = nil) -> Book {
@@ -191,7 +211,137 @@ final class MobileModel: ObservableObject {
         await refresh()
     }
 
+    func loadAdmission() async {
+        guard user == nil, !hasSavedSession else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if testingAccount { return }
+        #endif
+        let generation = epoch
+        guard let mode = try? await service.admissionMode(), generation == epoch, user == nil else { return }
+        admissionMode = mode
+        if mode == .open, accountStep == .apply, !busy {
+            showAccount(accountEmail.isEmpty ? .register : .login)
+        }
+    }
+
+    private func clearAccount() {
+        accountExpiry?.cancel()
+        accountExpiry = nil
+        accountPassword = nil
+        accountDeadline = nil
+        accountEmail = ""
+        accountStep = .login
+    }
+
+    func showAccount(_ step: AccountStep) {
+        guard !busy, user == nil else { return }
+        // Only a real service reply may present the remaining steps.
+        guard step == .login || (!hasSavedSession && (step == .apply || step == .register)) else { return }
+        // Carry only the verified address into the application, never its password.
+        let applicant = step == .apply && accountStep == .activate ? accountEmail : ""
+        clearAccount()
+        accessDenied = false
+        errorMessage = nil
+        if step == .apply && admissionMode == .open {
+            accountStep = applicant.isEmpty ? .register : .login
+        } else {
+            accountEmail = applicant
+            accountStep = step
+        }
+    }
+
+    private func rememberAccount(_ email: String, _ password: String, for step: AccountStep) {
+        // Retrying verification must not extend the pending credential's lifetime.
+        if accountDeadline != nil {
+            accountStep = step
+            return
+        }
+        accountEmail = email
+        accountPassword = password
+        accountStep = step
+        accountDeadline = clock().addingTimeInterval(600)
+        accountExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            self?.expireAccount()
+        }
+    }
+
+    private func expireAccount() {
+        guard accountPassword != nil else { return }
+        clearAccount()
+        errorMessage = "为保护账号，请重新登录后继续。"
+    }
+
+    private func accountRequest(_ operation: () async throws -> Void, success: () -> Void) async {
+        guard !busy, user == nil, !hasSavedSession else { return }
+        let generation = epoch, step = accountStep
+        busy = true
+        errorMessage = nil
+        defer { if epoch == generation { busy = false } }
+        do {
+            try await operation()
+            guard epoch == generation, step == accountStep, !Task.isCancelled else { return }
+            success()
+        } catch {
+            guard epoch == generation, step == accountStep, !Task.isCancelled else { return }
+            let issue = error as? ServiceError
+            if issue?.error == "email_unavailable", step == .register { success() }
+            errorMessage = issue?.message ?? "请检查网络连接后重试。"
+        }
+    }
+
+    func apply(email: String, proof: String) async {
+        guard accountStep == .apply else { return }
+        await accountRequest({
+            try await service.apply(email: email, proof: proof)
+        }, success: {
+            let existing = !accountEmail.isEmpty && accountEmail.caseInsensitiveCompare(email) == .orderedSame
+            accountEmail = email
+            accountStep = .submitted(existingAccount: existing)
+        })
+    }
+
+    func register(name: String, email: String, password: String, proof: String) async {
+        guard accountStep == .register else { return }
+        await accountRequest({
+            try await service.register(name: name, email: email, password: password, proof: proof)
+        }, success: { rememberAccount(email, password, for: .verify) })
+    }
+
+    func resendVerification() async {
+        guard accountStep == .verify else { return }
+        await accountRequest({ try await service.resend(email: accountEmail) }, success: {})
+    }
+
+    func activateOrna() async {
+        guard accountStep == .verify || accountStep == .activate else { return }
+        await continueAccount(.activate)
+    }
+
+    func enableCloudSync() async {
+        guard case .sync(let offer) = accountStep else { return }
+        await continueAccount(.enableSync(offer))
+    }
+
+    private var pendingAccountValid: Bool {
+        guard let deadline = accountDeadline else { return false }
+        return clock() < deadline
+    }
+
+    private func continueAccount(_ action: AccessAction) async {
+        guard let password = accountPassword, pendingAccountValid else {
+            expireAccount()
+            return
+        }
+        await signIn(email: accountEmail, password: password, action: action)
+    }
+
     func signIn(email: String, password: String) async {
+        guard accountStep == .login else { return }
+        await signIn(email: email, password: password, action: .login)
+    }
+
+    private func signIn(email: String, password: String, action: AccessAction) async {
         guard !busy, user == nil, !hasSavedSession || session != nil else { return }
         let interrupted = session
         let generation = epoch
@@ -200,10 +350,15 @@ final class MobileModel: ObservableObject {
         errorMessage = nil
         accessDenied = false
         do {
-            let body = ["client_id": Wire.clientId, "grant_type": "password", "email": email, "password": password,
-                        "platform":UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"]
-            let credential: Credential = try await client.call("account/token", body: Wire.encode(body))
+            let platform = UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
+            let credential = try await client.login(email: email, password: password, platform: platform, action: action)
             guard generation == epoch else {
+                await client.revoke(credential.refreshToken)
+                return
+            }
+            if action != .login && !pendingAccountValid {
+                busy = false
+                expireAccount()
                 await client.revoke(credential.refreshToken)
                 return
             }
@@ -226,6 +381,7 @@ final class MobileModel: ObservableObject {
                 lock()
                 Task { await client.revoke(interrupted) }
             }
+            clearAccount()
             session = saved
             hasSavedSession = true
             updateSyncStatus()
@@ -235,12 +391,42 @@ final class MobileModel: ObservableObject {
             guard generation == epoch else { return }
             busy = false
             let issue = error as? ServiceError
+            if action != .login && !pendingAccountValid {
+                expireAccount()
+                return
+            }
+            if interrupted == nil, let issue {
+                switch issue.error {
+                case "email_not_verified":
+                    rememberAccount(email, password, for: .verify)
+                    if action != .login { errorMessage = issue.message }
+                    return
+                case "orna_activation_required":
+                    rememberAccount(email, password, for: .activate)
+                    return
+                case "sync_mode_inactive", "library_consent_required":
+                    if let offer = issue.syncOffer {
+                        rememberAccount(email, password, for: .sync(offer))
+                        return
+                    }
+                case "orna_invitation_required", "orna_invitation_pending":
+                    clearAccount()
+                    accountEmail = email
+                    accountStep = issue.error == "orna_invitation_pending" ? .submitted(existingAccount: true) : .apply
+                case "orna_invitation_expired", "orna_invitation_revoked",
+                     "invalid_credentials", "cloud_sync_not_entitled", "device_limit_reached",
+                     "sync_mode_confirmation_required", "reading_reset_required", "clear_in_progress":
+                    clearAccount()
+                default: break
+                }
+            }
             accessDenied = interrupted == nil && issue?.error == "cloud_sync_not_entitled"
             errorMessage = issue?.message ?? "请检查网络连接后重试。"
         }
     }
 
     private func lock(keepingSession: Bool = false) {
+        clearAccount()
         #if os(iOS)
         publishedShare = nil
         ShareAccess.clear()
@@ -1136,6 +1322,7 @@ final class MobileModel: ObservableObject {
 
     func resume() async {
         foreground = true
+        if let deadline = accountDeadline, clock() >= deadline { expireAccount() }
         // Reuse a live shelf lease while the heartbeat runs. An open document
         // still needs its own record checked before it can reappear.
         if user != nil, document == nil, shelfLeaseValid {

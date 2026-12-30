@@ -3,6 +3,34 @@ import UIKit
 
 final class ShelfInteractionTests: XCTestCase {
     @MainActor
+    func testFirstAccessWithoutSubmittingAnAccount() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testAccount")
+        app.launch()
+        defer { app.terminate() }
+
+        let apply = app.buttons["account.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 15))
+        apply.tap()
+        let login = app.buttons["account.login"]
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["account.email"].exists)
+        XCTAssertFalse(app.secureTextFields["account.password"].exists)
+        let submit = app.buttons["account.primary"]
+        XCTAssertTrue(submit.exists)
+        XCTAssertFalse(submit.isEnabled)
+
+        app.buttons["account.register"].tap()
+        XCTAssertTrue(app.textFields["account.name"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["account.password"].exists)
+        XCTAssertFalse(submit.isEnabled)
+        login.tap()
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["account.name"].exists)
+        XCTAssertTrue(app.secureTextFields["account.password"].exists)
+    }
+
+    @MainActor
     private func openShelf(_ app: XCUIApplication) {
         let all = app.buttons["shelf.all"]
         XCTAssertTrue(all.waitForExistence(timeout: 15))
