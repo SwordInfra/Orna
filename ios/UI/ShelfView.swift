@@ -74,6 +74,7 @@ struct ShelfView: View {
     @State private var status: ReadingStatus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingActivity = false
+    @State private var shelfHeight: CGFloat = 0
     @State private var activityPeriod = Calendar.Component.month
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -104,10 +105,9 @@ struct ShelfView: View {
     }
 
     var body: some View {
-        // Keep the live shelf at its scroll position behind the full-page destination.
+        // Keep the scroll container alive when pushing a full-page destination.
         ZStack {
             shelf
-                .opacity(showingActivity ? 0 : 1)
                 .allowsHitTesting(!showingActivity)
                 .accessibilityHidden(showingActivity)
             if showingActivity {
@@ -133,29 +133,37 @@ struct ShelfView: View {
             let wide = width > 700
             let grid = showGrid ?? wide
             ScrollView {
-                VStack(spacing: 0) {
-                    header(wide: wide, width: width)
-                    if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
-                        ReadingHome(model: model, width: width, height: proxy.size.height,
-                                    pendingID: pendingSelection?.id, select: select, browse: browse,
-                                    activityPeriod: $activityPeriod, openActivity: openActivity)
-                    } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
-                        emptyState
-                        if let activity = model.readingActivity, model.user != nil {
-                            ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize,
-                                             period: $activityPeriod, openDetails: openActivity)
+                // A transparent background can still expose its buttons to
+                // VoiceOver. Preserve only its height and the scroll offset.
+                if showingActivity {
+                    Color.clear.frame(height: shelfHeight).accessibilityHidden(true)
+                } else {
+                    VStack(spacing: 0) {
+                        header(wide: wide, width: width)
+                        if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
+                            ReadingHome(model: model, width: width, height: proxy.size.height,
+                                        pendingID: pendingSelection?.id, select: select, browse: browse,
+                                        activityPeriod: $activityPeriod, openActivity: openActivity)
+                        } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
+                            emptyState
+                            if let activity = model.readingActivity, model.user != nil {
+                                ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize,
+                                                 period: $activityPeriod, openDetails: openActivity)
+                            }
+                        } else {
+                            fullShelf(width: width, wide: wide, grid: grid)
                         }
-                    } else {
-                        fullShelf(width: width, wide: wide, grid: grid)
+                    }
+                    .padding(.horizontal, width * (wide ? 0.052 : 0.053))
+                    .padding(.bottom, 50)
+                    .frame(maxWidth: 1440)
+                    .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if height > 0 { shelfHeight = height }
                     }
                 }
-                .padding(.horizontal, width * (wide ? 0.052 : 0.053))
-                .padding(.bottom, 50)
-                .frame(maxWidth: 1440)
-                .frame(maxWidth: .infinity)
             }
             .id(collection)
-            .accessibilityHidden(showingActivity)
             .refreshable { await refreshIfIdle() }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: wide) { _, newValue in
