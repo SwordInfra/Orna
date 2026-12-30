@@ -93,6 +93,8 @@ extension ModelTests {
                         return
                     }
                     check(model.document?.book.page == 46 && model.busy, "resume from the verified page before pagination ends")
+                    check(model.readingKey == ["reader", book.id, String(book.createdAt)],
+                          "early open uses the verified account and book for appearance settings")
                     if let file = model.document?.file { model.observe(47, file: file) }
                     check(Vault.saved?.pending.entries["book"]?.page == 57 && server.writes.isEmpty,
                           "no reconciliation or upload of unseen rows")

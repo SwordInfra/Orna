@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if os(iOS)
+import ImageIO
+#endif
 
 struct ReadingDocument: Identifiable {
     let copy: PDFCopy
@@ -33,6 +36,10 @@ private extension MobileService {
     }
 }
 
+enum AccountStep: Equatable {
+    case login, apply, submitted(existingAccount: Bool), register, verify, activate, sync(SyncOffer)
+}
+
 @MainActor
 final class MobileModel: ObservableObject {
     @Published private(set) var user: AccountUser?
@@ -54,15 +61,30 @@ final class MobileModel: ObservableObject {
     @Published private(set) var previewVersions = [String: UUID]()
     @Published private(set) var plan = ""
     @Published private(set) var busy = false
-    @Published private(set) var openingID: String?
+    @Published private(set) var openingBook: Book?
+    var openingID: String? { openingBook?.id }
     @Published private(set) var downloadedBytes: Int64 = 0
     @Published private(set) var downloadTotal: Int64?
     @Published private(set) var hasSavedSession = false
     @Published private(set) var document: ReadingDocument?
+    // A verified book can open before the remaining shelf has finished
+    // loading and before the account is exposed by the home screen.
+    var readingKey: [String]? {
+        guard let book = document?.book, let session else { return nil }
+        return [session.credential.user.id, book.id, String(book.createdAt)]
+    }
     @Published private(set) var syncPending = false
     @Published private(set) var syncFailure: String?
     @Published var errorMessage: String?
     @Published var accessDenied = false
+    @Published private(set) var accountStep: AccountStep = .login
+    @Published private(set) var accountEmail = ""
+    @Published private(set) var admissionMode: AdmissionMode?
+    // Only used to complete an explicit verification, activation or sync
+    // decision. Never put these credentials in the published UI or Vault.
+    private var accountPassword: String?
+    private var accountDeadline: Date?
+    private var accountExpiry: Task<Void, Never>?
     @Published private(set) var starting = true
     @Published private(set) var shielded = false
     @Published private(set) var reconnectRequired = false
@@ -91,9 +113,46 @@ final class MobileModel: ObservableObject {
     private var opening: Task<Void, Never>?
     private var openingSource: Book.Source?
     private var readerPageCount: Int?
+    private var annotationRead: Task<String?, Never>?
+    private var translation: Task<String, Error>?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
-    private var covers = NSCache<NSString, UIImage>()
+    private final class Artwork {
+        let image: UIImage
+        let jpeg: Data
+
+        init?(_ jpeg: Data) {
+            guard let image = UIImage(data: jpeg) else { return nil }
+            self.image = image
+            self.jpeg = jpeg
+        }
+
+        // Normalize a remote image just once. Locally generated covers are
+        // already bounded JPEGs validated by the Reader bridge.
+        static func remote(_ data: Data) async -> Artwork? {
+            #if os(iOS)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, width > 0,
+                  let height = info[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
+            let scale = min(1, 256 / Double(width), 384 / Double(height))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(width, height)) * scale))
+            ]
+            guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let jpeg = UIImage(cgImage: bitmap).jpegData(compressionQuality: 0.82),
+                  jpeg.count <= CoverCache.maxJPEG else { return nil }
+            return Artwork(jpeg)
+            #else
+            return Artwork(data)
+            #endif
+        }
+    }
+    private let coverCache = CoverCache()
+    private let covers = NSCache<NSData, Artwork>()
+    private var coverLoads = [CoverCache.Key: Task<Artwork?, Never>]()
     private var activeID: String? { session?.credential.deviceId }
     private let clock: () -> Date
     private var now: Int { Int(clock().timeIntervalSince1970 * 1000) }
@@ -109,6 +168,9 @@ final class MobileModel: ObservableObject {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    // The unsigned UI test runner has no usable Keychain. Represent a fresh
+    // install explicitly without altering live session recovery or the vault.
+    private let testingAccount = ProcessInfo.processInfo.arguments.contains("-testAccount")
     // A local UI test shelf. No session, credentials, network or saved library.
     private let testingShelf = ProcessInfo.processInfo.arguments.contains {
         $0 == "-testShelf" || $0 == "-testEmptyShelf"
@@ -119,6 +181,11 @@ final class MobileModel: ObservableObject {
         guard !started else { return }
         started = true
         #if DEBUG && targetEnvironment(simulator)
+        if testingAccount {
+            admissionMode = .waitlist
+            starting = false
+            return
+        }
         if testingShelf {
             user = AccountUser(id: "sample", name: "Orna", email: "test@example.invalid")
             func sample(_ key: String, _ title: String, _ page: Int?, _ age: Int, category: String? = nil) -> Book {
@@ -172,6 +239,8 @@ final class MobileModel: ObservableObject {
                 session = try Vault.load()
                 if session == nil {
                     pdfCache.clear()
+                    Task { await PDFBlockCache.shared.clear() }
+                    coverCache.clear()
                     #if os(iOS)
                     ShareAccess.clear()
                     #endif
@@ -191,7 +260,137 @@ final class MobileModel: ObservableObject {
         await refresh()
     }
 
+    func loadAdmission() async {
+        guard user == nil, !hasSavedSession else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if testingAccount { return }
+        #endif
+        let generation = epoch
+        guard let mode = try? await service.admissionMode(), generation == epoch, user == nil else { return }
+        admissionMode = mode
+        if mode == .open, accountStep == .apply, !busy {
+            showAccount(accountEmail.isEmpty ? .register : .login)
+        }
+    }
+
+    private func clearAccount() {
+        accountExpiry?.cancel()
+        accountExpiry = nil
+        accountPassword = nil
+        accountDeadline = nil
+        accountEmail = ""
+        accountStep = .login
+    }
+
+    func showAccount(_ step: AccountStep) {
+        guard !busy, user == nil else { return }
+        // Only a real service reply may present the remaining steps.
+        guard step == .login || (!hasSavedSession && (step == .apply || step == .register)) else { return }
+        // Carry only the verified address into the application, never its password.
+        let applicant = step == .apply && accountStep == .activate ? accountEmail : ""
+        clearAccount()
+        accessDenied = false
+        errorMessage = nil
+        if step == .apply && admissionMode == .open {
+            accountStep = applicant.isEmpty ? .register : .login
+        } else {
+            accountEmail = applicant
+            accountStep = step
+        }
+    }
+
+    private func rememberAccount(_ email: String, _ password: String, for step: AccountStep) {
+        // Retrying verification must not extend the pending credential's lifetime.
+        if accountDeadline != nil {
+            accountStep = step
+            return
+        }
+        accountEmail = email
+        accountPassword = password
+        accountStep = step
+        accountDeadline = clock().addingTimeInterval(600)
+        accountExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            self?.expireAccount()
+        }
+    }
+
+    private func expireAccount() {
+        guard accountPassword != nil else { return }
+        clearAccount()
+        errorMessage = "为保护账号，请重新登录后继续。"
+    }
+
+    private func accountRequest(_ operation: () async throws -> Void, success: () -> Void) async {
+        guard !busy, user == nil, !hasSavedSession else { return }
+        let generation = epoch, step = accountStep
+        busy = true
+        errorMessage = nil
+        defer { if epoch == generation { busy = false } }
+        do {
+            try await operation()
+            guard epoch == generation, step == accountStep, !Task.isCancelled else { return }
+            success()
+        } catch {
+            guard epoch == generation, step == accountStep, !Task.isCancelled else { return }
+            let issue = error as? ServiceError
+            if issue?.error == "email_unavailable", step == .register { success() }
+            errorMessage = issue?.message ?? "请检查网络连接后重试。"
+        }
+    }
+
+    func apply(email: String, proof: String) async {
+        guard accountStep == .apply else { return }
+        await accountRequest({
+            try await service.apply(email: email, proof: proof)
+        }, success: {
+            let existing = !accountEmail.isEmpty && accountEmail.caseInsensitiveCompare(email) == .orderedSame
+            accountEmail = email
+            accountStep = .submitted(existingAccount: existing)
+        })
+    }
+
+    func register(name: String, email: String, password: String, proof: String) async {
+        guard accountStep == .register else { return }
+        await accountRequest({
+            try await service.register(name: name, email: email, password: password, proof: proof)
+        }, success: { rememberAccount(email, password, for: .verify) })
+    }
+
+    func resendVerification() async {
+        guard accountStep == .verify else { return }
+        await accountRequest({ try await service.resend(email: accountEmail) }, success: {})
+    }
+
+    func activateOrna() async {
+        guard accountStep == .verify || accountStep == .activate else { return }
+        await continueAccount(.activate)
+    }
+
+    func enableCloudSync() async {
+        guard case .sync(let offer) = accountStep else { return }
+        await continueAccount(.enableSync(offer))
+    }
+
+    private var pendingAccountValid: Bool {
+        guard let deadline = accountDeadline else { return false }
+        return clock() < deadline
+    }
+
+    private func continueAccount(_ action: AccessAction) async {
+        guard let password = accountPassword, pendingAccountValid else {
+            expireAccount()
+            return
+        }
+        await signIn(email: accountEmail, password: password, action: action)
+    }
+
     func signIn(email: String, password: String) async {
+        guard accountStep == .login else { return }
+        await signIn(email: email, password: password, action: .login)
+    }
+
+    private func signIn(email: String, password: String, action: AccessAction) async {
         guard !busy, user == nil, !hasSavedSession || session != nil else { return }
         let interrupted = session
         let generation = epoch
@@ -200,10 +399,15 @@ final class MobileModel: ObservableObject {
         errorMessage = nil
         accessDenied = false
         do {
-            let body = ["client_id": Wire.clientId, "grant_type": "password", "email": email, "password": password,
-                        "platform":UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"]
-            let credential: Credential = try await client.call("account/token", body: Wire.encode(body))
+            let platform = UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
+            let credential = try await client.login(email: email, password: password, platform: platform, action: action)
             guard generation == epoch else {
+                await client.revoke(credential.refreshToken)
+                return
+            }
+            if action != .login && !pendingAccountValid {
+                busy = false
+                expireAccount()
                 await client.revoke(credential.refreshToken)
                 return
             }
@@ -226,6 +430,7 @@ final class MobileModel: ObservableObject {
                 lock()
                 Task { await client.revoke(interrupted) }
             }
+            clearAccount()
             session = saved
             hasSavedSession = true
             updateSyncStatus()
@@ -235,17 +440,51 @@ final class MobileModel: ObservableObject {
             guard generation == epoch else { return }
             busy = false
             let issue = error as? ServiceError
+            if action != .login && !pendingAccountValid {
+                expireAccount()
+                return
+            }
+            if interrupted == nil, let issue {
+                switch issue.error {
+                case "email_not_verified":
+                    rememberAccount(email, password, for: .verify)
+                    if action != .login { errorMessage = issue.message }
+                    return
+                case "orna_activation_required":
+                    rememberAccount(email, password, for: .activate)
+                    return
+                case "sync_mode_inactive", "library_consent_required":
+                    if let offer = issue.syncOffer {
+                        rememberAccount(email, password, for: .sync(offer))
+                        return
+                    }
+                case "orna_invitation_required", "orna_invitation_pending":
+                    clearAccount()
+                    accountEmail = email
+                    accountStep = issue.error == "orna_invitation_pending" ? .submitted(existingAccount: true) : .apply
+                case "orna_invitation_expired", "orna_invitation_revoked",
+                     "invalid_credentials", "cloud_sync_not_entitled", "device_limit_reached",
+                     "sync_mode_confirmation_required", "reading_reset_required", "clear_in_progress":
+                    clearAccount()
+                default: break
+                }
+            }
             accessDenied = interrupted == nil && issue?.error == "cloud_sync_not_entitled"
             errorMessage = issue?.message ?? "请检查网络连接后重试。"
         }
     }
 
     private func lock(keepingSession: Bool = false) {
+        clearAccount()
+        cancelAnnotations()
+        translation?.cancel()
         #if os(iOS)
         publishedShare = nil
         ShareAccess.clear()
         #endif
         pdfCache.clear()
+        Task { await PDFBlockCache.shared.clear() }
+        coverCache.clear()
         epoch = UUID()
         expiry?.cancel()
         ticker?.cancel()
@@ -270,7 +509,7 @@ final class MobileModel: ObservableObject {
         if !keepingSession { session = nil }
         hasSavedSession = session != nil
         service = MobileService()
-        covers.removeAllObjects()
+        resetArtwork()
         user = nil
         plan = ""
         access = nil
@@ -425,7 +664,7 @@ final class MobileModel: ObservableObject {
         accessVersion = UUID()
         checkpoint = nil
         previewVersions.removeAll()
-        covers.removeAllObjects()
+        resetArtwork()
         initialPreview = []
         plan = incoming.plan
         lastCatalog = .distantPast
@@ -458,8 +697,16 @@ final class MobileModel: ObservableObject {
     private func installCatalog(_ results: [String: Book]) throws {
         guard var saved = session else { throw CancellationError() }
         let previous = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
-        confirmed = results.mapValues(mergingProgress)
+        let next = results.mapValues(mergingProgress)
+        for (id, old) in confirmed where next[id]?.row != old.row || next[id]?.sources != old.sources {
+            if next[id].flatMap({ CoverCache.Key($0, saved.credential) }) != CoverCache.Key(old, saved.credential) {
+                discardCover(old, removeFile: false)
+            }
+        }
+        confirmed = next
         pdfCache.retain(confirmed, auth: saved.credential)
+        Task { [auth = saved.credential] in await PDFBlockCache.shared.retain(next, auth: auth) }
+        coverCache.retain(confirmed, auth: saved.credential)
         saved.reconcile(confirmed)
         session = saved
         books = confirmed.values.map {
@@ -609,55 +856,105 @@ final class MobileModel: ObservableObject {
         } catch { fail(error, generation) }
     }
 
-    private func coverKey(_ book: Book) -> NSString {
-        let media = book.hasCover ? "cover/" + (book.row.coverVersion ?? "") : "local/" + (book.row.fileVersion ?? "")
-        return "\(activeID ?? "")/\(book.id)/\(book.createdAt)/\(media)" as NSString
+    private func resetArtwork() {
+        for task in coverLoads.values { task.cancel() }
+        coverLoads.removeAll()
+        covers.removeAllObjects()
+    }
+
+    private func discardCover(_ book: Book, removeFile: Bool = true) {
+        if let auth = session?.credential, let key = CoverCache.Key(book, auth) {
+            covers.removeObject(forKey: key.digest as NSData)
+            coverLoads.removeValue(forKey: key)?.cancel()
+        }
+        previewVersions.removeValue(forKey: book.id)
+        if removeFile { coverCache.remove(book.id) }
+    }
+
+    func coverKey(_ book: Book) -> CoverCache.Key? {
+        guard let auth = session?.credential, startupPreview == nil,
+              let current = confirmed[book.id] ?? initialPreview.first(where: { $0.id == book.id }),
+              current.canResume(book), let key = CoverCache.Key(current, auth),
+              key == CoverCache.Key(book, auth) else { return nil }
+        return key
+    }
+
+    private func remember(_ artwork: Artwork, key: CoverCache.Key) {
+        let bitmap = artwork.image.cgImage
+        let pixels = (bitmap?.bytesPerRow ?? 0) * (bitmap?.height ?? 0)
+        covers.setObject(artwork, forKey: key.digest as NSData, cost: pixels + artwork.jpeg.count)
     }
 
     func needsThumbnail(_ book: Book) -> Bool {
-        activeID != nil && !book.hasCover && !book.sources.isEmpty && covers.object(forKey: coverKey(book)) == nil
+        guard !book.hasCover, let key = coverKey(book) else { return false }
+        return covers.object(forKey: key.digest as NSData) == nil
+    }
+
+    func cachedThumbnail(file: URL) async -> Data? {
+        guard let active = document, active.file == file, foreground, !shielded,
+              let image = await artwork(active.book), document?.file == file, foreground, !shielded,
+              confirmed[active.book.id]?.sources.contains(active.source) == true else { return nil }
+        return image.jpeg
     }
 
     func thumbnail(_ data: Data, file: URL) {
-        guard let document, document.file == file, needsThumbnail(document.book),
-              let current = confirmed[document.book.id], current.canResume(document.book),
-              current.sources.contains(document.source), coverKey(current) == coverKey(document.book),
-              let image = UIImage(data: data) else { return }
-        covers.setObject(image, forKey: coverKey(current), cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
-        previewVersions[current.id] = UUID()
+        guard let document, document.file == file, foreground, !shielded,
+              !document.book.hasCover, let key = coverKey(document.book),
+              confirmed[document.book.id]?.sources.contains(document.source) == true,
+              covers.object(forKey: key.digest as NSData) == nil,
+              (1...CoverCache.maxJPEG).contains(data.count), let image = Artwork(data) else { return }
+        remember(image, key: key)
+        coverCache.save(data, for: key)
+        previewVersions[document.book.id] = UUID()
     }
 
     func readerFailure(_ kind: Book.SourceFailure.Kind, file: URL) {
         guard let document, document.file == file,
               let index = books.firstIndex(where: { $0.canResume(document.book) }) else { return }
         if document.source == .cloud { pdfCache.invalidate(document.book) }
+        discardBlocks(document.book, source: document.source)
         books[index].sourceFailure = .init(source: document.source, kind: kind)
     }
 
-    private func canShowCover(_ book: Book) -> Bool {
-        let current = confirmed[book.id] ?? initialPreview.first(where: { $0.id == book.id })
-        guard let current, current.canResume(book), !book.sources.isEmpty else { return false }
-        return coverKey(current) == coverKey(book)
+    func cover(_ book: Book) async -> UIImage? {
+        await artwork(book)?.image
     }
 
-    func cover(_ book: Book) async -> UIImage? {
-        guard session != nil, canShowCover(book) else { return nil }
-        let generation = epoch
-        let version = accessVersion
-        let key = coverKey(book)
-        if let image = covers.object(forKey: key) { return image }
+    private func artwork(_ book: Book) async -> Artwork? {
+        guard !Task.isCancelled, let key = coverKey(book) else { return nil }
+        if let hit = covers.object(forKey: key.digest as NSData) { return hit }
+        // Recent books, category stacks and the Reader may all request the
+        // same image. A disappearing tile must not cancel other consumers.
+        let generation = epoch, version = accessVersion
+        let load = coverLoads[key] ?? Task { await loadArtwork(book, key, generation, version) }
+        coverLoads[key] = load
+        let result = await load.value
+        if coverLoads[key] == load { coverLoads[key] = nil }
+        guard generation == epoch, version == accessVersion, !Task.isCancelled,
+              !load.isCancelled, coverKey(book) == key else { return nil }
+        return result
+    }
+
+    private func loadArtwork(_ book: Book, _ key: CoverCache.Key, _ generation: UUID, _ version: UUID) async -> Artwork? {
+        let saved = await coverCache.read(key)
+        guard generation == epoch, version == accessVersion, !Task.isCancelled, coverKey(book) == key else { return nil }
+        if let saved, let hit = Artwork(saved) {
+            remember(hit, key: key)
+            return hit
+        }
         guard book.hasCover else { return nil }
         do {
             let data = try await authorized(generation) { auth in
-                guard accessVersion == version, canShowCover(book) else { throw CancellationError() }
+                guard accessVersion == version, coverKey(book) == key else { throw CancellationError() }
                 return try await service.cover(book, auth)
             }
-            guard epoch == generation, accessVersion == version, canShowCover(book),
-                  !Task.isCancelled, let image = UIImage(data: data) else { return nil }
-            covers.setObject(image, forKey: key, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
+            guard !Task.isCancelled, let image = await Artwork.remote(data), generation == epoch,
+                  version == accessVersion, !Task.isCancelled, coverKey(book) == key else { return nil }
+            remember(image, key: key)
+            coverCache.save(image.jpeg, for: key)
             return image
         } catch {
-            fail(error, generation, quiet: true)
+            if version == accessVersion && !Task.isCancelled { fail(error, generation, quiet: true) }
             return nil
         }
     }
@@ -665,6 +962,12 @@ final class MobileModel: ObservableObject {
     func open(_ book: Book, preferredSource: Book.Source? = nil) async {
         #if DEBUG && targetEnvironment(simulator)
         if testingShelf {
+            if ProcessInfo.processInfo.arguments.contains("-testOpening") {
+                openingBook = book
+                downloadedBytes = 64
+                downloadTotal = 100
+                return
+            }
             errorMessage = "打开" + book.title
             return
         }
@@ -676,7 +979,7 @@ final class MobileModel: ObservableObject {
             guard !busy, confirmed[book.id]?.createdAt == book.createdAt else { return }
         }
         let startedAt = ContinuousClock.now
-        openingID = book.id
+        openingBook = book
         let generation = epoch
         let task = Task {
             await performOpen(book, preferredSource: preferredSource, generation: generation, startedAt: startedAt)
@@ -697,11 +1000,19 @@ final class MobileModel: ObservableObject {
 
     private func clearOpening() {
         opening = nil
-        openingID = nil
+        openingBook = nil
         openingSource = nil
         downloadID = nil
         downloadedBytes = 0
         downloadTotal = nil
+    }
+
+    private func discardBlocks(_ book: Book, source: Book.Source? = nil) {
+        guard let auth = session?.credential else { return }
+        let keys = (source.map { [$0] } ?? book.sources).map {
+            PDFBlockCache.Key(book: book, auth: auth, source: $0)
+        }
+        Task { for key in keys { await PDFBlockCache.shared.remove(key) } }
     }
 
     private func installBook(_ book: Book, from page: LibraryPage) throws -> Book {
@@ -709,6 +1020,8 @@ final class MobileModel: ObservableObject {
         else { throw ServiceError("record_unavailable") }
         guard let latest = page.books.first(where: { $0.id == book.id && $0.createdAt == book.createdAt }) else {
             pdfCache.invalidate(book)
+            discardBlocks(book)
+            discardCover(book)
             books.remove(at: i)
             confirmed.removeValue(forKey: book.id)
             session?.discard(book.id)
@@ -717,6 +1030,8 @@ final class MobileModel: ObservableObject {
         }
         let accepted = mergingProgress(latest)
         pdfCache.invalidate(accepted, auth: session?.credential)
+        if let old = confirmed[book.id], let auth = session?.credential,
+           CoverCache.Key(old, auth) != CoverCache.Key(accepted, auth) { discardCover(old) }
         confirmed[book.id] = accepted
         session?.reconsiderFailure(for: accepted)
         if accepted.sources.isEmpty || session?.pending.entries[book.id]?.createdAt != accepted.createdAt {
@@ -753,6 +1068,7 @@ final class MobileModel: ObservableObject {
                 confirmed = [latest.id: latest]
             }
             let current = try installBook(book, from: page)
+            openingBook = current
             guard !current.sources.isEmpty else { errorMessage = current.unavailableReason; return }
             // A deliberate retry must never fall back to the copy that failed
             // to parse, nor use a URL that is no longer authorized.
@@ -794,14 +1110,17 @@ final class MobileModel: ObservableObject {
                     document = ReadingDocument(copy: copy, book: books[index], source: source, startedAt: startedAt)
                     return
                 } catch let error as ServiceError where error.blocked || error.error == "record_unavailable" {
-                    if generation == epoch { pdfCache.invalidate(book) }
+                    if generation == epoch { pdfCache.invalidate(book); discardBlocks(book); discardCover(book) }
                     throw error
                 } catch is CancellationError {
                     return
                 } catch {
                     guard generation == epoch, downloadID == id, !Task.isCancelled,
                           let index = books.firstIndex(where: { $0.canResume(current) }) else { return }
-                    if source == .cloud { pdfCache.invalidate(book) }
+                    if let issue = error as? ServiceError, issue.invalidatesPDF || issue.error == "invalid_pdf" {
+                        if source == .cloud { pdfCache.invalidate(current) }
+                        discardBlocks(current, source: source)
+                    }
                     if source == sources.last {
                         let failure = Book.SourceFailure(source: source, error: error)
                         books[index].sourceFailure = failure
@@ -814,10 +1133,103 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    func readBlock(_ index: Int, file: URL) async throws -> Data {
+        guard let active = document, active.file == file, let ranges = active.copy.ranges else {
+            throw CancellationError()
+        }
+        let generation = epoch
+        func checkAccess() throws {
+            try Task.checkCancellation()
+            guard generation == epoch, foreground, !shielded, session != nil, document?.file == file,
+                  let latest = confirmed[active.book.id], latest.canResume(active.book),
+                  latest.sources.contains(active.source), latest.row.url == active.book.row.url,
+                  latest.row.fileVersion == active.book.row.fileVersion else { throw CancellationError() }
+        }
+        try checkAccess()
+        do {
+            let data: Data
+            if index > 0, let read = ranges.readAuthorized {
+                data = try await authorized(generation) { auth in
+                    try checkAccess()
+                    return try await read(index, auth)
+                }
+            } else {
+                data = try await ranges.read(index)
+            }
+            try checkAccess()
+            return data
+        } catch let issue as ServiceError {
+            if issue.blocked {
+                fail(issue, generation)
+            } else if generation == epoch, document?.file == file, issue.invalidatesPDF {
+                pdfCache.invalidate(active.book)
+                discardBlocks(active.book)
+                discardCover(active.book)
+                closeDocument()
+                fail(issue, generation)
+            }
+            throw issue
+        }
+    }
+
+    private func cancelAnnotations() {
+        annotationRead?.cancel()
+        annotationRead = nil
+    }
+
+    func annotations(file: URL, fingerprint: String) async -> String? {
+        guard !Task.isCancelled, annotationRead == nil, document?.file == file else { return nil }
+        let task = Task { await readAnnotations(file: file, fingerprint: fingerprint) }
+        annotationRead = task
+        defer { if annotationRead == task { annotationRead = nil } }
+        let snapshot = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: { task.cancel() }
+        guard !task.isCancelled, annotationRead == task, document?.file == file else { return nil }
+        return snapshot
+    }
+
+    // No cache: only the mounted, currently authorized PDF may consume the
+    // result. A sign-out, reset or different reading copy invalidates the reply.
+    private func readAnnotations(file: URL, fingerprint: String) async -> String? {
+        guard let active = document, active.file == file, painted, readerPageCount != nil,
+              let owner = session?.credential, PDFAnnotations.validKey(active.book.id) else { return nil }
+        let generation = epoch
+        func allowed(_ auth: Credential) -> Bool {
+            guard !Task.isCancelled, epoch == generation, foreground, !shielded, shelfLeaseValid,
+                  user?.id == owner.user.id, auth.user.id == owner.user.id,
+                  auth.deviceId == owner.deviceId, auth.resetVersion == owner.resetVersion,
+                  document?.file == file, let current = confirmed[active.book.id] else { return false }
+            return current.canResume(active.book) && current.sources.contains(active.source) &&
+                current.row.fileVersion == active.book.row.fileVersion && current.row.url == active.book.row.url
+        }
+        // The bridge accepts one request per document. A credential replay
+        // and a transient network retry share the same two-attempt budget.
+        var attempts = 0
+        while allowed(owner) {
+            do {
+                let data = try await authorized(generation) { auth in
+                    guard attempts < 2, allowed(auth) else { throw CancellationError() }
+                    attempts += 1
+                    return try await service.annotations(active.book, auth)
+                }
+                guard let current = session?.credential, allowed(current) else { return nil }
+                return PDFAnnotations.snapshot(data, fingerprint: fingerprint)
+            } catch {
+                guard attempts == 1, allowed(owner), PDFAnnotations.retryable(error) else {
+                    if !Task.isCancelled { fail(error, generation, quiet: true) }
+                    return nil
+                }
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
+            }
+        }
+        return nil
+    }
+
     func metadata(author: String?, pages: Int, file: URL) {
         guard let document, file == document.file, (1...20_000).contains(pages),
               let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }) else { return }
-        if readerPageCount == nil, document.source == .cloud, let auth = session?.credential {
+        if readerPageCount == nil, document.copy.ranges == nil, document.source == .cloud, let auth = session?.credential {
             pdfCache.keep(document.copy, book: document.book, auth: auth)
         }
         books[i].author = author
@@ -1005,8 +1417,54 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    /// Translate only the explicit selection from the still-visible reader.
+    /// Revalidate on both sides of each network boundary, including token rotation.
+    func translate(_ text: String, target: String, file: URL) async throws -> String {
+        guard let reader = document, reader.file == file, let owner = session?.credential else {
+            throw CancellationError()
+        }
+        let generation = epoch
+        let active: @MainActor () throws -> Void = { [weak self] in
+            try Task.checkCancellation()
+            guard let self, generation == self.epoch, self.document?.file == file,
+                  self.foreground, !self.shielded, self.painted, self.shelfLeaseValid,
+                  self.user?.id == owner.user.id, let auth = self.session?.credential,
+                  auth.user.id == owner.user.id, auth.resetVersion == owner.resetVersion,
+                  auth.deviceId == owner.deviceId, let current = self.confirmed[reader.book.id],
+                  current.canResume(reader.book), current.sources.contains(reader.source),
+                  current.row.fileVersion == reader.book.row.fileVersion,
+                  current.row.url == reader.book.row.url else { throw CancellationError() }
+        }
+        try active()
+        translation?.cancel()
+        let selection = try ReaderTranslation(text, target: target)
+        let task = Task { @MainActor in
+            try await authorized(generation) { auth in
+                try active()
+                return try await service.translate(selection, token: auth.accessToken,
+                                                   version: auth.resetVersion, active: active)
+            }
+        }
+        translation = task
+        defer { if translation == task { translation = nil } }
+        do {
+            let value = try await withTaskCancellationHandler(operation: { try await task.value },
+                                                              onCancel: { task.cancel() })
+            try active()
+            guard !task.isCancelled else { throw CancellationError() }
+            return value
+        } catch {
+            try active()
+            if task.isCancelled || error is CancellationError { throw CancellationError() }
+            if let issue = error as? ServiceError, issue.blocked { fail(issue, generation, quiet: true) }
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     func closeDocument() {
         guard let file = document?.file else { return }
+        cancelAnnotations()
+        translation?.cancel()
         pauseReading()
         painted = false
         document = nil
@@ -1087,6 +1545,8 @@ final class MobileModel: ObservableObject {
                                                 "pdf_missing"].contains(code) {
                         guard let book = confirmed[change.key], book.createdAt == change.createdAt else { continue }
                         pdfCache.invalidate(book)
+                        discardBlocks(book)
+                        discardCover(book)
                         session?.discard(change.key)
                         if document?.book.id == change.key { closeDocument() }
                         if code == "record_unavailable" {
@@ -1123,6 +1583,8 @@ final class MobileModel: ObservableObject {
     }
 
     func suspend() {
+        cancelAnnotations()
+        translation?.cancel()
         pauseReading()
         sendActivity()
         foreground = false
@@ -1136,6 +1598,7 @@ final class MobileModel: ObservableObject {
 
     func resume() async {
         foreground = true
+        if let deadline = accountDeadline, clock() >= deadline { expireAccount() }
         // Reuse a live shelf lease while the heartbeat runs. An open document
         // still needs its own record checked before it can reappear.
         if user != nil, document == nil, shelfLeaseValid {
@@ -1217,6 +1680,8 @@ final class MobileModel: ObservableObject {
                     if latest?.sources.contains(active.source) != true ||
                         latest?.row.fileVersion != active.book.row.fileVersion {
                         pdfCache.invalidate(active.book)
+                        discardBlocks(active.book)
+                        discardCover(active.book)
                         closeDocument()
                         await refresh()
                         return

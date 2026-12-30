@@ -8,9 +8,28 @@ import FoundationNetworking
 
 struct ServiceError: Decodable, Error {
     let error: String
-    init(_ code: String) { error = code }
+    let syncOffer: SyncOffer?
+
+    init(_ code: String, syncOffer: SyncOffer? = nil) {
+        error = code
+        self.syncOffer = ["sync_mode_inactive", "library_consent_required"].contains(code)
+            && syncOffer?.isValid == true ? syncOffer : nil
+    }
+
+    init(from decoder: Decoder) throws {
+        struct Failure: Decodable { let error: String }
+        // An absent or malformed offer must not hide the underlying error
+        // or authorize changing settings without complete server evidence.
+        let code = try Failure(from: decoder).error
+        self.init(code, syncOffer: try? SyncOffer(from: decoder))
+    }
+
     var temporaryRestriction: Bool {
         error == "device_limit_reached" || error == "sync_mode_inactive"
+    }
+    var invalidatesPDF: Bool {
+        ["record_unavailable", "pdf_storage_not_entitled", "pdf_storage_inactive",
+         "pdf_record_required", "pdf_missing", "pdf_changed"].contains(error)
     }
     var blocked: Bool {
         temporaryRestriction || ["sign_in_required", "orna_activation_required",
@@ -20,16 +39,31 @@ struct ServiceError: Decodable, Error {
     var message: String {
         switch error {
         case "invalid_credentials": return "邮箱或密码不正确。"
+        case "invalid_email": return "请填写有效的邮箱地址。"
+        case "invalid_registration": return "昵称需为 2 至 64 个字符，密码需为 12 至 128 个字符。"
+        case "account_exists": return "这个邮箱已注册，请使用已有账号登录。"
+        case "account_unavailable": return "账号服务暂不可用，请稍后重试。"
+        case "registration_unavailable": return "暂时无法完成注册或申请，请稍后重试。"
+        case "verification_failed": return "人机验证未通过，请重新验证。"
+        case "verification_expired": return "人机验证已过期，请重新验证。"
+        case "verification_configuration_error", "verification_unavailable": return "人机验证暂不可用，请稍后重试。"
+        case "email_unavailable": return "验证邮件暂时无法送达，请稍后重新发送。"
+        case "orna_invitation_required": return "这个邮箱还没有邀请，请先申请体验或使用收到邀请的邮箱登录。"
+        case "orna_invitation_pending": return "申请已收到，请留意邮箱中的邀请。"
+        case "orna_invitation_expired": return "邀请已过期，请联系邀请人重新发送邀请。"
+        case "orna_invitation_revoked": return "邀请已撤销，请联系邀请人确认。"
+        case "sync_mode_confirmation_required": return "云同步设置已变更，请重新登录并确认。"
         case "email_not_verified": return "请先验证 SwordLab 账号邮箱。"
         case "sign_in_required": return "登录已失效，请重新登录。"
         case "device_limit_reached": return "在线设备已达上限。请在 SwordLab 控制台移除一台设备后再登录。"
         case "orna_activation_required": return "这个账号尚未开通 Orna。"
         case "cloud_sync_not_entitled": return "需要有效的 Plus 或 Pro 云同步权益，才能在此设备上打开书架。"
-        case "sync_mode_inactive": return "云同步未开启，请在 SwordLab 控制台开启后重试。"
-        case "library_consent_required": return "请先在桌面端授权同步书架。"
+        case "sync_mode_inactive": return "请在 SwordLab 控制台开启云同步，再回到 Orna 重新连接。"
+        case "library_consent_required": return "书架同步需要你的同意，请登录后确认同步范围。"
         case "reading_reset_required", "clear_in_progress": return "云端数据已变更，请稍后重新登录。"
         case "record_unavailable": return "这条记录已发生变化，请刷新书架。"
-        case "pdf_storage_inactive", "pdf_storage_not_entitled", "pdf_missing": return "暂无可用的云端文件。"
+        case "pdf_storage_inactive", "pdf_storage_not_entitled", "pdf_missing", "pdf_record_required": return "暂无可用的云端文件。"
+        case "pdf_changed": return "PDF 已更新，请重新打开。"
         case "rate_limited": return "请求过于频繁，请稍后重试。"
         case "pdf_too_large": return "这份 PDF 超出可读取的大小。"
         case "invalid_pdf": return "无法解析这份 PDF，请在原设备上检查文件。"
@@ -62,7 +96,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class MobileService {
-    private static let prefix = "https://swordlab.dev/api/orna/v1/"
+    private static let origin = "https://swordlab.dev"
+    private static let prefix = origin + "/api/orna/v1/"
     private let api: URLSession
     init(configuration: URLSessionConfiguration = MobileService.isolated()) {
         api = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
@@ -85,11 +120,16 @@ final class MobileService {
               let url = URL(string: prefix + route), url.absoluteString.hasPrefix(prefix) else {
             throw ServiceError("invalid_request")
         }
-        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        r.httpShouldHandleCookies = false
+        var r = jsonRequest(url, body: body)
         if let token { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let version { r.setValue(String(version), forHTTPHeaderField: "X-Orna-Reset-Version") }
         if let created { r.setValue(String(created), forHTTPHeaderField: "X-Orna-Record-Created-At") }
+        return r
+    }
+
+    private static func jsonRequest(_ url: URL, body: Data?) -> URLRequest {
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        r.httpShouldHandleCookies = false
         if let body {
             r.httpMethod = "POST"
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -116,6 +156,100 @@ final class MobileService {
         try verify(response, data: data)
         return try Wire.decode(T.self, data)
     }
+
+    static func accountRequest(_ form: AccountForm) throws -> URLRequest {
+        // Routes come only from AccountForm, never from an invitation or a
+        // server-provided redirect. No bearer, cookies or device identifiers.
+        guard let url = URL(string: origin + form.path) else { throw ServiceError("invalid_request") }
+        let body = try form.body()
+        var request = jsonRequest(url, body: body)
+        if body != nil { request.setValue(origin, forHTTPHeaderField: "Origin") }
+        return request
+    }
+
+    private struct AccountReply: Decodable {
+        let mode: AdmissionMode?
+        let status: String?
+        let ok: Bool?
+        let error: String?
+    }
+
+    private func account(_ form: AccountForm) async throws -> AccountReply {
+        try Task.checkCancellation()
+        let request = try Self.accountRequest(form)
+        let (data, response) = try await api.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.url == request.url,
+              data.count <= 16_384 else { throw ServiceError("account_unavailable") }
+        if http.statusCode == 429 { throw ServiceError("rate_limited") }
+        guard http.statusCode == 200 else {
+            if (400...599).contains(http.statusCode) {
+                if let failure = try? Wire.decode(ServiceError.self, data) { throw failure }
+                // Better Auth sometimes returns a code and a free-form message.
+                // Never display server-provided text or echo submitted fields.
+                struct AuthFailure: Decodable { let code: String }
+                if case .register = form, let failure = try? Wire.decode(AuthFailure.self, data),
+                   ["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"].contains(failure.code) {
+                    throw ServiceError("account_exists")
+                }
+            }
+            throw ServiceError("account_unavailable")
+        }
+        guard let reply = try? Wire.decode(AccountReply.self, data), reply.error == nil
+        else { throw ServiceError("account_unavailable") }
+        return reply
+    }
+
+    func admissionMode() async throws -> AdmissionMode {
+        guard let mode = try await account(.config).mode else { throw ServiceError("account_unavailable") }
+        return mode
+    }
+
+    func apply(email: String, proof: String) async throws {
+        guard try await account(.apply(email: email, proof: proof)).ok == true
+        else { throw ServiceError("registration_unavailable") }
+    }
+
+    func register(name: String, email: String, password: String, proof: String) async throws {
+        let form = AccountForm.register(name: name, email: email, password: password, proof: proof)
+        guard try await account(form).status == "check_email" else { throw ServiceError("registration_unavailable") }
+    }
+
+    func resend(email: String) async throws {
+        guard try await account(.resend(email: email)).status == "check_email"
+        else { throw ServiceError("email_unavailable") }
+    }
+
+    func login(email: String, password: String, platform: String, action: AccessAction) async throws -> Credential {
+        let grant = try PasswordGrant(email: email, password: password, platform: platform, action: action)
+        return try await call("account/token", body: Wire.encode(grant))
+    }
+
+    // Both requests use the ephemeral, no-redirect session. Only the first
+    // carries the account credential. Never persist or return provider settings.
+    func translate(_ selection: ReaderTranslation, token: String, version: Int,
+                   active: @MainActor () throws -> Void) async throws -> String {
+        do {
+            try Task.checkCancellation()
+            try await active()
+            let settings: ReaderTranslation.Settings = try await call("translation/config", token: token, version: version)
+            try Task.checkCancellation()
+            try await active()
+            let (data, response) = try await api.data(for: selection.request(using: settings))
+            try Task.checkCancellation()
+            try await active()
+            return try ReaderTranslation.result(data, response)
+        } catch let issue as ServiceError where issue.blocked {
+            // Only the account endpoint can report a revoked lease or request rotation.
+            throw issue
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     static func localKey(file: URL, user: String) throws -> String {
         #if canImport(CryptoKit)
         try SharedItem.validatePDF(file)
@@ -216,6 +350,24 @@ final class MobileService {
     func revoke(_ refresh: String) async {
         let _: [String: Bool]? = try? await call("account/logout", body: Wire.encode(["client_id":Wire.clientId, "refresh_token":refresh]))
     }
+    static func annotationRequest(_ book: Book, _ session: Credential) throws -> URLRequest {
+        guard !book.isWeb, !book.sources.isEmpty, PDFAnnotations.validKey(book.id) else {
+            throw ServiceError("annotations_not_found")
+        }
+        var req = try request("annotations/\(book.id)", token: session.accessToken,
+                              version: session.resetVersion, created: book.createdAt)
+        req.timeoutInterval = 12
+        return req
+    }
+
+    func annotations(_ book: Book, _ session: Credential) async throws -> Data {
+        let req = try Self.annotationRequest(book, session)
+        let (data, response) = try await api.data(for: req)
+        try verify(response, data: data)
+        guard data.count <= PDFAnnotations.maxBytes else { throw ServiceError("annotations_too_large") }
+        return data
+    }
+
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         let req = try Self.request("pdf-metadata/\(book.id)/cover", token: session.accessToken,
                                    version: session.resetVersion, created: book.createdAt)
@@ -226,38 +378,230 @@ final class MobileService {
     }
 
     static func validates(_ response: URLResponse, version: String, bytes: Int) -> Bool {
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, !version.isEmpty,
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.identity, !version.isEmpty,
               http.value(forHTTPHeaderField: "X-Orna-File-Version") == version,
               let length = http.value(forHTTPHeaderField: "Content-Length") else { return false }
-        return Int(length) == bytes
+        return length == String(bytes)
     }
 
     func pdf(_ source: Book.Source, book: Book, session: Credential, cached: PDFCandidate?,
              progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }) async throws -> PDFCopy {
+        try Task.checkCancellation()
+        guard book.sources.contains(source) else { throw ServiceError("source_unavailable") }
+        let key = PDFBlockCache.Key(book: book, auth: session, source: source)
+        return try await PDFSource(api: api, source: source, book: book, session: session, key: key)
+            .open(cached: cached, progress: progress)
+    }
+}
+
+// One source, account, record generation and cache key throughout an open.
+private struct PDFSource {
+    let api: URLSession
+    let source: Book.Source
+    let book: Book
+    let session: Credential
+    let key: PDFBlockCache.Key
+    private var cloud: Bool { source == .cloud }
+    private var directory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
+    }
+    private var destination: URL { directory.appendingPathComponent(UUID().uuidString + ".pdf") }
+
+    private func request(_ auth: Credential) throws -> URLRequest {
         var request: URLRequest
         switch source {
         case .cloud:
-            request = try Self.request("pdf/\(book.id)/content", token: session.accessToken,
-                                       version: session.resetVersion, created: book.createdAt)
+            request = try MobileService.request("pdf/\(book.id)/content", token: auth.accessToken,
+                                                version: auth.resetVersion, created: book.createdAt)
         case .origin(let url):
-            request = Self.externalRequest(url)
+            request = MobileService.externalRequest(url)
         }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
-        if source == .cloud, let cached, let version = book.row.fileVersion {
-            var probe = request
+        return request
+    }
+
+    func open(cached: PDFCandidate?,
+              progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> PDFCopy {
+        let base = try request(session)
+        let info = await PDFBlockCache.shared.info(key, expectedVersion: cloud ? book.row.fileVersion : nil)
+        try Task.checkCancellation()
+        if cloud, let version = book.row.fileVersion, !version.isEmpty,
+           cached != nil || info?.version == version {
+            var probe = base
             probe.httpMethod = "HEAD"
-            // HEAD repeats the storage authorization and checks the object
-            // after the catalog lookup. Only an exact match can skip GET.
-            // GET also supplies structured errors when HEAD has no body.
-            if let (_, response) = try? await api.data(for: probe),
-               Self.validates(response, version: version, bytes: cached.bytes), !Task.isCancelled,
-               let copy = cached.restore(to: directory.appendingPathComponent(UUID().uuidString + ".pdf")) {
+            // Overlap the old full-file checksum with storage authorization.
+            // Never expose the clone on a mismatch, cancellation or denial.
+            let head = probe
+            async let pending = api.data(for: head)
+            let copy = cached?.restore(to: destination)
+            var keep = false
+            defer { if !keep, let copy { try? FileManager.default.removeItem(at: copy.file) } }
+            let (_, response) = try await pending
+            try Task.checkCancellation()
+            if let copy, let cached, MobileService.validates(response, version: version, bytes: cached.bytes) {
+                keep = true
                 return copy
             }
+            if let info, info.version == version,
+               MobileService.validates(response, version: version, bytes: info.length),
+               let hit = try await restored(info) { return hit }
+            // Legacy HEAD and bodyless errors still need an authenticated
+            // GET. Only that response can supply bytes or a structured error.
         }
-        return try await PDFDownload.fetch(request, cloud: source == .cloud, configuration: api.configuration,
-                                            directory: directory, version: book.row.fileVersion, progress: progress)
+
+        var first = base
+        first.setValue("bytes=0-\(PDFRanges.chunkSize - 1)", forHTTPHeaderField: "Range")
+        if !cloud, let info {
+            let tag = info.version.hasPrefix("full:") ? String(info.version.dropFirst(5)) : info.version
+            if HTTPURLResponse.isStrong(tag) { first.setValue(tag, forHTTPHeaderField: "If-None-Match") }
+        }
+        var result = try await PDFDownload.transfer(first, cloud: cloud, configuration: api.configuration,
+                                                    directory: directory, index: 0, progress: progress)
+        if result.notModified {
+            if result.noStore { await PDFBlockCache.shared.remove(key) }
+            if !result.noStore, let info, let tag = result.version,
+               tag == first.value(forHTTPHeaderField: "If-None-Match"),
+               result.notModifiedLength.map({ $0 == String(info.length) }) ?? true,
+               let hit = try await restored(info) { return hit }
+            // Eviction or corruption during validation is a cache miss.
+            first.setValue(nil, forHTTPHeaderField: "If-None-Match")
+            result = try await PDFDownload.transfer(first, cloud: cloud, configuration: api.configuration,
+                                                     directory: directory, index: 0, progress: progress)
+        }
+
+        var keep = false
+        defer { if !keep { try? FileManager.default.removeItem(at: result.target) } }
+        if let length = result.length, length > PDFRanges.chunkSize,
+           result.version?.isEmpty != false || (cloud && book.row.fileVersion == nil) {
+            // A weak or absent validator cannot bind later requests. The
+            // replacement 200 still goes through all normal storage checks.
+            guard length <= PDFCopy.maxBytes else { throw ServiceError("pdf_too_large") }
+            if result.noStore { await PDFBlockCache.shared.remove(key) }
+            try? FileManager.default.removeItem(at: result.target)
+            result = try await PDFDownload.transfer(base, cloud: cloud, configuration: api.configuration,
+                                                     directory: directory, progress: progress)
+        }
+        if result.noStore { await PDFBlockCache.shared.remove(key) }
+        if cloud, let version = result.version, let expected = book.row.fileVersion, version != expected {
+            throw ServiceError("record_unavailable")
+        }
+        if let length = result.length, length > PDFRanges.chunkSize, let version = result.version {
+            let data = try Data(contentsOf: result.target)
+            if !result.noStore {
+                await PDFBlockCache.shared.save(data, for: key, version: version, length: length, index: 0)
+            }
+            try Task.checkCancellation()
+            keep = true
+            return ranged(result.target, first: data, version: version, length: length, store: !result.noStore)
+        }
+
+        // A 200 to the initial Range is already the complete download.
+        if !cloud, !result.noStore, let tag = result.version {
+            await saveWhole(result.target, tag: tag, length: Int(result.received))
+        }
+        let copy = result.copy(expected: book.row.fileVersion)
+        try Task.checkCancellation()
+        keep = true
+        return copy
+    }
+
+    private func saveWhole(_ file: URL, tag: String, length: Int) async {
+        guard let input = try? FileHandle(forReadingFrom: file) else { return }
+        defer { try? input.close() }
+        for offset in stride(from: 0, to: length, by: PDFRanges.chunkSize) {
+            guard !Task.isCancelled, let data = try? input.read(upToCount: PDFRanges.chunkSize) else { return }
+            await PDFBlockCache.shared.save(data, for: key, version: "full:" + tag, length: length,
+                                             index: offset / PDFRanges.chunkSize)
+        }
+    }
+
+    private func restored(_ info: PDFBlockCache.Info) async throws -> PDFCopy? {
+        let target = destination
+        let cache = PDFBlockCache.shared
+        let version = info.version, length = info.length
+        if !cloud, version.hasPrefix("full:") {
+            guard length <= PDFCopy.maxBytes,
+                  await cache.restore(key, version: version, length: length, to: target) else { return nil }
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: target)
+                throw CancellationError()
+            }
+            return PDFCopy(file: target, checksum: nil)
+        }
+        guard let data = await cache.read(key, version: version, length: length, index: 0) else { return nil }
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        try data.write(to: target, options: [.withoutOverwriting, .completeFileProtection])
+        #else
+        try data.write(to: target, options: .withoutOverwriting)
+        #endif
+        return ranged(target, first: data, version: version, length: length, store: true)
+    }
+
+    private func ranged(_ file: URL, first: Data, version: String, length: Int, store: Bool) -> PDFCopy {
+        func read(_ index: Int, _ auth: Credential) async throws -> Data {
+            try Task.checkCancellation()
+            guard auth.user.id == session.user.id, auth.resetVersion == session.resetVersion,
+                  auth.deviceId == session.deviceId else { throw CancellationError() }
+            guard index >= 0, index <= (length - 1) / PDFRanges.chunkSize else { throw ServiceError("invalid_pdf") }
+            if index == 0 { return first }
+            if store, let hit = await PDFBlockCache.shared.read(key, version: version, length: length, index: index) {
+                try Task.checkCancellation()
+                return hit
+            }
+            var next = try request(auth)
+            let start = index * PDFRanges.chunkSize, end = min(start + PDFRanges.chunkSize, length)
+            next.setValue("bytes=\(start)-\(end - 1)", forHTTPHeaderField: "Range")
+            if !cloud { next.setValue(version, forHTTPHeaderField: "If-Match") }
+            let part = try await PDFDownload.transfer(next, cloud: cloud, configuration: api.configuration,
+                                                       directory: directory, index: index) { _, _ in }
+            if part.noStore { await PDFBlockCache.shared.remove(key) }
+            guard part.length == length, part.version == version else { throw ServiceError("pdf_changed") }
+            if store && !part.noStore {
+                await PDFBlockCache.shared.save(part.block, for: key, version: version, length: length, index: index)
+            }
+            try Task.checkCancellation()
+            return part.block
+        }
+        var ranges = PDFRanges(length: length, read: { try await read($0, session) })
+        if cloud { ranges.readAuthorized = read }
+        var copy = PDFCopy(file: file, checksum: nil)
+        copy.ranges = ranges
+        return copy
+    }
+}
+
+private extension HTTPURLResponse {
+    var identity: Bool {
+        (value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity"
+    }
+
+    var noStore: Bool {
+        value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") == true
+    }
+
+    // Store and replay only one bounded, quoted, strong entity tag.
+    var strongTag: String? {
+        guard let tag = value(forHTTPHeaderField: "ETag"), Self.isStrong(tag) else { return nil }
+        return tag
+    }
+    static func isStrong(_ tag: String) -> Bool {
+        (2...2043).contains(tag.utf8.count) && tag.first == "\"" && tag.last == "\"" &&
+            tag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) })
+    }
+
+    func extent(index: Int) throws -> (length: Int, count: Int64) {
+        guard let range = value(forHTTPHeaderField: "Content-Range"),
+              let size = range.split(separator: "/").last, let length = Int(size), length > 0
+        else { throw ServiceError("invalid_pdf") }
+        guard length <= PDFRanges.maxBytes else { throw ServiceError("pdf_too_large") }
+        let start = index * PDFRanges.chunkSize
+        let end = min(length, start + PDFRanges.chunkSize)
+        guard start < end, range == "bytes \(start)-\(end - 1)/\(length)",
+              value(forHTTPHeaderField: "Content-Length").map({ $0 == String(end - start) }) ?? true
+        else { throw ServiceError("invalid_pdf") }
+        return (length, Int64(end - start))
     }
 }
 
@@ -265,7 +609,8 @@ final class MobileService {
 // file handle, belongs to its serial callback queue. Cancellation touches only
 // URLSessionTask, which can be cancelled from any thread.
 final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let target: URL
+    fileprivate let target: URL
+    private let index: Int?
     private let cloud: Bool
     private let limit: Int64
     private let progress: @Sendable (Int64, Int64?) -> Void
@@ -273,15 +618,21 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var failure: Error?
     private var file: FileHandle?
     private var cloudError = false
-    private var version: String?
+    fileprivate private(set) var version: String?
+    fileprivate private(set) var length: Int?
+    fileprivate private(set) var noStore = false
+    fileprivate private(set) var notModified = false
+    fileprivate private(set) var notModifiedLength: String?
+    fileprivate private(set) var block = Data()
     private var head = Data()
     private var total: Int64?
-    private var received: Int64 = 0
+    fileprivate private(set) var received: Int64 = 0
     private var reported: Int64 = 0
 
-    private init(target: URL, cloud: Bool, limit: Int64,
+    private init(target: URL, cloud: Bool, limit: Int64, index: Int?,
                  progress: @escaping @Sendable (Int64, Int64?) -> Void) {
         self.target = target
+        self.index = index
         self.cloud = cloud
         self.limit = limit
         self.progress = progress
@@ -291,9 +642,22 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                       directory: URL, limit: Int64 = Int64(PDFCopy.maxBytes),
                       version: String? = nil,
                       progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> PDFCopy {
+        let result = try await transfer(request, cloud: cloud, configuration: configuration,
+                                        directory: directory, limit: limit, progress: progress)
+        return result.copy(expected: version)
+    }
+
+    fileprivate func copy(expected: String?) -> PDFCopy {
+        let reusable = cloud && expected?.isEmpty == false && version == expected
+        return PDFCopy(file: target, checksum: reusable ? PDFCopy.checksum(of: target) : nil)
+    }
+
+    fileprivate static func transfer(_ request: URLRequest, cloud: Bool, configuration: URLSessionConfiguration,
+                                     directory: URL, limit: Int64 = Int64(PDFCopy.maxBytes), index: Int? = nil,
+                                     progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> PDFDownload {
         try Task.checkCancellation()
         let target = directory.appendingPathComponent(UUID().uuidString + ".pdf")
-        let receiver = PDFDownload(target: target, cloud: cloud, limit: limit, progress: progress)
+        let receiver = PDFDownload(target: target, cloud: cloud, limit: limit, index: index, progress: progress)
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         // A cancellation can complete even before resume(). Install the
@@ -311,9 +675,7 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 }
             } onCancel: { task.cancel() }
             try Task.checkCancellation()
-            // Older servers and external origins remain ordinary downloads.
-            let reusable = cloud && version?.isEmpty == false && receiver.version == version
-            return PDFCopy(file: target, checksum: reusable ? PDFCopy.checksum(of: target) : nil)
+            return receiver
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
@@ -329,18 +691,49 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         do {
-            guard let http = response as? HTTPURLResponse, file == nil, !cloudError else {
+            guard let http = response as? HTTPURLResponse, http.url == dataTask.originalRequest?.url,
+                  file == nil, !cloudError, length == nil, !notModified else {
                 throw ServiceError("mobile_unavailable")
             }
-            if http.statusCode != 200 {
+            version = cloud ? http.value(forHTTPHeaderField: "X-Orna-File-Version") : http.strongTag
+            noStore = !cloud && http.noStore
+            if http.statusCode == 304, !cloud, index == 0, http.identity,
+               dataTask.originalRequest?.value(forHTTPHeaderField: "If-None-Match") != nil {
+                notModified = true
+                notModifiedLength = http.value(forHTTPHeaderField: "Content-Length")
+            } else if http.statusCode != 200 && http.statusCode != 206 {
                 // Only the API is trusted to report session or entitlement errors.
+                if !cloud, (index ?? 0) > 0, [412, 416].contains(http.statusCode) { throw ServiceError("pdf_changed") }
                 guard cloud else { throw ServiceError("source_unavailable") }
                 cloudError = true
             } else {
-                version = http.value(forHTTPHeaderField: "X-Orna-File-Version")
-                let length = http.expectedContentLength
-                guard length <= limit else { throw ServiceError("pdf_too_large") }
-                total = length > 0 ? length : nil
+                guard http.identity else { throw ServiceError("invalid_pdf") }
+                if http.statusCode == 206 {
+                    guard let index else { throw ServiceError("invalid_pdf") }
+                    let extent = try http.extent(index: index)
+                    length = extent.length
+                    total = extent.count
+                } else {
+                    // A server may ignore the first Range. Never splice a 200
+                    // into a document already opened against a validator.
+                    guard (index ?? 0) == 0, http.value(forHTTPHeaderField: "Content-Range") == nil
+                    else { throw ServiceError("invalid_pdf") }
+                    let announced: Int64
+                    if let header = http.value(forHTTPHeaderField: "Content-Length") {
+                        guard let bytes = Int64(header), bytes > 0, String(bytes) == header
+                        else { throw ServiceError("invalid_pdf") }
+                        announced = bytes
+                    } else {
+                        announced = http.expectedContentLength
+                    }
+                    guard announced <= limit else { throw ServiceError("pdf_too_large") }
+                    total = announced > 0 ? announced : nil
+                }
+                progress(0, total)
+                if (index ?? 0) > 0 {
+                    completionHandler(.allow)
+                    return
+                }
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
                                                         withIntermediateDirectories: true)
                 #if os(iOS)
@@ -349,7 +742,6 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 try Data().write(to: target, options: .withoutOverwriting)
                 #endif
                 file = try FileHandle(forWritingTo: target)
-                progress(0, total)
             }
             completionHandler(.allow)
         } catch {
@@ -367,15 +759,21 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 head.append(data)
                 return
             }
-            guard let file else { throw ServiceError("mobile_unavailable") }
             guard dataTask.countOfBytesReceived <= limit, Int64(data.count) <= limit - received else {
                 throw ServiceError("pdf_too_large")
             }
-            if head.count < 1024 {
-                head.append(data.prefix(1024 - head.count))
-                if head.count == 1024 { try verifyHeader(dataTask) }
+            if let total, Int64(data.count) > total - received { throw ServiceError("invalid_pdf") }
+            if (index ?? 0) > 0 {
+                guard length != nil else { throw ServiceError("invalid_pdf") }
+                block.append(data)
+            } else {
+                guard let file else { throw ServiceError("mobile_unavailable") }
+                if head.count < 1024 {
+                    head.append(data.prefix(1024 - head.count))
+                    if head.count == 1024 { try verifyHeader(dataTask) }
+                }
+                try file.write(contentsOf: data)
             }
-            try file.write(contentsOf: data)
             received += Int64(data.count)
             if reported == 0 || received - reported >= 256 * 1024 {
                 reported = received
@@ -402,7 +800,8 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             if cloudError {
                 throw (try? Wire.decode(ServiceError.self, head)) ?? ServiceError("mobile_unavailable")
             }
-            if head.count < 1024 { try verifyHeader(task) }
+            if let total, received != total { throw ServiceError("invalid_pdf") }
+            if !notModified, (index ?? 0) == 0, head.count < 1024 { try verifyHeader(task) }
             if reported != received { progress(received, total) }
             completion?.resume()
         } catch {

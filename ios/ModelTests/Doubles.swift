@@ -4,6 +4,12 @@ import Foundation
     var plan = "pro", syncLocal = true, storeOnline = true
     var offline = false, failWrites = false, expireAll = false
     var loginError: String?, rotationError: String?, loginUser = "reader"
+    var actions: [AccessAction] = []
+    var mode: AdmissionMode = .waitlist
+    var offer: SyncOffer?
+    var registrationError: String?
+    var verificationSent = 0
+    var onApplication: (() async -> Void)?
     var row = LibraryRow(key: "book", title: "Book", source: "online_pdf",
                          url: "https://example.org/book.pdf", createdAt: 1, revision: 1,
                          page: 42, pageCount: 200, operationAt: 100, stored: true, cover: false)
@@ -11,6 +17,7 @@ import Foundation
     var fetchedDuringRotation = false
     var afterSnapshot: (() async -> Void)?, duringDownload: (() async -> Void)?
     var lastFile: URL?
+    var ranges: PDFRanges?
     var paths = [String]()
     var pages = [String: LibraryPage]()
     var shelfVersion: Int?
@@ -18,6 +25,11 @@ import Foundation
     var shelfScope: String?
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
+    var duringCover: (() async -> Void)?
+    var annotationReads = 0
+    var annotationErrors: [Error] = []
+    var annotationData = Data()
+    var duringAnnotationRead: (() async -> Void)?
     var activityRequests: [ReadingOutbox.Batch] = []
     var readingMarks: [ReadingOutbox.Mark] = []
     var markErrors: [String: String] = [:]
@@ -53,6 +65,22 @@ import Foundation
 @MainActor final class MobileService {
     static var fixture = Fixture()
     let server = MobileService.fixture
+
+    func admissionMode() async throws -> AdmissionMode { server.mode }
+    func apply(email: String, proof: String) async throws {
+        if let hook = server.onApplication { await hook() }
+        if let error = server.registrationError { throw ServiceError(error) }
+    }
+    func register(name: String, email: String, password: String, proof: String) async throws {
+        if let error = server.registrationError { throw ServiceError(error) }
+        server.verificationSent += 1
+    }
+    func resend(email: String) async throws { server.verificationSent += 1 }
+    func login(email: String, password: String, platform: String, action: AccessAction) async throws -> Credential {
+        server.actions.append(action)
+        if let code = server.loginError { throw ServiceError(code, syncOffer: server.offer) }
+        return server.token("new", "newRefresh", user: server.loginUser)
+    }
 
     func call<T: Decodable>(_ path: String, token: String? = nil, version: Int? = nil,
                             created: Int? = nil, body: Data? = nil) async throws -> T {
@@ -112,9 +140,6 @@ import Foundation
         if server.offline { throw URLError(.timedOut) }
         if token == "expired" { throw ServiceError("sign_in_required") }
         switch path {
-        case "account/token":
-            if let code = server.loginError { throw ServiceError(code) }
-            return server.token("new", "newRefresh", user: server.loginUser) as! T
         case "account/refresh":
             if let code = server.rotationError { throw ServiceError(code) }
             let proposal = try Wire.decode(Rotation.self, body!)
@@ -168,8 +193,22 @@ import Foundation
                                                                   operationAt: change.operationAt))
     }
     func revoke(_ refresh: String) async { server.revoked.append(refresh) }
+    func annotations(_ book: Book, _ session: Credential) async throws -> Data {
+        precondition(book.id == server.row.key && book.createdAt == server.row.createdAt)
+        precondition(session.user.id == "reader" && session.resetVersion == server.resetVersion)
+        server.annotationReads += 1
+        let callback = server.duringAnnotationRead
+        server.duringAnnotationRead = nil
+        await callback?()
+        if !server.annotationErrors.isEmpty { throw server.annotationErrors.removeFirst() }
+        return server.annotationData
+    }
+
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         server.coverReads += 1
+        let callback = server.duringCover
+        server.duringCover = nil
+        await callback?()
         return Data("fixture".utf8)
     }
     func pdf(_ source: Book.Source, book: Book, session: Credential, cached: PDFCandidate?,
@@ -196,6 +235,7 @@ import Foundation
         // Deliberately return a file even if cancellation raced with completion.
         try Data("fixture".utf8).write(to: file)
         server.lastFile = file
-        return PDFCopy(file: file, checksum: source == .cloud && book.row.fileVersion != nil ? PDFCopy.checksum(of: file) : nil)
+        return PDFCopy(file: file, checksum: source == .cloud && book.row.fileVersion != nil ? PDFCopy.checksum(of: file) : nil,
+                       ranges: server.ranges)
     }
 }

@@ -7,21 +7,30 @@ import {join,extname} from 'node:path';
 import {chromium,webkit} from 'playwright';
 import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
+import {sparsePdf} from '../../test/sparse-pdf-fixture.mjs';
 
-// A self-contained fixture with an internal outline and one searchable page.
-function fixture({paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
+// Two 10 pt pages and an image-only page, with a real PDF image and no OCR.
+function a4Content(label){
+  if(label==='End')return 'q 475 0 0 680 60 80 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /AHx ID 4080C020> EI Q';
+  return Array.from({length:28},(_,i)=>
+    'BT /F 10 Tf 132 '+(765-15*i)+' Td ('+label+' winds past a quiet village on its way down to the sea.) Tj ET').join('\n');
+}
+
+// A self-contained fixture with an internal outline.
+function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false,a4=false}={}) {
+  const dimensions=ref=>a4?'595 842':tall?'400 1700':wide&&ref===9?'1240 400':'400 830';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
       `<< /Type /Pages /Kids [3 0 R 4 0 R ${'4 0 R '.repeat(extraPages)}${broken?99:5} 0 R] /Count ${3+extraPages} >>`,
-    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(tall?'400 1700':wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
+    ...[7,8,9].map(ref => '<< /Type /Page /Rotate '+rotation+' /Parent 2 0 R /MediaBox [0 0 '+dimensions(ref)+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...['Start','River','End'].map(label => {
       const drawing=heavy&&label==='River'?'50 30 30 20 re f '.repeat(30000):'';
       const lines=paragraph?Array.from({length:18},(_,row)=>
         'BT /F 16 Tf 60 '+(720-row*26)+' Td ('+label+' in a book with wide margins.) Tj ET').join('\n'):'';
       const edge=paragraph&&label==='Start'?'1 340 12 16 re f ':'';
-      const body=lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
+      const body=a4?a4Content(label):lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
         'BT /F 24 Tf 40 700 Td ('+label+') Tj ET');
       return '<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream';
     }),
@@ -46,11 +55,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   const html=await readFile(join(dir,'index.html'),'utf8');
   const js=await readFile(join(dir,'reader.js'),'utf8');
   assert.match(html,/Content-Security-Policy/);
-  assert.doesNotMatch(html,/chat-panel|selection-translate|https?:\/\//);
+  assert.doesNotMatch(html,/chat-panel|selection-highlight|highlight-remove|https?:\/\//);
+  assert.match(html,/id="selection-translate"/);
+  assert.match(html,/id="selection-bookmark"/);
+  assert.match(html,/id="marks-list"/);
   assert.doesNotMatch(js,/chrome\.runtime|chrome\.storage|chrome\.tabs/);
   assert.match(js,/installReaderView/);
   assert.match(js,/openReaderDocument/);
-  for(const file of ['vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
+  for(const file of ['assets/activity-landscape.webp','vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
     assert.ok((await readFile(join(dir,file))).length);
   }
 
@@ -62,8 +74,21 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const name=req.url.slice(1);
       assert.match(name,/^[A-Za-z0-9_./-]+$/);
       assert.ok(!name.includes('..'));
-      const bytes=name==='document.pdf'?book:await readFile(join(dir,name));
-      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
+      const block=/^document-block\/(0|[1-9]\d*)$/.exec(name);
+      if(block){
+        assert.equal(req.method,'GET');
+        assert.equal(req.headers.range,undefined);
+        const size=1024*1024,start=Number(block[1])*size,end=Math.min(start+size,book.length);
+        assert.ok(start<end);
+        res.writeHead(200,{'Content-Type':'application/octet-stream'});
+        // Reuse the sparse fixture's byte generator without exposing Range
+        // or requiring HTTP response headers on the WebKit scheme.
+        if(book.serve)return book.serve({headers:{range:'bytes='+start+'-'+(end-1)}},
+          {writeHead(){},end:bytes=>res.end(bytes)});
+        return res.end(book.subarray(start,end));
+      }
+      const bytes=await readFile(join(dir,name));
+      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.webp':'image/webp','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
       res.writeHead(200);res.end(bytes);
     }catch{res.writeHead(404);res.end()}
   });
@@ -73,7 +98,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),needsThumbnail,script,initial=2}={}){
+  async function open(t,{pdf=fixture(),length=pdf.length,failBlock,needsThumbnail,cachedThumbnail,script,initial=2,pages=0,reflow,fontSize}={}){
     book=pdf;
     const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
     const errors=[];
@@ -81,15 +106,28 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
     t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
     page.setDefaultTimeout(8000);
-    await page.addInitScript(({needsThumbnail,initial})=>{
+    await page.addInitScript(({length,needsThumbnail,cachedThumbnail,initial,pages,reflow,fontSize})=>{
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
-        if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
+        if(m.type==='open')return {title:'<b>River</b>',page:initial,pages,palette:'original',length,needsThumbnail,reflow,fontSize};
+        if(m.type==='document')window.parsedPosition=document.getElementById('loading-position').textContent;
+        if(m.type==='cachedThumbnail'){
+          if(cachedThumbnail!=='hit')return cachedThumbnail;
+          const canvas=document.createElement('canvas');
+          canvas.width=12;canvas.height=17;
+          return canvas.toDataURL('image/jpeg').split(',')[1];
+        }
+        if(m.type==='painted')window.onPaint?.();
+        if(m.type==='annotations')return window.onAnnotations?.(m);
+        if(m.type==='translate')return window.onTranslate?.(m);
+        if(m.type==='bookmark')return window.onBookmark?.(m);
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
-    },{needsThumbnail,initial});
+    },{length,needsThumbnail,cachedThumbnail,initial,pages,reflow,fontSize});
     if(script)await page.addInitScript(script);
+    if(failBlock!==undefined)
+      await page.route('**/document-block/'+failBlock,route=>route.abort(),{times:1});
     const messages=type=>page.evaluate(type=>window.events.filter(e=>e.type===type),type);
     await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
     return {page,messages};
@@ -102,7 +140,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const gate=new Promise(resolve=>{release=resolve;});
       window.fetch=async(url,options)=>{
         if(String(url).endsWith('/vendor/pdf.worker.mjs'))await gate;
-        if(String(url).endsWith('/document.pdf'))release();
+        if(String(url).endsWith('/document-block/0')){
+          window.openingPosition=document.getElementById('loading-position').textContent;
+          release();
+        }
         return fetch(url,options);
       };
     }});
@@ -110,6 +151,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const times=await page.evaluate(()=>performance.getEntriesByName('orna.reader.firstPaint').map(m=>m.duration));
     assert.equal(times.length,1);
     assert.ok(times[0]>0);
+    assert.equal(await page.evaluate(()=>window.openingPosition),'第 2 页');
+    assert.equal(await page.evaluate(()=>window.parsedPosition),'第 2 页　/　共 3 页');
+    assert.ok(await page.isHidden('#status'));
     assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
     assert.deepEqual(await messages('painted'),[{type:'painted'}]);
     await page.tap('#next');
@@ -118,14 +162,408 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
 
-  await t.test('closing during a read never starts the parser or retains a worker URL',async t=>{
+  await t.test('highlights start once after presentation, and a pending read cannot hold navigation or close',async t=>{
+    const pdf=fixture();
+    const {page,messages}=await open(t,{pdf,script:()=>{
+      window.onPaint=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.presented=true;}));
+      window.onAnnotations=()=>new Promise(resolve=>{
+        window.afterPresentation=window.presented===true;
+        window.finishAnnotations=resolve;
+      });
+    }});
+    await page.waitForFunction(()=>!!window.finishAnnotations);
+    assert.equal(await page.evaluate(()=>window.afterPresentation),true);
+    const [request]=await messages('annotations');
+    assert.deepEqual(Object.keys(request).sort(),['identity','type']);
+    const [fingerprints,bytes]=JSON.parse(request.identity);
+    assert.equal(bytes,pdf.byteLength);
+    assert.match(fingerprints[0],/^[0-9a-f]+$/);
+    await page.tap('#next');
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    await page.tap('#palette-toggle');
+    await page.tap('#zoom-in');
+    await page.tap('#palette-close');
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    await page.tap('#back');
+    await page.evaluate(async()=>{
+      window.finishAnnotations(JSON.stringify({version:0,fingerprint:null,items:[]}));
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    });
+    assert.equal((await messages('annotations')).length,1);
+    assert.equal((await messages('close')).length,1);
+    assert.deepEqual(await messages('failure'),[]);
+  });
+
+  function sampleMarks(){
+    window.onAnnotations=()=>JSON.stringify({version:3,fingerprint:'a'.repeat(64),items:[
+      {id:'f2e35e70-1821-4861-9ee1-5213f08d6913',color:2,rects:[[3,40,697,84,719]]},
+      {id:'46747646-45b2-4fe6-b014-67e3bac95619',color:0,rects:[[2,40,697,98,719]]}
+    ]});
+  }
+
+  for(const tablet of [false,true]){
+    await t.test('synced highlights and layout changes on '+(tablet?'iPad':'iPhone'),async t=>{
+      const {page,messages}=await open(t,{script:sampleMarks});
+      if(tablet)await page.setViewportSize({width:1194,height:834});
+      const mark='.pdf-page[data-page="2"] .highlight-rect[data-color="0"]';
+      await page.waitForSelector(mark);
+      assert.equal(await page.locator(mark).evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      await page.tap('#marks-toggle');
+      await page.waitForFunction(()=>document.querySelector('.mark-row span')?.textContent==='River');
+      assert.equal(await page.locator('#marks-count').textContent(),'共 2 处');
+      assert.equal(await page.locator('.mark-row[aria-current=true]').getAttribute('data-page'),'2');
+      assert.equal(await page.isVisible('#reading-veil'),!tablet);
+      const sheet=await page.locator('#marks-panel').boundingBox();
+      const reader=await page.locator('#scroller').boundingBox();
+      if(tablet)assert.ok(reader.x+reader.width<=sheet.x+1);
+      else assert.ok(sheet.y>0&&sheet.width===393);
+      assert.deepEqual(await messages('page'),[]);
+      await page.tap('.mark-row[data-page="3"]');
+      await page.waitForSelector('.pdf-page[data-page="3"] .highlight-rect[data-color="2"]');
+      assert.equal(await page.isVisible('#marks-panel'),tablet);
+      if(tablet){
+        await page.waitForSelector('.mark-row[data-page="3"][aria-current=true]');
+        await page.setViewportSize({width:390,height:844});
+        await page.tap('#reading-veil',{position:{x:30,y:30}});
+        await page.waitForSelector('#marks-panel',{state:'hidden'});
+      }
+      await page.waitForFunction(()=>document.getElementById('page-number').value==='3');
+      assert.equal((await messages('annotations')).length,1);
+      assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
+      assert.deepEqual(await messages('translate'),[]);
+    });
+  }
+
+  await t.test('text and highlight share the canvas coordinates after phone fit and PDF rotation',async t=>{
+    for(const rotation of [0,90,180,270]){
+      const {page}=await open(t,{pdf:fixture({rotation}),script:sampleMarks});
+      const slot='.pdf-page[data-page="2"] ';
+      await page.waitForSelector(slot+'.highlight-rect');
+      await page.waitForSelector(slot+'.textLayer span');
+      const box=name=>page.locator(slot+name).first().boundingBox();
+      const canvas=await box('canvas'),text=await box('.textLayer');
+      for(const key of ['x','y','width','height']){
+        assert.ok(Math.abs(canvas[key]-text[key])<1,rotation+'° '+key);
+      }
+      const mark=await box('.highlight-rect'),word=await box('.textLayer span');
+      const cx=word.x+word.width/2,cy=word.y+word.height/2;
+      assert.ok(cx>mark.x&&cx<mark.x+mark.width&&cy>mark.y&&cy<mark.y+mark.height,rotation+'° word');
+    }
+  });
+
+  async function selectRiver(page){
+    await page.waitForSelector('.pdf-page[data-page="2"] .textLayer span');
+    await page.evaluate(()=>{
+      const range=new Range();
+      range.selectNodeContents(document.querySelector('.pdf-page[data-page="2"] .textLayer span'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForSelector('#selection-toolbar');
+  }
+  async function waitForPassage(page){
+    await page.waitForFunction(()=>{
+      const ranges=CSS.highlights?.get('orna-translation');
+      return (ranges&&[...ranges].some(range=>range.toString()==='River'&&range.startContainer.isConnected))||
+        document.querySelector('.pdf-page[data-page="2"] .translation-mark');
+    });
+  }
+  await t.test('a synced highlight from reflow opens PDF coordinates and can return without changing the book preference',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,script:()=>{
+      window.onAnnotations=()=>JSON.stringify({version:1,fingerprint:'a'.repeat(64),items:[
+        {id:'46747646-45b2-4fe6-b014-67e3bac95619',color:0,rects:[[1,132,762,430,773]]}
+      ]});
+    }});
+    const mark='[data-page="1"].pdf-page .highlight-rect';
+    await page.waitForSelector('.flowing[data-page="1"] .flow-text');
+    await page.waitForSelector(mark,{state:'attached'});
+    assert.ok(await page.isHidden(mark));
+    await page.tap('#marks-toggle');
+    await page.tap('.mark-row[data-page="1"]');
+    await page.waitForSelector(mark+'[data-current=true]');
+    assert.ok(await page.isVisible('.pdf-page[data-page="1"] canvas'));
+    await page.tap('#reading-back');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual(await messages('reflow'),[]);
+    assert.deepEqual((await messages('page')).map(m=>m.page),[1,2]);
+  });
+  await t.test('reflow translates only the selected words and locates that occurrence after sidebar resizing',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,script:()=>{
+      window.onTranslate=()=>({ok:true,text:'一条河流'});
+    }});
+    const article='.flowing[data-page="2"] .flow-text';
+    await page.waitForSelector('.flowing[data-page="1"] .flow-text');
+    const start=await page.locator(article+' p').first().evaluate(node=>{
+      const text=node.firstChild,offset=text.data.indexOf('River',1);
+      const range=new Range();
+      range.setStart(text,offset);
+      range.setEnd(text,offset+5);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return offset;
+    });
+    assert.ok(start>0);
+    await page.waitForSelector('#selection-toolbar');
+    assert.deepEqual(await messages('translate'),[]);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=ready]');
+    assert.equal(await page.textContent('#translation-source'),'River');
+    assert.equal(await page.textContent('#translation-result'),'一条河流');
+    await page.setViewportSize({width:1024,height:768});
+    await page.waitForSelector(article);
+    await waitForPassage(page);
+    await page.tap('#translation-locate');
+    await page.waitForSelector(article);
+    await waitForPassage(page);
+    const offset=await page.locator(article).evaluate(node=>{
+      const range=CSS.highlights?.get('orna-translation')?.values().next().value;
+      if(!range)return null;
+      return node.contains(range.startContainer)?range.startOffset:-1;
+    });
+    if(offset!==null)assert.equal(offset,start);
+    assert.deepEqual(await messages('translate'),[{type:'translate',text:'River',target:'zh-CN',requestId:1}]);
+    assert.deepEqual(await messages('reflow'),[]);
+    assert.deepEqual(await messages('page'),[]);
+    assert.ok(await page.isDisabled('#reading-back'));
+  });
+  async function openBookmark(t,{reflow=false,width=320,height=568}={}){
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow,script:()=>{
+      window.bookmarkText=[];
+      const fill=CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText=function(text,...rest){
+        if(this.canvas.matches?.('.bookmark-canvas'))window.bookmarkText.push(text);
+        return fill.call(this,text,...rest);
+      };
+      const replies=['denied','failed','saved','cancelled','shared'];
+      window.onBookmark=()=>replies.shift();
+    }});
+    await page.setViewportSize({width,height});
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    const layer=reflow?'.flowing[data-page="2"] .flow-text p':'.pdf-page[data-page="2"] .textLayer span';
+    const quote=reflow?'a quiet village':'winds past';
+    await page.locator(layer).first().evaluate((node,quote)=>{
+      const text=node.firstChild,offset=text.data.indexOf(quote),range=new Range();
+      range.setStart(text,offset);
+      range.setEnd(text,offset+quote.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    },quote);
+    await page.waitForSelector('#selection-bookmark');
+    const bar=await page.locator('#selection-toolbar').boundingBox();
+    assert.ok(bar.x>=0&&bar.x+bar.width<=width&&bar.y>=0&&bar.y+bar.height<=height);
+    const requests=[];
+    const artwork=['activity-landscape.webp','icon-128.png'].map(name=>new URL('assets/'+name,page.url()).href);
+    page.on('request',request=>{
+      if(!request.url().startsWith('blob:')&&(!artwork.includes(request.url())||request.method()!=='GET'))requests.push(request.url());
+    });
+    const cursor=await page.evaluate(()=>window.events.length);
+    await page.evaluate(()=>document.getElementById('selection-bookmark').click());
+    assert.ok(await page.isHidden('#bookmark-editor'));
+    await page.tap('#selection-bookmark');
+    await page.waitForSelector('dialog#bookmark-editor[open] .bookmark-canvas');
+    const canvas=page.locator('#bookmark-editor .bookmark-canvas');
+    assert.equal(await canvas.evaluate(node=>node.width),1080);
+    assert.equal(await canvas.getAttribute('aria-label'),quote);
+    const box=await canvas.boundingBox();
+    assert.ok(box.width>0&&box.height>0&&box.x>=0&&box.x+box.width<=width+1);
+    // Exclude decorative punctuation. No page, notes or neighboring text.
+    const drawn=await page.evaluate(()=>window.bookmarkText.filter(text=>/[\p{L}\p{N}]/u.test(text)));
+    assert.deepEqual(drawn,[quote,'《<b>River</b>》','Orna']);
+    assert.deepEqual(await messages('bookmark'),[]);
+    return {page,canvas,async finish(actions){
+      await page.waitForSelector('#bookmark-editor',{state:'hidden'});
+      assert.equal(await canvas.getAttribute('aria-label'),null);
+      assert.ok(await page.isHidden('#selection-toolbar'));
+      assert.equal(await page.inputValue('#page-number'),'2');
+      assert.equal(await page.isVisible('.flowing[data-page="2"] .flow-text'),reflow);
+      assert.ok(await page.isDisabled('#reading-back'));
+      assert.deepEqual(await messages('page'),[]);
+      assert.deepEqual(requests,[]);
+      const calls=await page.evaluate(cursor=>window.events.slice(cursor).map(event=>
+        [event.type,event.action,Object.keys(event).sort()]),cursor);
+      assert.deepEqual(calls,actions.map(action=>['bookmark',action,['action','png','type']]));
+    }};
+  }
+
+  await t.test('320px phone edits a PDF selection locally, resets the bookmark and cancels',async t=>{
+    const {page,canvas,finish}=await openBookmark(t);
+    const choices=async expected=>{
+      for(const [i,group] of ['theme','type','size'].entries()){
+        const buttons=page.locator('[data-bookmark-'+group+']');
+        const count=i===0?5:3;
+        assert.equal(await buttons.count(),count);
+        assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-pressed'))),
+          Array.from({length:count},(_,j)=>String(j===expected[i])));
+      }
+    };
+    await choices([0,0,1]);
+    await page.keyboard.press('Control+f');
+    assert.ok(await page.isHidden('#search-panel'));
+    await canvas.evaluate(node=>{window.originalPNG=node.toDataURL();});
+    const styles=new Set();
+    for(let i=0;i<5;i++){
+      await page.tap('[data-bookmark-theme="'+i+'"]');
+      // Use a small downsample so the test never moves five full PNGs across Playwright.
+      styles.add(await canvas.evaluate(node=>{
+        const sample=document.createElement('canvas');
+        sample.width=sample.height=24;
+        sample.getContext('2d').drawImage(node,0,0,24,24);
+        return sample.toDataURL();
+      }));
+    }
+    assert.equal(styles.size,5);
+    await page.tap('[data-bookmark-type="2"]');
+    await page.tap('[data-bookmark-size="0"]');
+    await choices([4,2,0]);
+    await page.tap('#bookmark-expand');
+    await page.waitForSelector('#bookmark-edit');
+    assert.equal(await page.locator('[data-bookmark-theme]:visible,[data-bookmark-type]:visible,[data-bookmark-size]:visible').count(),0);
+    assert.ok(await canvas.evaluate(node=>node.toDataURL()!==window.originalPNG));
+    await page.tap('#bookmark-edit');
+    await choices([4,2,0]);
+    await page.tap('#bookmark-reset');
+    await choices([0,0,1]);
+    assert.ok(await canvas.evaluate(node=>node.toDataURL()===window.originalPNG));
+    await page.tap('#bookmark-cancel');
+    await finish([]);
+  });
+
+  await t.test('iPad reflow bookmark exports the preview only on trusted taps and allows retry',async t=>{
+    const {page,canvas,finish}=await openBookmark(t,{width:1024,height:768,reflow:true});
+    await page.tap('#bookmark-preview');
+    await page.waitForSelector('#bookmark-save');
+    await page.evaluate(async()=>{
+      document.getElementById('bookmark-save').click();
+      document.getElementById('bookmark-share').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    assert.equal(await page.evaluate(()=>window.events.some(m=>m.type==='bookmark')),false);
+    const actions=['save','save','save','share','share'];
+    const notices=[/允许.*添加照片/,/失败.*重试/,/已保存/,null,null];
+    for(const [i,action] of actions.entries()){
+      await page.tap('#bookmark-'+action);
+      await page.waitForFunction(n=>window.events.filter(m=>m.type==='bookmark').length===n,i+1);
+      if(notices[i])assert.match(await page.textContent('#bookmark-message'),notices[i]);
+      else assert.ok(await page.isHidden('#bookmark-message'));
+    }
+    const matches=await canvas.evaluate(async node=>{
+      const calls=window.events.filter(m=>m.type==='bookmark'),png=calls[0].png;
+      if(!/^iVBORw0KGgo/.test(png)||!calls.every(m=>m.png===png))return false;
+      const image=new Image();
+      image.src='data:image/png;base64,'+png;
+      await image.decode();
+      // Match the native exporter's size and pixel bounds.
+      if(image.naturalWidth!==1080||image.naturalHeight<1200||image.naturalHeight>8192||
+        atob(png).length>8*1024*1024)return false;
+      const copy=document.createElement('canvas');
+      copy.width=image.naturalWidth;copy.height=image.naturalHeight;
+      copy.getContext('2d').drawImage(image,0,0);
+      return copy.toDataURL()===node.toDataURL();
+    });
+    assert.ok(matches);
+    await page.tap('#bookmark-done');
+    await finish(actions);
+  });
+
+  await t.test('copy is local and a missing model has an explicit settings action',async t=>{
     const {page,messages}=await open(t,{script:()=>{
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+      window.onTranslate=()=>({ok:false,error:'translation_not_configured'});
+    }});
+    await page.setViewportSize({width:320,height:568});
+    await page.tap('#palette-toggle');
+    await page.tap('button[data-palette=night]');
+    await page.tap('#palette-close');
+    await selectRiver(page);
+    await page.tap('#selection-copy');
+    await page.waitForFunction(()=>window.copied==='River');
+    await page.waitForSelector('#selection-toolbar',{state:'hidden'});
+    assert.deepEqual(await messages('translate'),[]);
+    await selectRiver(page);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=error]');
+    assert.equal(await page.locator('html').getAttribute('data-palette'),'night');
+    assert.equal(await page.isVisible('#translation-copy'),false);
+    assert.deepEqual(await messages('translationSettings'),[]);
+    await page.tap('#translation-settings');
+    assert.deepEqual(await messages('translationSettings'),[{type:'translationSettings'}]);
+    await page.tap('#translation-close');
+    await page.tap('#marks-toggle');
+    await page.waitForSelector('.marks-empty');
+    assert.equal(await page.locator('#marks-status').textContent(),'高亮暂不可用');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#marks-panel'),false);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('translate only on tap, change language explicitly, copy and locate the original',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+      window.onTranslate=({target})=>({ok:true,text:target==='ja'?'川':'河流'});
+    }});
+    await selectRiver(page);
+    assert.deepEqual(await messages('translate'),[]);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=ready]');
+    assert.ok(await page.isVisible('#reading-veil'));
+    assert.equal(await page.locator('#translation-source').textContent(),'River');
+    assert.equal(await page.locator('#translation-page').textContent(),'原文 · 第 2 页');
+    assert.equal(await page.locator('#translation-result').textContent(),'河流');
+    assert.deepEqual(await messages('translate'),[{type:'translate',text:'River',target:'zh-CN',requestId:1}]);
+    await page.selectOption('#translation-target','ja');
+    assert.equal((await messages('translate')).length,1);
+    assert.equal(await page.isVisible('#translation-copy'),false);
+    await page.tap('#translation-run');
+    await page.waitForFunction(()=>document.getElementById('translation-result').textContent==='川');
+    assert.equal((await messages('translate')).at(-1).target,'ja');
+    await page.tap('#translation-copy');
+    await page.waitForFunction(()=>window.copied==='川');
+    await page.tap('#translation-locate');
+    await page.waitForSelector('#translation-panel',{state:'hidden'});
+    await waitForPassage(page);
+    assert.deepEqual(await messages('page'),[]);
+  });
+
+  await t.test('iPad sidebar survives reflow, closing cancels the request and discards its late reply',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      window.onTranslate=()=>new Promise(resolve=>{window.finishTranslation=resolve;});
+    }});
+    await page.setViewportSize({width:1024,height:768});
+    await selectRiver(page);
+    await page.tap('#selection-translate');
+    await page.waitForSelector('#translation-panel[data-state=loading]');
+    const sheet=await page.locator('#translation-panel').boundingBox();
+    const reader=await page.locator('#scroller').boundingBox();
+    assert.ok(reader.x+reader.width<=sheet.x+1);
+    assert.equal(await page.isVisible('#reading-veil'),false);
+    await page.setViewportSize({width:800,height:1000});
+    await waitForPassage(page);
+    const narrowPort=await page.locator('#scroller').evaluate(node=>node.clientWidth);
+    await page.tap('#translation-close');
+    await page.waitForFunction(()=>events.some(m=>m.type==='cancelTranslation'));
+    await page.evaluate(()=>window.finishTranslation({ok:true,text:'LATE'}));
+    assert.equal(await page.locator('#translation-source').textContent(),'');
+    assert.equal(await page.locator('#translation-result').textContent(),'');
+    assert.equal(await page.evaluate(()=>CSS.highlights?.has('orna-translation')||!!document.querySelector('.translation-mark')),false);
+    assert.deepEqual(await messages('cancelTranslation'),[{type:'cancelTranslation',requestId:1}]);
+    assert.deepEqual(await messages('page'),[]);
+    // WebKit can still expose the narrow text layer for a frame after closing.
+    // Select on the refitted page, after the old spans have been discarded.
+    await page.waitForFunction(width=>
+      document.querySelector('.pdf-page[data-page="2"][data-rendered=true]')?.clientWidth>width,narrowPort);
+    await selectRiver(page);
+    assert.equal(await page.evaluate(()=>getSelection().toString()),'River');
+    assert.deepEqual(await messages('page'),[]);
+    assert.equal((await messages('translate')).length,1);
+  });
+
+  await t.test('returning from the restored reading position during loading never starts the parser',async t=>{
+    const {page,messages}=await open(t,{initial:82,pages:208,script:()=>{
       const fetch=window.fetch,create=URL.createObjectURL;
       window.createdURLs=0;
       URL.createObjectURL=(...args)=>{window.createdURLs++;return create(...args);};
       window.fetch=async(url,options)=>{
         const response=await fetch(url,options);
-        if(String(url).endsWith('/document.pdf')){
+        if(String(url).endsWith('/document-block/0')){
           const data=await response.arrayBuffer();
           await new Promise(resolve=>{window.finishRead=resolve;});
           return {ok:true,arrayBuffer:async()=>data};
@@ -134,15 +572,104 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       };
     }});
     await page.waitForFunction(()=>!!window.finishRead);
+    assert.equal(await page.textContent('#reader-title'),'<b>River</b>');
+    assert.equal(await page.textContent('#loading-label'),'正在排版');
+    assert.ok(await page.isVisible('#loading-position'));
+    assert.equal(await page.textContent('#loading-position'),'第 82 页　/　共 208 页');
+    assert.ok(await page.isHidden('#marks-toggle'));
     await page.tap('#back');
     await page.evaluate(async()=>{
       window.finishRead();
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     });
     assert.equal(await page.evaluate(()=>window.createdURLs),0);
+    assert.equal((await messages('close')).length,1);
+    assert.deepEqual(await messages('page'),[]);
     assert.deepEqual(await messages('document'),[]);
+    assert.deepEqual(await messages('annotations'),[]);
     assert.deepEqual(await messages('failure'),[]);
   });
+
+  await t.test('an invalid length fails before requesting a document block',async t=>{
+    const pdf=sparsePdf(),{page,messages}=await open(t,{pdf,length:0});
+    await page.waitForSelector('#status[data-stage=error]');
+    assert.equal(pdf.count,0);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#back');
+  });
+
+  await t.test('a short first block retries without marking a valid PDF corrupt',async t=>{
+    const {page,messages}=await open(t,{script:()=>{
+      const fetch=window.fetch;
+      let once=true;
+      window.fetch=(url,options)=>{
+        if(once&&String(url).endsWith('/document-block/0')){
+          once=false;
+          return Promise.resolve(new Response(new Uint8Array(4)));
+        }
+        return fetch(url,options);
+      };
+    }});
+    await page.waitForSelector('#status[data-stage=error] button');
+    assert.ok(await page.isHidden('#loading-position'));
+    assert.deepEqual(await messages('document'),[]);
+    assert.deepEqual(await messages('painted'),[]);
+    await page.tap('#status button');
+    await page.waitForSelector('[data-page="2"][data-rendered=true]');
+    assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+
+  const streamBlock=page=>page*12; // Sparse page streams are 12 MiB apart.
+  await t.test('a sparse archive restores and retries a distant block without downloading the book',async t=>{
+    const pdf=sparsePdf();
+    const {page,messages}=await open(t,{pdf,initial:7,failBlock:streamBlock(11)});
+    await page.waitForSelector('[data-page="7"][data-rendered=true]');
+    assert.match(await page.locator('[data-page="7"]').textContent(),/Sparse archive page 7/);
+    assert.ok(pdf.requested(7)&&!pdf.requested(11));
+    assert.ok(pdf.transferred()<pdf.length/10);
+    const [snapshot]=await messages('annotations');
+    assert.equal(JSON.parse(snapshot.identity)[1],pdf.length);
+    await page.tap('#page-number');
+    await page.fill('#target-page','11');
+    await page.tap('#go-page');
+    await page.waitForSelector('#status[data-stage=error] button');
+    assert.deepEqual(await messages('page'),[]);
+    assert.ok(await page.isVisible('#back'));
+    await page.tap('#status button');
+    await page.waitForSelector('[data-page="11"][data-rendered=true]');
+    assert.match(await page.locator('[data-page="11"]').textContent(),/Sparse archive page 11/);
+    assert.ok(pdf.requested(11));
+    await page.tap('#reading-back');
+    await page.waitForSelector('[data-page="7"][data-rendered=true]');
+    assert.equal(await page.inputValue('#page-number'),'7');
+    assert.deepEqual((await messages('page')).map(m=>m.page),[11,7]);
+    assert.equal((await messages('document')).length,1);
+    assert.equal((await messages('painted')).length,1);
+    assert.deepEqual(await messages('failure'),[]);
+    assert.ok(pdf.transferred()<pdf.length/10);
+  });
+
+  for(const missing of ['first','tail','jump']){
+    await t.test('return to library while waiting for a missing '+missing+' block',async t=>{
+      const failBlock={first:0,tail:streamBlock(12),jump:streamBlock(11)}[missing];
+      const {page,messages}=await open(t,{pdf:sparsePdf(),initial:7,failBlock});
+      if(missing==='jump'){
+        await page.waitForSelector('[data-page="7"][data-rendered=true]');
+        await page.tap('#page-number');
+        await page.fill('#target-page','11');
+        await page.tap('#go-page');
+      }
+      await page.waitForSelector('#status[data-stage=error] button');
+      await page.tap('#back');
+      assert.equal((await messages('close')).length,1);
+      assert.deepEqual(await messages('failure'),[]);
+      assert.equal((await messages('document')).length,missing==='jump'?1:0);
+      assert.deepEqual(await messages('page'),[]);
+    });
+  }
 
   await t.test('touch navigation, outline, search and appearance',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:'true'}); // Only a boolean can opt in.
@@ -175,6 +702,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.locator('#palette-toggle').tap();
     await page.locator('button[data-palette=night]').tap();
     assert.equal((await messages('palette')).at(-1).palette,'night');
+    assert.ok(await page.isVisible('#palette-panel'));
+    await page.tap('#palette-close');
     await page.tap('#outline-toggle');
     await page.waitForSelector('#outline-cover:not([hidden])');
     assert.equal(await page.getAttribute('.outline-link','data-destination'),'1');
@@ -400,6 +929,93 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal((await box(page,2)).width,manual.width);
     assert.deepEqual(await messages('page'),[]);
   });
+  // Check the actual line boxes. A larger canvas or a changed number on the
+  // control alone doesn't guarantee readable text without horizontal panning.
+  const flowMetrics=async(page,font)=>{
+    const body=page.locator('.pdf-page[data-page="2"].flowing .flow-text p').first();
+    await body.waitFor();
+    const metrics=await body.evaluate(node=>{
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      const rects=[...range.getClientRects()].filter(r=>r.width>0);
+      return {font:parseFloat(getComputedStyle(node).fontSize),lines:rects.length,
+        visible:rects.every(r=>r.left>=0&&r.right<=innerWidth),
+        repeats:node.parentNode.textContent.match(/River winds/g)?.length};
+    });
+    assert.equal(metrics.font,font);
+    assert.equal(metrics.repeats,28);
+    assert.ok(metrics.visible&&metrics.lines>1,'reflow must wrap inside the phone');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    return metrics.lines;
+  };
+  await t.test('10 pt A4 text fits the phone and rewraps immediately as the font changes',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:false,fontSize:20});
+    const fitted=await box(page,2);
+    assert.ok(fitted.width>393*1.45&&fitted.width<=393*1.65+1);
+    const line=await page.locator('[data-page="2"] .textLayer span').first().boundingBox();
+    assert.ok(line.x>0&&line.x+line.width<393);
+    await page.tap('#palette-toggle');
+    assert.equal(await page.getAttribute('#paper-mode','aria-pressed'),'true');
+    await page.tap('#text-mode');
+    const initial=await flowMetrics(page,20);
+    assert.ok(await page.isHidden('[data-page="2"] canvas'));
+    await page.tap('#font-larger');
+    await page.tap('#font-larger');
+    assert.ok(await flowMetrics(page,24)>initial);
+    await page.tap('#font-smaller');
+    await flowMetrics(page,22);
+    await page.tap('#font-default');
+    assert.equal(await flowMetrics(page,20),initial);
+    await page.tap('#paper-mode');
+    await page.tap('#palette-close');
+    assert.ok(await page.isVisible('[data-page="2"] canvas'));
+    assert.equal((await box(page,2)).width,fitted.width);
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual((await messages('fontSize')).map(m=>m.fontSize),[22,24,22,20]);
+    assert.deepEqual((await messages('reflow')).map(m=>m.enabled),[true,false]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('rotation rewraps the text and keeps the reading page anchored',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:20});
+    await page.waitForSelector('[data-page="1"].flowing');
+    const portrait=await flowMetrics(page,20);
+    for(const [width,height] of [[852,393],[393,852]]){
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await page.waitForSelector('[data-page="1"].flowing');
+      const lines=await flowMetrics(page,20);
+      assert.ok(width>height?lines<portrait:lines===portrait);
+      const top=await page.locator('#scroller').evaluate(node=>node.getBoundingClientRect().top);
+      assert.ok(Math.abs((await box(page,2)).y-top)<3,'second page must stay at its opening line');
+    }
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('restored book layout survives an image-only page without extra progress writes',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:26});
+    await page.waitForSelector('[data-page="1"].flowing');
+    await flowMetrics(page,26);
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#next');
+    await page.waitForSelector('[data-page="3"][data-rendered=true] canvas');
+    await page.tap('#palette-toggle');
+    await page.waitForSelector('#flow-note');
+    assert.ok(await page.isVisible('#zoom'));
+    assert.equal(await page.locator('[data-page="3"] .flow-text').count(),0);
+    // Evicting the first article makes its wide PDF placeholder the widest
+    // sheet. The scan must not move sideways as the scrollbar range changes.
+    await page.waitForSelector('[data-page="1"]:not(.flowing)');
+    const scan=await box(page,3);
+    assert.ok(Math.abs(scan.x+scan.width/2-393/2)<3,'scan moved during eviction');
+    await page.tap('#palette-close');
+    await page.tap('#previous');
+    await page.waitForSelector('[data-page="1"].flowing');
+    await flowMetrics(page,26);
+    assert.ok(Math.abs((await box(page,2)).x)<3,'reading column moved after returning');
+    assert.deepEqual((await messages('page')).map(m=>m.page),[3,2]);
+    assert.deepEqual(await messages('reflow'),[]);
+    assert.deepEqual(await messages('fontSize'),[]);
+    assert.deepEqual(await messages('failure'),[]);
+  });
   await t.test('a wide opening chart does not shrink adjacent portrait pages on a phone',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true}),initial:3});
     await box(page,2);
@@ -516,6 +1132,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await t.test('reports '+scenario+' before sending metadata',async t=>{
       const {page,messages}=await open(t,{pdf,needsThumbnail:true});
       await page.waitForSelector('#status[data-stage=error]');
+      assert.ok(await page.isHidden('#loading-position'));
       assert.deepEqual(await messages('failure'),[{type:'failure',reason}]);
       assert.deepEqual(await messages('document'),[]);
       assert.deepEqual(await messages('thumbnail'),[]);
@@ -525,6 +1142,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   }
   await t.test('canceling the password prompt never marks the PDF as invalid',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({locked:true})});
+    await page.waitForSelector('#cancel');
+    assert.ok(await page.isHidden('#loading-position'));
     await page.tap('#cancel');
     await page.waitForSelector('#status[data-stage=error]');
     assert.deepEqual(await messages('failure'),[]);
@@ -568,8 +1187,19 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     });
   }
 
-  await t.test('only an opted-in reader exports the shared outline thumbnail after first paint',async t=>{
-    const {page,messages}=await open(t,{needsThumbnail:true});
+  await t.test('the outline and idle export reuse one cached thumbnail without rendering page one',async t=>{
+    const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'hit'});
+    await page.waitForFunction(()=>window.events.some(m=>m.type==='cachedThumbnail'));
+    await page.tap('#outline-toggle');
+    const canvas=page.locator('#outline-cover:not([hidden])');
+    await canvas.waitFor();
+    assert.deepEqual(await canvas.evaluate(c=>[c.width,c.height]),[12,17]);
+    assert.equal((await messages('cachedThumbnail')).length,1);
+    assert.deepEqual(await messages('thumbnail'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('a corrupt cache hit falls back to one thumbnail export after first paint',async t=>{
+    const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'not-a-jpeg'});
     await page.waitForFunction(()=>window.events.some(m=>m.type==='thumbnail'));
     await page.tap('#outline-toggle');
     await page.waitForSelector('#outline-cover:not([hidden])');

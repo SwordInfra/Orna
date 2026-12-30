@@ -73,6 +73,38 @@ extension ModelTests {
         await reader.signOut()
     }
 
+    static func cancelledBlock() async throws {
+        let server = Fixture(), model = server.model()
+        server.row.fileVersion = "ranges"
+        await model.start()
+        server.ranges = PDFRanges(length: PDFRanges.chunkSize + 1, read: { _ in Data() },
+                                   readAuthorized: { _, _ in
+            await MainActor.run { model.closeDocument() }
+            return Data([42])
+        })
+        await model.open(model.books[0])
+        guard let active = model.document else { check(false, "open ranged fixture"); return }
+        model.metadata(author: nil, pages: 200, file: active.file)
+        do {
+            _ = try await model.readBlock(1, file: active.file)
+            check(false, "discard block returned after navigating back")
+        } catch is CancellationError {}
+        check(model.document == nil && !FileManager.default.fileExists(atPath: active.file.path),
+              "late block cannot reopen a closed reader")
+        server.ranges = PDFRanges(length: PDFRanges.chunkSize + 1, read: { _ in Data() },
+                                   readAuthorized: { _, _ in throw ServiceError("pdf_storage_not_entitled") })
+        await model.open(model.books[0])
+        guard let second = model.document else { check(false, "reopen ranged fixture"); return }
+        check(server.probes == 0, "first block never persisted as a whole PDF")
+        do {
+            _ = try await model.readBlock(1, file: second.file)
+            check(false, "denied block cannot return data")
+        } catch let issue as ServiceError {
+            check(issue.invalidatesPDF && model.document == nil, "denial closes the affected document")
+        }
+        await model.signOut()
+    }
+
     private static func noPDFs() -> Bool {
         let contents = try? FileManager.default.contentsOfDirectory(atPath: PDFCache.location.path)
         return (contents ?? []).allSatisfy { $0 == "index" }

@@ -3,6 +3,34 @@ import UIKit
 
 final class ShelfInteractionTests: XCTestCase {
     @MainActor
+    func testFirstAccessWithoutSubmittingAnAccount() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testAccount")
+        app.launch()
+        defer { app.terminate() }
+
+        let apply = app.buttons["account.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 15))
+        apply.tap()
+        let login = app.buttons["account.login"]
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["account.email"].exists)
+        XCTAssertFalse(app.secureTextFields["account.password"].exists)
+        let submit = app.buttons["account.primary"]
+        XCTAssertTrue(submit.exists)
+        XCTAssertFalse(submit.isEnabled)
+
+        app.buttons["account.register"].tap()
+        XCTAssertTrue(app.textFields["account.name"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["account.password"].exists)
+        XCTAssertFalse(submit.isEnabled)
+        login.tap()
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["account.name"].exists)
+        XCTAssertTrue(app.secureTextFields["account.password"].exists)
+    }
+
+    @MainActor
     private func openShelf(_ app: XCUIApplication) {
         let all = app.buttons["shelf.all"]
         XCTAssertTrue(all.waitForExistence(timeout: 15))
@@ -36,6 +64,25 @@ final class ShelfInteractionTests: XCTestCase {
         XCTAssertTrue(layout.waitForExistence(timeout: 15))
         XCTAssertEqual(layout.label, expected)
         XCTAssertEqual(sort.label, byTitle ? "书架排序，书名排序" : "书架排序，最近阅读")
+    }
+
+    @MainActor
+    func testReturnFromReaderWhileLoading() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-testShelf", "-testOpening"]
+        app.launch()
+        defer { app.terminate() }
+        let resume = app.buttons["shelf.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 15))
+        resume.tap()
+        let back = app.buttons["reader.opening.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["示例书籍"].exists)
+        XCTAssertTrue(resume.waitForNonExistence(timeout: 5))
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertFalse(back.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
     @MainActor
@@ -193,7 +240,7 @@ final class ShelfInteractionTests: XCTestCase {
     }
 
     @MainActor
-    func testActivityDetailsShowBothSeries() {
+    func testActivityPageShowsBothSeriesAndReturnsToHome() {
         let app = XCUIApplication()
         app.launchArguments.append("-testShelf")
         app.launch()
@@ -201,10 +248,24 @@ final class ShelfInteractionTests: XCTestCase {
         let details = app.buttons["activity.details"]
         XCTAssertTrue(details.waitForExistence(timeout: 15))
         if !details.isHittable { app.swipeUp() }
+        XCTAssertTrue(details.isHittable)
+        let homeY = details.frame.midY
         details.tap()
-        app.swipeUp()
-        XCTAssertTrue(app.staticTexts["最近 30 天"].waitForExistence(timeout: 5))
+        let back = app.buttons["activity.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.label, "首页")
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["阅读足迹"].exists)
+        XCTAssertTrue(app.staticTexts["近 30 天"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["activity.year"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["activity.day"].label, "当日阅读 10 分钟")
+
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertTrue(details.isHittable)
+        XCTAssertEqual(details.frame.midY, homeY, accuracy: 8)
+        XCTAssertFalse(app.staticTexts["activity.day"].exists)
     }
 
     @MainActor

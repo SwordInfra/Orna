@@ -72,6 +72,10 @@ struct ShelfView: View {
     @State private var searching = false
     @State private var collection: ShelfCollection?
     @State private var status: ReadingStatus?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingActivity = false
+    @State private var shelfHeight: CGFloat = 0
+    @State private var activityPeriod = Calendar.Component.month
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -100,30 +104,79 @@ struct ShelfView: View {
         }
     }
 
+    private var opening: Book? {
+        if let queued = pendingSelection, !queued.isWeb { return queued }
+        return model.openingBook
+    }
+
     var body: some View {
+        // Keep the scroll container alive when pushing a full-page destination.
+        ZStack {
+            shelf
+                .allowsHitTesting(!showingActivity)
+                .accessibilityHidden(showingActivity)
+            if showingActivity {
+                ReadingFootprintPage(model: model, period: $activityPeriod) { showingActivity = false }
+                    .refreshable { await refreshIfIdle() }
+                    .accessibilityAddTraits(.isModal)
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingActivity)
+        .allowsHitTesting(opening == nil)
+        .accessibilityHidden(opening != nil)
+        .overlay {
+            if let opening {
+                ReaderOpening(book: opening, received: model.downloadedBytes, total: model.downloadTotal) {
+                    pendingSelection = nil
+                    model.cancelOpening()
+                }
+            }
+        }
+    }
+
+    private func openActivity() {
+        guard !privacyLocked, model.openingID == nil else { return }
+        pendingSelection = nil
+        searchFocused = false
+        showingActivity = true
+    }
+
+    private var shelf: some View {
         GeometryReader { proxy in
             let width = min(proxy.size.width, 1440)
             let wide = width > 700
             let grid = showGrid ?? wide
             ScrollView {
-                VStack(spacing: 0) {
-                    header(wide: wide, width: width)
-                    if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
-                        ReadingHome(model: model, width: width, height: proxy.size.height,
-                                    pendingID: pendingSelection?.id, select: select, browse: browse)
-                    } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
-                        emptyState
-                        if let activity = model.readingActivity, model.user != nil {
-                            ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize)
+                // A transparent background can still expose its buttons to
+                // VoiceOver. Preserve only its height and the scroll offset.
+                if showingActivity || opening != nil || model.document != nil {
+                    Color.clear.frame(height: shelfHeight).accessibilityHidden(true)
+                } else {
+                    VStack(spacing: 0) {
+                        header(wide: wide, width: width)
+                        if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
+                            ReadingHome(model: model, width: width, height: proxy.size.height,
+                                        pendingID: pendingSelection?.id, select: select, browse: browse,
+                                        activityPeriod: $activityPeriod, openActivity: openActivity)
+                        } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
+                            emptyState
+                            if let activity = model.readingActivity, model.user != nil {
+                                ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize,
+                                                 period: $activityPeriod, openDetails: openActivity)
+                            }
+                        } else {
+                            fullShelf(width: width, wide: wide, grid: grid)
                         }
-                    } else {
-                        fullShelf(width: width, wide: wide, grid: grid)
+                    }
+                    .padding(.horizontal, width * (wide ? 0.052 : 0.053))
+                    .padding(.bottom, 50)
+                    .frame(maxWidth: 1440)
+                    .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if height > 0 { shelfHeight = height }
                     }
                 }
-                .padding(.horizontal, width * (wide ? 0.052 : 0.053))
-                .padding(.bottom, 50)
-                .frame(maxWidth: 1440)
-                .frame(maxWidth: .infinity)
             }
             .id(collection)
             .refreshable { await refreshIfIdle() }
@@ -133,14 +186,8 @@ struct ShelfView: View {
             }
         }
         .foregroundStyle(OrnaStyle.text)
-        .tint(OrnaStyle.purple)
         .background(OrnaStyle.background.ignoresSafeArea())
         .buttonStyle(.plain)
-        .safeAreaInset(edge: .bottom) {
-            if model.openingID != nil {
-                DownloadStatus(model: model)
-            }
-        }
         .sheet(item: $panel, onDismiss: retryAfterDismissal) { item in
             ProtectedShelfPanel(model: model) {
                 switch item {
@@ -510,52 +557,97 @@ struct ShelfView: View {
 }
 
 @MainActor
-private struct DownloadStatus: View {
-    @ObservedObject var model: MobileModel
+struct ReaderOpening: View {
+    let book: Book
+    var received: Int64 = 0
+    var total: Int64? = nil
+    var preparing = false
+    let back: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var slide = false
 
-    private var amounts: String {
-        let size = ByteCountFormatter()
-        size.countStyle = .file
-        let read = size.string(fromByteCount: model.downloadedBytes)
-        if let total = model.downloadTotal, total > 0 {
-            return read + " / " + size.string(fromByteCount: total)
-        }
-        return model.downloadedBytes > 0 ? read : "正在连接…"
+    private var fraction: CGFloat? {
+        guard let total, total > 0, received < total else { return nil }
+        return CGFloat(max(0, received)) / CGFloat(total)
+    }
+
+    private var label: String {
+        if preparing || (total != nil && received > 0 && fraction == nil) { return "正在排版" }
+        return received > 0 || total != nil ? "正在读取正文" : "正在检查书籍"
+    }
+
+    private var position: String {
+        let page = max(1, book.page ?? 1)
+        guard let count = book.pageCount, count > 0 else { return "第 \(page) 页" }
+        return "第 \(min(page, count)) 页　/　共 \(count) 页"
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            if let total = model.downloadTotal, total > 0 {
-                let fraction = min(1, Double(model.downloadedBytes) / Double(total))
-                ZStack {
-                    Circle().stroke(OrnaStyle.lavender, lineWidth: 3)
-                    Circle().trim(from: 0, to: CGFloat(fraction))
-                        .stroke(OrnaStyle.purple, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+        VStack(spacing: 0) {
+            Text(book.title)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 58)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .overlay(alignment: .leading) {
+                    Button(action: back) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(OrnaStyle.purple)
+                    .buttonStyle(.plain)
+                    .padding(.leading, 8)
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("reader.opening.back")
                 }
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
-            } else {
-                ProgressView()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("正在打开 PDF").font(.subheadline.weight(.semibold))
-                Text(amounts).font(.caption.monospacedDigit()).foregroundStyle(OrnaStyle.muted)
+            Divider()
+            VStack(spacing: 14) {
+                Image("OrnaMark")
+                    .resizable().scaledToFit()
+                    .frame(width: 66, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: OrnaStyle.purple.opacity(0.14), radius: 9, y: 5)
+                    .padding(.bottom, 16)
+                    .accessibilityHidden(true)
+                HStack {
+                    Text(label).font(.body.weight(.medium))
+                    if let fraction {
+                        Spacer()
+                        Text("\(Int(fraction * 100))%")
+                            .monospacedDigit().fontWeight(.semibold).foregroundStyle(OrnaStyle.purple)
+                    }
+                }
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(OrnaStyle.line)
+                        if let fraction {
+                            Capsule().fill(OrnaStyle.purple).frame(width: width * fraction)
+                        } else {
+                            Capsule().fill(OrnaStyle.purple)
+                                .frame(width: width * 0.3)
+                                .offset(x: width * (reduceMotion ? 0.35 : (slide ? 0.7 : 0)))
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.95).repeatForever(), value: slide)
+                                .onAppear { slide = true }
+                                .onDisappear { slide = false }
+                        }
+                    }
+                }
+                .frame(height: 5)
+                Text(position).font(.subheadline.monospacedDigit()).foregroundStyle(OrnaStyle.muted)
             }
             .accessibilityElement(children: .combine)
-            Spacer()
-            Button("取消") { model.cancelOpening() }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(OrnaStyle.purple)
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel("取消下载")
+            .frame(maxWidth: 232)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .offset(y: -28)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 420)
-        .background(OrnaStyle.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
+        .foregroundStyle(OrnaStyle.text)
+        .background((scheme == .dark ? Color(red: 0.106, green: 0.102, blue: 0.129) : Color.white).ignoresSafeArea())
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { back() }
     }
 }

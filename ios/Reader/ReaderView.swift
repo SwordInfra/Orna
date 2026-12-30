@@ -3,23 +3,34 @@ import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 import OSLog
+import CryptoKit
 
-/// The app owns authorization and download. WebKit only sees an opaque, local
-/// resource for the already authorized file and this build's Orna Reader assets.
+/// The app owns authorization and transport. WebKit can request only numbered
+/// blocks of this document and the Reader assets bundled with this build.
 struct ReaderView: UIViewRepresentable {
     enum CloseReason: Equatable { case back, failed }
 
     let file: URL
     let title: String
+    var readingKey: [String]? = nil
     let page: Int
     let onPage: (Int) -> Void
     let onClose: (CloseReason) -> Void
+    var onTranslate: ReaderTranslationBridge.Translate? = nil
+    var onTranslationSettings: @MainActor () -> Void = {}
     var onMetadata: (String?, Int) -> Void = { _, _ in }
     var onChapter: (String, Int) -> Void = { _, _ in }
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
     var onPainted: () -> Void = {}
+    var onAnnotations: @MainActor (String) async -> String? = { _ in nil }
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
+    var cachedThumbnail: () async -> Data? = { nil }
+    var rangeLength: Int? = nil
+    var readBlock: (@MainActor (Int) async throws -> Data)? = nil
+    var knownPages = 0
+    var onReady: () -> Void = {}
+    var canExportBookmark: @MainActor () -> Bool = { false }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
@@ -73,6 +84,9 @@ struct ReaderView: UIViewRepresentable {
         // changing documents. SwiftUI updates for progress must never reload it.
         if file != context.coordinator.reader.file {
             context.coordinator.close()
+        } else {
+            // The scene may have been inactive when the Reader was created.
+            context.coordinator.canExportBookmark = canExportBookmark
         }
     }
 
@@ -84,24 +98,67 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
+    // A new enrollment, even of the same URL, starts in the original layout.
+    // Preferences stay on this device. The key contains no readable account or URL.
+    struct Appearance {
+        private let key: String
+        private let defaults: UserDefaults
+        init?(_ parts: [String]?, defaults: UserDefaults = .standard) {
+            guard let parts, let data = try? JSONEncoder().encode(parts) else { return nil }
+            self.defaults = defaults
+            key = "orna.reader.book." + Data(SHA256.hash(data: data)).base64EncodedString()
+        }
+
+        var reflow: Bool {
+            get { defaults.bool(forKey: key) }
+            nonmutating set {
+                if newValue { defaults.set(true, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        var fontSize: Int {
+            get {
+                let size = defaults.integer(forKey: key + ".size")
+                return (14...32).contains(size) && size.isMultiple(of: 2) ? size : 20
+            }
+            nonmutating set { defaults.set(newValue, forKey: key + ".size") }
+        }
+
+        var palette: String? {
+            get { defaults.string(forKey: key + ".palette") }
+            nonmutating set { defaults.set(newValue, forKey: key + ".palette") }
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         static let startURL = URL(string: "orna://reader/index.html")!
-        private static let paletteKey = "orna.reader.paper"
+        private let appearance: Appearance?
         private let folder = Bundle.main.resourceURL?.appendingPathComponent("OrnaReader", isDirectory: true)
         let reader: ReaderView
         weak var host: WKWebView?
         private var closed = false
         private var total = 0
+        private var length = 0
         private var failed = false
         private var bridgeAt: ContinuousClock.Instant?
         private var receivedAuthor = false
         private var receivedThumbnail = false
+        private var requestedAnnotations = false
         private var handshake: Task<Void, Never>?
         private var bridgeTimeout: Duration?
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
+        private let translations = ReaderTranslationBridge()
+        private let bookmarks = BookmarkExport()
+        var canExportBookmark: @MainActor () -> Bool
 
-        init(_ reader: ReaderView) { self.reader = reader }
+        init(_ reader: ReaderView) {
+            self.reader = reader
+            canExportBookmark = reader.canExportBookmark
+            appearance = Appearance(reader.readingKey)
+        }
 
         // A cold WebKit process can consume most of the launch time before
         // reader.js gets to run. Give the bridge one bounded window after
@@ -134,6 +191,8 @@ struct ReaderView: UIViewRepresentable {
 
         func invalidate() {
             closed = true
+            translations.cancel()
+            bookmarks.cancel()
             cancelHandshake()
             deliveries.values.forEach { $0.cancel() }
             deliveries.removeAll()
@@ -164,10 +223,21 @@ struct ReaderView: UIViewRepresentable {
                   let body = message.body as? [String: Any] else { return (nil, "inactive") }
             switch body["type"] as? String {
             case "open":
+                guard waitingForOpen else { return (nil, "inactive") }
+                let size = reader.rangeLength ?? (try? reader.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let limit = reader.rangeLength == nil ? PDFCopy.maxBytes : PDFRanges.maxBytes
+                guard (1...limit).contains(size) else {
+                    close(.failed)
+                    return (nil, "invalid length")
+                }
+                length = size
                 bridgeAt = ContinuousClock.now
                 cancelHandshake()
-                let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
+                reader.onReady()
+                let palette = appearance?.palette ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
+                         "length": length, "pages": reader.knownPages,
+                         "reflow": appearance?.reflow ?? false, "fontSize": appearance?.fontSize ?? 20,
                          "needsThumbnail": reader.needsThumbnail], nil)
             case "failure":
                 guard !waitingForOpen, !failed, total == 0 else { return (nil, "invalid failure") }
@@ -195,11 +265,27 @@ struct ReaderView: UIViewRepresentable {
                     let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
                     log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
                 }
+            case "annotations":
+                // A range-backed file only contains block zero. The open
+                // handshake validated the length of the entire PDF.
+                guard total > 0, bridgeAt == nil, !failed, !requestedAnnotations, body.count == 2,
+                      let identity = body["identity"] as? String,
+                      PDFAnnotations.validIdentity(identity, bytes: length) else { return (nil, "invalid identity") }
+                requestedAnnotations = true
+                // Web Crypto is not guaranteed on the private orna: scheme.
+                let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+                let snapshot = await reader.onAnnotations(digest)
+                guard !closed, message.webView === host else { return (nil, "inactive") }
+                return (snapshot, nil)
             case "author":
                 guard total > 0, !receivedAuthor, let name = body["name"] as? String,
                       !name.isEmpty, name.count <= 200 else { return (nil, "invalid author") }
                 receivedAuthor = true
                 reader.onMetadata(name, total)
+            case "cachedThumbnail":
+                guard total > 0, !failed, let data = await reader.cachedThumbnail(),
+                      !closed, data.count <= CoverCache.maxJPEG else { return (nil, nil) }
+                return (data.base64EncodedString(), nil)
             case "thumbnail":
                 guard reader.needsThumbnail, total > 0, !receivedThumbnail,
                       let encoded = body["jpeg"] as? String,
@@ -211,12 +297,38 @@ struct ReaderView: UIViewRepresentable {
                     return (nil, "invalid page")
                 }
                 reader.onPage(page)
+            case "reflow":
+                guard total > 0, let appearance, let enabled = body["enabled"] as? Bool else {
+                    return (nil, "invalid layout")
+                }
+                appearance.reflow = enabled
+            case "fontSize":
+                guard total > 0, let appearance, let size = body["fontSize"] as? Int, (14...32).contains(size),
+                      size.isMultiple(of: 2) else { return (nil, "invalid font size") }
+                appearance.fontSize = size
+            case "translate", "cancelTranslation", "translationSettings":
+                guard total > 0, bridgeAt == nil, !waitingForOpen, !failed,
+                      let web = host, message.webView === web, web.url == Self.startURL,
+                      let translate = reader.onTranslate else { return (nil, "inactive") }
+                let result = await translations.handle(body, translate: translate, settings: reader.onTranslationSettings)
+                guard !closed, web === host, web.url == Self.startURL else { return (nil, "inactive") }
+                return (result, nil)
+            case "bookmark":
+                guard let web = host else { return ("cancelled", nil) }
+                let result = await bookmarks.handle(body, from: web) { [weak self, weak web] in
+                    guard let self, let web, !self.closed, !self.failed, !self.waitingForOpen,
+                          self.total > 0, self.bridgeAt == nil, self.host === web, web.url == Self.startURL,
+                          let window = web.window, window.isKeyWindow,
+                          window.windowScene?.activationState == .foregroundActive else { return false }
+                    return self.canExportBookmark()
+                }
+                return (result, nil)
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {
                     return (nil, "invalid palette")
                 }
-                UserDefaults.standard.set(value, forKey: Self.paletteKey)
+                appearance?.palette = value
             case "close":
                 if let chapter = body["chapter"] as? String, !chapter.isEmpty,
                    let page = body["page"] as? Int, page > 0, page <= total {
@@ -232,8 +344,12 @@ struct ReaderView: UIViewRepresentable {
             guard url.scheme == "orna", url.host == "reader", url.user == nil,
                   url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
                   let folder else { return nil }
-            if url.path == "/document.pdf" {
-                return reader.file.isFileURL ? (reader.file, "application/pdf") : nil
+            if url.path.hasPrefix("/document-block/") {
+                guard reader.file.isFileURL, length > 0, !failed,
+                      let index = Int(url.lastPathComponent), index >= 0,
+                      index <= (length - 1) / PDFRanges.chunkSize,
+                      url.absoluteString == "orna://reader/document-block/\(index)" else { return nil }
+                return (reader.file, "application/pdf")
             }
             let file = folder.appendingPathComponent(url.path).standardizedFileURL
             guard file.path.hasPrefix(folder.standardizedFileURL.path + "/") else { return nil }
@@ -243,6 +359,7 @@ struct ReaderView: UIViewRepresentable {
             case "/reader.js": mime = "text/javascript"
             case "/reader/view.css", "/mobile.css": mime = "text/css"
             case "/assets/icon-128.png", "/assets/icon-32.png": mime = "image/png"
+            case "/assets/activity-landscape.webp": mime = "image/webp"
             default:
                 guard url.path.hasPrefix("/vendor/") else { return nil }
                 switch file.pathExtension {
@@ -266,14 +383,33 @@ struct ReaderView: UIViewRepresentable {
             deliveries[id] = Task { @MainActor [weak self] in
                 defer { self?.deliveries.removeValue(forKey: id) }
                 do {
-                    let data = try await Task.detached(priority: .userInitiated) {
-                        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                        guard let size, size > 0, size <= 128 * 1024 * 1024 else {
-                            throw URLError(.dataLengthExceedsMaximum)
+                    guard let self, !self.closed, !Task.isCancelled else { return }
+                    let data: Data
+                    if mime == "application/pdf", let index = Int(url.lastPathComponent) {
+                        let offset = index * PDFRanges.chunkSize
+                        let count = min(PDFRanges.chunkSize, self.length - offset)
+                        if self.reader.rangeLength != nil {
+                            guard let read = self.reader.readBlock else { throw URLError(.unsupportedURL) }
+                            data = try await read(index)
+                        } else {
+                            data = try await Task.detached(priority: .userInitiated) {
+                                let handle = try FileHandle(forReadingFrom: file)
+                                defer { try? handle.close() }
+                                try handle.seek(toOffset: UInt64(offset))
+                                return try handle.read(upToCount: count) ?? Data()
+                            }.value
                         }
-                        return try Data(contentsOf: file, options: .mappedIfSafe)
-                    }.value
-                    guard !Task.isCancelled, self?.closed == false else { return }
+                        guard data.count == count else { throw URLError(.badServerResponse) }
+                    } else {
+                        data = try await Task.detached(priority: .userInitiated) {
+                            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                            guard let size, size > 0, size <= PDFCopy.maxBytes else {
+                                throw URLError(.dataLengthExceedsMaximum)
+                            }
+                            return try Data(contentsOf: file, options: .mappedIfSafe)
+                        }.value
+                    }
+                    guard !Task.isCancelled, !self.closed else { return }
                     let headers = ["Content-Type": mime, "Cache-Control": "no-store",
                                    "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*"]
                     guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
@@ -289,7 +425,9 @@ struct ReaderView: UIViewRepresentable {
                     }
                     if !Task.isCancelled { task.didFinish() }
                 } catch {
-                    if !Task.isCancelled { task.didFailWithError(error) }
+                    if !Task.isCancelled, self?.closed == false {
+                        task.didFailWithError(URLError(.cannotLoadFromNetwork))
+                    }
                 }
             }
         }

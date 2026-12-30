@@ -4,7 +4,9 @@ import SwiftUI
 @MainActor
 struct OrnaApp: App {
     @StateObject private var model = MobileModel()
+    @State private var readyFile: URL?
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
@@ -27,6 +29,7 @@ struct OrnaApp: App {
                     .accessibilityHidden(model.document != nil)
                     if let document = model.document {
                         ReaderView(file: document.file, title: document.book.title,
+                                   readingKey: model.readingKey,
                                    page: document.book.page ?? 1,
                                    onPage: { model.observe($0, file: document.file) },
                                    onClose: { reason in
@@ -34,14 +37,41 @@ struct OrnaApp: App {
                                        model.closeDocument()
                                        if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
                                    },
+                                   onTranslate: { text, target in
+                                       try await model.translate(text, target: target, file: document.file)
+                                   },
+                                   onTranslationSettings: {
+                                       guard phase == .active, !model.shielded, model.user != nil,
+                                             document.file == model.document?.file else { return }
+                                       openURL(ReaderTranslation.settingsURL)
+                                   },
                                    onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
                                    onFailure: { model.readerFailure($0, file: document.file) },
                                    onPainted: { model.readerPainted(file: document.file) },
+                                   onAnnotations: { await model.annotations(file: document.file, fingerprint: $0) },
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
+                                   cachedThumbnail: { await model.cachedThumbnail(file: document.file) },
+                                   rangeLength: document.copy.ranges?.length,
+                                   readBlock: { try await model.readBlock($0, file: document.file) },
+                                   knownPages: document.book.pageCount ?? 0,
+                                   onReady: {
+                                       if document.file == model.document?.file { readyFile = document.file }
+                                   },
+                                   canExportBookmark: {
+                                       phase == .active && !model.shielded && model.user != nil &&
+                                       model.document?.file == document.file
+                                   },
                                    timing: document.timing)
                             .id(document.file)
+                            .allowsHitTesting(readyFile == document.file)
+                            .accessibilityHidden(readyFile != document.file)
+                        if readyFile != document.file {
+                            ReaderOpening(book: document.book, preparing: true) {
+                                if document.file == model.document?.file { model.closeDocument() }
+                            }
+                        }
                     }
                 }
                 .accessibilityHidden(phase != .active || model.shielded)

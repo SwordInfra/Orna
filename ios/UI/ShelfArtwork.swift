@@ -77,23 +77,24 @@ private struct ShelfArtwork<Content: View>: View {
     let book: Book
     @ViewBuilder var content: (UIImage?) -> Content
     @State private var cover: UIImage?
-    @State private var loadedID: String?
+    private struct ArtworkID: Equatable {
+        let key: CoverCache.Key
+        let preview: UUID?
+    }
+    @State private var loadedID: ArtworkID?
 
-    private var artworkID: String {
-        guard model.startupPreview == nil else { return "pending" }
-        guard !book.sources.isEmpty else { return "unavailable" }
-        let local = model.previewVersions[book.id]?.uuidString ?? ""
-        let remote = book.row.coverVersion ?? (book.hasCover ? "cover" : "")
-        return "\(book.id)/\(book.createdAt)/\(remote)/\(book.row.fileVersion ?? "")/\(local)"
+    private var artworkID: ArtworkID? {
+        guard let key = model.coverKey(book) else { return nil }
+        return ArtworkID(key: key, preview: model.previewVersions[book.id])
     }
 
     var body: some View {
-        content(loadedID == artworkID ? cover : nil)
+        let requested = artworkID
+        content(loadedID == requested ? cover : nil)
             .accessibilityHidden(true)
-            .task(id: artworkID) {
-                let requested = artworkID
+            .task(id: requested) {
                 cover = nil
-                guard model.startupPreview == nil, !book.sources.isEmpty, book.hasCover || model.previewVersions[book.id] != nil else { return }
+                guard let requested else { return }
                 let image = await model.cover(book)
                 guard !Task.isCancelled else { return }
                 loadedID = requested
