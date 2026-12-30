@@ -18,7 +18,7 @@
   <h1 id="reader-title"></h1>
   <div id="toolbar-right" class="toolbar-section">
     <button id="search-toggle" aria-label="搜索" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg></button>
-    <button id="palette-toggle" aria-label="阅读配色" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button>
+    <button id="palette-toggle" aria-label="阅读配色" aria-expanded="false" disabled>Aa</button>
   </div>
 </header>
 <main id="workspace" aria-busy="true">
@@ -44,15 +44,28 @@
   <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
 </footer>
 <button id="veil" aria-label="关闭"></button>
-<div id="palette-panel" class="reader-panel" role="dialog" aria-label="阅读配色" hidden>
+<div id="palette-panel" class="reader-panel" role="dialog" aria-label="阅读配色" data-keep-open hidden>
   <div class="panel-heading"><strong>阅读配色</strong><button id="palette-close" class="panel-close" aria-label="关闭">×</button></div>
-  <div id="palette-grid"></div>
+  <div id="reading-layout" role="group">
+    <button id="paper-mode" aria-pressed="true">原版</button>
+    <button id="text-mode" aria-pressed="false">文字重排</button>
+  </div>
+  <div id="flow-note" role="status" hidden></div>
+  <div id="font-controls" hidden>
+    <span id="font-caption">字号</span>
+    <button id="font-smaller">A−</button>
+    <output id="font-size">20</output>
+    <button id="font-larger">A＋</button>
+    <button id="font-default">默认</button>
+  </div>
   <div id="zoom">
+    <span id="zoom-caption">缩放</span>
     <button id="zoom-out" aria-label="缩小" disabled>−</button>
     <span id="zoom-label">–</span>
     <button id="zoom-in" aria-label="放大" disabled>+</button>
     <button id="fit" aria-label="适应宽度" disabled>适应宽度</button>
   </div>
+  <div id="palette-grid"></div>
 </div>
 <form id="search-panel" class="reader-panel" role="search" hidden>
   <div class="panel-heading"><strong>文档搜索</strong><button id="search-close" class="panel-close" type="button" aria-label="关闭">×</button></div>

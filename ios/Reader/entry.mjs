@@ -1,4 +1,5 @@
 import {phoneFit} from './content-fit.mjs';
+import {textMode} from './text-mode.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
@@ -13,7 +14,7 @@ const abort=new AbortController();
 const resourceUrl=path=>new URL(path,location.href).href;
 const loading=installReaderLoading(document,t);
 const compact=()=>matchMedia('(max-width: 849px)').matches;
-let view,session,worker,painted=false,closed=false;
+let view,session,worker,appearance,painted=false,closed=false;
 let intentUntil=0;
 
 function stop(){
@@ -55,10 +56,67 @@ function updateSlider(page){
   slider.style.setProperty('--progress',fraction*100+'%');
 }
 
-function installTouchControls(total,initial){
+function installAppearance(pdf,reflow,fontSize){
+  const [paper,text,size,reset,zoom,smaller,larger,unavailable]=({
+    'zh-CN':['原版','文字重排','字号','默认','缩放','减小字号','增大字号','此页不适合重排，已保留原版。'],
+    'zh-TW':['原版','文字重排','字級','預設','縮放','縮小字級','放大字級','此頁不適合重排，已保留原版。'],
+    ja:['原版','リフロー','文字サイズ','標準','倍率','文字を小さく','文字を大きく','このページは元のレイアウトで表示します。'],
+    en:['Original','Reflow','Size','Reset','Zoom','Decrease font size','Increase font size','This page will keep its original layout.']
+  })[getLocale()];
+  el('paper-mode').textContent=paper;
+  el('text-mode').textContent=text;
+  el('font-caption').textContent=size;
+  el('font-default').textContent=reset;
+  el('zoom-caption').textContent=zoom;
+  el('font-smaller').setAttribute('aria-label',smaller);
+  el('font-larger').setAttribute('aria-label',larger);
+  el('flow-note').textContent=unavailable;
+  let font=Number.isInteger(fontSize)&&fontSize%2===0&&fontSize>=14&&fontSize<=32?fontSize:20;
+  const flow=textMode({pdf,signal:abort.signal,changed:refresh});
+  function refresh(){
+    const showSize=flow.enabled&&!flow.unsupported;
+    el('paper-mode').setAttribute('aria-pressed',String(!flow.enabled));
+    el('text-mode').setAttribute('aria-pressed',String(flow.enabled));
+    el('zoom').hidden=showSize;
+    el('font-controls').hidden=!showSize;
+    el('flow-note').hidden=!flow.unsupported;
+    el('font-size').textContent=String(font);
+    el('font-smaller').disabled=font<=14;
+    el('font-larger').disabled=font>=32;
+  }
+  function resize(value){
+    const next=Math.max(14,Math.min(32,Math.round(value/2)*2));
+    if(font===next)return;
+    font=next;
+    flow.resize(font);
+    refresh();
+    notify('fontSize',{fontSize:font});
+  }
+  for(const [id,enabled] of [['paper-mode',false],['text-mode',true]]){
+    el(id).onclick=()=>{
+      flow.set(enabled);
+      notify('reflow',{enabled});
+    };
+  }
+  el('font-smaller').onclick=()=>resize(font-2);
+  el('font-larger').onclick=()=>resize(font+2);
+  el('font-default').onclick=()=>resize(20);
+  // Search ranges live in PDF.js coordinates. Reveal the source temporarily
+  // for an explicit match without overwriting the saved reading preference.
+  document.addEventListener('click',event=>{
+    if(event.target.closest('#hits button,#search-prev,#search-next'))flow.set(false);
+  },{capture:true,signal:abort.signal});
+  flow.resize(font);
+  flow.set(reflow===true);
+  refresh();
+  return {refresh,zoom(ratio,page){
+    if(flow.visible)resize(font*ratio);
+    else view.zoom(ratio,page);
+  }};
+}
+
+function installTouchControls(total){
   const slider=el('slider'),number=el('page-number'),scroller=el('scroller');
-  slider.max=String(total);
-  updateSlider(initial);
   number.style.width=Math.max(34,12+String(total).length*11)+'px';
   const intent=()=>{intentUntil=performance.now()+1300;};
   const idle=()=>{intentUntil=0;};
@@ -66,7 +124,7 @@ function installTouchControls(total,initial){
   // Restoring page, rotating, pinch zooming and fitting the sidebar must
   // not turn a layout observation into an edit of the cloud reading point.
   window.addEventListener('resize',idle);
-  pinchZoom(scroller,view,idle,scroll);
+  pinchZoom(scroller,appearance,idle,scroll);
   jumpPanel(total,getLocale());
   scroller.addEventListener('wheel',e=>e.ctrlKey?idle():scroll(),{passive:true});
   scroller.addEventListener('scroll',()=>{
@@ -169,17 +227,17 @@ function scheduleThumbnail(cover){
 }
 
 async function open(){
-  const {title,page,palette,needsThumbnail}=await send('open');
+  const {title,page,palette,needsThumbnail,reflow,fontSize}=await send('open');
   setLocale(resolveLanguage('auto',navigator.language));
   localizeStatic(document);
   el('reader-title').textContent=el('outline-title').textContent=title;
   el('back-label').textContent=({'zh-CN':'书架','zh-TW':'書架',ja:'本棚',en:'Library'})[getLocale()];
-  const appearance=({'zh-CN':'阅读外观','zh-TW':'閱讀外觀',ja:'表示設定',en:'Appearance'})[getLocale()];
+  const appearanceLabel=({'zh-CN':'阅读外观','zh-TW':'閱讀外觀',ja:'表示設定',en:'Appearance'})[getLocale()];
   const search=({'zh-CN':'文内搜索','zh-TW':'文內搜尋',ja:'文書内検索',en:'Search in document'})[getLocale()];
   el('search-panel').querySelector('strong').textContent=search;
   el('search-panel').setAttribute('aria-label',search);
-  el('palette-panel').querySelector('strong').textContent=appearance;
-  for(const id of ['palette-panel','palette-toggle'])el(id).setAttribute('aria-label',appearance);
+  el('palette-panel').querySelector('strong').textContent=appearanceLabel;
+  for(const id of ['palette-panel','palette-toggle'])el(id).setAttribute('aria-label',appearanceLabel);
   el('password').querySelector('[value=ok]').textContent=({'zh-CN':'确定','zh-TW':'確定',ja:'決定',en:'OK'})[getLocale()];
   loading.stage('parse');
   const read=async path=>{
@@ -243,6 +301,7 @@ async function open(){
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       updateSlider(page);
+      appearance?.refresh();
       // Search, outline and page controls all use the shared jump path.
       // Only scrolling needs a time window to include inertial motion.
       if(fromJump)intentUntil=0;
@@ -276,7 +335,11 @@ async function open(){
     },
   });
   await view.ready;
-  if(!closed)installTouchControls(count,initial);
+  if(closed)return;
+  el('slider').max=String(count);
+  updateSlider(Number(el('page-number').value)||initial);
+  appearance=installAppearance(pdf,reflow,fontSize);
+  installTouchControls(count);
 }
 open().catch(()=>{
   abort.abort();

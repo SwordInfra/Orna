@@ -80,7 +80,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     button.style.setProperty('--sample-paper',colors.paper);
     button.style.setProperty('--sample-ink',colors.pageInk);
     swatch.textContent='Aa';const caption=document.createElement('span');caption.textContent=t(labels[key]);
-    button.append(swatch,caption);button.onclick=()=>{hideSelection();applyPalette(key,true);toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};
+    button.append(swatch,caption);
+    button.onclick=()=>{
+      hideSelection();
+      applyPalette(key,true);
+      if(palettePanel.hasAttribute('data-keep-open'))return;
+      toggle('palette-panel','palette-toggle',false);
+      el('palette-toggle').focus();
+    };
     el('palette-grid').append(button);
   }
   el('palette-close').onclick=()=>{toggle('palette-panel','palette-toggle',false);el('palette-toggle').focus();};

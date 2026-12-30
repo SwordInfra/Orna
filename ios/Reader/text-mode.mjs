@@ -1,0 +1,111 @@
+import {reflowPage} from './reflow.mjs';
+
+// Use the original PDF slots for both layouts. The renderer owns their
+// lifetime, page numbering, navigation and the bounded set of live pages.
+export function textMode({pdf,signal,changed}){
+  const pages=document.getElementById('pages'),scroller=document.getElementById('scroller');
+  const current=()=>pages.children[Number(document.getElementById('slider').value)-1];
+  const active=new Map();
+  let enabled=false;
+
+  // A neighboring page can change height above the viewport. Keep the same
+  // place in the visible page even when no new navigation event was fired.
+  function adjust(change){
+    const node=current();
+    if(!node)return;
+    const before=node.getBoundingClientRect();
+    const offset=scroller.getBoundingClientRect().top-before.top;
+    const fraction=Math.max(0,Math.min(1,offset/Math.max(1,before.height)));
+    change();
+    const after=node.getBoundingClientRect();
+    scroller.scrollTop+=after.top-before.top+(after.height-before.height)*fraction;
+    // PDF.js can resize or evict a wider neighbor while a scan is visible.
+    // Keep the current page centered without undoing an intentional pan.
+    if(node.classList.contains('flowing')||after.width!==before.width)
+      scroller.scrollLeft=(scroller.scrollWidth-scroller.clientWidth)/2;
+    else scroller.scrollLeft+=after.left-before.left;
+  }
+
+  // A viewport-sized CSS width would rewrap the preceding pages before
+  // ResizeObserver can read the old position. Commit width inside adjust.
+  const syncWidth=()=>{
+    const width=Math.min(innerWidth,scroller.clientWidth);
+    if(width>0&&pages.style.getPropertyValue('--reading-width')!==width+'px'){
+      adjust(()=>pages.style.setProperty('--reading-width',width+'px'));
+    }
+  };
+  const sizeObserver=new ResizeObserver(syncWidth);
+
+  async function attach(node){
+    if(active.has(node)||!node.dataset.rendered)return;
+    const state={};
+    active.set(node,state);
+    let blocks=[];
+    try{
+      const page=await pdf.getPage(Number(node.dataset.page));
+      if(active.get(node)!==state)return;
+      const {items}=await page.getTextContent();
+      blocks=reflowPage(items,page.getViewport({scale:1}),state);
+    }catch{/* A page without readable text stays in its original layout. */}
+    if(active.get(node)!==state)return;
+    if(blocks.length){
+      const article=document.createElement('article');
+      article.className='flow-text';
+      for(const text of blocks){
+        const heading=state.heading&&!article.childElementCount;
+        const paragraph=document.createElement(heading?'h2':'p');
+        paragraph.textContent=text;
+        article.append(paragraph);
+      }
+      state.article=article;
+      adjust(()=>{node.append(article);node.classList.add('flowing');});
+    }else state.unsupported=true;
+    if(node===current())changed();
+  }
+
+  function detach(node){
+    const state=active.get(node);
+    if(!state)return;
+    active.delete(node);
+    state.article?.remove();
+    node.classList.remove('flowing');
+  }
+
+  const observer=new MutationObserver(records=>{
+    if(!enabled)return;
+    for(const {target} of records){
+      if(target.dataset.rendered)void attach(target);
+      else if(active.has(target))adjust(()=>detach(target));
+    }
+  });
+  function stop(){
+    enabled=false;
+    observer.disconnect();
+    sizeObserver.disconnect();
+    adjust(()=>{
+      pages.classList.remove('reflow');
+      for(const node of active.keys())detach(node);
+    });
+    active.clear();
+  }
+  signal.addEventListener('abort',stop,{once:true});
+  return {
+    get enabled(){return enabled;},
+    get unsupported(){return enabled&&active.get(current())?.unsupported===true;},
+    get visible(){return enabled&&!!active.get(current())?.article;},
+    resize(value){adjust(()=>pages.style.setProperty('--reading-size',value+'px'));},
+    set(value){
+      if(value===enabled)return;
+      if(!value)stop();
+      else{
+        enabled=true;
+        adjust(()=>pages.classList.add('reflow'));
+        syncWidth();
+        sizeObserver.observe(scroller);
+        observer.observe(pages,{subtree:true,attributes:true,attributeFilter:['data-rendered']});
+        for(const node of pages.querySelectorAll('[data-rendered]'))void attach(node);
+      }
+      changed();
+    }
+  };
+}

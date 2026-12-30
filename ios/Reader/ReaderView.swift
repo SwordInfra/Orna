@@ -3,6 +3,7 @@ import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 import OSLog
+import CryptoKit
 
 /// The app owns authorization and download. WebKit only sees an opaque, local
 /// resource for the already authorized file and this build's Orna Reader assets.
@@ -11,6 +12,7 @@ struct ReaderView: UIViewRepresentable {
 
     let file: URL
     let title: String
+    var readingKey: [String]? = nil
     let page: Int
     let onPage: (Int) -> Void
     let onClose: (CloseReason) -> Void
@@ -88,6 +90,11 @@ struct ReaderView: UIViewRepresentable {
     final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         static let startURL = URL(string: "orna://reader/index.html")!
         private static let paletteKey = "orna.reader.paper"
+        // Keep per-book preferences on this device, outside the web view.
+        private var layoutKey: String? {
+            guard let parts = reader.readingKey, let data = try? JSONEncoder().encode(parts) else { return nil }
+            return "orna.reader.reflow." + Data(SHA256.hash(data: data)).base64EncodedString()
+        }
         private let folder = Bundle.main.resourceURL?.appendingPathComponent("OrnaReader", isDirectory: true)
         let reader: ReaderView
         weak var host: WKWebView?
@@ -167,8 +174,14 @@ struct ReaderView: UIViewRepresentable {
             case "open":
                 bridgeAt = ContinuousClock.now
                 cancelHandshake()
-                let palette = UserDefaults.standard.string(forKey: Self.paletteKey) ?? "original"
+                let defaults = UserDefaults.standard
+                let key = layoutKey
+                let palette = key.flatMap { defaults.string(forKey: $0 + ".palette") }
+                    ?? defaults.string(forKey: Self.paletteKey) ?? "original"
+                let fontSize = key.map { defaults.integer(forKey: $0 + ".size") } ?? 0
                 return (["title": reader.title, "page": reader.page, "palette": palette,
+                         "reflow": key.map { defaults.bool(forKey: $0) } ?? false,
+                         "fontSize": (14...32).contains(fontSize) ? fontSize : 20,
                          "needsThumbnail": reader.needsThumbnail], nil)
             case "failure":
                 guard !waitingForOpen, !failed, total == 0 else { return (nil, "invalid failure") }
@@ -216,12 +229,22 @@ struct ReaderView: UIViewRepresentable {
                     return (nil, "invalid page")
                 }
                 reader.onPage(page)
+            case "reflow":
+                guard total > 0, let key = layoutKey, let enabled = body["enabled"] as? Bool else {
+                    return (nil, "invalid layout")
+                }
+                if enabled { UserDefaults.standard.set(true, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            case "fontSize":
+                guard total > 0, let key = layoutKey, let size = body["fontSize"] as? Int, (14...32).contains(size),
+                      size.isMultiple(of: 2) else { return (nil, "invalid font size") }
+                UserDefaults.standard.set(size, forKey: key + ".size")
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {
                     return (nil, "invalid palette")
                 }
-                UserDefaults.standard.set(value, forKey: Self.paletteKey)
+                UserDefaults.standard.set(value, forKey: layoutKey.map { $0 + ".palette" } ?? Self.paletteKey)
             case "close":
                 if let chapter = body["chapter"] as? String, !chapter.isEmpty,
                    let page = body["page"] as? Int, page > 0, page <= total {
