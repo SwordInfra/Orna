@@ -177,7 +177,6 @@ export const EN = Object.freeze({
   "Orna Reader 已关闭。": "Orna Reader is disabled.",
   "不支持内嵌 PDF。": "Embedded PDFs are not supported.",
   "无法读取 PDF。": "Could not read the PDF.",
-  "暂不支持超过 128 MiB 的 PDF。": "PDFs larger than 128 MiB are not yet supported.",
   "暂不支持超过 20,000 页的 PDF。": "PDFs with more than 20,000 pages are not yet supported.",
   "密码不正确，请重试。": "Incorrect password. Try again.",
   "请输入 PDF 密码。": "Enter the PDF password.",

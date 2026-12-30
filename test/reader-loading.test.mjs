@@ -20,10 +20,28 @@ test('unknown or encoded content length remains indeterminate',async()=>{
  }
 });
 test('bounded reader rejects oversize, incomplete or aborted transport',async()=>{
- await assert.rejects(readReaderBytes(new Response(new Uint8Array(5)),{limit:4}),/128 MiB/);
+ await assert.rejects(readReaderBytes(new Response(new Uint8Array(5)),{limit:4}),/无法读取/);
  await assert.rejects(readReaderBytes(new Response(new Uint8Array(3),{headers:{'content-length':'4'}}),{limit:8}),/无法读取/);
  const abort=new AbortController();abort.abort(new Error('cancelled'));
  await assert.rejects(readReaderBytes(new Response(new Uint8Array(2)),{limit:8,signal:abort.signal}),/cancelled/);
+});
+
+test('one unknown-length stream exceeding 128 MiB feeds PDF.js from local Blob slices',async()=>{
+ const block=1024*1024,part=new Uint8Array(block),abort=new AbortController();
+ let index=0;
+ const response=new Response(new ReadableStream({pull(c){
+  if(index===128){c.enqueue(Uint8Array.of(22));c.close();return;}
+  part[0]=index++;c.enqueue(part);
+ }},{highWaterMark:0}));
+ const source=await readReaderBytes(response,{signal:abort.signal});
+ assert.equal(source.length,128*block+1);
+ assert.equal(source.chunkSize,block);
+ assert.equal(source.initialData.length,block);
+ assert.equal(source.initialData[0],0);
+ assert.equal((await source.read(87*block,88*block))[0],87);
+ assert.deepEqual(await source.read(128*block,source.length),Uint8Array.of(22));
+ abort.abort();
+ await assert.rejects(source.read(0,block));
 });
 
 test('brand loading feedback tracks real bytes and stays until paint; errors stop the loader',async()=>{

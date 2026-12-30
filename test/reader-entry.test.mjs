@@ -20,7 +20,7 @@ const event=()=>{
 // Load the real page bootstrap with a disposable DOM. Stub PDF.js, the canvas
 // view and account storage only. Neither an account nor a server is contacted.
 async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant.accessId,failDownload=false,
-  permitted=true,fallbackState,outerUrl=source,wrapper=true,startWorker,closeDuringStream=false}={}){
+  permitted=true,fallbackState,outerUrl=source,wrapper=true,startWorker,closeDuringStream=false,download}={}){
   const entry=new URL('../src/reader/entry.mjs',import.meta.url);
   const dom=new JSDOM(await readFile(new URL('./reader.html',entry),'utf8'),{url:'https://reader.test/',pretendToBeVisual:true});
   const {window}=dom,{document}=window;
@@ -66,7 +66,8 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
   result.lease={accessId:leaseAccess,onChanged:result.leaseChanges,get:async()=>({'book:book':result.book}),dispose(){result.disposed=true;}};
   result.openDocument=async (bytes,{getDocument})=>{
     result.usedWorker=getDocument({data:bytes})?.worker;
-    result.bytes=new TextDecoder().decode(bytes);
+    if(bytes.read)result.range=bytes;
+    else result.bytes=new TextDecoder().decode(bytes);
     return {pdf:{numPages:9,fingerprints:['fixture']},async close(){result.closed=true;}};
   };
   result.installView=options=>{
@@ -80,6 +81,7 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
     await new Promise(resolve=>setImmediate(resolve));
     result.workerDuringFetch=result.worker;
     requests.push({url,options});
+    if(download)return download(url,options);
     if(failDownload)throw Error('Failed request '+url);
     return new Response(url===streamUrl?'stream':'archive');
   };
@@ -124,6 +126,40 @@ async function open(t,{source=cloud,grant=account,state=record,leaseAccess=grant
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
 
 const offered={...record,cacheVersion:'v'.repeat(42)+'A',cacheTicket:'expired'};
+const block=1024*1024;
+function expiredDownload(url,{headers}){
+  if(headers.Range==='bytes=0-1048575')return new Response(new Uint8Array(block),{
+    status:206,headers:{ETag:'"fixed"','Content-Range':'bytes 0-1048575/1048577'}});
+  assert.equal(headers.Range,'bytes=1048576-1048576');
+  if(url===r2)return new Response(null,{status:403});
+  return new Response('x',{status:206,headers:{ETag:'"fixed"','Content-Range':'bytes 1048576-1048576/1048577'}});
+}
+test('refresh a signed range URL only for the same live object and version',async t=>{
+  const state={...record,downloadUrl:r2,cacheVersion:offered.cacheVersion};
+  const renewed=r2.replace('b'.repeat(64),'c'.repeat(64));
+  const f=await open(t,{state,download:expiredDownload,fallbackState:{...state,downloadUrl:renewed}});
+  assert.equal(f.range.chunkSize,block);
+  assert.equal(f.range.length,block+1);
+  assert.deepEqual(f.requests.map(r=>r.url),[r2]);
+  assert.deepEqual(await f.range.read(block,block+1),Uint8Array.of(120));
+  assert.deepEqual(f.requests.map(r=>r.url),[r2,r2,renewed]);
+  assert.equal(f.commands.filter(m=>m.type==='reader-state').length,1);
+  f.book.tracked=false;
+  await assert.rejects(f.range.read(block,block+1));
+  assert.equal(f.requests.length,3);
+});
+for(const [field,change] of [
+  ['object path',{downloadUrl:r2.replace('file.pdf','other.pdf')}],
+  ['version',{cacheVersion:'n'.repeat(43)}],
+  ['provider',{downloadUrl:signed}]
+]){
+  test('reject a renewed range grant with a changed '+field,async t=>{
+    const state={...record,downloadUrl:r2,cacheVersion:offered.cacheVersion};
+    const f=await open(t,{state,download:expiredDownload,fallbackState:{...state,...change}});
+    await assert.rejects(f.range.read(block,block+1));
+    assert.deepEqual(f.requests.map(r=>r.url),[r2,r2]);
+  });
+}
 test('closing before stream discovery prevents an opening request',async t=>{
   const f=await open(t,{closeDuringStream:true});
   assert.equal(f.streamCalls,1);

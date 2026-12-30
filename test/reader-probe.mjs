@@ -7,7 +7,7 @@ import {join} from 'node:path';
 async function probeReader(tabId,archiveBytes){
   if(!Number.isInteger(tabId)||tabId<0)throw Error('Missing MIME tab');
   let archive;
-  if(archiveBytes&&new TextDecoder().decode(archiveBytes.subarray(0,5))==='%PDF-'){
+  if(archiveBytes instanceof Uint8Array&&new TextDecoder().decode(archiveBytes.subarray(0,5))==='%PDF-'){
     const bytes=archiveBytes.byteLength;
     const hash=await crypto.subtle.digest('SHA-256',archiveBytes);
     archive={bytes,sha256:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')};

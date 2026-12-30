@@ -1,19 +1,21 @@
-export const READER_BYTE_LIMIT=128*1024*1024;
+export const PDF_BLOCK_SIZE=1024*1024;
+export const MAX_DOCUMENT_SIZE=1024**3;
+export const WHOLE_CACHE_LIMIT=128*PDF_BLOCK_SIZE;
 
 export function downloadProgress(loaded,total){
   return Number.isFinite(total)&&total>0&&loaded>=0&&loaded<=total?Math.floor(100*loaded/total):null;
 }
 
 // Consume only the already authorized stream; no replay or additional request.
-export async function readReaderBytes(response,{limit=READER_BYTE_LIMIT,signal,onProgress=()=>{}}={}){
+export async function readReaderBytes(response,{limit=MAX_DOCUMENT_SIZE,signal,onProgress=()=>{}}={}){
   signal?.throwIfAborted();
   if(!response.ok||!response.body)throw Error('无法读取 PDF。');
   const length=Number(response.headers.get('content-length'));
   const encoding=response.headers.get('content-encoding');
   let total=(!encoding||encoding==='identity')&&Number.isSafeInteger(length)&&length>0?length:null;
-  if(total!==null&&total>limit){await response.body.cancel().catch(()=>{});throw Error('暂不支持超过 128 MiB 的 PDF。');}
-  const reader=response.body.getReader(),chunks=[];
-  let loaded=0;
+  if(total!==null&&total>limit){await response.body.cancel().catch(()=>{});throw Error('无法读取 PDF。');}
+  const reader=response.body.getReader(),chunks=[],parts=[];
+  let loaded=0,spooled=0;
   const cancel=()=>{void reader.cancel(signal?.reason).catch(()=>{});};
   signal?.addEventListener('abort',cancel,{once:true});
   try{
@@ -22,11 +24,28 @@ export async function readReaderBytes(response,{limit=READER_BYTE_LIMIT,signal,o
       const {done,value}=await reader.read();signal?.throwIfAborted();
       if(done)break;
       loaded+=value.byteLength;
-      if(loaded>limit)throw Error('暂不支持超过 128 MiB 的 PDF。');
+      if(loaded>limit)throw Error('无法读取 PDF。');
       if(total!==null&&loaded>total)total=null;
       chunks.push(value);onProgress({loaded,total});
+      // A single-use stream may have no trustworthy length. Hand completed
+      // groups to the browser instead of keeping the entire stream in JS.
+      if(limit>PDF_BLOCK_SIZE&&(total===null||total>WHOLE_CACHE_LIMIT)&&loaded-spooled>=PDF_BLOCK_SIZE){
+        parts.push(new Blob(chunks));
+        chunks.length=0;spooled=loaded;
+      }
     }
     if(!loaded||total!==null&&loaded!==total)throw Error('无法读取 PDF。');
+    if(parts.length){
+      const blob=new Blob([...parts,...chunks]);
+      async function read(begin,end){
+        signal?.throwIfAborted();
+        const data=new Uint8Array(await blob.slice(begin,end).arrayBuffer());
+        signal?.throwIfAborted();
+        return data;
+      }
+      if(loaded<=WHOLE_CACHE_LIMIT)return read(0,loaded);
+      return {length:loaded,chunkSize:PDF_BLOCK_SIZE,initialData:await read(0,PDF_BLOCK_SIZE),read};
+    }
     const bytes=new Uint8Array(loaded);let offset=0;
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
     return bytes;
