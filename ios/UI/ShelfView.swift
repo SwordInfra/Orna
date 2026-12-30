@@ -67,6 +67,8 @@ struct ShelfView: View {
     @AppStorage("shelf.order") private var order = ShelfOrder.recent
     @State private var query = ""
     @State private var searching = false
+    @State private var collection: ShelfCollection?
+    @State private var status: ReadingStatus?
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -77,8 +79,14 @@ struct ShelfView: View {
 
     private var books: [Book] {
         let filter = term
-        let result = filter.isEmpty ? model.displayedBooks : model.displayedBooks.filter {
-            $0.title.localizedStandardContains(filter) || $0.shelfAuthor?.localizedStandardContains(filter) == true
+        let known = Set(model.categories.map(\.id))
+        let result = model.displayedBooks.filter { book in
+            if let collection, collection != .all {
+                guard !book.isWeb, ShelfCollection.group(book, known: known) == collection else { return false }
+            }
+            if let status, book.isWeb || book.readingStatus != status { return false }
+            return filter.isEmpty || book.title.localizedStandardContains(filter) ||
+                book.shelfAuthor?.localizedStandardContains(filter) == true
         }
         switch order {
         case .recent: return result
@@ -92,27 +100,19 @@ struct ShelfView: View {
             let width = min(proxy.size.width, 1440)
             let wide = width > 700
             let grid = showGrid ?? wide
-            let visible = books
             ScrollView {
                 VStack(spacing: 0) {
                     header(wide: wide, width: width)
-                    if term.isEmpty && (wide || !searching),
-                       let book = Book.resumeCandidate(in: model.displayedBooks) {
-                        Button { select(book) } label: {
-                            ResumeCard(book: book, width: width,
-                                       compact: proxy.size.height < 470 || typeSize.isAccessibilitySize,
-                                       opening: model.openingID == book.id || pendingSelection?.id == book.id)
-                        }
-                        .accessibilityIdentifier("shelf.resume")
-                        .accessibilityLabel("\(book.readAction)，\(book.title)，\(book.shelfCredit)，\(book.pageDescription)")
-                        .disabled(model.openingID != nil || (model.user == nil && model.startupPreview == nil && book.sources.isEmpty))
-                        .padding(.bottom, wide ? 28 : 15)
-                    }
-                    toolbar(wide: wide, grid: grid, count: visible.count)
-                    if visible.isEmpty {
+                    if collection == nil && term.isEmpty && !searching && !model.displayedBooks.isEmpty {
+                        ReadingHome(model: model, width: width, height: proxy.size.height,
+                                    pendingID: pendingSelection?.id, select: select, browse: browse)
+                    } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
                         emptyState
+                        if let activity = model.readingActivity, model.user != nil {
+                            ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize)
+                        }
                     } else {
-                        tiles(visible, width: width, grid: grid)
+                        fullShelf(width: width, wide: wide, grid: grid)
                     }
                 }
                 .padding(.horizontal, width * (wide ? 0.052 : 0.053))
@@ -120,7 +120,13 @@ struct ShelfView: View {
                 .frame(maxWidth: 1440)
                 .frame(maxWidth: .infinity)
             }
+            .id(collection)
             .refreshable { await refreshIfIdle() }
+            .onChange(of: model.categories.map(\.id)) { _, ids in
+                if case .category(let id) = collection, !ids.contains(id) {
+                    collection = .all
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: wide) { _, newValue in
                 searching = !newValue && !query.isEmpty
@@ -203,6 +209,15 @@ struct ShelfView: View {
                 OrnaWordmark(wide: wide)
                 Spacer()
                 if wide {
+                    if collection == nil && !typeSize.isAccessibilitySize {
+                        Button { browse(.all) } label: {
+                            Label("全部书籍", systemImage: "books.vertical")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(OrnaStyle.purple)
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("shelf.library")
+                    }
                     searchBox.frame(width: min(310, width * 0.30))
                 } else {
                     Button {
@@ -213,6 +228,7 @@ struct ShelfView: View {
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("搜索书架")
+                    .accessibilityIdentifier("shelf.search")
                 }
                 Button {
                     searchFocused = false
@@ -240,6 +256,7 @@ struct ShelfView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(OrnaStyle.muted)
             TextField(hasAuthors ? "搜索书名或已知作者" : "搜索书名", text: $query)
+                .accessibilityIdentifier("shelf.query")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -263,11 +280,72 @@ struct ShelfView: View {
         .background(OrnaStyle.field, in: Capsule())
     }
 
+    private func browse(_ target: ShelfCollection?) {
+        query = ""
+        searchFocused = false
+        searching = false
+        status = nil
+        collection = target
+    }
+
+    @ViewBuilder
+    private func fullShelf(width: CGFloat, wide: Bool, grid: Bool) -> some View {
+        let visible = books
+        if collection != nil {
+            HStack {
+                Button { browse(nil) } label: {
+                    Label("返回首页", systemImage: "chevron.left")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("shelf.home")
+                Spacer()
+                if collection != .all {
+                    Button("全部书籍") { browse(.all) }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("shelf.all")
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(OrnaStyle.purple)
+        }
+        toolbar(wide: wide, grid: grid, count: visible.count)
+        if collection != nil {
+            statusFilter
+        }
+        if visible.isEmpty { emptyState }
+        else { tiles(visible, width: width, grid: grid) }
+    }
+
+    private var statusFilter: some View {
+        let count = typeSize.isAccessibilitySize ? 2 : 4
+        let tracks = Array(repeating: GridItem(.flexible(), spacing: 4), count: count)
+        return LazyVGrid(columns: tracks, spacing: 4) {
+            statusButton(nil)
+            ForEach(ReadingStatus.allCases, id: \.self) { statusButton($0) }
+        }
+        .padding(3)
+        .background(OrnaStyle.field, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 8)
+    }
+
+    private func statusButton(_ value: ReadingStatus?) -> some View {
+        Button { status = value } label: {
+            Text(value?.label ?? "全部")
+                .font(.subheadline.weight(status == value ? .bold : .regular))
+                .foregroundStyle(status == value ? OrnaStyle.purple : OrnaStyle.muted)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(status == value ? OrnaStyle.card : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("status.\(value?.rawValue ?? "all")")
+        .accessibilityAddTraits(status == value ? .isSelected : [])
+    }
+
     private func toolbar(wide: Bool, grid: Bool, count: Int) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return layout {
             HStack(alignment: .firstTextBaseline, spacing: wide ? 9 : 6) {
-                Text(term.isEmpty ? "我的书架" : "搜索结果")
+                Text(term.isEmpty ? (collection?.name(in: model.categories) ?? "全部书籍") : "搜索结果")
                     .font(wide ? .title2.bold() : .title3.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(String(count))
@@ -319,7 +397,8 @@ struct ShelfView: View {
                     ShelfTile(model: model, book: book, grid: grid, wide: wide, opening: model.openingID == book.id || pendingSelection?.id == book.id)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("\(book.title)，\(book.shelfCredit)，\(book.pageDescription)")
+                .accessibilityIdentifier("shelf.book.\(book.id)")
+                .accessibilityLabel(book.shelfDescription)
                 .accessibilityHint(book.unavailableReason ?? book.readAction)
                 .disabled(model.openingID != nil || (model.user == nil && model.startupPreview == nil && book.sources.isEmpty))
             }
@@ -345,6 +424,14 @@ struct ShelfView: View {
             .foregroundStyle(OrnaStyle.line)
             .padding(.vertical, 16)
             .accessibilityHidden(true)
+        } else if status != nil && term.isEmpty {
+            VStack(spacing: 10) {
+                Text("没有符合此阅读状态的书籍").font(.headline)
+                Button("查看所有状态") { status = nil }.foregroundStyle(OrnaStyle.purple).frame(minHeight: 44)
+            }
+            .padding(.vertical, 40)
+        } else if let collection, collection != .all && term.isEmpty {
+            Text("此分类暂无 PDF").foregroundStyle(OrnaStyle.muted).padding(.vertical, 40)
         } else {
             VStack(spacing: 13) {
                 Image(systemName: term.isEmpty ? "books.vertical" : "magnifyingglass")

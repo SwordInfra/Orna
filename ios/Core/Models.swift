@@ -44,7 +44,39 @@ struct ShelfQuery: Encodable, Equatable {
     var key: String? = nil
 }
 
+struct ShelfCategory: Codable, Hashable, Identifiable {
+    // The catalog uses the opaque key for tombstones. Books reference the stable id.
+    let key, id, name: String
+
+    static func ordered(_ rows: [Self]) -> [Self] {
+        var values = [String: Self]()
+        for row in rows { values[row.id] = row }
+        return values.values.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    static func merging(_ current: [Self], delta: LibraryPage) -> [Self] {
+        let removed = Set(delta.removedKeys ?? [])
+        return ordered(current.filter { !removed.contains($0.key) } + (delta.categories ?? []))
+    }
+}
+
+enum ReadingStatus: String, Codable, CaseIterable {
+    case unread, reading, finished
+
+    var label: String {
+        switch self {
+        case .unread: return "待读"
+        case .reading: return "阅读中"
+        case .finished: return "已读"
+        }
+    }
+}
+
 struct LibraryPage: Codable {
+    var categories: [ShelfCategory]? = nil
     var storeOnlinePdfs: Bool? = nil
     var shelfVersion: Int? = nil
     var shelfScope: String? = nil
@@ -74,6 +106,9 @@ struct LibraryRow: Codable, Hashable {
     var createdAt, revision: Int
     var page, pageCount, operationAt: Int?
     var stored, cover: Bool
+    var localId, categoryId: String?
+    var lastReadAt, readingStatusAt: Int?
+    var readingStatus: ReadingStatus?
 }
 
 struct Book: Identifiable, Hashable {
@@ -150,6 +185,23 @@ struct Book: Identifiable, Hashable {
     var page: Int? { row.page }
     var pageCount: Int? { row.pageCount }
     var operationAt: Int? { row.operationAt }
+    var categoryId: String? { row.categoryId }
+    var lastReadAt: Int? { row.lastReadAt }
+    private var pageAction: Int? {
+        guard !isWeb, let page, (1...10_000_000).contains(page) else { return nil }
+        return operationAt
+    }
+    var recentReadingAt: Int? {
+        let timestamp = max(lastReadAt ?? 0, pageAction ?? 0)
+        return timestamp > 0 && timestamp >= createdAt ? timestamp : nil
+    }
+    var readingStatus: ReadingStatus {
+        if let status = row.readingStatus, status != .unread { return status }
+        // An explicit reset to unread wins over earlier page observations.
+        if !isWeb, (page ?? 0) > 1, (page ?? 0) <= 10_000_000,
+           row.readingStatusAt == nil || (pageAction ?? 0) > (row.readingStatusAt ?? 0) { return .reading }
+        return .unread
+    }
     var createdAt: Int { row.createdAt }
     var local: Bool { row.source == "local_pdf" }
     var hasCover: Bool { row.cover }
@@ -189,8 +241,7 @@ struct Book: Identifiable, Hashable {
 
     // The model keeps books in recent-first order regardless of the visible sort.
     static func resumeCandidate(in books: [Book]) -> Book? {
-        books.first { !$0.isWeb && ($0.page ?? 0) > 0 && $0.unavailableReason == nil }
-            ?? books.first { !$0.isWeb && $0.unavailableReason == nil }
+        books.first { !$0.isWeb && $0.recentReadingAt != nil && $0.unavailableReason == nil }
     }
 
     var alternateSource: Source? {
@@ -218,9 +269,18 @@ struct Book: Identifiable, Hashable {
         return copy
     }
 
+    private var readingKey: String {
+        if local { return "local:" + (row.localId ?? id) }
+        return (isWeb ? "web:" : "pdf:") + (row.url ?? id)
+    }
+
     static func recent(_ a: Self, _ b: Self) -> Bool {
-        let x = a.operationAt ?? a.createdAt, y = b.operationAt ?? b.createdAt
-        return x == y ? a.id < b.id : x > y
+        // Match the extension's stable tie-breaker, independent of local row ids.
+        let x = a.recentReadingAt ?? 0, y = b.recentReadingAt ?? 0
+        if x != y { return x > y }
+        if x == 0, a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+        let left = a.readingKey, right = b.readingKey
+        return left == right ? a.id < b.id : left.utf16.lexicographicallyPrecedes(right.utf16)
     }
 }
 

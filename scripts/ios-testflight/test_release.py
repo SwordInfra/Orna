@@ -60,6 +60,19 @@ class Gate(unittest.TestCase):
 
 
 class Signing(unittest.TestCase):
+    def test_toolchain_and_product_versions(self):
+        for version in ("27", "27.0", "27.3.1", "28.1"):
+            signing.check_toolchain(version, version)
+        for bad in ("", "26.6", "26.5", "27beta", "27.1x", "27.", "bad"):
+            with self.assertRaises(ValueError):
+                signing.check_toolchain(bad, "27.0")
+            with self.assertRaises(ValueError):
+                signing.check_toolchain("27.0", bad)
+        for sdk, minimum in (("iphoneos26.5", "17.0"), ("iphonesimulator27.0", "17.0"),
+                             ("iphoneos27.0", "18.0"), ("", "17.0")):
+            with self.assertRaises(ValueError):
+                signing.check_product(dict(DTSDKName=sdk, MinimumOSVersion=minimum))
+
     def test_only_products_are_signed(self):
         targets = {"Orna": {}, "OrnaNativeTests": {"type": "bundle.unit-test"}}
         actions = {"Orna": "all", "OrnaNativeTests": ["test"]}
@@ -118,6 +131,7 @@ class Signing(unittest.TestCase):
             for bundle, path in ((signing.APP, app), (signing.SHARE, app / "PlugIns/OrnaShare.appex")):
                 path.mkdir(parents=True)
                 (path / "Info.plist").write_bytes(plistlib.dumps(dict(
+                    DTSDKName="iphoneos27.1", MinimumOSVersion="17.0",
                     CFBundleIdentifier=bundle, CFBundleVersion="3", CFBundleShortVersionString="1.0.2")))
             profiles = {signing.APP: "app", signing.SHARE: "share"}
             signing.inspect_archive(Path(root), profiles, "T", "1.0.2", "3")

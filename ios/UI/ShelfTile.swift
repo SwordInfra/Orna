@@ -57,6 +57,11 @@ struct ShelfTile: View {
             } else if let author = book.shelfAuthor {
                 Text(author).lineLimit(1)
             }
+            if !book.isWeb {
+                Text(book.readingStatus.label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(OrnaStyle.purple)
+            }
             if let reason = book.unavailableReason {
                 HStack(spacing: 4) {
                     if grid && wide { Image(systemName: "lock") }

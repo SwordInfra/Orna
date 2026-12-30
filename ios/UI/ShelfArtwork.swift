@@ -11,12 +11,20 @@ extension Book {
 
     var pageDescription: String {
         if isWeb { return webURL?.host ?? "网页链接不可用" }
-        guard let page, page > 0 else { return "尚未阅读" }
+        guard let page, page > 0 else { return recentReadingAt == nil ? "尚未阅读" : "暂无页码" }
         if let pageCount, pageCount >= page { return "第 \(page) / \(pageCount) 页" }
         return "第 \(page) 页"
     }
 
-    var readAction: String { isWeb ? "在系统浏览器中打开" : (page ?? 0) > 0 ? "继续阅读" : "开始阅读" }
+    var readAction: String {
+        if isWeb { return "在系统浏览器中打开" }
+        return recentReadingAt != nil || (page ?? 0) > 0 ? "继续阅读" : "开始阅读"
+    }
+
+    var shelfDescription: String {
+        [title, shelfCredit, isWeb ? nil : readingStatus.label, pageDescription]
+            .compactMap { $0 }.joined(separator: "，")
+    }
 }
 
 /// Keep the same paper proportions whether the server supplied an image or only a title.
@@ -123,91 +131,91 @@ struct BookJacket: View {
 
 struct ResumeCard: View {
     let book: Book
-    let width: CGFloat
+    let wide: Bool
     let compact: Bool
     let opening: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var typeSize
-    private var wide: Bool { width > 700 }
-    private var dark: Bool { colorScheme == .dark }
+    private let ink = Color(red: 0.16, green: 0.10, blue: 0.25)
+    private let plum = Color(red: 0.42, green: 0.24, blue: 0.70)
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: wide ? 23 : 18) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-            if !compact {
-                Label(book.shelfAuthor ?? book.shelfSource, systemImage: "book")
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
+        HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: wide ? 15 : 9) {
+                if wide {
+                    Text(book.shelfAuthor ?? book.shelfSource).font(.subheadline).lineLimit(1)
+                } else {
+                    Label("继续阅读", systemImage: "book").font(.caption.weight(.medium))
+                }
+                Text(book.title)
+                    .font(.custom("SongtiSC-Bold", size: compact ? 22 : wide ? 38 : 29, relativeTo: .title2))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                metadata
+                if wide {
+                    HStack(spacing: 13) {
+                        Text("继续阅读").font(.subheadline.bold())
+                        arrow
+                    }
+                    .foregroundStyle(plum)
+                    .padding(.horizontal, 19)
+                    .frame(minHeight: 44)
+                    .background(.white, in: Capsule())
+                    .padding(.top, 12)
+                }
             }
-            Text(book.title)
-                .font(.custom("SongtiSC-Bold", size: compact ? 20 : wide ? 34 : 25, relativeTo: .title2))
-                .foregroundStyle(dark ? Color.white : Color(red: 0.18, green: 0.13, blue: 0.28))
-                .lineLimit(2)
-                .minimumScaleFactor(0.82)
-                .multilineTextAlignment(.leading)
-            progress
-            HStack(spacing: 8) {
-                if opening { ProgressView().tint(.white) }
-                else { Image(systemName: "book") }
-                Text(book.readAction)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !wide {
+                arrow.foregroundStyle(plum).frame(width: 45, height: 45).background(.white, in: Circle())
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 40)
-            .background(Color(red: 0.45, green: 0.28, blue: 0.75), in: RoundedRectangle(cornerRadius: 11))
-            .padding(.top, compact ? 0 : 4)
         }
-        .foregroundStyle(dark ? Color.white.opacity(0.92) : Color(red: 0.32, green: 0.24, blue: 0.41))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, typeSize.isAccessibilitySize ? 0 : width * (wide ? 0.38 : 0.22))
-        .padding(.horizontal, wide ? 32 : 18)
-        .padding(.vertical, compact ? 14 : wide ? 28 : 20)
-        .frame(minHeight: compact ? 0 : wide ? 260 : 206, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .foregroundStyle(.white)
+        .padding(.horizontal, wide ? 32 : 20)
+        .padding(.vertical, compact ? 14 : wide ? 28 : 19)
+        .frame(minHeight: compact ? 140 : wide ? 290 : 202, alignment: .bottomLeading)
         .background { landscape.allowsHitTesting(false).accessibilityHidden(true) }
         .clipShape(shape)
         .contentShape(.interaction, shape)
         .shadow(color: .black.opacity(0.06), radius: 5, y: 3)
     }
 
-    private var progress: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let chapter = book.chapter, !chapter.isEmpty, !compact {
-                Text(chapter).lineLimit(1)
-            }
-            HStack(spacing: 6) {
-                Text(book.pageDescription)
-                if let percent = book.percentageText {
-                    Spacer(minLength: 0)
-                    Text(percent).bold().foregroundStyle(OrnaStyle.purple)
+    @ViewBuilder private var arrow: some View {
+        if opening { ProgressView().tint(plum) }
+        else { Image(systemName: "arrow.right").font(.headline) }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
+                if wide, let chapter = book.chapter, !chapter.isEmpty {
+                    Text(chapter).lineLimit(1)
+                    Text("·")
+                }
+                Text(book.pageDescription).layoutPriority(1)
+                if !wide, let percent = book.percentageText {
+                    Text("·")
+                    Text(percent).bold()
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            if let fraction = book.readFraction {
-                ProgressView(value: min(1, fraction)).tint(OrnaStyle.purple)
+            if wide, let fraction = book.readFraction, let percent = book.percentageText {
+                HStack(spacing: 10) {
+                    ProgressView(value: fraction).tint(.white)
+                    Text(percent).bold()
+                }
+                .frame(maxWidth: 240)
             }
         }
         .font(.footnote.monospacedDigit())
-        .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : wide ? 240 : 178, alignment: .leading)
     }
 
-    // Use the same illustration as the Web reading home. Only the button's
-    // visible rounded rectangle participates in hit testing, never the artwork.
+    // The Web illustration lives entirely inside the visible button's hit region.
     private var landscape: some View {
-        let mist = dark ? Color(red: 0.18, green: 0.14, blue: 0.25) : OrnaStyle.lavender
-        return Color.clear
+        Color.clear
+            .overlay { Image("Landscape").resizable().scaledToFill() }
             .overlay {
-                Image("Landscape").resizable().scaledToFill().saturation(0.8)
-            }
-            .overlay {
-                LinearGradient(stops: [
-                    .init(color: mist.opacity(0.99), location: 0),
-                    .init(color: mist.opacity(0.91), location: wide ? 0.26 : 0.42),
-                    .init(color: mist.opacity(0.70), location: wide ? 0.51 : 0.69),
-                    .init(color: mist.opacity(typeSize.isAccessibilitySize ? 0.72 : dark ? 0.16 : 0), location: wide ? 0.72 : 0.94)
-                ], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [ink.opacity(0.84), ink.opacity(0.58), ink.opacity(0.06)],
+                               startPoint: .bottomLeading, endPoint: wide ? .trailing : .top)
             }
     }
 }

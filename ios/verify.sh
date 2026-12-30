@@ -46,6 +46,7 @@ PY
 
 xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
 check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
 
 xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
 app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
@@ -109,6 +110,13 @@ if os.environ.get("GITHUB_ACTIONS") == "true":
 PYBOOT
   xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO test-without-building
+  # All content comes from the Debug simulator fixture. Never capture a signed-in library.
+  if [[ -n "${ORNA_PREVIEWS:-}" ]]; then
+    mkdir -p "$ORNA_PREVIEWS"
+    xcrun simctl launch --terminate-running-process "$device" dev.swordlab.orna -testShelf
+    sleep 4
+    xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family.png"
+  fi
   xcrun simctl shutdown "$device"
   xcrun simctl delete "$device"
   device=''

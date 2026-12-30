@@ -37,6 +37,13 @@ private extension MobileService {
 final class MobileModel: ObservableObject {
     @Published private(set) var user: AccountUser?
     @Published private(set) var books: [Book] = []
+    @Published private(set) var categories: [ShelfCategory] = []
+    @Published private(set) var readingActivity: ReadingActivity?
+    private var activitySync: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
+    private var painted = false
+    private var sampleStart: Date?
+    private var lastActivitySync = Date.distantPast
     @Published private(set) var initialPreview: [Book] = []
     // Display only. Never grant access, request covers or reconcile writes from disk rows.
     @Published private(set) var startupPreview: [Book]?
@@ -94,7 +101,7 @@ final class MobileModel: ObservableObject {
     init(clock: @escaping () -> Date = Date.init) { self.clock = clock }
 
     private func updateSyncStatus() {
-        syncPending = session?.pending.entries.isEmpty == false
+        syncPending = session?.pending.entries.isEmpty == false || session?.activity.hasPending == true
         guard let failure = session?.latestFailure else { syncFailure = nil; return }
         let title = confirmed[failure.change.key].map { "《\($0.title)》" } ?? ""
         let reason = failure.countMismatch ? "文件页数与云端不符" : "云端未接受这次进度"
@@ -103,7 +110,9 @@ final class MobileModel: ObservableObject {
 
     #if DEBUG && targetEnvironment(simulator)
     // A local UI test shelf. No session, credentials, network or saved library.
-    private let testingShelf = ProcessInfo.processInfo.arguments.contains("-testShelf")
+    private let testingShelf = ProcessInfo.processInfo.arguments.contains {
+        $0 == "-testShelf" || $0 == "-testEmptyShelf"
+    }
     #endif
 
     func start() async {
@@ -112,9 +121,28 @@ final class MobileModel: ObservableObject {
         #if DEBUG && targetEnvironment(simulator)
         if testingShelf {
             user = AccountUser(id: "sample", name: "Orna", email: "test@example.invalid")
-            let row = LibraryRow(key: "sample", title: "示例书籍", source: "local_pdf",
-                                 createdAt: 1, revision: 1, page: 7, pageCount: 25, stored: true, cover: false)
-            books = [Book(row, plan: "pro", syncLocal: true, cloudFirst: true)]
+            func sample(_ key: String, _ title: String, _ page: Int?, _ age: Int, category: String? = nil) -> Book {
+                let row = LibraryRow(key: key, title: title, source: "local_pdf", createdAt: 1, revision: 1,
+                                     page: page, pageCount: 25, operationAt: page == nil ? nil : now - age,
+                                     stored: true, cover: false, categoryId: category,
+                                     readingStatus: page == 25 ? .finished : (page == nil ? .unread : .reading))
+                return Book(row, plan: "pro", syncLocal: true, cloudFirst: true)
+            }
+            if !ProcessInfo.processInfo.arguments.contains("-testEmptyShelf") {
+                categories = [ShelfCategory(key: "group", id: "fiction", name: "文学")]
+                books = [sample("sample", "示例书籍", 7, 0), sample("second", "边城", 5, 1_000, category: "fiction"),
+                         sample("third", "园冶", 3, 2_000), sample("finished", "山海经", 25, 3_000),
+                         sample("unread", "诗经", nil, 0, category: "fiction")]
+                let site = LibraryRow(key: "site", title: "示例网页", source: "web", url: "https://example.org/",
+                                      createdAt: 1, revision: 1, stored: false, cover: false, categoryId: "fiction")
+                books.append(Book(site, plan: "pro", syncLocal: true, cloudFirst: true))
+                var activity = ReadingActivity()
+                for offset in 0..<90 where offset % 5 != 1 {
+                    let date = ReadingActivity.calendar.date(byAdding: .day, value: -offset, to: clock())!
+                    activity.add(600 + (offset * 541) % 3600, on: date)
+                }
+                readingActivity = activity
+            }
             starting = false
             return
         }
@@ -213,6 +241,14 @@ final class MobileModel: ObservableObject {
         pdfCache.clear()
         epoch = UUID()
         expiry?.cancel()
+        ticker?.cancel()
+        ticker = nil
+        painted = false
+        sampleStart = nil
+        activitySync?.cancel()
+        activitySync = nil
+        readingActivity = nil
+        lastActivitySync = .distantPast
         checking = false
         rotation?.cancel()
         rotation = nil
@@ -237,6 +273,7 @@ final class MobileModel: ObservableObject {
         startupPreview = nil
         initialPreview = []
         confirmed = [:]
+        categories = []
         updateSyncStatus()
         books = []
         busy = false
@@ -398,8 +435,13 @@ final class MobileModel: ObservableObject {
     // contain a local observation with a newer operation time than the server.
     private func mergingProgress(_ incoming: Book) -> Book {
         var book = access?.applying(to: incoming) ?? incoming
-        guard let old = confirmed[book.id], old.createdAt == book.createdAt,
-              old.row.revision > book.row.revision else { return book }
+        guard let old = confirmed[book.id], old.createdAt == book.createdAt else { return book }
+        if (old.lastReadAt ?? 0) > (book.lastReadAt ?? 0) { book.row.lastReadAt = old.lastReadAt }
+        if (old.row.readingStatusAt ?? 0) > (book.row.readingStatusAt ?? 0) {
+            book.row.readingStatus = old.row.readingStatus
+            book.row.readingStatusAt = old.row.readingStatusAt
+        }
+        guard old.row.revision > book.row.revision else { return book }
         book.row.page = old.row.page
         book.row.revision = old.row.revision
         book.row.operationAt = old.row.operationAt
@@ -414,7 +456,7 @@ final class MobileModel: ObservableObject {
         saved.reconcile(confirmed)
         session = saved
         books = confirmed.values.map {
-            saved.pending.overlay($0).retainingDetails(from: previous[$0.id])
+            saved.overlay($0).retainingDetails(from: previous[$0.id])
         }.sorted(by: Book.recent)
         try persist()
     }
@@ -455,7 +497,8 @@ final class MobileModel: ObservableObject {
         guard generation == epoch else { throw CancellationError() }
         if let cached, let saved = session, foreground, saved.rotation == nil,
            saved.credential.expiresAt > now, ["pro", "plus"].contains(saved.credential.plan) {
-            startupPreview = cached.books.values.map { saved.pending.overlay($0) }.sorted(by: Book.recent)
+            categories = cached.categories
+            startupPreview = cached.books.values.map { saved.overlay($0) }.sorted(by: Book.recent)
         }
         let base = checkpoint ?? cached?.checkpoint
         let version = accessVersion
@@ -465,10 +508,12 @@ final class MobileModel: ObservableObject {
             // to the confirmed shelf.
             if cached?.matches(page) ?? (version == accessVersion),
                let results = try await incremental(page, from: base, books: cached?.books ?? confirmed, generation) {
+                page.categories = ShelfCategory.merging(cached?.categories ?? categories, delta: page)
                 return (page, results)
             }
             // Legacy servers may return an ordinary page at the old cursor.
             if cached != nil {
+                categories = []
                 startupPreview = nil
                 ShelfSnapshot.clear()
             }
@@ -477,8 +522,10 @@ final class MobileModel: ObservableObject {
         // A complete unversioned shelf can stay visible during pagination,
         // but it can never supply a cursor for an incremental request.
         if cached?.matches(page) != true || page.shelfScope != "library-web" { startupPreview = nil }
+        if user == nil && startupPreview == nil { categories = [] }
         let snapshot = accessVersion
         var first = page
+        first.categories = []
         var cursor = 0
         var results = [String: Book]()
         while true {
@@ -488,9 +535,14 @@ final class MobileModel: ObservableObject {
                 first.shelfVersion = nil
                 first.catalogCursor = nil
                 startupPreview = nil
+                if user == nil { categories = [] }
             }
             for book in page.books { results[book.id] = book }
-            if !page.hasMore { return (first, results) }
+            first.categories?.append(contentsOf: page.categories ?? [])
+            if !page.hasMore {
+                first.categories = ShelfCategory.ordered(first.categories ?? [])
+                return (first, results)
+            }
             guard page.nextCursor > cursor else { throw ServiceError("invalid_cursor") }
             if user == nil && cursor == 0 && foreground {
                 // Opening one verified row is safe. Only a complete catalog may reconcile the queue.
@@ -507,6 +559,7 @@ final class MobileModel: ObservableObject {
         closeDocument()
         confirmed.removeAll()
         books.removeAll()
+        if startupPreview == nil { categories = [] }
         initialPreview = []
     }
 
@@ -517,8 +570,8 @@ final class MobileModel: ObservableObject {
         defer {
             if epoch == generation {
                 busy = false
-                if user == nil { discardPreview() }
                 startupPreview = nil
+                if user == nil { discardPreview() }
                 initialPreview = []
             }
         }
@@ -534,6 +587,7 @@ final class MobileModel: ObservableObject {
                 }
             }
             try installCatalog(results)
+            categories = first.categories ?? []
             checkpoint = ShelfCheckpoint(first, books: results)
             if checkpoint == nil && first.shelfVersion != nil { ShelfSnapshot.clear() }
             else if first.delta != true || first.catalogChanges != 0 || first.progressHints?.isEmpty != true {
@@ -544,6 +598,7 @@ final class MobileModel: ObservableObject {
             shielded = false
             errorMessage = nil
             sendPending()
+            sendActivity(force: true)
         } catch { fail(error, generation) }
     }
 
@@ -662,7 +717,7 @@ final class MobileModel: ObservableObject {
         } else if let p = accepted.page {
             session?.pending.merge(book.id, remote: .init(page: p, revision: accepted.row.revision, operationAt: accepted.operationAt))
         }
-        let current = (session?.pending.overlay(accepted) ?? accepted).retainingDetails(from: books[i])
+        let current = (session?.overlay(accepted) ?? accepted).retainingDetails(from: books[i])
         books[i] = current
         try persist()
         return current
@@ -770,6 +825,144 @@ final class MobileModel: ObservableObject {
         books[i].chapter = title
     }
 
+    // The PDF bridge reports its first painted canvas once. A resumed
+    // document only starts a new sample after its access check completes.
+    func readerPainted(file: URL) {
+        guard document?.file == file, !painted else { return }
+        painted = true
+        startReading()
+    }
+
+    private func startReading() {
+        guard painted, sampleStart == nil, foreground, !shielded, document != nil else { return }
+        sampleReading()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.sampleReading()
+            }
+        }
+    }
+
+    private func pauseReading() {
+        if sampleStart != nil { sampleReading() }
+        sampleStart = nil
+        ticker?.cancel()
+        ticker = nil
+    }
+
+    func sampleReading(advanced: Bool = false) {
+        guard painted, foreground, !shielded, let document,
+              let accepted = confirmed[document.book.id], accepted.createdAt == document.book.createdAt,
+              let index = books.firstIndex(where: { $0.id == accepted.id }),
+              var saved = session else { return }
+        let date = clock()
+        let elapsed = date.timeIntervalSince(sampleStart ?? date)
+        let seconds = saved.activity.tick(from: sampleStart ?? date, to: date, view: &readingActivity)
+        let starting = sampleStart == nil
+        if let previous = sampleStart, elapsed >= 0 && elapsed <= 35 {
+            sampleStart = previous.addingTimeInterval(Double(seconds))
+        } else {
+            sampleStart = date
+        }
+        guard starting || seconds > 0 || advanced else { return }
+        saved.activity.record(accepted, at: now, seconds: seconds, advanced: advanced)
+        session = saved
+        books[index] = saved.activity.overlay(books[index])
+        do { try persist() } catch { fail(error, epoch) }
+    }
+
+    // Share the catalog mutation protocol, but never manufacture a page
+    // observation just to record a reader lingering on the current page.
+    private func pushReading(_ entry: ReadingOutbox.PendingMark, generation: UUID) async throws {
+        let key = entry.change.key
+        guard confirmed[key]?.createdAt == entry.createdAt else { return }
+        let reply: ReadingReceipt = try await authorized(generation) { auth in
+            try await service.call("library/push", token: auth.accessToken, version: auth.resetVersion,
+                                   created: entry.createdAt, body: Wire.encode(["changes": [entry.change]]))
+        }
+        guard epoch == generation, var accepted = confirmed[key], accepted.createdAt == entry.createdAt,
+              let i = books.firstIndex(where: { $0.id == key && $0.createdAt == entry.createdAt }),
+              reply.results.count == 1, let result = reply.results.first,
+              result.key == key, result.status == "applied", let timestamp = result.lastReadAt else {
+            throw ServiceError("invalid_activity")
+        }
+        accepted.row.lastReadAt = max(timestamp, accepted.lastReadAt ?? 0)
+        if (result.readingStatusAt ?? 0) >= (accepted.row.readingStatusAt ?? 0) {
+            accepted.row.readingStatus = result.readingStatus
+            accepted.row.readingStatusAt = result.readingStatusAt
+        }
+        confirmed[key] = accepted
+        session?.activity.finish(entry)
+        let current = session?.overlay(accepted) ?? accepted
+        books[i] = current.retainingDetails(from: books[i])
+        if document == nil { books.sort(by: Book.recent) }
+        try persist()
+    }
+
+    private func syncActivity(_ generation: UUID) async throws {
+        for _ in 0..<4 {
+            guard generation == epoch, var saved = session else { return }
+            let date = ReadingActivity.day(clock())
+            let batch = saved.activity.request(on: date)
+            if batch.mutationId != nil {
+                session = saved
+                try persist() // Freeze the batch in the Keychain before network I/O.
+            }
+            let result: ActivityResponse
+            do {
+                result = try await authorized(generation) { auth in
+                    try await service.call("reading-activity/sync", token: auth.accessToken,
+                                           version: auth.resetVersion, body: Wire.encode(batch))
+                }
+            } catch let error as ServiceError where error.error == "activity_reset" {
+                guard generation == epoch, batch.mutationId != nil else { return }
+                session?.activity.clearReceipt()
+                readingActivity = nil
+                try persist()
+                continue
+            }
+            guard generation == epoch, var current = session else { return }
+            let summary = try current.activity.accept(result)
+            session = current
+            if batch.mutationId != nil { try persist() }
+            if let summary, batch.date == ReadingActivity.day(clock()) {
+                readingActivity = summary
+                lastActivitySync = clock()
+                return
+            }
+        }
+    }
+
+    func sendActivity(force: Bool = false) {
+        guard user != nil, let saved = session, activitySync == nil else { return }
+        let refresh = force || readingActivity == nil || clock().timeIntervalSince(lastActivitySync) >= 300 ||
+            ReadingActivity.day(lastActivitySync) != ReadingActivity.day(clock())
+        guard refresh || saved.activity.hasPending else { return }
+        let generation = epoch
+        activitySync = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == epoch { activitySync = nil } }
+            do {
+                if refresh || saved.activity.hasSeconds { try await syncActivity(generation) }
+                guard generation == epoch else { return }
+                guard let marks = session?.activity.marks else { return }
+                let entries = marks.values.prefix(16)
+                for entry in entries {
+                    guard generation == epoch, !Task.isCancelled else { return }
+                    do { try await pushReading(entry, generation: generation) }
+                    catch let error as ServiceError where error.error == "record_unavailable" {
+                        guard generation == epoch else { return }
+                        session?.activity.finish(entry)
+                        lastCatalog = .distantPast
+                        try persist()
+                    }
+                }
+            } catch { fail(error, generation, quiet: true) }
+        }
+    }
+
     func observe(_ page: Int, file: URL) {
         guard foreground, !shielded, let document, document.file == file,
               let accepted = confirmed[document.book.id],
@@ -780,8 +973,9 @@ final class MobileModel: ObservableObject {
         if let readerPageCount { book.row.pageCount = readerPageCount }
         guard saved.capture(book, page: page, at: now, confirmed: accepted) else { return }
         session = saved
-        if saved.pending.entries[book.id] != nil { books[index] = saved.pending.overlay(book) }
+        if saved.pending.entries[book.id] != nil { books[index] = saved.overlay(book) }
         do { try persist() } catch { fail(error, epoch); return }
+        if page > 1 { sampleReading(advanced: true) }
         guard debounce == nil else { return }
         debounce = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(480)) } catch { return }
@@ -792,11 +986,14 @@ final class MobileModel: ObservableObject {
 
     func closeDocument() {
         guard let file = document?.file else { return }
+        pauseReading()
+        painted = false
         document = nil
         readerPageCount = nil
         try? FileManager.default.removeItem(at: file)
         books.sort(by: Book.recent)
         sendPending()
+        sendActivity()
     }
 
     private func rejectedPage(_ change: Change, code: String, generation: UUID) async throws {
@@ -807,7 +1004,7 @@ final class MobileModel: ObservableObject {
         if session?.pending.entries[change.key]?.mutationId == change.mutationId {
             let mismatch = code == "page_count_mismatch" || book.pageCount.map { change.page > $0 } == true
             session?.reject(change, book: book, countMismatch: mismatch)
-            books[index] = book.retainingDetails(from: books[index])
+            books[index] = (session?.overlay(book) ?? book).retainingDetails(from: books[index])
             try persist()
         }
         let page = try await libraryPage(.init(key: book.id), generation)
@@ -851,7 +1048,7 @@ final class MobileModel: ObservableObject {
                     updated.row.revision = remote.revision
                     updated.row.operationAt = remote.operationAt
                     confirmed[change.key] = updated
-                    books[i] = saved.pending.overlay(updated).retainingDetails(from: books[i])
+                    books[i] = saved.overlay(updated).retainingDetails(from: books[i])
                     try persist()
                 } catch {
                     guard generation == epoch else { return }
@@ -894,6 +1091,7 @@ final class MobileModel: ObservableObject {
             do { try await Task.sleep(for: .seconds(180)) } catch { return }
             guard let self else { return }
             if user != nil {
+                pauseReading()
                 shielded = true
                 reconnectRequired = foreground && !checking
             } else {
@@ -904,6 +1102,8 @@ final class MobileModel: ObservableObject {
     }
 
     func suspend() {
+        pauseReading()
+        sendActivity()
         foreground = false
         startupPreview = nil
         discardPreview()
@@ -977,6 +1177,10 @@ final class MobileModel: ObservableObject {
             if generation == epoch {
                 checking = false
                 reconnectRequired = foreground && shielded
+                if foreground && !shielded {
+                    startReading()
+                    sendActivity()
+                }
             }
         }
         do {

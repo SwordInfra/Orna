@@ -18,6 +18,11 @@ import Foundation
     var shelfScope: String?
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
+    var activityRequests: [ReadingOutbox.Batch] = []
+    var readingMarks: [ReadingOutbox.Mark] = []
+    var activityReceipts = Set<String>()
+    var days: [String: Int] = [:]
+    var dropActivityReply = false
     var admissionError: String?, writeError: String?
     var beforeWrite: (() async -> Void)?, beforeDownload: (() async -> Void)?
     var downloads = [(Book.Source, String)]()
@@ -49,7 +54,44 @@ import Foundation
     let server = MobileService.fixture
 
     func call<T: Decodable>(_ path: String, token: String? = nil, version: Int? = nil,
-                            body: Data? = nil) async throws -> T {
+                            created: Int? = nil, body: Data? = nil) async throws -> T {
+        if path == "reading-activity/sync" {
+            if server.offline { throw URLError(.timedOut) }
+            let batch = try Wire.decode(ReadingOutbox.Batch.self, body!)
+            server.activityRequests.append(batch)
+            if let id = batch.mutationId {
+                precondition(batch.resetVersion == 7 && version == server.resetVersion)
+                if server.activityReceipts.insert(id).inserted {
+                    for delta in batch.deltas ?? [] { server.days[delta.date, default: 0] += delta.seconds }
+                }
+                if server.dropActivityReply {
+                    server.dropActivityReply = false
+                    throw URLError(.timedOut)
+                }
+            }
+            let rows = server.days.map { ReadingActivity.Summary(period: $0.key, readSeconds: $0.value, activeDays: 1) }
+            return ActivityResponse(resetVersion: 7, summaries: rows, ack: batch.mutationId) as! T
+        }
+        if path == "library/push" {
+            if server.offline { throw URLError(.timedOut) }
+            let changes = try Wire.decode([String: [ReadingOutbox.Mark]].self, body!)
+            let mark = changes["changes"]!.first!
+            guard mark.key == server.row.key, created == server.row.createdAt else {
+                throw ServiceError("record_unavailable")
+            }
+            precondition(version == server.resetVersion)
+            server.readingMarks.append(mark)
+            server.row.lastReadAt = max(mark.lastReadAt, server.row.lastReadAt ?? 0)
+            if mark.markReading && server.row.readingStatus != .finished &&
+                mark.lastReadAt > (server.row.readingStatusAt ?? 0) {
+                server.row.readingStatus = .reading
+                server.row.readingStatusAt = mark.lastReadAt
+            }
+            let result = ReadingReceipt.Result(key: mark.key, status: "applied", lastReadAt: server.row.lastReadAt,
+                                               readingStatusAt: server.row.readingStatusAt,
+                                               readingStatus: server.row.readingStatus ?? .unread)
+            return ReadingReceipt(results: [result]) as! T
+        }
         let fixturePath: String
         if path == "library/list" {
             let query = try JSONSerialization.jsonObject(with: body!) as! [String: Any]

@@ -2,6 +2,7 @@ import Foundation
 
 extension ModelTests {
     static func restartShelf() async {
+        await categorySnapshot()
         await unversionedPreview()
         await returningToForeground()
         for count in [0, 80, 1000] {
@@ -50,6 +51,45 @@ extension ModelTests {
             check(server.paths.first == "library?after=0", "logout discards the snapshot")
             await next.signOut()
         }
+    }
+
+    private static func categorySnapshot() async {
+        let server = Fixture(), cold = server.model()
+        let (_, rows) = populate(server, count: 81)
+        let first = ShelfCategory(key: "category-key-a", id: "a", name: "A")
+        let second = ShelfCategory(key: "category-key-b", id: "b", name: "B")
+        var item = rows[0]
+        item.categoryId = first.id
+        var start = shelfPage([item] + Array(rows[1..<80]), total: 81, next: 80)
+        start.categories = [first]
+        server.pages["library?after=0"] = start
+        server.pages["library?after=80"]?.categories = [second]
+        await cold.start()
+        check(cold.categories == [first, second], "categories are accumulated across pages")
+        let warm = MobileModel()
+        server.paths = []
+        let renamed = ShelfCategory(key: second.key, id: second.id, name: "Literature")
+        item.categoryId = second.id
+        item.lastReadAt = 400
+        item.readingStatus = .finished
+        var delta = shelfPage([item], total: 84, delta: true)
+        delta.shelfVersion = 103
+        delta.catalogChanges = 3
+        delta.categories = [renamed]
+        delta.removedKeys = [first.key]
+        server.pages["library?after=81&since=100&scope=library-web"] = delta
+        server.afterSnapshot = {
+            check(warm.categories == [first, second], "preview categories from the same archive as the books")
+        }
+        await warm.start()
+        check(server.paths.count == 1 && warm.categories == [renamed] && warm.books.count == 81,
+              "apply category deletion and rename with one delta")
+        check(warm.books.first?.categoryId == second.id && warm.books.first?.readingStatus == .finished,
+              "a moved book keeps its reading status")
+        let restored = await ShelfSnapshot.load(for: Vault.saved!.credential)
+        check(restored?.categories == [renamed], "persist merged categories, not just the catalog delta")
+        await warm.signOut()
+        check(warm.categories.isEmpty, "drop category names at logout")
     }
 
     private static func unversionedPreview() async {

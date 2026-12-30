@@ -39,7 +39,8 @@ struct ShelfCheckpoint {
         guard page.shelfScope == scope, page.delta == true, !page.hasMore, let end = page.shelfVersion, end >= version,
               let next = page.catalogCursor, next >= cursor,
               let count = page.catalogChanges, let removed = page.removedKeys,
-              count >= page.records.count + removed.count, count <= end - version,
+              count >= page.records.count + (page.categories?.count ?? 0) + removed.count,
+              count <= end - version,
               let hints = page.progressHints else { return nil }
         var missing = end - version - count
         var lookups = [String: Int]()
