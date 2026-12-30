@@ -3,20 +3,31 @@
 # or sign a distribution build. Use temporary simulators, leaving user ones alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# CI runs these tests in their own time-bounded step. A single worker
-# reports each test separately without competing for simulator resources.
-if [[ "${1:-}" != --app-only ]]; then
-  swift test --package-path ios --parallel --num-workers 1
-fi
-bash ios/prepare.sh
-work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
+# All Actions steps share a single unsigned build on the same runner.
+stage=${1:-}
+families=(iPhone iPad)
+case "$stage" in
+  --build|iPhone|iPad)
+    work="${RUNNER_TEMP:?}/orna-verify"
+    if [[ "$stage" == --build ]]; then
+      mkdir "$work"
+    else
+      families=("$stage")
+    fi
+    ;;
+  "")
+    swift test --package-path ios --parallel --num-workers 1
+    work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
+    ;;
+  *) exit 2 ;;
+esac
 device=''
 cleanup() {
   if [[ -n "$device" ]]; then
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device" || true
   fi
-  rm -rf "$work"
+  if [[ -z "$stage" ]]; then rm -rf "$work"; fi
 }
 trap cleanup EXIT
 build=(-project ios/Orna.xcodeproj -scheme Orna -derivedDataPath "$work" CODE_SIGNING_ALLOWED=NO)
@@ -44,14 +55,18 @@ PY
   done
 }
 
-xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
-check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
-python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+if [[ -z "$stage" || "$stage" == --build ]]; then
+  bash ios/prepare.sh
+  xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
+  check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+  python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
 
-xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
+  xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
+fi
 app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
 check_bundle "$app"
-for family in iPhone iPad; do
+if [[ "$stage" == --build ]]; then exit 0; fi
+for family in "${families[@]}"; do
   spec=$(xcrun simctl list devices available --json | python3 -c '
 import json, re, sys
 family = sys.argv[1]
@@ -94,14 +109,14 @@ def simctl(action, *args, timeout, capture=False):
 for attempt in range(2):
     try:
         simctl("bootstatus", "-b", timeout=600 if not attempt else 240)
-        simctl("install", app, timeout=120)
+        simctl("install", app, timeout=300)
         launch = simctl("launch", bundle, timeout=90, capture=True).stdout.strip()
         break
     except subprocess.TimeoutExpired as failure:
         if attempt:
             raise
         print(f"{failure}. Restarting temporary {family} once.", flush=True)
-        simctl("shutdown", timeout=90)
+        simctl("shutdown", timeout=180)
 
 print(f"{family} {launch}", flush=True)
 pid = int(launch.split(": ")[-1])
@@ -111,15 +126,14 @@ time.sleep(6)
 os.kill(pid, 0)
 simctl("terminate", bundle, timeout=90)
 
-# Keep the first-boot launch check. On hosted runners, separate the
-# simulator's initial migration and install from the WebKit tests. The
-# same temporary device retains the app, with no Reader process warmed up.
-if os.environ.get("GITHUB_ACTIONS") == "true":
-    simctl("shutdown", timeout=240)
-    simctl("bootstatus", "-b", timeout=240)
 PYBOOT
-  xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
-    -parallel-testing-enabled NO test-without-building
+  # Native tests use Orna as their test host. Give UI automation its own
+  # session first so it never has to take over a terminating WebKit host.
+  for suite in OrnaUITests OrnaNativeTests; do
+    echo "Testing $family / $suite"
+    xcodebuild "${build[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$device" \
+      -parallel-testing-enabled NO "-only-testing:$suite" test-without-building
+  done
   # All content comes from the Debug simulator fixture. Never capture a signed-in library.
   if [[ -n "${ORNA_PREVIEWS:-}" ]]; then
     mkdir -p "$ORNA_PREVIEWS"
@@ -138,7 +152,7 @@ PYBOOT
 done
 
 # Retain the unsigned device build only after both simulator suites pass.
-if [[ -n "${ORNA_IPA_DIR:-}" ]]; then
+if [[ -z "$stage" && -n "${ORNA_IPA_DIR:-}" ]]; then
   mkdir -p "$ORNA_IPA_DIR" "$work/Payload"
   mv "$work/Build/Products/Release-iphoneos/Orna.app" "$work/Payload/"
   version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Payload/Orna.app/Info.plist")

@@ -49,7 +49,7 @@ jobs:
     # Use Apple silicon for both the native device and simulator builds.
     runs-on: xcode-27
     # Both simulators boot from scratch, including the initial data migration.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,10 +71,12 @@ jobs:
       - name: Verify Swift package on macOS
         timeout-minutes: 8
         run: swift test --package-path ios --parallel --num-workers 1
-      - name: Compile for devices and verify the app on iPhone and iPad simulators
-        run: bash ios/verify.sh --app-only
-        env:
-          ORNA_PREVIEWS: ${{ runner.temp }}/orna-previews
+      - name: Compile for devices and prepare both simulator test suites
+        run: bash ios/verify.sh --build
+      - name: Verify iPhone launch, UI and native Reader
+        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPhone
+      - name: Verify iPad launch, UI and native Reader
+        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPad
       - name: Retain only light and dark simulator previews of the sample library
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
