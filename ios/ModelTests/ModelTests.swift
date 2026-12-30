@@ -244,6 +244,7 @@ import Foundation
         await switchAccount()
         await replay()
         await samePageJump()
+        await readerTranslation()
         await delayedCatalog(open: true)
         await delayedCatalog(open: false)
         await download(plan: "plus")

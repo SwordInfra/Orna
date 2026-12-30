@@ -91,6 +91,7 @@ final class MobileModel: ObservableObject {
     private var opening: Task<Void, Never>?
     private var openingSource: Book.Source?
     private var readerPageCount: Int?
+    private var translation: Task<String, Error>?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
     private var covers = NSCache<NSString, UIImage>()
@@ -241,6 +242,7 @@ final class MobileModel: ObservableObject {
     }
 
     private func lock(keepingSession: Bool = false) {
+        translation?.cancel()
         #if os(iOS)
         publishedShare = nil
         ShareAccess.clear()
@@ -1033,8 +1035,44 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    /// Translate only the explicit selection from the still-visible reader.
+    /// Revalidate on both sides of each network boundary, including token rotation.
+    func translate(_ text: String, target: String, file: URL) async throws -> String {
+        let generation = epoch
+        let active: @MainActor () throws -> Void = { [weak self] in
+            try Task.checkCancellation()
+            guard let self, generation == self.epoch, self.document?.file == file,
+                  self.foreground, !self.shielded, self.painted, self.shelfLeaseValid,
+                  self.user != nil else { throw CancellationError() }
+        }
+        try active()
+        translation?.cancel()
+        let selection = try ReaderTranslation(text, target: target)
+        let task = Task { @MainActor in
+            try await authorized(generation) { auth in
+                try active()
+                return try await service.translate(selection, token: auth.accessToken,
+                                                   version: auth.resetVersion, active: active)
+            }
+        }
+        translation = task
+        defer { if translation == task { translation = nil } }
+        do {
+            let value = try await withTaskCancellationHandler(operation: { try await task.value },
+                                                              onCancel: { task.cancel() })
+            try active()
+            guard !task.isCancelled else { throw CancellationError() }
+            return value
+        } catch {
+            try active()
+            if task.isCancelled || error is CancellationError { throw CancellationError() }
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     func closeDocument() {
         guard let file = document?.file else { return }
+        translation?.cancel()
         pauseReading()
         painted = false
         document = nil
@@ -1151,6 +1189,7 @@ final class MobileModel: ObservableObject {
     }
 
     func suspend() {
+        translation?.cancel()
         pauseReading()
         sendActivity()
         foreground = false

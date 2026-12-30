@@ -116,6 +116,30 @@ final class MobileService {
         try verify(response, data: data)
         return try Wire.decode(T.self, data)
     }
+    // Both requests use the ephemeral, no-redirect session. Only the first
+    // carries the account credential. Never persist or return provider settings.
+    func translate(_ selection: ReaderTranslation, token: String, version: Int,
+                   active: @MainActor () throws -> Void) async throws -> String {
+        do {
+            try Task.checkCancellation()
+            try await active()
+            let settings: ReaderTranslation.Settings = try await call("translation/config", token: token, version: version)
+            try Task.checkCancellation()
+            try await active()
+            let (data, response) = try await api.data(for: selection.request(using: settings))
+            try Task.checkCancellation()
+            try await active()
+            return try ReaderTranslation.result(data, response)
+        } catch let issue as ServiceError where issue.error == "sign_in_required" {
+            throw issue // Let the existing account session handle rotation.
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     static func localKey(file: URL, user: String) throws -> String {
         #if canImport(CryptoKit)
         try SharedItem.validatePDF(file)
