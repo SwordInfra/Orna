@@ -83,13 +83,21 @@ async function readPage(page,entries,signal){
 export function createHighlightIndex({pdf,items,signal,isActive=()=>true}){
   const fingerprint=JSON.stringify(pdf.fingerprints);
   const live=()=>!signal.aborted&&JSON.stringify(pdf.fingerprints)===fingerprint;
-  const marks=new Map(),byPage=new Map(),rows=[];
+  const marks=new Map(),byPage=new Map(),geometry=new Map(),rows=[];
   if(live()&&Array.isArray(items)&&items.length<=100){
     for(const item of items){
       if(!validItem(item)||marks.has(item.id)||item.rects.some(r=>r[0]>pdf.numPages))continue;
       const {id,color}=item;
       const pages=item.rects.map(r=>r[0]),page=Math.min(...pages),endPage=Math.max(...pages);
-      const rects=item.rects.filter(r=>r[0]===page).map(r=>r.slice()).sort((a,b)=>b[4]-a[4]||a[1]-b[1]);
+      // A multi-page selection has one row but needs every page's rectangles.
+      const rects=[];
+      for(const source of item.rects){
+        const rect=source.slice(),number=rect[0];
+        if(!geometry.has(number))geometry.set(number,[]);
+        geometry.get(number).push({id,color,rect});
+        if(number===page)rects.push(rect);
+      }
+      rects.sort((a,b)=>b[4]-a[4]||a[1]-b[1]);
       const entry={id,page,rects};
       marks.set(id,entry);
       if(!byPage.has(page))byPage.set(page,[]);
@@ -102,17 +110,27 @@ export function createHighlightIndex({pdf,items,signal,isActive=()=>true}){
 
   // Always reproject for the mounted page. Never cache pixels across zoom,
   // rotation, cropping, or split-view layout changes.
+  function boxes(number,viewport){
+    if(!live()||typeof viewport?.convertToViewportPoint!=='function'||!Number.isFinite(viewport.width)||
+      !Number.isFinite(viewport.height)||viewport.width<=0||viewport.height<=0)return [];
+    const result=[];
+    for(const {id,color,rect} of geometry.get(number)??[]){
+      let box;
+      try{box=projectHighlight(rect,viewport);}catch{return [];}
+      if(box)result.push({id,color,box});
+    }
+    return result;
+  }
+  function idsAt(number){
+    return new Set(live()?geometry.get(number)?.map(entry=>entry.id):[]);
+  }
   function locate(id,{page,viewport}={}){
     const mark=marks.get(id);
     if(!mark||!live()||page!==undefined&&page!==mark.page)return null;
     let box=null;
-    if(typeof viewport?.convertToViewportPoint==='function'&&Number.isFinite(viewport.width)&&Number.isFinite(viewport.height)&&
-      viewport.width>0&&viewport.height>0){
-      for(const rect of mark.rects){
-        let next;
-        try{next=projectHighlight(rect,viewport);}catch{return null;}
-        if(next&&(!box||next.top<box.top||next.top===box.top&&next.left<box.left))box=next;
-      }
+    for(const entry of boxes(mark.page,viewport)){
+      const next=entry.box;
+      if(entry.id===id&&(!box||next.top<box.top||next.top===box.top&&next.left<box.left))box=next;
     }
     return {id,page:mark.page,box};
   }
@@ -181,8 +199,8 @@ export function createHighlightIndex({pdf,items,signal,isActive=()=>true}){
     rows.length=0;
     waiting.length=0;
     for(const job of jobs.values())job.finish();
-    jobs.clear();cache.clear();marks.clear();byPage.clear();
+    jobs.clear();cache.clear();marks.clear();byPage.clear();geometry.clear();
   }
   signal.addEventListener('abort',clear,{once:true});
-  return {rows,locate,excerpt};
+  return {rows,locate,boxes,idsAt,excerpt};
 }

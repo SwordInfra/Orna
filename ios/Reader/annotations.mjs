@@ -24,7 +24,7 @@ export async function readHighlights({pdf,byteLength,send,signal}){
 // Own one snapshot for this open PDF. Repaints, layout changes and repeated
 // consumers share a single bridge call. Only the native transport retries.
 export function readerHighlights({pdf,byteLength,signal,send,isActive}){
-  let request,identity,index=null;
+  let request,identity,index=null,settled=false;
   const active=()=>!signal.aborted&&identity===documentIdentity(pdf,byteLength);
   signal.addEventListener('abort',()=>{index=null;},{once:true});
   async function load(){
@@ -35,9 +35,13 @@ export function readerHighlights({pdf,byteLength,signal,send,isActive}){
     }
   }
   return {
-    get index(){return index&&active()?index:null;},
+    get index(){
+      // A torn-down PDF.js proxy must never fail the main page renderer.
+      try{return index&&active()?index:null;}catch{return null;}
+    },
+    get settled(){return settled;},
     presented(){
-      if(!signal.aborted)request??=load().catch(()=>{});
+      if(!signal.aborted)request??=load().catch(()=>{}).finally(()=>{settled=true;});
       return request;
     }
   };

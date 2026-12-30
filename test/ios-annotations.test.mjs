@@ -106,3 +106,15 @@ test('a broken PDF identity cannot delay or fail the main reader',async()=>{
   assert.equal(session.index,null);
   assert.equal(calls,0);
 });
+
+test('losing PDF identity after load disables decorations without breaking page rendering',async()=>{
+  const copy={...pdf},abort=new AbortController();
+  const session=readerHighlights({pdf:copy,byteLength,signal:abort.signal,send:()=>JSON.stringify(data)});
+  assert.equal(session.settled,false);
+  await session.presented();
+  assert.equal(session.settled,true);
+  assert.equal(session.index.rows.length,1);
+  Object.defineProperty(copy,'fingerprints',{get(){throw Error('closed');}});
+  assert.equal(session.index,null);
+  abort.abort();
+});
