@@ -537,6 +537,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal(await page.isVisible('#reading-veil'),false);
     await page.setViewportSize({width:800,height:1000});
     await waitForPassage(page);
+    const narrowPort=await page.locator('#scroller').evaluate(node=>node.clientWidth);
     await page.tap('#translation-close');
     await page.waitForFunction(()=>events.some(m=>m.type==='cancelTranslation'));
     await page.evaluate(()=>window.finishTranslation({ok:true,text:'LATE'}));
@@ -545,7 +546,13 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal(await page.evaluate(()=>CSS.highlights?.has('orna-translation')||!!document.querySelector('.translation-mark')),false);
     assert.deepEqual(await messages('cancelTranslation'),[{type:'cancelTranslation',requestId:1}]);
     assert.deepEqual(await messages('page'),[]);
+    // WebKit can still expose the narrow text layer for a frame after closing.
+    // Select on the refitted page, after the old spans have been discarded.
+    await page.waitForFunction(width=>
+      document.querySelector('.pdf-page[data-page="2"][data-rendered=true]')?.clientWidth>width,narrowPort);
     await selectRiver(page);
+    assert.equal(await page.evaluate(()=>getSelection().toString()),'River');
+    assert.deepEqual(await messages('page'),[]);
     assert.equal((await messages('translate')).length,1);
   });
 
