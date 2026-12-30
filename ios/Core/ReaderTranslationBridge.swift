@@ -6,6 +6,7 @@ import Foundation
 final class ReaderTranslationBridge {
     typealias Translate = @MainActor (String, String) async throws -> String
     private var pending: Task<String, Error>?
+    private var latestRequest = 0
 
     func cancel() {
         pending?.cancel()
@@ -18,19 +19,27 @@ final class ReaderTranslationBridge {
             ["ok": false, "error": error.rawValue]
         }
         switch body["type"] as? String {
-        case "cancelTranslation" where body.count == 1:
-            cancel()
+        case "cancelTranslation" where body.count == 2:
+            // A delayed cancellation for the previous language must not
+            // kill a newer translation. Retire even a not-yet-started job.
+            guard let id = body["requestId"] as? Int, id > 0 else { return failure(.invalidText) }
+            if id >= latestRequest {
+                latestRequest = id
+                cancel()
+            }
             return ["ok": true]
         case "translationSettings" where body.count == 1:
             settings()
             return ["ok": true]
-        case "translate" where body.count == 3:
+        case "translate" where body.count == 4:
             break
         default:
             return failure(.invalidText)
         }
-        guard let text = body["text"] as? String, let target = body["target"] as? String,
+        guard let id = body["requestId"] as? Int, id > latestRequest,
+              let text = body["text"] as? String, let target = body["target"] as? String,
               (try? ReaderTranslation(text, target: target)) != nil else { return failure(.invalidText) }
+        latestRequest = id
         cancel()
         let task = Task { @MainActor in
             try Task.checkCancellation()

@@ -21,8 +21,8 @@ export function readerTranslation({send,signal,document,targetLanguage=getLocale
   async function cancelTranslation(){
     if(!pending)return;
     pending=false;
-    version++;
-    try{await send('cancelTranslation');}catch{/* The host may already be gone. */}
+    const requestId=version++;
+    try{await send('cancelTranslation',{requestId});}catch{/* The host may already be gone. */}
   }
   signal.addEventListener('abort',cancelTranslation,{once:true});
   document.getElementById('translation-target')?.addEventListener('change',cancelTranslation,{signal});
@@ -43,7 +43,7 @@ export function readerTranslation({send,signal,document,targetLanguage=getLocale
       const request=++version;
       pending=true;
       try{
-        const reply=await send('translate',{text,target});
+        const reply=await send('translate',{text,target,requestId:request});
         if(signal.aborted||request!==version)return unavailable();
         if(reply?.ok===false)return {ok:false,error:safeModelError({message:reply.error})};
         if(reply?.ok!==true)return unavailable();

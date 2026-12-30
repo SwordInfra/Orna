@@ -23,6 +23,17 @@ private final class TranslationProtocol: URLProtocol {
             body = #"{"configured":true,"model":"fixture","api_key":"fixture-model-token","url":"https://invalid.test/"}"#
         case ("https://swordlab.dev/api/orna/v1/translation/config", "GET", "Bearer missing"):
             body = #"{"configured":false}"#
+        case ("https://swordlab.dev/api/orna/v1/translation/config", "GET", "Bearer offline"):
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        case ("https://swordlab.dev/api/orna/v1/translation/config", "GET", "Bearer expired"):
+            status = 401
+            body = #"{"error":"sign_in_required"}"#
+        case ("https://swordlab.dev/api/orna/v1/translation/config", "GET", "Bearer stale"):
+            body = #"{"configured":true,"model":"fixture","api_key":"expired-fixture-key"}"#
+        case ("https://api.deepseek.com/chat/completions", "POST", "Bearer expired-fixture-key"):
+            status = 401
+            body = #"{"error":"private provider detail"}"#
         case ("https://swordlab.dev/api/orna/v1/translation/config", "GET", "Bearer redirected"):
             status = 307
             body = #"{"error":"untrusted detail"}"#
@@ -111,11 +122,18 @@ final class ReaderTranslationTests: XCTestCase {
         let result = try await service.translate(selection, token: "account", version: 7) { checks += 1 }
         XCTAssertEqual(checks, 3)
         XCTAssertEqual(result, "译文")
-        for (token, failure) in ["missing": ReaderTranslation.Failure.notConfigured, "redirected": .unavailable] {
+        do {
+            _ = try await service.translate(selection, token: "expired", version: 7) {}
+            XCTFail("An expired account credential must be handled by session rotation")
+        } catch let error as ServiceError { XCTAssertEqual(error.error, "sign_in_required") }
+        for (token, failure) in ["missing": ReaderTranslation.Failure.notConfigured, "redirected": .unavailable,
+                                 "offline": .unavailable, "stale": .invalidKey] {
             do {
                 _ = try await service.translate(selection, token: token, version: 7) {}
                 XCTFail("Configuration failure was ignored")
             } catch { XCTAssertEqual(error as? ReaderTranslation.Failure, failure) }
+            let retried = try await service.translate(selection, token: "account", version: 7) {}
+            XCTAssertEqual(retried, "译文", "retry must read fresh configuration without keeping the previous key")
         }
         for boundary in 1...3 {
             checks = 0

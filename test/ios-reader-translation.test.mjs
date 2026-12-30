@@ -75,7 +75,7 @@ test('the reader sends only an explicit PDF translation and opens settings witho
   assert.deepEqual(calls,[]);
   tap();
   await $('selection-translate').onclick();
-  assert.deepEqual(calls,[['translate',{text:'Selected text.',target:'zh-TW'}]]);
+  assert.deepEqual(calls,[['translate',{text:'Selected text.',target:'zh-TW',requestId:1}]]);
   assert.equal($('translation-settings').hidden,false);
   tap('translation-settings');
   await $('translation-settings').onclick();
@@ -85,7 +85,7 @@ test('the reader sends only an explicit PDF translation and opens settings witho
   assert.equal(calls.length,2);
   tap('translation-run');
   await $('translation-run').onclick();
-  assert.deepEqual(calls[2],['translate',{text:'Selected text.',target:'ja'}]);
+  assert.deepEqual(calls[2],['translate',{text:'Selected text.',target:'ja',requestId:2}]);
   assert.equal($('translation-result').textContent,'訳文');
   $('translation-close').click();
   await select(source);
@@ -135,6 +135,25 @@ test('late translations cannot replace a newer result or survive closure',async(
   assert.deepEqual(await options.translate('four'),unavailable);
   await options.openTranslationSettings();
   assert.equal(finish.length,3);
+});
+
+test('changing target permits immediate retry while cancellation is still being delivered',async t=>{
+  const {window}=new JSDOM('<select id="translation-target"></select>');
+  const abort=new window.AbortController(),calls=[],finish=[];
+  t.after(()=>{abort.abort();window.close();});
+  const {bridge,tap}=setup({document:window.document,signal:abort.signal,send:(type,payload)=>{
+    calls.push({type,...payload});
+    return new Promise(resolve=>finish.push(resolve));
+  }});
+  tap();const first=bridge.translate('source','en');
+  window.document.querySelector('select').dispatchEvent(new window.Event('change'));
+  assert.deepEqual(calls[1],{type:'cancelTranslation',requestId:calls[0].requestId});
+  tap('translation-run');const second=bridge.translate('source','ja');
+  assert.equal(calls[2].target,'ja');
+  assert.ok(calls[2].requestId>calls[0].requestId);
+  finish[1]({ok:true});finish[2]({ok:true,text:'new'});finish[0]({ok:true,text:'stale'});
+  assert.deepEqual(await second,{ok:true,text:'new'});
+  assert.equal((await first).ok,false);
 });
 
 test('dismissing the panel revokes the pending bridge operation',async t=>{
