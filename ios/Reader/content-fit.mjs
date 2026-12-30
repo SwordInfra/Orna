@@ -28,5 +28,8 @@ export function phoneFit(locale){
     const inset=Math.min(left,width-1-right)-5;
     return inset>3?width/(width-2*inset):1;
   }
-  return {label,maxZoom:1.35,enabled:width=>width<=600,measure};
+  // Compact layouts include a 20 px scroll gutter on each side. A narrow
+  // split view and portrait tablets benefit from the same margin check.
+  return {label,maxZoom:1.65,enabled:width=>width<=600||
+    (width<=900&&matchMedia('(orientation: portrait)').matches),measure};
 }

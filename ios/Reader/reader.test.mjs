@@ -8,20 +8,28 @@ import {chromium,webkit} from 'playwright';
 import {buildReader} from './build.mjs';
 import {fixturePdf} from '../../test/native-pdf-fixture.mjs';
 
-// A self-contained fixture with an internal outline and one searchable page.
-function fixture({paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false}={}) {
+// Two 10 pt pages and an image-only page, with a real PDF image and no OCR.
+function a4Content(label){
+  if(label==='End')return 'q 475 0 0 680 60 80 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /AHx ID 4080C020> EI Q';
+  return Array.from({length:28},(_,i)=>
+    'BT /F 10 Tf 132 '+(765-15*i)+' Td ('+label+' winds past a quiet village on its way down to the sea.) Tj ET').join('\n');
+}
+
+// A self-contained fixture with an internal outline.
+function fixture({paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false,a4=false}={}) {
+  const dimensions=ref=>a4?'595 842':tall?'400 1700':wide&&ref===9?'1240 400':'400 830';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
       `<< /Type /Pages /Kids [3 0 R 4 0 R ${'4 0 R '.repeat(extraPages)}${broken?99:5} 0 R] /Count ${3+extraPages} >>`,
-    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+(tall?'400 1700':wide&&ref===9?'1240 400':'400 830')+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
+    ...[7,8,9].map(ref => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+dimensions(ref)+'] /Resources << /Font << /F 6 0 R >> >> /Contents '+ref+' 0 R >>'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...['Start','River','End'].map(label => {
       const drawing=heavy&&label==='River'?'50 30 30 20 re f '.repeat(30000):'';
       const lines=paragraph?Array.from({length:18},(_,row)=>
         'BT /F 16 Tf 60 '+(720-row*26)+' Td ('+label+' in a book with wide margins.) Tj ET').join('\n'):'';
       const edge=paragraph&&label==='Start'?'1 340 12 16 re f ':'';
-      const body=lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
+      const body=a4?a4Content(label):lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
         'BT /F 24 Tf 40 700 Td ('+label+') Tj ET');
       return '<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream';
     }),
@@ -73,7 +81,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),needsThumbnail,script,initial=2}={}){
+  async function open(t,{pdf=fixture(),needsThumbnail,script,initial=2,reflow,fontSize}={}){
     book=pdf;
     const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
     const errors=[];
@@ -81,14 +89,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
     t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
     page.setDefaultTimeout(8000);
-    await page.addInitScript(({needsThumbnail,initial})=>{
+    await page.addInitScript(({needsThumbnail,initial,reflow,fontSize})=>{
       window.events=[];
       window.webkit={messageHandlers:{reader:{async postMessage(m){
         window.events.push(m);
-        if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail};
+        if(m.type==='open')return {title:'<b>River</b>',page:initial,palette:'original',needsThumbnail,reflow,fontSize};
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
-    },{needsThumbnail,initial});
+    },{needsThumbnail,initial,reflow,fontSize});
     if(script)await page.addInitScript(script);
     const messages=type=>page.evaluate(type=>window.events.filter(e=>e.type===type),type);
     await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
@@ -175,6 +183,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.locator('#palette-toggle').tap();
     await page.locator('button[data-palette=night]').tap();
     assert.equal((await messages('palette')).at(-1).palette,'night');
+    assert.ok(await page.isVisible('#palette-panel'));
+    await page.tap('#palette-close');
     await page.tap('#outline-toggle');
     await page.waitForSelector('#outline-cover:not([hidden])');
     assert.equal(await page.getAttribute('.outline-link','data-destination'),'1');
@@ -337,6 +347,93 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal((await box(page,2)).width,manual.width);
     assert.deepEqual(await messages('page'),[]);
+  });
+  // Check the actual line boxes. A larger canvas or a changed number on the
+  // control alone doesn't guarantee readable text without horizontal panning.
+  const flowMetrics=async(page,font)=>{
+    const body=page.locator('.pdf-page[data-page="2"].flowing .flow-text p').first();
+    await body.waitFor();
+    const metrics=await body.evaluate(node=>{
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      const rects=[...range.getClientRects()].filter(r=>r.width>0);
+      return {font:parseFloat(getComputedStyle(node).fontSize),lines:rects.length,
+        visible:rects.every(r=>r.left>=0&&r.right<=innerWidth),
+        repeats:node.parentNode.textContent.match(/River winds/g)?.length};
+    });
+    assert.equal(metrics.font,font);
+    assert.equal(metrics.repeats,28);
+    assert.ok(metrics.visible&&metrics.lines>1,'reflow must wrap inside the phone');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    return metrics.lines;
+  };
+  await t.test('10 pt A4 text fits the phone and rewraps immediately as the font changes',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:false,fontSize:20});
+    const fitted=await box(page,2);
+    assert.ok(fitted.width>393*1.45&&fitted.width<=393*1.65+1);
+    const line=await page.locator('[data-page="2"] .textLayer span').first().boundingBox();
+    assert.ok(line.x>0&&line.x+line.width<393);
+    await page.tap('#palette-toggle');
+    assert.equal(await page.getAttribute('#paper-mode','aria-pressed'),'true');
+    await page.tap('#text-mode');
+    const initial=await flowMetrics(page,20);
+    assert.ok(await page.isHidden('[data-page="2"] canvas'));
+    await page.tap('#font-larger');
+    await page.tap('#font-larger');
+    assert.ok(await flowMetrics(page,24)>initial);
+    await page.tap('#font-smaller');
+    await flowMetrics(page,22);
+    await page.tap('#font-default');
+    assert.equal(await flowMetrics(page,20),initial);
+    await page.tap('#paper-mode');
+    await page.tap('#palette-close');
+    assert.ok(await page.isVisible('[data-page="2"] canvas'));
+    assert.equal((await box(page,2)).width,fitted.width);
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual((await messages('fontSize')).map(m=>m.fontSize),[22,24,22,20]);
+    assert.deepEqual((await messages('reflow')).map(m=>m.enabled),[true,false]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('rotation rewraps the text and keeps the reading page anchored',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:20});
+    await page.waitForSelector('[data-page="1"].flowing');
+    const portrait=await flowMetrics(page,20);
+    for(const [width,height] of [[852,393],[393,852]]){
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await page.waitForSelector('[data-page="1"].flowing');
+      const lines=await flowMetrics(page,20);
+      assert.ok(width>height?lines<portrait:lines===portrait);
+      const top=await page.locator('#scroller').evaluate(node=>node.getBoundingClientRect().top);
+      assert.ok(Math.abs((await box(page,2)).y-top)<3,'second page must stay at its opening line');
+    }
+    assert.deepEqual(await messages('page'),[]);
+  });
+  await t.test('restored book layout survives an image-only page without extra progress writes',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:26});
+    await page.waitForSelector('[data-page="1"].flowing');
+    await flowMetrics(page,26);
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#next');
+    await page.waitForSelector('[data-page="3"][data-rendered=true] canvas');
+    await page.tap('#palette-toggle');
+    await page.waitForSelector('#flow-note');
+    assert.ok(await page.isVisible('#zoom'));
+    assert.equal(await page.locator('[data-page="3"] .flow-text').count(),0);
+    // Evicting the first article makes its wide PDF placeholder the widest
+    // sheet. The scan must not move sideways as the scrollbar range changes.
+    await page.waitForSelector('[data-page="1"]:not(.flowing)');
+    const scan=await box(page,3);
+    assert.ok(Math.abs(scan.x+scan.width/2-393/2)<3,'scan moved during eviction');
+    await page.tap('#palette-close');
+    await page.tap('#previous');
+    await page.waitForSelector('[data-page="1"].flowing');
+    await flowMetrics(page,26);
+    assert.ok(Math.abs((await box(page,2)).x)<3,'reading column moved after returning');
+    assert.deepEqual((await messages('page')).map(m=>m.page),[3,2]);
+    assert.deepEqual(await messages('reflow'),[]);
+    assert.deepEqual(await messages('fontSize'),[]);
+    assert.deepEqual(await messages('failure'),[]);
   });
   await t.test('a wide opening chart does not shrink adjacent portrait pages on a phone',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true}),initial:3});
