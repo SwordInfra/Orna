@@ -57,11 +57,12 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   assert.match(html,/Content-Security-Policy/);
   assert.doesNotMatch(html,/chat-panel|selection-highlight|highlight-remove|https?:\/\//);
   assert.match(html,/id="selection-translate"/);
+  assert.match(html,/id="selection-bookmark"/);
   assert.match(html,/id="marks-list"/);
   assert.doesNotMatch(js,/chrome\.runtime|chrome\.storage|chrome\.tabs/);
   assert.match(js,/installReaderView/);
   assert.match(js,/openReaderDocument/);
-  for(const file of ['vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
+  for(const file of ['assets/activity-landscape.webp','vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
     assert.ok((await readFile(join(dir,file))).length);
   }
 
@@ -87,7 +88,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         return res.end(book.subarray(start,end));
       }
       const bytes=await readFile(join(dir,name));
-      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
+      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.webp':'image/webp','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
       res.writeHead(200);res.end(bytes);
     }catch{res.writeHead(404);res.end()}
   });
@@ -120,6 +121,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         if(m.type==='painted')window.onPaint?.();
         if(m.type==='annotations')return window.onAnnotations?.(m);
         if(m.type==='translate')return window.onTranslate?.(m);
+        if(m.type==='bookmark')return window.onBookmark?.(m);
         if(m.type==='thumbnail'||m.type==='page')window[m.type+'Stage']=document.getElementById('status').dataset.stage;
       }}}};
     },{length,needsThumbnail,cachedThumbnail,initial,pages,reflow,fontSize});
@@ -324,6 +326,145 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[]);
     assert.ok(await page.isDisabled('#reading-back'));
   });
+  async function openBookmark(t,{reflow=false,width=320,height=568}={}){
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow,script:()=>{
+      window.bookmarkText=[];
+      const fill=CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText=function(text,...rest){
+        if(this.canvas.matches?.('.bookmark-canvas'))window.bookmarkText.push(text);
+        return fill.call(this,text,...rest);
+      };
+      const replies=['denied','failed','saved','cancelled','shared'];
+      window.onBookmark=()=>replies.shift();
+    }});
+    await page.setViewportSize({width,height});
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    const layer=reflow?'.flowing[data-page="2"] .flow-text p':'.pdf-page[data-page="2"] .textLayer span';
+    const quote=reflow?'a quiet village':'winds past';
+    await page.locator(layer).first().evaluate((node,quote)=>{
+      const text=node.firstChild,offset=text.data.indexOf(quote),range=new Range();
+      range.setStart(text,offset);
+      range.setEnd(text,offset+quote.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    },quote);
+    await page.waitForSelector('#selection-bookmark');
+    const bar=await page.locator('#selection-toolbar').boundingBox();
+    assert.ok(bar.x>=0&&bar.x+bar.width<=width&&bar.y>=0&&bar.y+bar.height<=height);
+    const requests=[];
+    const artwork=['activity-landscape.webp','icon-128.png'].map(name=>new URL('assets/'+name,page.url()).href);
+    page.on('request',request=>{
+      if(!request.url().startsWith('blob:')&&(!artwork.includes(request.url())||request.method()!=='GET'))requests.push(request.url());
+    });
+    const cursor=await page.evaluate(()=>window.events.length);
+    await page.evaluate(()=>document.getElementById('selection-bookmark').click());
+    assert.ok(await page.isHidden('#bookmark-editor'));
+    await page.tap('#selection-bookmark');
+    await page.waitForSelector('dialog#bookmark-editor[open] .bookmark-canvas');
+    const canvas=page.locator('#bookmark-editor .bookmark-canvas');
+    assert.equal(await canvas.evaluate(node=>node.width),1080);
+    assert.equal(await canvas.getAttribute('aria-label'),quote);
+    const box=await canvas.boundingBox();
+    assert.ok(box.width>0&&box.height>0&&box.x>=0&&box.x+box.width<=width+1);
+    // Exclude decorative punctuation. No page, notes or neighboring text.
+    const drawn=await page.evaluate(()=>window.bookmarkText.filter(text=>/[\p{L}\p{N}]/u.test(text)));
+    assert.deepEqual(drawn,[quote,'《<b>River</b>》','Orna']);
+    assert.deepEqual(await messages('bookmark'),[]);
+    return {page,canvas,async finish(actions){
+      await page.waitForSelector('#bookmark-editor',{state:'hidden'});
+      assert.equal(await canvas.getAttribute('aria-label'),null);
+      assert.ok(await page.isHidden('#selection-toolbar'));
+      assert.equal(await page.inputValue('#page-number'),'2');
+      assert.equal(await page.isVisible('.flowing[data-page="2"] .flow-text'),reflow);
+      assert.ok(await page.isDisabled('#reading-back'));
+      assert.deepEqual(await messages('page'),[]);
+      assert.deepEqual(requests,[]);
+      const calls=await page.evaluate(cursor=>window.events.slice(cursor).map(event=>
+        [event.type,event.action,Object.keys(event).sort()]),cursor);
+      assert.deepEqual(calls,actions.map(action=>['bookmark',action,['action','png','type']]));
+    }};
+  }
+
+  await t.test('320px phone edits a PDF selection locally, resets the bookmark and cancels',async t=>{
+    const {page,canvas,finish}=await openBookmark(t);
+    const choices=async expected=>{
+      for(const [i,group] of ['theme','type','size'].entries()){
+        const buttons=page.locator('[data-bookmark-'+group+']');
+        const count=i===0?5:3;
+        assert.equal(await buttons.count(),count);
+        assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-pressed'))),
+          Array.from({length:count},(_,j)=>String(j===expected[i])));
+      }
+    };
+    await choices([0,0,1]);
+    await page.keyboard.press('Control+f');
+    assert.ok(await page.isHidden('#search-panel'));
+    await canvas.evaluate(node=>{window.originalPNG=node.toDataURL();});
+    const styles=new Set();
+    for(let i=0;i<5;i++){
+      await page.tap('[data-bookmark-theme="'+i+'"]');
+      // Use a small downsample so the test never moves five full PNGs across Playwright.
+      styles.add(await canvas.evaluate(node=>{
+        const sample=document.createElement('canvas');
+        sample.width=sample.height=24;
+        sample.getContext('2d').drawImage(node,0,0,24,24);
+        return sample.toDataURL();
+      }));
+    }
+    assert.equal(styles.size,5);
+    await page.tap('[data-bookmark-type="2"]');
+    await page.tap('[data-bookmark-size="0"]');
+    await choices([4,2,0]);
+    await page.tap('#bookmark-expand');
+    await page.waitForSelector('#bookmark-edit');
+    assert.equal(await page.locator('[data-bookmark-theme]:visible,[data-bookmark-type]:visible,[data-bookmark-size]:visible').count(),0);
+    assert.ok(await canvas.evaluate(node=>node.toDataURL()!==window.originalPNG));
+    await page.tap('#bookmark-edit');
+    await choices([4,2,0]);
+    await page.tap('#bookmark-reset');
+    await choices([0,0,1]);
+    assert.ok(await canvas.evaluate(node=>node.toDataURL()===window.originalPNG));
+    await page.tap('#bookmark-cancel');
+    await finish([]);
+  });
+
+  await t.test('iPad reflow bookmark exports the preview only on trusted taps and allows retry',async t=>{
+    const {page,canvas,finish}=await openBookmark(t,{width:1024,height:768,reflow:true});
+    await page.tap('#bookmark-preview');
+    await page.waitForSelector('#bookmark-save');
+    await page.evaluate(async()=>{
+      document.getElementById('bookmark-save').click();
+      document.getElementById('bookmark-share').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    assert.equal(await page.evaluate(()=>window.events.some(m=>m.type==='bookmark')),false);
+    const actions=['save','save','save','share','share'];
+    const notices=[/允许.*添加照片/,/失败.*重试/,/已保存/,null,null];
+    for(const [i,action] of actions.entries()){
+      await page.tap('#bookmark-'+action);
+      await page.waitForFunction(n=>window.events.filter(m=>m.type==='bookmark').length===n,i+1);
+      if(notices[i])assert.match(await page.textContent('#bookmark-message'),notices[i]);
+      else assert.ok(await page.isHidden('#bookmark-message'));
+    }
+    const matches=await canvas.evaluate(async node=>{
+      const calls=window.events.filter(m=>m.type==='bookmark'),png=calls[0].png;
+      if(!/^iVBORw0KGgo/.test(png)||!calls.every(m=>m.png===png))return false;
+      const image=new Image();
+      image.src='data:image/png;base64,'+png;
+      await image.decode();
+      // Match the native exporter's size and pixel bounds.
+      if(image.naturalWidth!==1080||image.naturalHeight<1200||image.naturalHeight>8192||
+        atob(png).length>8*1024*1024)return false;
+      const copy=document.createElement('canvas');
+      copy.width=image.naturalWidth;copy.height=image.naturalHeight;
+      copy.getContext('2d').drawImage(image,0,0);
+      return copy.toDataURL()===node.toDataURL();
+    });
+    assert.ok(matches);
+    await page.tap('#bookmark-done');
+    await finish(actions);
+  });
+
   await t.test('copy is local and a missing model has an explicit settings action',async t=>{
     const {page,messages}=await open(t,{script:()=>{
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});

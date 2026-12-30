@@ -37,6 +37,7 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Orna
+        NSPhotoLibraryAddUsageDescription: 仅在你点按保存时，将生成的阅读书签图片添加到相册。
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

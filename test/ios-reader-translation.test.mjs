@@ -220,8 +220,8 @@ test('mobile translation survives sidebar reflow and returns to the original pas
   const {$,select,translate,frame,panel,bar,window,controller,pages,jumps,calls}=ui;
   await select('Visit the ','sea.');
   assert.equal(bar.style.left,'8px');
-  assert.equal(bar.style.top,'342px');
-  assert.equal(bar.dataset.side,'below');
+  assert.equal(bar.style.top,'250px');
+  assert.equal(bar.dataset.side,'above');
   assert.deepEqual(calls,[]);
   const pending=translate();
   assert.equal(panel.dataset.state,'loading');
@@ -291,7 +291,11 @@ test('the toolbar avoids an iPad sidebar and leaves room for the WebKit selectio
   $('translation-close').click();
   assert.equal(panel.hidden,true);
   assert.equal($('translation-source').textContent,'');
+  window.Range.prototype.getBoundingClientRect=()=>({left:310,right:336,width:26,top:91,bottom:112,height:21});
   await select('Second');
+  assert.equal(bar.dataset.side,'below');
+  assert.equal(bar.style.top,'124px');
+  assert.equal(bar.style.left,'310px');
   await translate();
   assert.equal($('translation-source').textContent,'Second');
 });

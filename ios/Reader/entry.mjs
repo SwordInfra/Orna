@@ -4,6 +4,7 @@ import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, PDFDataRangeTransport, PDFWorker, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {readerHighlights} from './annotations.mjs';
 import {installMobileTranslation,readerTranslation} from './translation.mjs';
+import {installBookmark} from './bookmark.mjs';
 import {installReadingSheets} from './reading-sheets.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
 import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
@@ -177,6 +178,7 @@ function installTouchControls(total){
     }
   });
   document.addEventListener('keydown',e=>{
+    if(el('bookmark-editor').open)return;
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
   });
   document.addEventListener('click',e=>{
@@ -447,7 +449,8 @@ async function open(){
     },
   });
   const controls={document,signal:abort.signal,locale:getLocale(),view};
-  installMobileTranslation(controls);
+  const openBookmark=installBookmark({...controls,title,send});
+  installMobileTranslation({...controls,openBookmark});
   marks=installReadingSheets({...controls,highlights});
   await view.ready;
   if(closed)return;

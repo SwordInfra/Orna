@@ -30,6 +30,7 @@ struct ReaderView: UIViewRepresentable {
     var readBlock: (@MainActor (Int) async throws -> Data)? = nil
     var knownPages = 0
     var onReady: () -> Void = {}
+    var canExportBookmark: @MainActor () -> Bool = { false }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
 
     // Bound both allocations. Check the image header before decoding pixels,
@@ -83,6 +84,9 @@ struct ReaderView: UIViewRepresentable {
         // changing documents. SwiftUI updates for progress must never reload it.
         if file != context.coordinator.reader.file {
             context.coordinator.close()
+        } else {
+            // The scene may have been inactive when the Reader was created.
+            context.coordinator.canExportBookmark = canExportBookmark
         }
     }
 
@@ -147,9 +151,12 @@ struct ReaderView: UIViewRepresentable {
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
         private let translations = ReaderTranslationBridge()
+        private let bookmarks = BookmarkExport()
+        var canExportBookmark: @MainActor () -> Bool
 
         init(_ reader: ReaderView) {
             self.reader = reader
+            canExportBookmark = reader.canExportBookmark
             appearance = Appearance(reader.readingKey)
         }
 
@@ -185,6 +192,7 @@ struct ReaderView: UIViewRepresentable {
         func invalidate() {
             closed = true
             translations.cancel()
+            bookmarks.cancel()
             cancelHandshake()
             deliveries.values.forEach { $0.cancel() }
             deliveries.removeAll()
@@ -305,6 +313,16 @@ struct ReaderView: UIViewRepresentable {
                 let result = await translations.handle(body, translate: translate, settings: reader.onTranslationSettings)
                 guard !closed, web === host, web.url == Self.startURL else { return (nil, "inactive") }
                 return (result, nil)
+            case "bookmark":
+                guard let web = host else { return ("cancelled", nil) }
+                let result = await bookmarks.handle(body, from: web) { [weak self, weak web] in
+                    guard let self, let web, !self.closed, !self.failed, !self.waitingForOpen,
+                          self.total > 0, self.bridgeAt == nil, self.host === web, web.url == Self.startURL,
+                          let window = web.window, window.isKeyWindow,
+                          window.windowScene?.activationState == .foregroundActive else { return false }
+                    return self.canExportBookmark()
+                }
+                return (result, nil)
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {
@@ -341,6 +359,7 @@ struct ReaderView: UIViewRepresentable {
             case "/reader.js": mime = "text/javascript"
             case "/reader/view.css", "/mobile.css": mime = "text/css"
             case "/assets/icon-128.png", "/assets/icon-32.png": mime = "image/png"
+            case "/assets/activity-landscape.webp": mime = "image/webp"
             default:
                 guard url.path.hasPrefix("/vendor/") else { return nil }
                 switch file.pathExtension {

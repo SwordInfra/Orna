@@ -275,6 +275,37 @@ final class ReaderIntegrationTests: XCTestCase {
             try await attemptSyntheticTranslation(in: web)
         } else {
             XCTAssertTrue(blocks.isEmpty)
+            // Check actual orna:// assets on a canvas. Loading an image alone
+            // would not catch origin restrictions that taint PNG readback.
+            let bookmark = try await web.callAsyncJavaScript("""
+                const canvas = document.createElement('canvas');
+                canvas.width = 1080;
+                canvas.height = 1200;
+                const context = canvas.getContext('2d');
+                async function draw(src, mime, x, y, w, h) {
+                    const blob = await (await fetch(src)).blob();
+                    if (blob.type !== mime) throw new Error('Unexpected bookmark asset type');
+                    const url = URL.createObjectURL(blob);
+                    try {
+                        const image = new Image();
+                        image.src = url;
+                        await image.decode();
+                        context.drawImage(image, x, y, w, h);
+                    } finally { URL.revokeObjectURL(url); }
+                }
+                await draw('assets/activity-landscape.webp', 'image/webp', 0, 0, 1080, 540);
+                await draw(document.getElementById('loading-logo').src, 'image/png', 32, 1040, 128, 128);
+                return canvas.toDataURL('image/png').split(',')[1];
+                """, arguments: [:], in: nil, contentWorld: .page)
+            let encoded = try XCTUnwrap(bookmark as? String)
+            XCTAssertNotNil(BookmarkExport.sanitizedPNG(encoded))
+            // Exports default to disabled. No Photos permission or share sheet.
+            let result = try await web.callAsyncJavaScript("""
+                return await window.webkit.messageHandlers.reader.postMessage({
+                  type: 'bookmark', action: 'save', png
+                });
+                """, arguments: ["png": encoded], in: nil, contentWorld: .page)
+            XCTAssertEqual(result as? String, "cancelled")
         }
         // An otherwise valid message carrying an arbitrary destination
         // must be rejected before the document's translation callback.

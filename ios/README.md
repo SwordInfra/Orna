@@ -82,6 +82,12 @@ The selection and annotation adapters use the same device APIs and PDF identity 
 
 Use generated PDFs and a stub model transport for tests. No production account, API key or network model call is required.
 
+### Share a bookmark
+
+Select text in the original PDF or in Reflow and choose **Bookmark**. Pick a background, typeface and size. Tap the card or **Preview bookmark** to see the same artwork at a larger scale. **Edit** keeps the choices, **Reset** restores the initial style, and **Cancel** or **Done** returns to the same passage. Longer excerpts extend the card vertically. If the selection cannot fit, reduce the text size or select less text.
+
+The editor creates a 1080-pixel-wide PNG locally from the selection, book title and Orna artwork. Page numbers, personal notes and account details stay out of the image. Only **Save image** requests permission to add to Photos. **Share** passes just the image to the system share sheet, anchored on iPad. Cancelling the sheet leaves the preview open. Closing the reader discards the in-memory card. Check both actions with a generated sample, including denied Photos permission, then return to the book and verify the reading position.
+
 ## Checks
 
 ```sh

@@ -49,7 +49,7 @@ function placeToolbar(document,bar,rect,range){
   const first=lines[0]??rect,last=lines.at(-1)??rect;
   const above=first.top-height-(win.webkit?.messageHandlers?.reader?72:12);
   const below=last.bottom+12;
-  const position=below+height<=bottom?below:above;
+  const position=above>=top||below+height>bottom?above:below;
   bar.dataset.side=position===below?'below':'above';
   const line=position===below?last:first;
   const left=(line.left+line.right-width)/2;
@@ -175,7 +175,7 @@ function trackPassage({document,signal,view,pageNode}){
   };
 }
 
-export function installMobileTranslation({document,signal,locale=getLocale(),view}){
+export function installMobileTranslation({document,signal,locale=getLocale(),view,openBookmark}){
   const $=id=>document.getElementById(id),win=document.defaultView;
   const panel=$('translation-panel'),source=$('translation-source'),from=$('translation-from');
   if(signal.aborted||!panel||!source)return;
@@ -183,10 +183,20 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
   const run=$('translation-run'),close=$('translation-close');
   const passage=trackPassage({document,signal,view,pageNode});
   let origin;
+  $('selection-bookmark')?.addEventListener('click',event=>{
+    if(!event.isTrusted||!openBookmark||!origin?.range||$('selection-toolbar').hidden||signal.aborted)return;
+    const selected=win.getSelection();
+    if(!selected?.rangeCount||selected.isCollapsed||selected.toString()!==origin.text)return;
+    const text=origin.text;
+    selected.removeAllRanges();
+    $('selection-toolbar').hidden=true;
+    origin=null;
+    openBookmark(text);
+  },{signal});
   registerSelectionPresentation(document,{
     textSelector,
     copy:text=>copyText(document,text),
-    capture({page,endPage},range){
+    capture({page,endPage,text},range){
       if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(endPage)||endPage<page)return false;
       const bounds=pageNode(page)?.getBoundingClientRect();
       if(!bounds)return false;
@@ -194,7 +204,7 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
       // Resizing a sidebar can destroy and rebuild both PDF.js text layers.
       // Keep a page-relative anchor even if the original DOM range is gone.
       passage.stop();
-      origin={page,range:range.cloneRange(),y:Math.max(0,Math.min(1,(line.top-bounds.top)/Math.max(1,bounds.height)))};
+      origin={page,text,range:range.cloneRange(),y:Math.max(0,Math.min(1,(line.top-bounds.top)/Math.max(1,bounds.height)))};
       return true;
     },
     place:(bar,rect)=>placeToolbar(document,bar,rect,origin.range),

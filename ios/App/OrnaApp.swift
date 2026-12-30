@@ -59,6 +59,10 @@ struct OrnaApp: App {
                                    onReady: {
                                        if document.file == model.document?.file { readyFile = document.file }
                                    },
+                                   canExportBookmark: {
+                                       phase == .active && !model.shielded && model.user != nil &&
+                                       model.document?.file == document.file
+                                   },
                                    timing: document.timing)
                             .id(document.file)
                             .allowsHitTesting(readyFile == document.file)
