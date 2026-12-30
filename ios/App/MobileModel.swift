@@ -38,6 +38,12 @@ final class MobileModel: ObservableObject {
     @Published private(set) var user: AccountUser?
     @Published private(set) var books: [Book] = []
     @Published private(set) var initialPreview: [Book] = []
+    // Display only. Never grant access, request covers or reconcile writes from disk rows.
+    @Published private(set) var startupPreview: [Book]?
+    var displayedBooks: [Book] {
+        if user != nil { return books }
+        return startupPreview ?? initialPreview
+    }
     @Published private(set) var previewVersions = [String: UUID]()
     @Published private(set) var plan = ""
     @Published private(set) var busy = false
@@ -52,6 +58,8 @@ final class MobileModel: ObservableObject {
     @Published var accessDenied = false
     @Published private(set) var starting = true
     @Published private(set) var shielded = false
+    @Published private(set) var reconnectRequired = false
+    private var shelfLeaseValid: Bool { (0..<180).contains(clock().timeIntervalSince(lastVerified)) }
 
     #if os(iOS)
     private var importingShare = false
@@ -93,9 +101,24 @@ final class MobileModel: ObservableObject {
         syncFailure = "\(title)第 \(failure.change.page) 页未同步。\(reason)，请核对文件后重新翻页。"
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // A local UI test shelf. No session, credentials, network or saved library.
+    private let testingShelf = ProcessInfo.processInfo.arguments.contains("-testShelf")
+    #endif
+
     func start() async {
         guard !started else { return }
         started = true
+        #if DEBUG && targetEnvironment(simulator)
+        if testingShelf {
+            user = AccountUser(id: "sample", name: "Orna", email: "test@example.invalid")
+            let row = LibraryRow(key: "sample", title: "示例书籍", source: "local_pdf",
+                                 createdAt: 1, revision: 1, page: 7, pageCount: 25, stored: true, cover: false)
+            books = [Book(row, plan: "pro", syncLocal: true, cloudFirst: true)]
+            starting = false
+            return
+        }
+        #endif
         covers.countLimit = 64
         covers.totalCostLimit = 32 * 1024 * 1024
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("OrnaReading", isDirectory: true)
@@ -211,12 +234,14 @@ final class MobileModel: ObservableObject {
         checkpoint = nil
         ShelfSnapshot.clear()
         previewVersions.removeAll()
+        startupPreview = nil
         initialPreview = []
         confirmed = [:]
         updateSyncStatus()
         books = []
         busy = false
         shielded = false
+        reconnectRequired = false
         lastVerified = .distantPast
         lastCatalog = .distantPast
     }
@@ -348,7 +373,10 @@ final class MobileModel: ObservableObject {
     private func updateAccess(_ incoming: LibraryAccess) throws {
         guard ["plus","pro"].contains(incoming.plan) else { throw ServiceError("cloud_sync_not_entitled") }
         guard access != incoming else { return }
-        if access != nil { ShelfSnapshot.clear() }
+        if access != nil {
+            startupPreview = nil
+            ShelfSnapshot.clear()
+        }
         access = incoming
         accessVersion = UUID()
         checkpoint = nil
@@ -425,20 +453,30 @@ final class MobileModel: ObservableObject {
         var cached: ShelfSnapshot?
         if user == nil, let auth = session?.credential { cached = await ShelfSnapshot.load(for: auth) }
         guard generation == epoch else { throw CancellationError() }
+        if let cached, let saved = session, foreground, saved.rotation == nil,
+           saved.credential.expiresAt > now, ["pro", "plus"].contains(saved.credential.plan) {
+            startupPreview = cached.books.values.map { saved.pending.overlay($0) }.sorted(by: Book.recent)
+        }
         let base = checkpoint ?? cached?.checkpoint
         let version = accessVersion
         var page = try await libraryPage(base?.query ?? .init(after: 0), generation)
         if let base, page.delta != false {
-            // Disk rows stay private until this request verifies the live
-            // account, permissions, scope and every revision since the save.
+            // Only a matching live grant and complete delta can promote disk rows
+            // to the confirmed shelf.
             if cached?.matches(page) ?? (version == accessVersion),
                let results = try await incremental(page, from: base, books: cached?.books ?? confirmed, generation) {
                 return (page, results)
             }
             // Legacy servers may return an ordinary page at the old cursor.
-            if cached != nil { ShelfSnapshot.clear() }
+            if cached != nil {
+                startupPreview = nil
+                ShelfSnapshot.clear()
+            }
             page = try await libraryPage(.init(after: 0), generation)
         }
+        // A complete unversioned shelf can stay visible during pagination,
+        // but it can never supply a cursor for an incremental request.
+        if cached?.matches(page) != true || page.shelfScope != "library-web" { startupPreview = nil }
         let snapshot = accessVersion
         var first = page
         var cursor = 0
@@ -446,7 +484,11 @@ final class MobileModel: ObservableObject {
         while true {
             guard snapshot == accessVersion else { throw ServiceError("mobile_unavailable") }
             if page.shelfVersion != first.shelfVersion || page.catalogCursor != first.catalogCursor ||
-                page.shelfScope != first.shelfScope { first.shelfVersion = nil }
+                page.shelfScope != first.shelfScope {
+                first.shelfVersion = nil
+                first.catalogCursor = nil
+                startupPreview = nil
+            }
             for book in page.books { results[book.id] = book }
             if !page.hasMore { return (first, results) }
             guard page.nextCursor > cursor else { throw ServiceError("invalid_cursor") }
@@ -476,6 +518,7 @@ final class MobileModel: ObservableObject {
             if epoch == generation {
                 busy = false
                 if user == nil { discardPreview() }
+                startupPreview = nil
                 initialPreview = []
             }
         }
@@ -492,7 +535,7 @@ final class MobileModel: ObservableObject {
             }
             try installCatalog(results)
             checkpoint = ShelfCheckpoint(first, books: results)
-            if checkpoint == nil { ShelfSnapshot.clear() }
+            if checkpoint == nil && first.shelfVersion != nil { ShelfSnapshot.clear() }
             else if first.delta != true || first.catalogChanges != 0 || first.progressHints?.isEmpty != true {
                 ShelfSnapshot.save(first, books: results, for: saved.credential)
             }
@@ -558,6 +601,12 @@ final class MobileModel: ObservableObject {
     }
 
     func open(_ book: Book, preferredSource: Book.Source? = nil) async {
+        #if DEBUG && targetEnvironment(simulator)
+        if testingShelf {
+            errorMessage = "打开" + book.title
+            return
+        }
+        #endif
         guard !book.isWeb, !shielded, foreground, openingID == nil, document == nil else { return }
         if user == nil {
             guard busy, initialPreview.contains(where: { $0.canResume(book) }) else { return }
@@ -839,24 +888,38 @@ final class MobileModel: ObservableObject {
     }
 
     private func renewLease() {
-        lastVerified = Date()
+        lastVerified = clock()
         expiry?.cancel()
         expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(180)) } catch { return }
-            if self?.user != nil { self?.shielded = true } else { self?.discardPreview() }
+            guard let self else { return }
+            if user != nil {
+                shielded = true
+                reconnectRequired = foreground && !checking
+            } else {
+                startupPreview = nil
+                discardPreview()
+            }
         }
     }
 
     func suspend() {
         foreground = false
+        startupPreview = nil
         discardPreview()
         initialPreview = []
+        reconnectRequired = false
         shielded = user != nil
         sendPending()
     }
 
     func resume() async {
         foreground = true
+        // Reuse a live shelf lease while the heartbeat runs. An open document
+        // still needs its own record checked before it can reappear.
+        if user != nil, document == nil, shelfLeaseValid {
+            shielded = false
+        }
         await heartbeat()
         #if os(iOS)
         await finishPendingShare()
@@ -900,6 +963,9 @@ final class MobileModel: ObservableObject {
     #endif
 
     func heartbeat() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if testingShelf { shielded = false; return }
+        #endif
         guard foreground, !checking else { return }
         if user == nil {
             if !starting && hasSavedSession { await retrySavedSession() }
@@ -907,7 +973,12 @@ final class MobileModel: ObservableObject {
         }
         checking = true
         let generation = epoch
-        defer { if generation == epoch { checking = false } }
+        defer {
+            if generation == epoch {
+                checking = false
+                reconnectRequired = foreground && shielded
+            }
+        }
         do {
             if let active = document {
                 let page = try await libraryPage(.init(key: active.book.id), generation)
@@ -953,7 +1024,7 @@ final class MobileModel: ObservableObject {
         } catch {
             fail(error, generation, quiet: true)
             guard generation == epoch else { return }
-            shielded = Date().timeIntervalSince(lastVerified) >= 180
+            shielded = !shelfLeaseValid
         }
     }
 }

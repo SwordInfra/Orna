@@ -13,16 +13,13 @@ struct OrnaApp: App {
                 OrnaStyle.background.ignoresSafeArea()
                 ZStack {
                     Group {
-                        if !model.initialPreview.isEmpty {
-                            initialShelf
-                        } else if model.starting {
-                            ProgressView("正在同步书架…")
-                        } else if model.user == nil && model.hasSavedSession {
-                            reconnect
-                        } else if model.user == nil {
-                            LoginView(model: model)
-                        } else {
+                        if model.user != nil || model.starting || (model.hasSavedSession && model.busy) {
                             ShelfView(model: model)
+                                .privacySensitive()
+                        } else if model.hasSavedSession {
+                            reconnect
+                        } else {
+                            LoginView(model: model)
                         }
                     }
                     .opacity(model.document == nil ? 1 : 0)
@@ -50,7 +47,8 @@ struct OrnaApp: App {
                 .allowsHitTesting(phase == .active && !model.shielded)
                 if phase != .active || model.shielded {
                     OrnaStyle.background.ignoresSafeArea()
-                    if phase == .active { reconnect } else { OrnaWordmark(wide: true) }
+                    if phase == .active && model.reconnectRequired { reconnect }
+                    else { OrnaWordmark(wide: true) }
                 }
             }
             .tint(OrnaStyle.purple)
@@ -67,41 +65,6 @@ struct OrnaApp: App {
                 else { model.suspend() }
             }
         }
-    }
-
-    private var initialShelf: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                OrnaWordmark(wide: true)
-                ProgressView("正在同步完整书架…")
-                    .frame(maxWidth: .infinity)
-                if model.openingID != nil {
-                    Button("取消打开") { model.cancelOpening() }
-                } else if let message = model.errorMessage {
-                    Text(message).font(.caption).foregroundStyle(OrnaStyle.muted)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 174), spacing: 22)], spacing: 24) {
-                    ForEach(model.initialPreview) { book in
-                        Button {
-                            Task { await model.open(book) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                BookJacket(model: model, book: book)
-                                Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                                if let reason = book.unavailableReason {
-                                    Text(reason).font(.caption).foregroundStyle(OrnaStyle.muted)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.openingID != nil || book.sources.isEmpty)
-                    }
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: 900)
-        }
-        .privacySensitive()
     }
 
     private var reconnect: some View {

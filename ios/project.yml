@@ -106,16 +106,32 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Orna.app/Orna
         BUNDLE_LOADER: $(TEST_HOST)
 
+  OrnaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Orna
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.swordlab.orna.ui-tests
+        TEST_TARGET_NAME: Orna
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Orna:
     build:
       targets:
         Orna: all
         OrnaNativeTests: [test]
+        OrnaUITests: [test]
     test:
       config: Debug
       targets:
         - OrnaNativeTests
+        - OrnaUITests
     run:
       config: Debug
     archive:
