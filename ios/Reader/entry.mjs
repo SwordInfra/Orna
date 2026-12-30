@@ -2,6 +2,9 @@ import {phoneFit} from './content-fit.mjs';
 import {textMode} from './text-mode.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, PDFDataRangeTransport, PDFWorker, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {readerHighlights} from './annotations.mjs';
+import {installMobileTranslation,readerTranslation} from './translation.mjs';
+import {installReadingSheets} from './reading-sheets.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
 import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
 import {installReaderLoading,PDF_BLOCK_SIZE,MAX_DOCUMENT_SIZE} from '../../src/reader/loading.mjs';
@@ -18,7 +21,7 @@ position.id='loading-position';
 position.hidden=true;
 el('loading-label').after(position);
 const compact=()=>matchMedia('(max-width: 849px)').matches;
-let view,session,worker,parser,appearance,retrying,painted=false,closed=false;
+let view,session,worker,parser,appearance,retrying,highlights,marks,painted=false,closed=false;
 let intentUntil=0;
 
 function closeDocument(){
@@ -31,6 +34,7 @@ function stop(){
   closed=true;
   view?.close();
   abort.abort();
+  highlights=null;
   closeDocument();
   if(worker)URL.revokeObjectURL(worker);
 }
@@ -135,10 +139,10 @@ function installAppearance(pdf,reflow,fontSize){
     el('palette-toggle').click();
     swatch.focus({preventScroll:true});
   });
-  // Search ranges live in PDF.js coordinates. Reveal the source temporarily
-  // for an explicit match without overwriting the saved reading preference.
+  // Search matches and synced marks use PDF.js coordinates. Reveal the source
+  // for an explicit destination without overwriting the saved reading preference.
   document.addEventListener('click',event=>{
-    if(event.target.closest('#hits button,#search-prev,#search-next'))flow.set(false);
+    if(event.target.closest('#hits button,#search-prev,#search-next,.mark-row'))flow.set(false);
   },{capture:true,signal:abort.signal});
   flow.resize(font);
   flow.set(reflow===true);
@@ -176,7 +180,7 @@ function installTouchControls(total){
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
   });
   document.addEventListener('click',e=>{
-    if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel'))idle();
+    if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel,#marks-toggle,.reading-sheet,#reading-veil,#selection-toolbar'))idle();
   },true);
 
   slider.oninput=()=>view.scrub(Number(slider.value));
@@ -397,8 +401,10 @@ async function open(){
     abort.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
   }
   const cover=()=>coverTask??=renderCover(pdf);
+  highlights=readerHighlights({pdf,byteLength:length,send,signal:abort.signal,isActive:n=>view?.isPageActive(n)});
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
+    ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
@@ -414,6 +420,9 @@ async function open(){
       else if(deliberate)report(page);
       else pendingPage=null;
     },
+    // The shared view waits two animation frames after the initial canvas.
+    // Highlight loading must not delay the text layer or reader controls.
+    onPresented(){void highlights?.presented()?.then(()=>marks?.refresh());},
     onFirstPaint(){
       painted=true;
       if(!retrying)loading.complete();
@@ -437,6 +446,9 @@ async function open(){
       node.append(message);
     },
   });
+  const controls={document,signal:abort.signal,locale:getLocale(),view};
+  installMobileTranslation(controls);
+  marks=installReadingSheets({...controls,highlights});
   await view.ready;
   if(closed)return;
   el('slider').max=String(count);

@@ -69,9 +69,23 @@ The app saves a complete, confirmed shelf and its `library-web` checkpoint in th
 
 - Parsed Orna Cloud PDFs with a verified file version can be reused across launches. The private, file-protected Caches directory retains up to 32 PDFs or 256 MiB, evicting the least recently read first. Every reopen still checks the live book and its source permissions. A cloud hit requires an authenticated HEAD on the content endpoint with the same version and length and a matching local SHA-256 checksum. Old servers, missing copies and damaged bytes use the normal download path. Original URLs follow the existing source order and never receive Orna credentials. The Reader gets a separate temporary file. Removing a book, replacing its file, losing access, signing out or resetting the account invalidates the affected copies.
 
+## Reader data and privacy
+
+In a PDF, open **Highlights** to see the read-only list, then tap a reference to jump to the passage. Select text to copy or translate it. The phone shows a bottom sheet. A wide iPad keeps the document beside the panel. Split View can switch layouts while reading. Translation defaults to the app language. Changing the target clears the previous result and requires a new tap to translate. Use **Show original** to return to the passage.
+
+These features use the same endpoints as the extension. Cloud access for the two read operations requires the shared grant change in SwordInfra/swordlab-website#343. CI uses generated PDFs and stubbed replies without production keys. Before distribution, verify real synchronisation and account isolation, selection handles and the system edit menu on both device sizes. Check sign-out during a request, missing configuration, offline reading, and copying and locating a passage after rotation.
+
+The selection and annotation adapters use the same device APIs and PDF identity as the extension. The page cannot choose the account, record key, API origin or model provider.
+
+- **Highlights.** Once the PDF is visible, the bridge can read `GET annotations/{key}` for the confirmed document and its creation time. The native reader hashes the PDF.js fingerprints and original byte length, then compares the response before returning any marks to the page. Read failures and mismatches leave the document readable. A page number, color and rectangles describe each mark. Resolve text excerpts on demand inside the reader and omit uncertain matches. The reader has no annotation write path.
+- **Translation.** A user action can submit one selection of up to 6,000 UTF-16 code units and a supported target language. The native app reads the account configuration from `GET translation/config` and sends only the selection and translation instructions to DeepSeek over HTTPS. The PDF, document URL, shelf metadata and Orna token stay out of that request. Never return provider credentials to the page. Do not log user text or provider responses. A replacement selection or a closed reader invalidates the pending result.
+
+Use generated PDFs and a stub model transport for tests. No production account, API key or network model call is required.
+
 ## Checks
 
 ```sh
+node --test test/ios-*.test.mjs test/pdf-annotations.test.mjs test/reader-highlight-ui.test.mjs test/reader-translation.test.mjs
 swift test --package-path ios
 bash ios/ModelTests/run.sh
 npx playwright install chromium webkit

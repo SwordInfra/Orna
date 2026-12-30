@@ -222,6 +222,7 @@ import Foundation
     }
 
     static func main() async throws {
+        await annotationIsolation()
         try await activitySync()
         try await authorizedPDFCache()
         await cacheBoundaries()
@@ -255,6 +256,7 @@ import Foundation
         await switchAccount()
         await replay()
         await samePageJump()
+        await readerTranslation()
         await delayedCatalog(open: true)
         await delayedCatalog(open: false)
         await download(plan: "plus")

@@ -26,6 +26,10 @@ import Foundation
     var downloadErrors = [Book.Source: String]()
     var coverReads = 0
     var duringCover: (() async -> Void)?
+    var annotationReads = 0
+    var annotationErrors: [Error] = []
+    var annotationData = Data()
+    var duringAnnotationRead: (() async -> Void)?
     var activityRequests: [ReadingOutbox.Batch] = []
     var readingMarks: [ReadingOutbox.Mark] = []
     var markErrors: [String: String] = [:]
@@ -189,6 +193,17 @@ import Foundation
                                                                   operationAt: change.operationAt))
     }
     func revoke(_ refresh: String) async { server.revoked.append(refresh) }
+    func annotations(_ book: Book, _ session: Credential) async throws -> Data {
+        precondition(book.id == server.row.key && book.createdAt == server.row.createdAt)
+        precondition(session.user.id == "reader" && session.resetVersion == server.resetVersion)
+        server.annotationReads += 1
+        let callback = server.duringAnnotationRead
+        server.duringAnnotationRead = nil
+        await callback?()
+        if !server.annotationErrors.isEmpty { throw server.annotationErrors.removeFirst() }
+        return server.annotationData
+    }
+
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         server.coverReads += 1
         let callback = server.duringCover

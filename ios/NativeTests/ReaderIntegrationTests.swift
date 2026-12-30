@@ -84,8 +84,66 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertTrue(exits.isEmpty)
     }
 
+    // Select the real PDF.js text. A DOM click must reach the UI without
+    // authorizing a translation through the native message handler.
+    @MainActor
+    private func attemptSyntheticTranslation(in web: WKWebView) async throws {
+        let deadline = Date().addingTimeInterval(15)
+        var state = "waiting for page"
+        while Date() < deadline {
+            let result = try await web.evaluateJavaScript("""
+                (() => {
+                  const page = document.querySelector('.pdf-page[data-page="2"][data-rendered=true]');
+                  const mark = page?.querySelector(
+                    '.highlight-layer[aria-hidden=true] > .highlight-rect[data-color="2"][data-id="00000000-0000-4000-8000-000000000002"]'
+                  );
+                  if (!mark) return 'waiting for highlight';
+                  const box = mark.getBoundingClientRect(), style = getComputedStyle(mark);
+                  if (!box.width || !box.height || style.visibility === 'hidden' || style.pointerEvents !== 'none')
+                    return 'highlight hidden or intercepting text selection';
+                  const toolbar = document.getElementById('selection-toolbar');
+                  const button = document.getElementById('selection-translate');
+                  if (typeof button?.onclick !== 'function') return 'waiting for selection handlers';
+                  const text = [...page.querySelectorAll('.textLayer span')].find(node => node.textContent.trim());
+                  if (!text) return 'waiting for text';
+                  const selected = window.getSelection();
+                  if (!selected?.toString().trim() || !page.contains(selected.anchorNode)) {
+                    const range = document.createRange();
+                    range.selectNodeContents(text);
+                    selected.removeAllRanges();
+                    selected.addRange(range);
+                    document.dispatchEvent(new Event('selectionchange'));
+                    return 'selecting PDF text';
+                  }
+                  if (!toolbar || toolbar.hidden || button.disabled || !button.getClientRects().length) {
+                    // A late initial layout can dismiss the selection toolbar.
+                    document.dispatchEvent(new Event('selectionchange'));
+                    return 'waiting for translation action';
+                  }
+                  button.click();
+                  return 'clicked';
+                })()
+                """)
+            state = result as? String ?? "missing reader state"
+            if state == "clicked" { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Reader selection unavailable, \(state)")
+        throw URLError(.cannotDecodeContentData)
+    }
+
     @MainActor
     func testBundledReaderRestoresAndReportsANewPage() async throws {
+        try await exerciseBundledReader(withHighlight: false)
+    }
+
+    @MainActor
+    func testBundledHighlightAndSyntheticTranslationClick() async throws {
+        try await exerciseBundledReader(withHighlight: true)
+    }
+
+    @MainActor
+    private func exerciseBundledReader(withHighlight: Bool) async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: file) }
         let format = UIGraphicsPDFRendererFormat()
@@ -98,6 +156,18 @@ final class ReaderIntegrationTests: XCTestCase {
                 text.draw(at: CGPoint(x: 40, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
             }
         }
+        let rangedPDF: Data?
+        if withHighlight {
+            // Insert whitespace *after* the xref table so the PDF stays valid
+            // and its last block is required to find the startxref pointer.
+            var bytes = try Data(contentsOf: file)
+            let marker = try XCTUnwrap(bytes.range(of: Data("startxref".utf8), options: .backwards))
+            bytes.insert(contentsOf: Data(repeating: 10, count: PDFRanges.chunkSize), at: marker.lowerBound)
+            rangedPDF = bytes
+            try Data(bytes.prefix(PDFRanges.chunkSize)).write(to: file, options: .atomic)
+        } else {
+            rangedPDF = nil
+        }
 
         @MainActor
         func keyWindow() -> UIWindow? {
@@ -108,6 +178,10 @@ final class ReaderIntegrationTests: XCTestCase {
         let window = try XCTUnwrap(keyWindow())
         var pages: [Int] = []
         var pageCount = 0
+        var ready = false
+        var blocks = Set<Int>()
+        var painted = false
+        var annotationReads = 0
         var author: String?
         var closed = false
         let title = "<b>Reader fixture</b>"
@@ -116,7 +190,43 @@ final class ReaderIntegrationTests: XCTestCase {
                                     XCTAssertEqual(reason, .back)
                                     closed = true
                                 },
-                                onMetadata: { author = $0; pageCount = $1 })
+                                onTranslate: { _, _ in
+                                    XCTFail("Reading, navigating or programmatic clicks must never submit a translation")
+                                    throw CancellationError()
+                                },
+                                onTranslationSettings: { XCTFail("Unexpected account settings request") },
+                                onMetadata: { author = $0; pageCount = $1 },
+                                onPainted: {
+                                    XCTAssertTrue(ready, "The loading screen hands off to the Reader before paint")
+                                    painted = true
+                                },
+                                onAnnotations: { digest in
+                                    XCTAssertTrue(painted, "Annotations cannot delay first paint")
+                                    XCTAssertEqual(pageCount, 3)
+                                    XCTAssertEqual(digest.count, 64)
+                                    XCTAssertTrue(digest.allSatisfy { $0.isHexDigit })
+                                    annotationReads += 1
+                                    // Offline annotations must not interrupt author lookup or navigation.
+                                    guard withHighlight else { return nil }
+                                    return """
+                                    {"version":1,"fingerprint":"\(digest)","items":[
+                                      {"id":"00000000-0000-4000-8000-000000000002","color":2,"rects":[[2,35,706,155,742]]}
+                                    ]}
+                                    """
+                                },
+                                rangeLength: rangedPDF?.count,
+                                readBlock: { index in
+                                    let source = try XCTUnwrap(rangedPDF)
+                                    XCTAssertTrue(ready)
+                                    blocks.insert(index)
+                                    let start = index * PDFRanges.chunkSize
+                                    return source.subdata(in: start..<min(start + PDFRanges.chunkSize, source.count))
+                                },
+                                knownPages: 3,
+                                onReady: {
+                                    XCTAssertFalse(ready)
+                                    ready = true
+                                })
         let coordinator = reader.makeCoordinator()
         let web = reader.makeWebView(coordinator: coordinator)
         web.frame = window.bounds
@@ -136,9 +246,11 @@ final class ReaderIntegrationTests: XCTestCase {
                 if !web.isLoading, web.url == ReaderView.Coordinator.startURL {
                     let result = try await web.evaluateJavaScript("""
                         (() => {
-                          const stage = document.getElementById('status')?.dataset.stage;
+                          const status = document.getElementById('status');
+                          const stage = status?.dataset.stage;
                           if (stage !== 'ready') return stage || 'opening';
-                          const canvas = document.querySelector('.pdf-page[data-page="\(page)"][data-rendered=true] canvas');
+                          if (!status.hidden) return 'loading screen still visible';
+                          const canvas = document.querySelector('.pdf-page[data-page="\(page)"][data-painted=true] canvas');
                           return canvas?.width && document.getElementById('page-number').value === '\(page)'
                             ? 'painted' : 'pending';
                         })()
@@ -154,21 +266,48 @@ final class ReaderIntegrationTests: XCTestCase {
         }
 
         try await waitForPage(2)
+        XCTAssertTrue(ready)
         XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
         XCTAssertEqual(pageCount, 3)
+        if withHighlight {
+            XCTAssertTrue(blocks.contains(0) && blocks.contains(1), "Open both the initial block and the PDF trailer")
+            try await attemptSyntheticTranslation(in: web)
+        } else {
+            XCTAssertTrue(blocks.isEmpty)
+        }
+        // An otherwise valid message carrying an arbitrary destination
+        // must be rejected before the document's translation callback.
+        let denied = try await web.callAsyncJavaScript("""
+            return await window.webkit.messageHandlers.reader.postMessage({
+              type:'translate', text:'fixture', target:'en', requestId:42, url:'https://invalid.test/'
+            })
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual((denied as? [String: Any])?["ok"] as? Bool, false)
+        if withHighlight {
+            _ = try await web.evaluateJavaScript("""
+                if (!document.getElementById('translation-panel').hidden)
+                    document.getElementById('translation-close').click();
+                true
+                """)
+        }
         let paint = try await web.evaluateJavaScript("performance.getEntriesByName('orna.reader.firstPaint')[0].duration")
         let milliseconds = try XCTUnwrap(paint as? NSNumber)
         XCTAssertGreaterThan(milliseconds.doubleValue, 0)
         print("Orna Reader navigation to first canvas (ms): \(milliseconds)")
-        for _ in 0..<100 where author == nil { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<100 where author == nil || annotationReads == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertEqual(author, "Orna QA")
+        XCTAssertEqual(annotationReads, 1)
+        XCTAssertTrue(pages.isEmpty)
         let renderedTitle = try await web.evaluateJavaScript("document.getElementById('reader-title').textContent")
         XCTAssertEqual(renderedTitle as? String, title)
         _ = try await web.evaluateJavaScript("document.getElementById('next').click(); true")
         try await waitForPage(3)
         for _ in 0..<50 where pages.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertEqual(pages, [3])
+        XCTAssertEqual(annotationReads, 1, "A page turn must not download all annotations again")
         _ = try await web.evaluateJavaScript("document.getElementById('back').click(); true")
         for _ in 0..<50 where !closed { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(closed)

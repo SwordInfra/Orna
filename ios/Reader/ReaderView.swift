@@ -16,15 +16,18 @@ struct ReaderView: UIViewRepresentable {
     let page: Int
     let onPage: (Int) -> Void
     let onClose: (CloseReason) -> Void
+    var onTranslate: ReaderTranslationBridge.Translate? = nil
+    var onTranslationSettings: @MainActor () -> Void = {}
     var onMetadata: (String?, Int) -> Void = { _, _ in }
     var onChapter: (String, Int) -> Void = { _, _ in }
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
     var onPainted: () -> Void = {}
+    var onAnnotations: @MainActor (String) async -> String? = { _ in nil }
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
     var cachedThumbnail: () async -> Data? = { nil }
     var rangeLength: Int? = nil
-    var readBlock: ((Int) async throws -> Data)? = nil
+    var readBlock: (@MainActor (Int) async throws -> Data)? = nil
     var knownPages = 0
     var onReady: () -> Void = {}
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
@@ -124,6 +127,7 @@ struct ReaderView: UIViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         static let startURL = URL(string: "orna://reader/index.html")!
         private let appearance: Appearance?
@@ -137,10 +141,12 @@ struct ReaderView: UIViewRepresentable {
         private var bridgeAt: ContinuousClock.Instant?
         private var receivedAuthor = false
         private var receivedThumbnail = false
+        private var requestedAnnotations = false
         private var handshake: Task<Void, Never>?
         private var bridgeTimeout: Duration?
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
+        private let translations = ReaderTranslationBridge()
 
         init(_ reader: ReaderView) {
             self.reader = reader
@@ -178,6 +184,7 @@ struct ReaderView: UIViewRepresentable {
 
         func invalidate() {
             closed = true
+            translations.cancel()
             cancelHandshake()
             deliveries.values.forEach { $0.cancel() }
             deliveries.removeAll()
@@ -250,6 +257,18 @@ struct ReaderView: UIViewRepresentable {
                     let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
                     log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
                 }
+            case "annotations":
+                // A range-backed file only contains block zero. The open
+                // handshake validated the length of the entire PDF.
+                guard total > 0, bridgeAt == nil, !failed, !requestedAnnotations, body.count == 2,
+                      let identity = body["identity"] as? String,
+                      PDFAnnotations.validIdentity(identity, bytes: length) else { return (nil, "invalid identity") }
+                requestedAnnotations = true
+                // Web Crypto is not guaranteed on the private orna: scheme.
+                let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+                let snapshot = await reader.onAnnotations(digest)
+                guard !closed, message.webView === host else { return (nil, "inactive") }
+                return (snapshot, nil)
             case "author":
                 guard total > 0, !receivedAuthor, let name = body["name"] as? String,
                       !name.isEmpty, name.count <= 200 else { return (nil, "invalid author") }
@@ -279,6 +298,13 @@ struct ReaderView: UIViewRepresentable {
                 guard total > 0, let appearance, let size = body["fontSize"] as? Int, (14...32).contains(size),
                       size.isMultiple(of: 2) else { return (nil, "invalid font size") }
                 appearance.fontSize = size
+            case "translate", "cancelTranslation", "translationSettings":
+                guard total > 0, bridgeAt == nil, !waitingForOpen, !failed,
+                      let web = host, message.webView === web, web.url == Self.startURL,
+                      let translate = reader.onTranslate else { return (nil, "inactive") }
+                let result = await translations.handle(body, translate: translate, settings: reader.onTranslationSettings)
+                guard !closed, web === host, web.url == Self.startURL else { return (nil, "inactive") }
+                return (result, nil)
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {

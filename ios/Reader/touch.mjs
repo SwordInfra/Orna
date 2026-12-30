@@ -3,17 +3,33 @@
 export function pinchZoom(scroller,view,idle,scroll){
   const pages=scroller.querySelector('#pages');
   const distance=([a,b])=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
-  let pinch;
+  const doc=scroller.ownerDocument;
+  const selecting=()=>{
+    const selection=doc.getSelection();
+    return selection&&!selection.isCollapsed&&
+      (scroller.contains(selection.anchorNode)||scroller.contains(selection.focusNode));
+  };
+  let pan,pinch;
   scroller.addEventListener('touchstart',event=>{
-    if(event.touches.length!==2)return;
-    event.preventDefault();
+    // WebKit owns long press and the selection handles. The first movement
+    // must not hide reader controls and reflow the page under the finger.
     idle();
-    const [a,b]=event.touches,rect=pages.getBoundingClientRect();
+    pan=null;
+    const [a,b]=event.touches;
+    if(event.touches.length===1){
+      if(!selecting())pan=a;
+      return;
+    }
+    if(event.touches.length!==2||selecting())return;
+    // A finger on a separate panel is not part of a page gesture.
+    if([a,b].some(touch=>touch.target&&!scroller.contains(touch.target)))return;
+    event.preventDefault();
+    const rect=pages.getBoundingClientRect();
     const x=(a.clientX+b.clientX)/2,y=(a.clientY+b.clientY)/2;
     // Gaps do not scale, and each sheet is centered on the widest one.
     // Follow the actual page under the fingers through both layout passes.
-    const page=document.elementFromPoint(x,y)?.closest('.pdf-page')??
-      pages.children[Number(document.getElementById('slider').value)-1];
+    const page=doc.elementFromPoint(x,y)?.closest('.pdf-page')??
+      pages.children[Number(doc.getElementById('slider').value)-1];
     if(!page)return;
     const box=page.getBoundingClientRect();
     pinch={length:Math.max(1,distance(event.touches)),ratio:1,page,x,y,
@@ -21,14 +37,27 @@ export function pinchZoom(scroller,view,idle,scroll){
     pages.style.transformOrigin=(x-rect.left)+'px '+(y-rect.top)+'px';
   },{passive:false});
   scroller.addEventListener('touchmove',event=>{
-    if(!pinch){if(event.touches.length===1)scroll();return;}
+    if(!pinch){
+      if(!pan)return;
+      const [finger]=event.touches;
+      if(event.touches.length!==1||finger.identifier!==pan.identifier||selecting()){
+        pan=null;
+        idle();
+      }else if(distance([pan,finger])>=8)scroll();
+      return;
+    }
     event.preventDefault();
     if(event.touches.length!==2)return;
     pinch.ratio=Math.max(.4,Math.min(2.5,distance(event.touches)/pinch.length));
     pages.style.transform='scale('+pinch.ratio+')';
   },{passive:false});
   const finish=event=>{
-    if(!pinch)return;
+    // A remaining finger after a pinch must lift before a fresh pan.
+    pan=null;
+    if(!pinch){
+      if(event.type==='touchcancel'||selecting())idle();
+      return;
+    }
     pages.style.transform='';
     pages.style.transformOrigin='';
     idle();

@@ -113,6 +113,8 @@ final class MobileModel: ObservableObject {
     private var opening: Task<Void, Never>?
     private var openingSource: Book.Source?
     private var readerPageCount: Int?
+    private var annotationRead: Task<String?, Never>?
+    private var translation: Task<String, Error>?
     private var downloadID: UUID?
     private var expiry: Task<Void, Never>?
     private final class Artwork {
@@ -474,6 +476,8 @@ final class MobileModel: ObservableObject {
 
     private func lock(keepingSession: Bool = false) {
         clearAccount()
+        cancelAnnotations()
+        translation?.cancel()
         #if os(iOS)
         publishedShare = nil
         ShareAccess.clear()
@@ -1168,6 +1172,60 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    private func cancelAnnotations() {
+        annotationRead?.cancel()
+        annotationRead = nil
+    }
+
+    func annotations(file: URL, fingerprint: String) async -> String? {
+        guard !Task.isCancelled, annotationRead == nil, document?.file == file else { return nil }
+        let task = Task { await readAnnotations(file: file, fingerprint: fingerprint) }
+        annotationRead = task
+        defer { if annotationRead == task { annotationRead = nil } }
+        let snapshot = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: { task.cancel() }
+        guard !task.isCancelled, annotationRead == task, document?.file == file else { return nil }
+        return snapshot
+    }
+
+    // No cache: only the mounted, currently authorized PDF may consume the
+    // result. A sign-out, reset or different reading copy invalidates the reply.
+    private func readAnnotations(file: URL, fingerprint: String) async -> String? {
+        guard let active = document, active.file == file, painted, readerPageCount != nil,
+              let owner = session?.credential, PDFAnnotations.validKey(active.book.id) else { return nil }
+        let generation = epoch
+        func allowed(_ auth: Credential) -> Bool {
+            guard !Task.isCancelled, epoch == generation, foreground, !shielded, shelfLeaseValid,
+                  user?.id == owner.user.id, auth.user.id == owner.user.id,
+                  auth.deviceId == owner.deviceId, auth.resetVersion == owner.resetVersion,
+                  document?.file == file, let current = confirmed[active.book.id] else { return false }
+            return current.canResume(active.book) && current.sources.contains(active.source) &&
+                current.row.fileVersion == active.book.row.fileVersion && current.row.url == active.book.row.url
+        }
+        // The bridge accepts one request per document. A credential replay
+        // and a transient network retry share the same two-attempt budget.
+        var attempts = 0
+        while allowed(owner) {
+            do {
+                let data = try await authorized(generation) { auth in
+                    guard attempts < 2, allowed(auth) else { throw CancellationError() }
+                    attempts += 1
+                    return try await service.annotations(active.book, auth)
+                }
+                guard let current = session?.credential, allowed(current) else { return nil }
+                return PDFAnnotations.snapshot(data, fingerprint: fingerprint)
+            } catch {
+                guard attempts == 1, allowed(owner), PDFAnnotations.retryable(error) else {
+                    if !Task.isCancelled { fail(error, generation, quiet: true) }
+                    return nil
+                }
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
+            }
+        }
+        return nil
+    }
+
     func metadata(author: String?, pages: Int, file: URL) {
         guard let document, file == document.file, (1...20_000).contains(pages),
               let i = books.firstIndex(where: { $0.id == document.book.id && $0.createdAt == document.book.createdAt }) else { return }
@@ -1359,8 +1417,54 @@ final class MobileModel: ObservableObject {
         }
     }
 
+    /// Translate only the explicit selection from the still-visible reader.
+    /// Revalidate on both sides of each network boundary, including token rotation.
+    func translate(_ text: String, target: String, file: URL) async throws -> String {
+        guard let reader = document, reader.file == file, let owner = session?.credential else {
+            throw CancellationError()
+        }
+        let generation = epoch
+        let active: @MainActor () throws -> Void = { [weak self] in
+            try Task.checkCancellation()
+            guard let self, generation == self.epoch, self.document?.file == file,
+                  self.foreground, !self.shielded, self.painted, self.shelfLeaseValid,
+                  self.user?.id == owner.user.id, let auth = self.session?.credential,
+                  auth.user.id == owner.user.id, auth.resetVersion == owner.resetVersion,
+                  auth.deviceId == owner.deviceId, let current = self.confirmed[reader.book.id],
+                  current.canResume(reader.book), current.sources.contains(reader.source),
+                  current.row.fileVersion == reader.book.row.fileVersion,
+                  current.row.url == reader.book.row.url else { throw CancellationError() }
+        }
+        try active()
+        translation?.cancel()
+        let selection = try ReaderTranslation(text, target: target)
+        let task = Task { @MainActor in
+            try await authorized(generation) { auth in
+                try active()
+                return try await service.translate(selection, token: auth.accessToken,
+                                                   version: auth.resetVersion, active: active)
+            }
+        }
+        translation = task
+        defer { if translation == task { translation = nil } }
+        do {
+            let value = try await withTaskCancellationHandler(operation: { try await task.value },
+                                                              onCancel: { task.cancel() })
+            try active()
+            guard !task.isCancelled else { throw CancellationError() }
+            return value
+        } catch {
+            try active()
+            if task.isCancelled || error is CancellationError { throw CancellationError() }
+            if let issue = error as? ServiceError, issue.blocked { fail(issue, generation, quiet: true) }
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     func closeDocument() {
         guard let file = document?.file else { return }
+        cancelAnnotations()
+        translation?.cancel()
         pauseReading()
         painted = false
         document = nil
@@ -1479,6 +1583,8 @@ final class MobileModel: ObservableObject {
     }
 
     func suspend() {
+        cancelAnnotations()
+        translation?.cancel()
         pauseReading()
         sendActivity()
         foreground = false

@@ -6,6 +6,7 @@ struct OrnaApp: App {
     @StateObject private var model = MobileModel()
     @State private var readyFile: URL?
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
@@ -36,10 +37,19 @@ struct OrnaApp: App {
                                        model.closeDocument()
                                        if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
                                    },
+                                   onTranslate: { text, target in
+                                       try await model.translate(text, target: target, file: document.file)
+                                   },
+                                   onTranslationSettings: {
+                                       guard phase == .active, !model.shielded, model.user != nil,
+                                             document.file == model.document?.file else { return }
+                                       openURL(ReaderTranslation.settingsURL)
+                                   },
                                    onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
                                    onFailure: { model.readerFailure($0, file: document.file) },
                                    onPainted: { model.readerPainted(file: document.file) },
+                                   onAnnotations: { await model.annotations(file: document.file, fingerprint: $0) },
                                    needsThumbnail: model.needsThumbnail(document.book),
                                    onThumbnail: { model.thumbnail($0, file: document.file) },
                                    cachedThumbnail: { await model.cachedThumbnail(file: document.file) },

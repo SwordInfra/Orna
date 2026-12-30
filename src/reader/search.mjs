@@ -4,7 +4,7 @@
 const cjkEnd=/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}，！？：；]$/u;
 const cjkStart=/^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}，！？：；]/u;
 
-function normalize(runs){
+export function normalizeTextRuns(runs){
   let text='',previous='';
   const parts=[];
   for(const [item,run] of runs.entries()){
@@ -20,14 +20,14 @@ function normalize(runs){
 }
 
 export function searchPattern(value){
-  const {text}=normalize([value]);
+  const {text}=normalizeTextRuns([value]);
   // Case conversion can expand a character (e.g. İ), shifting every later
   // offset. Match the escaped literal directly against the original case.
   return text?new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu'):null;
 }
 
 export function searchPage(runs,pattern){
-  const {text,parts}=normalize(runs);
+  const {text,parts}=normalizeTextRuns(runs);
   const hits=[];
   let index=0;
   for(const match of text.matchAll(pattern)){

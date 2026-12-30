@@ -225,6 +225,31 @@ final class MobileService {
         return try await call("account/token", body: Wire.encode(grant))
     }
 
+    // Both requests use the ephemeral, no-redirect session. Only the first
+    // carries the account credential. Never persist or return provider settings.
+    func translate(_ selection: ReaderTranslation, token: String, version: Int,
+                   active: @MainActor () throws -> Void) async throws -> String {
+        do {
+            try Task.checkCancellation()
+            try await active()
+            let settings: ReaderTranslation.Settings = try await call("translation/config", token: token, version: version)
+            try Task.checkCancellation()
+            try await active()
+            let (data, response) = try await api.data(for: selection.request(using: settings))
+            try Task.checkCancellation()
+            try await active()
+            return try ReaderTranslation.result(data, response)
+        } catch let issue as ServiceError where issue.blocked {
+            // Only the account endpoint can report a revoked lease or request rotation.
+            throw issue
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            throw error as? ReaderTranslation.Failure ?? .unavailable
+        }
+    }
+
     static func localKey(file: URL, user: String) throws -> String {
         #if canImport(CryptoKit)
         try SharedItem.validatePDF(file)
@@ -325,6 +350,24 @@ final class MobileService {
     func revoke(_ refresh: String) async {
         let _: [String: Bool]? = try? await call("account/logout", body: Wire.encode(["client_id":Wire.clientId, "refresh_token":refresh]))
     }
+    static func annotationRequest(_ book: Book, _ session: Credential) throws -> URLRequest {
+        guard !book.isWeb, !book.sources.isEmpty, PDFAnnotations.validKey(book.id) else {
+            throw ServiceError("annotations_not_found")
+        }
+        var req = try request("annotations/\(book.id)", token: session.accessToken,
+                              version: session.resetVersion, created: book.createdAt)
+        req.timeoutInterval = 12
+        return req
+    }
+
+    func annotations(_ book: Book, _ session: Credential) async throws -> Data {
+        let req = try Self.annotationRequest(book, session)
+        let (data, response) = try await api.data(for: req)
+        try verify(response, data: data)
+        guard data.count <= PDFAnnotations.maxBytes else { throw ServiceError("annotations_too_large") }
+        return data
+    }
+
     func cover(_ book: Book, _ session: Credential) async throws -> Data {
         let req = try Self.request("pdf-metadata/\(book.id)/cover", token: session.accessToken,
                                    version: session.resetVersion, created: book.createdAt)
