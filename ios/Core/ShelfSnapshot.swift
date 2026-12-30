@@ -6,7 +6,7 @@ import CryptoKit
 /// A single device session owns the shelf. The queue orders saves, logout and
 /// restart without putting file I/O or snapshot decoding on the UI thread.
 struct ShelfSnapshot {
-    let checkpoint: ShelfCheckpoint
+    let checkpoint: ShelfCheckpoint?
     let books: [String: Book]
     private let page: LibraryPage
 
@@ -77,7 +77,9 @@ struct ShelfSnapshot {
               page.records.count == archive.count, page.storeOnlinePdfs != nil else { return nil }
         var books = [String: Book]()
         for book in page.books { books[book.id] = book }
-        guard books.count == archive.count, let base = ShelfCheckpoint(page, books: books) else { return nil }
+        let base = ShelfCheckpoint(page, books: books)
+        guard books.count == archive.count, let cursor = page.catalogCursor, cursor >= 0,
+              base != nil || page.shelfVersion == nil else { return nil }
         return Self(checkpoint: base, books: books, page: page)
     }
 

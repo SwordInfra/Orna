@@ -1,3 +1,4 @@
+import {phoneFit} from './content-fit.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
@@ -109,14 +110,6 @@ function installTouchControls(total,initial){
     },{passive:true});
   }
   el('search-input').addEventListener('input',idle);
-  const fit=el('fit');
-  const fitWidth=()=>{
-    view.fitWidth();
-    fit.title=t('适应宽度');
-    fit.setAttribute('aria-label',fit.title);
-  };
-  fit.onclick=fitWidth;
-  fitWidth();
   el('palette-toggle').disabled=false;
   el('navigation').hidden=false;
   if(getLocale()!=='en')for(const swatch of document.querySelectorAll('.swatch'))swatch.textContent='文';
@@ -228,7 +221,7 @@ async function open(){
   const cover=()=>coverTask??=renderCover(pdf);
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
-    onSearchHit:searchHit,
+    onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       updateSlider(page);

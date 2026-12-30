@@ -1,4 +1,4 @@
-import {READER_PALETTES,normalizePalette,readerVisibleRects,visiblePage,resolveOutline,readerScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
+import {READER_PALETTES,normalizePalette,readerVisibleRects,visiblePage,resolveOutline,readerScale,fitReaderScale,PDF_CSS_SCALE,readerRasterOptions,READER_MAX_ACTIVE_PAGES,readerPageGeometry,readerPixelOffset} from './model.mjs';
 import {renderReaderPage} from './render.mjs';
 import {t} from '../i18n.mjs';
 import {readerInitialObservation} from './observations.mjs';
@@ -11,7 +11,7 @@ const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
   onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onError=()=>{},onPageError,
-  translate,openTranslationSettings,targetLanguage,chat}){
+  translate,openTranslationSettings,targetLanguage,chat,contentFit}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -47,7 +47,8 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     }
   }
   const initial=readerInitialObservation(source,pdf.numPages,initialPage);
-  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode='auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
+  let palette=normalizePalette(initialPalette),scale=1,current=initial.page,mode=contentFit?'content':'auto',reference=null,availableWidth=0,availableHeight=0,observeInitial=initial.observe,painted=false;
+  let adapt=false;
   let epoch=0,scheduled=false;
   let observer,stopResolution,rendering=false,closed=false;
   let raster=readerRasterOptions(globalThis.devicePixelRatio);
@@ -92,7 +93,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(document.activeElement!==el('page-number'))el('page-number').value=String(number);
     el('previous').disabled=number<=1;el('next').disabled=number>=pdf.numPages;
     outlineTree?.select(number);
-    el('zoom-label').textContent=Math.round(scale/PDF_CSS_SCALE*100)+'%';
+    el('zoom-label').textContent=Math.round(slotScale(slots[current-1])/PDF_CSS_SCALE*100)+'%';
     // A deliberate return to the same page can supersede an offline turn.
     // Initial restoration and layout updates leave fromJump false.
     if(changed||fromJump){observeInitial=false;onPage(number,{fromJump});}
@@ -146,9 +147,28 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       }
       alignSlot(slot);
       const colors=READER_PALETTES[palette];
-      const {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale,...raster,maxPixels,signal:state.abort.signal,
+      // A single raster pass leaves enough pixels for the first content fit.
+      // Later renders know this page's margins and use the exact scale.
+      const measure=adaptPage(slot)&&slot.boost===undefined;
+      const renderScale=measure?Math.min(8,slotScale(slot)*contentFit.maxZoom):slotScale(slot);
+      let {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale:renderScale,...raster,maxPixels,signal:state.abort.signal,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
+      if(measure){
+        try{slot.boost=Math.min(contentFit.maxZoom,contentFit.measure(state.canvas,colors.paper));}
+        catch{slot.boost=1;} // A canvas readback failure should never block a page.
+        const before=slot.node.getBoundingClientRect(),oldWidth=scroller.scrollWidth;
+        if(slot.boost>1){
+          sizeSlot(slot);
+          scroller.scrollLeft+=(scroller.scrollWidth-oldWidth)/2;
+          if(number<current)scroller.scrollTop+=slot.node.getBoundingClientRect().height-before.height;
+          alignSlot(slot);schedule();
+        }
+        cssWidth=parseFloat(slot.node.style.width);
+        cssHeight=parseFloat(slot.node.style.height);
+        state.canvas.style.width=slot.node.style.width;
+        state.canvas.style.height=slot.node.style.height;
+      }
       state.capped=outputScale<raster.dpr;
       state.canvas.style.visibility='';slot.node.dataset.painted='true';delete slot.node.dataset.pending;
       if(!painted&&number===current){
@@ -184,8 +204,15 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!state.done&&active.get(number)===state){discard(number);}
     }
   }
+  // Portrait pages need their own fit even when the book opens on a wide
+  // cover. Keep wide charts pannable and respect explicit zoom everywhere.
+  function adaptPage(slot){return adapt&&slot&&slot.width<slot.height;}
+  function slotScale(slot){
+    return adaptPage(slot)?Math.min(8,fitReaderScale(slot.width,availableWidth)*(slot.boost??1)):scale;
+  }
   function sizeSlot(slot){
-    const size=readerPageGeometry(slot.width*scale,slot.height*scale,raster.dpr);
+    const factor=slotScale(slot);
+    const size=readerPageGeometry(slot.width*factor,slot.height*factor,raster.dpr);
     slot.node.style.width=size.width+'px';slot.node.style.height=size.height+'px';
     slot.node.style.left='';slot.node.style.top='';
   }
@@ -256,22 +283,34 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current);schedule();}
   }
   const modeLabels={auto:'自动缩放',width:'适应宽度',page:'适应页面',manual:'缩放'};
-  const nextMode=()=>mode==='width'?'page':mode==='page'?'auto':'width';
+  function nextMode(){
+    if(contentFit)return mode==='width'&&contentFit.enabled(availableWidth)?'content':'width';
+    return mode==='width'?'page':mode==='page'?'auto':'width';
+  }
   function updateMode(){
     const next=nextMode();
     el('fit').dataset.mode=mode;
-    el('fit').title=t(modeLabels[next]);el('fit').setAttribute('aria-label',t(modeLabels[next]));
-    el('zoom-label').title=t(modeLabels[mode]);
+    const label=next==='content'?contentFit.label:t(modeLabels[next]);
+    if(contentFit)el('fit').textContent=label;
+    el('fit').title=label;el('fit').setAttribute('aria-label',label);
+    el('zoom-label').title=mode==='content'?contentFit.label:t(modeLabels[mode]);
   }
-  function zoom(multiplier){mode='manual';scale=Math.min(8,Math.max(.1,scale*multiplier));updateMode();invalidate();}
+  function zoom(multiplier,number=current){
+    scale=Math.min(8,Math.max(.1,slotScale(slots[number-1])*multiplier));
+    mode='manual';adapt=false;updateMode();invalidate();
+  }
   function fitViewport(force=false){
     if(!reference)return;
     const width=scroller.clientWidth,height=scroller.clientHeight;
     const refit=force||width!==availableWidth;
     if(!refit&&height===availableHeight)return;
     availableWidth=width;availableHeight=height;
-    const next=readerScale(mode,reference.width,reference.height,width,height);
-    if(Math.abs(next-scale)<.0001){
+    const previous=adapt;
+    if(mode==='content'&&refit&&slots.length)reference=slots[current-1];
+    adapt=mode==='content'&&contentFit.enabled(width);
+    if(contentFit)updateMode();
+    const next=readerScale(mode==='content'?'width':mode,reference.width,reference.height,width,height);
+    if(previous===adapt&&Math.abs(next-scale)<.0001){
       schedule();
       if(!refit)return; // Hiding toolbars changes only the height. Keep any pan.
     }else{
