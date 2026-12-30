@@ -140,10 +140,12 @@ PYBOOT
     xcrun simctl bootstatus "$device" -b
     xcrun simctl ui "$device" appearance light
     xcrun simctl launch --terminate-running-process "$device" dev.swordlab.orna -testShelf -testManyShelves
-    sleep 4
+    # The cold Debug launch and scene transition can outlast the first
+    # screenshot on hosted iPads. Keep this wait out of launch timing.
+    sleep 16
     xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family.png"
     xcrun simctl ui "$device" appearance dark
-    sleep 2
+    sleep 5
     xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family-Dark.png"
   fi
   xcrun simctl shutdown "$device"
