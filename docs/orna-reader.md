@@ -276,6 +276,22 @@ Validate the library session and operation time before accepting a write.
 Regression cases include backwards navigation, reopening without an anchor,
 record replacement, account changes and loss of access.
 
+### Returning after a jump
+
+Use the curved return arrow beside the outline in Chrome or Edge, or in
+the bottom navigation bar on iPhone or iPad, to return to the position
+before an outline selection, page-number jump or search. The iOS Library
+button still closes the book. Moving between matches in a search counts
+as one trip. Clearing the search starts a new one. Dragging the iOS page
+slider records the position at the start of the gesture.
+
+Back restores the page and its vertical and horizontal reading position
+at the current zoom. It dismisses search and reports a deliberate page
+change through the usual progress rules. Ordinary scrolling, adjacent
+page buttons, zooming, rotation and initial resume add no return points.
+Each open document retains up to 50 return points in memory. Closing or
+reloading it clears them. The history is never sent to another device.
+
 ### Cross-device operation timestamps
 
 An explicit jump can move the viewport without changing the page number.

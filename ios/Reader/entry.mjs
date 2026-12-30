@@ -87,10 +87,8 @@ function installTouchControls(total,initial){
     if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel'))idle();
   },true);
 
-  slider.oninput=()=>{
-    number.value=slider.value;
-    number.dispatchEvent(new Event('change'));
-  };
+  slider.oninput=()=>view.scrub(Number(slider.value));
+  slider.onchange=slider.onpointerup=slider.onpointercancel=slider.onblur=view.endScrub;
   el('outline').addEventListener('click',e=>{
     if(compact()&&e.target.closest('.outline-link'))el('outline-close').click();
   });

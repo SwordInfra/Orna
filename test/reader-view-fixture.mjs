@@ -27,10 +27,11 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
     contains(){return false;}
     querySelectorAll(tag){return this.children.filter(child=>child.tag===tag);}
     getBoundingClientRect(){
-      if(this===scroll)return {top:0,bottom:scroll.clientHeight};
+      if(this===scroll)return {top:0,left:0,bottom:scroll.clientHeight};
       reads++;
       const height=parseFloat(this.style.height),top=16+(+this.dataset.page-1)*(height+14)-scroll.scrollTop;
-      return {top,bottom:top+height,height,left:0};
+      const width=parseFloat(this.style.width);
+      return {top,bottom:top+height,height,width,left:Math.max(0,(scroll.clientWidth-width)/2)-scroll.scrollLeft};
     }
     scrollIntoView(){
       const stride=parseFloat(this.style.height)+14;
@@ -39,7 +40,7 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
     }
   }
   const el=id=>{if(!nodes.has(id))nodes.set(id,new Node(id));return nodes.get(id);};
-  const scroll=Object.assign(el('scroller'),{clientHeight:viewport,clientWidth:1250,scrollTop:0});
+  const scroll=Object.assign(el('scroller'),{clientHeight:viewport,clientWidth:1250,scrollTop:0,scrollLeft:0});
   const globals={
     document:Object.assign(el('doc'),{getElementById:id=>id==='selection-toolbar'?null:el(id),documentElement:el('html'),createElement:tag=>new Node(tag),createDocumentFragment:()=>el('fragment')}),
     requestAnimationFrame:fn=>frames.push(fn),ResizeObserver:class{observe(){}disconnect(){}},
@@ -67,7 +68,7 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
     },cleanup(){},streamTextContent(){}
   })};
   const view=installReaderView({pdf,TextLayer:class{async render(){}cancel(){}},source:'file:///test.pdf',initialPage,
-    onPage:n=>{changes.push(n);onPage?.(n);},onError:e=>errors.push(e)});
+    onPage:(n,change)=>{changes.push(n);onPage?.(n,change);},onError:e=>errors.push(e)});
   t.after(()=>view.close());
   async function settle(){
     for(let i=0;frames.length;i++){
@@ -78,7 +79,7 @@ export async function readerViewFixture(t,{initialPage,onPage,count=100,width=60
     assert.deepEqual(errors,[]);
   }
   await view.ready;await settle();
-  return {el,settle,painted,changes,cancelled,draws,close:view.close,peak:()=>peak,
+  return {el,settle,painted,changes,cancelled,draws,close:view.close,scrub:view.scrub,endScrub:view.endScrub,peak:()=>peak,
     async jump(n){el('page-number').value=String(n);el('page-number').onchange();await settle();},
     async refresh(size=scroll.clientHeight){scroll.clientHeight=size;reads=0;scroll.events.scroll();await settle();return reads;}
   };

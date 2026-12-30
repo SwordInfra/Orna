@@ -203,6 +203,61 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
 
   const box=(page,n)=>page.locator('.pdf-page[data-page="'+n+'"][data-rendered=true]').boundingBox();
+  await t.test('phone returns through outline and page jumps to the exact reading position without leaving the book',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({tall:true})});
+    await page.setViewportSize({width:320,height:640});
+    await box(page,2);
+    const back=page.locator('#reading-back');
+    const button=await back.boundingBox();
+    assert.ok(button.x>=0&&button.width>=44&&button.height>=44);
+    assert.ok((await page.locator('#slider').boundingBox()).width>=44);
+    assert.ok(await back.isDisabled());
+    await page.tap('#previous');
+    await page.tap('#next');
+    await page.locator('#scroller').evaluate(node=>{node.scrollTop+=190;});
+    const before=await box(page,2);
+    assert.ok(await back.isDisabled());
+    await page.tap('#page-number');
+    await page.fill('#target-page','3');
+    await page.tap('#go-page');
+    await box(page,3);
+    await page.tap('#outline-toggle');
+    await page.tap('.outline-link');
+    assert.equal(await page.inputValue('#page-number'),'1');
+    await back.tap();
+    assert.equal(await page.inputValue('#page-number'),'3');
+    await back.tap();
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.ok(Math.abs((await box(page,2)).y-before.y)<2);
+    assert.ok(await back.isDisabled());
+    assert.deepEqual((await messages('page')).map(m=>m.page),[1,2,3,1,3,2]);
+    assert.deepEqual(await messages('close'),[]);
+    await page.tap('#back');
+    assert.equal((await messages('close'))[0].page,2);
+  });
+  await t.test('tablet slider records one return point per gesture, including after cancellation',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({extraPages:4})});
+    await page.setViewportSize({width:1194,height:834});
+    await box(page,2);
+    const drag=(numbers,end)=>page.locator('#slider').evaluate((slider,{numbers,end})=>{
+      for(const n of numbers){
+        slider.value=String(n);
+        slider.dispatchEvent(new Event('input'));
+      }
+      slider.dispatchEvent(new Event(end));
+    },{numbers,end});
+    await drag([3,2],'pointerup');
+    assert.ok(await page.isDisabled('#reading-back'));
+    await drag([3,4,5],'pointercancel');
+    await drag([6,7],'change');
+    assert.equal(await page.inputValue('#page-number'),'7');
+    for(const n of [5,2]){
+      await page.tap('#reading-back');
+      assert.equal(await page.inputValue('#slider'),String(n));
+      assert.equal((await messages('page')).at(-1).page,n);
+    }
+    assert.ok(await page.isDisabled('#reading-back'));
+  });
   await t.test('only a deliberate jump to the current chapter reports the same page',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({tall:true}),initial:1});
     await box(page,1);
@@ -267,16 +322,15 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       assert.deepEqual(await messages('page'),[]);
     });
   }
-  for(const [query,parts] of [['River',['River']],['End Delta',['End','Delta']],['nd Del',['nd','Del']]]){
+  for(const [query,parts,destination] of [['Start',['Start'],1],['River',['River'],2],['End Delta',['End','Delta'],6],['nd Del',['nd','Del'],6]]){
     await t.test('selecting '+query+' reveals the text near the bottom of a tall page',async t=>{
-      const {page,messages}=await open(t,{initial:1,pdf:fixture({tall:true,extraPages:query==='River'?0:3})});
-      await box(page,1);
+      const {page,messages}=await open(t,{initial:1,pdf:fixture({tall:true,extraPages:destination>3?3:0})});
+      const before=await box(page,1);
       await page.tap('#search-toggle');
       await page.fill('#search-input',query);
       await page.waitForSelector('#hits button');
       assert.deepEqual(await messages('page'),[]);
       await page.tap('#hits button');
-      const destination=query==='River'?2:6;
       await box(page,destination);
       await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
       const selected=await page.evaluate(()=>{
@@ -290,8 +344,16 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       });
       assert.deepEqual(selected,{text:parts,visible:true});
       assert.deepEqual(await messages('page'),[{type:'page',page:destination}]);
-      await page.tap('#search-toggle');
-      await page.tap('#search-clear');
+      if(destination!==1){
+        await page.tap('#search-toggle');
+        await page.tap('#search-clear');
+        assert.equal(await page.evaluate(()=>CSS.highlights.has('orna-search-current')),false);
+        await page.tap('#search-close');
+      }
+      await page.tap('#reading-back');
+      assert.equal(await page.inputValue('#page-number'),'1');
+      assert.equal((await messages('page')).at(-1).page,1);
+      assert.ok(Math.abs((await box(page,1)).y-before.y)<2);
       assert.equal(await page.evaluate(()=>CSS.highlights.has('orna-search-current')),false);
     });
   }

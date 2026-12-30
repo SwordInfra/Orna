@@ -334,7 +334,10 @@ globalThis.fetch=(url,options)=>{
   const savedProgress=()=>ctl("import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(r=>r.list()).then(x=>x.books.find(b=>b.url==="+JSON.stringify(url)+")?.progress)");
   const savedPage=async number=>(await savedProgress())?.page===number;
   const savedOperation=async()=>(await savedProgress())?.operationAt;
+  const backDisabled=()=>read("document.querySelector('#reading-back').disabled");
+  const returnToReading=()=>read("document.querySelector('#reading-back').click()");
   await wait(()=>savedPage(7),'explicit initial anchor saved without further page turn');
+  assert.equal(await backDisabled(),true,'opening and fitting the document leave no return position');
   const anchorTime=await savedOperation();
   assert.ok(Number.isSafeInteger(anchorTime)&&anchorTime>0);
   await read("document.querySelector('#outline-toggle').click()");
@@ -352,6 +355,8 @@ globalThis.fetch=(url,options)=>{
     document.querySelector('#scroller').getBoundingClientRect().top`);
   await read("document.querySelector('#scroller').scrollTop+="+(await chapterTop()+160));
   await wait(async()=>(await chapterTop()) < -100,'scrolled inside chapter seven');
+  const chapterOffset=await chapterTop();
+  assert.equal(await backDisabled(),true,'scrolling does not create a return position');
   assert.equal(await read("document.querySelector('#page-number').value"),'7');
   assert.equal(await savedOperation(),anchorTime,'opening the outline is passive');
   const targetBox=selector=>read('document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect().toJSON()');
@@ -362,6 +367,12 @@ globalThis.fetch=(url,options)=>{
     const saved=await savedProgress();
     return saved?.page===7&&saved.operationAt>anchorTime&&saved.operationAt>=clickStart;
   },'same-page outline click advances the saved operation time');
+  assert.equal(await backDisabled(),false);
+  await read("document.dispatchEvent(new PointerEvent('pointermove',{clientY:2,bubbles:true}))");
+  await wait(()=>read("document.querySelector('#toolbar').getBoundingClientRect().top>=0"),'return button in the toolbar');
+  await clickAt(target.targetId,await targetBox('#reading-back'));
+  await wait(async()=>Math.abs(await chapterTop()-chapterOffset)<2,'restore the original offset inside chapter seven');
+  assert.equal(await backDisabled(),true,'return consumes the position without pushing the destination');
 
   await read("document.querySelector('#outline-close').click()");
   assert.equal(await read("document.querySelector('#outline').hidden"),true);
@@ -383,6 +394,7 @@ globalThis.fetch=(url,options)=>{
   await read("document.querySelector('#next').click()");
   await wait(()=>read("document.querySelector('#page-number').value==='8' && !!document.querySelector('[data-page=\"8\"][data-rendered=\"true\"]')"),'next page');
   await wait(()=>savedPage(8),'tracked v2 progress');
+  assert.equal(await backDisabled(),true,'ordinary page turns do not fill the jump history');
   // At minimum zoom multiple destinations share a clamped scroll position.
   // Exercise real PDF.js canvas and text layers in both branded browsers.
   await read("for(let i=0;i<20;i++)document.querySelector('#zoom-out').click()");
@@ -408,6 +420,11 @@ globalThis.fetch=(url,options)=>{
   await wait(()=>savedPage(12),'last page persisted at minimum zoom');
   await jumpTo(11);
   await wait(()=>savedPage(11),'explicit page wins at the clamped end');
+  await returnToReading();
+  await wait(()=>savedPage(12),'return distinguishes explicit pages at the same scroll offset');
+  assert.equal(await read("document.querySelector('#page-number').value"),'12');
+  await jumpTo(11);
+  await wait(()=>savedPage(11),'page jump after returning');
   await read(`(()=>{
     const span=[...document.querySelectorAll('[data-page="11"] .textLayer span')].find(s=>s.textContent.trim());
     const range=document.createRange();range.selectNodeContents(span);
@@ -426,6 +443,16 @@ globalThis.fetch=(url,options)=>{
   await read("getSelection().removeAllRanges();for(let i=0;i<3;i++)document.querySelector('#fit').click()");
   await wait(()=>read(`document.querySelector('#fit').dataset.mode==='auto' &&
     !!document.querySelector('[data-page="11"][data-rendered="true"]')`),'return from overview to auto');
+  // A run of matches is one detour, even if the panel closes before returning.
+  await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page';document.querySelector('#search-panel').requestSubmit()");
+  await wait(()=>read("document.querySelector('#search-count').textContent==='1 / 12'"),'search across all pages');
+  await read("document.querySelector('#search-next').click()");
+  await wait(()=>savedPage(2),'second search result persisted');
+  await read("document.querySelector('#search-close').click()");
+  await returnToReading();
+  await wait(()=>savedPage(11),'one return restores the pre-search page and saved progress');
+  await returnToReading();
+  await wait(()=>savedPage(12),'the earlier page jump is still on the stack');
   await read("document.querySelector('#search-toggle').click();document.querySelector('#search-input').value='Orna Reader page 3';document.querySelector('#search-panel').requestSubmit()");
   await wait(()=>read("document.querySelector('#page-number').value==='3' && !!document.querySelector('[data-page=\"3\"][data-rendered=\"true\"]')"),'search navigation');
   assert.ok(await read("document.querySelectorAll('.pdf-page canvas').length<=3"));
@@ -602,6 +629,7 @@ globalThis.fetch=(url,options)=>{
   const reloaded=await renderedFrame(3,openedFrame.frame.targetId);
   read=reloaded.evaluate;
   assert.notEqual(await read('performance.timeOrigin'),beforeReload);
+  assert.equal(await backDisabled(),true,'the return stack stays local to the current view');
   await wait(()=>savedPage(3),'reload did not restore the old opening page');
   assert.equal(bookDownloads,beforeSourceRequests+1,'reload uses only the browser navigation for the source PDF');
   // Some browsers expose only a subset of the source response headers.

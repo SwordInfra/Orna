@@ -1,7 +1,7 @@
 import {t} from '../i18n.mjs';
 import {searchPattern,searchPage,scanDocument} from './search.mjs';
 
-export function installReaderSearch({document,pdf,scroller,signal,jump,active,onSearchHit,collapse}){
+export function installReaderSearch({document,pdf,scroller,signal,jump,active,onSearchHit,onSearchEnd,collapse}){
   const el=id=>document.getElementById('search-'+id);
   const input=el('input'),counter=el('count');
   const {CSS,Highlight}=document.defaultView??{};
@@ -13,7 +13,7 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
   // Only keep counts across the document. Live ranges belong to a rendered
   // TextLayer and must not outlive its text nodes after a zoom or eviction.
   const pages=new Map(),ranges=new Map();
-  let timer,request,query,pattern,total=0,index=-1,selected,pendingScroll=false;
+  let timer,request,query,pattern,total=0,index=-1,selected,pendingScroll=false,autoSelect=true;
   function getLayer(n){
     const state=active.get(n);
     return state?.done?state.layer:null;
@@ -84,6 +84,8 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
   }
   function reset(){
     clearTimeout(timer);request?.abort();request=query=pattern=null;
+    autoSelect=true;
+    if(!input.value.trim())onSearchEnd?.();
     pages.clear();ranges.clear();total=0;index=-1;selected=null;pendingScroll=false;
     all?.clear();current?.clear();
     if(all){registry.delete('orna-search');registry.delete('orna-search-current');}
@@ -121,7 +123,7 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
         if(onSearchHit){
           hits.forEach(({offset,length},i)=>onSearchHit(n,text,offset,length,excerptAction(signal,n,first+i)));
         }
-        if(!first&&!onSearchHit)select(n,0);
+        if(!first&&!onSearchHit&&autoSelect)select(n,0);
         else updateCount();
       }});
       if(signal.aborted)return;
@@ -149,5 +151,6 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     event.preventDefault();submit(event.shiftKey?-1:1);
   },{signal});
   signal.addEventListener('abort',clear,{once:true});
-  return {attach,detach,clear};
+  // A late first match or text layer must not undo a newer navigation.
+  return {attach,detach,clear,cancelNavigation(){pendingScroll=false;autoSelect=false;}};
 }

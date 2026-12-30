@@ -515,6 +515,7 @@ export const EN = Object.freeze({
   "待读": "Unread",
   "阅读中": "Reading",
   "已读": "Finished",
+  "返回上一阅读位置": "Back to previous reading position",
   "上一页": "Previous",
   "下一页": "Next",
   "修改标题": "Edit title",

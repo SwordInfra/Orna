@@ -57,7 +57,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   let pinnedPage=null,wanted=new Set();
   const palettePanel=el('palette-panel');
   const toolbar=installToolbarOverlay(document,controller.signal);
-  const search=installReaderSearch({document,pdf,scroller,signal:controller.signal,jump,active,onSearchHit,
+  const back=el('reading-back'),positions=[];
+  let series=null;
+  back.disabled=true;
+  const search=installReaderSearch({document,pdf,scroller,signal:controller.signal,jump:n=>jump(n,'search'),active,onSearchHit,
+    onSearchEnd(){if(series==='search')series=null;},
     collapse:()=>toggle('search-panel','search-toggle',false,{keepSearch:true})});
   function toggle(id,button,open,{keepSearch=false}={}){
     if(id==='search-panel'&&!open&&!keepSearch)search.clear();
@@ -98,11 +102,70 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     // Initial restoration and layout updates leave fromJump false.
     if(changed||fromJump){observeInitial=false;onPage(number,{fromJump});}
   }
-  function jump(number,{restore=false}={}){
-    if(!Number.isSafeInteger(number)||number<1||number>slots.length)return;
-    slots[number-1].node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
+  // Page-relative coordinates survive zoom, rotation, and lazy measurement
+  // of preceding pages. Preserve the horizontal center for panned pages.
+  function position(){
+    const rect=slots[current-1].node.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+    const inset=rect.top-view.top,space=scroller.clientHeight-rect.height;
+    // Several whole pages can be visible. Preserve the placement within
+    // the spare space, which may disappear after zooming in.
+    return {page:current,x:(view.left+scroller.clientWidth/2-rect.left)/rect.width,
+      y:-inset/rect.height,space,placement:inset>=0&&inset<=space+1?Math.min(1,inset/Math.max(1,space)):null};
+  }
+  function displacement(node,point){
+    const rect=node.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+    const space=scroller.clientHeight-rect.height;
+    let offset=point.y*rect.height;
+    if(point.placement!==null)offset=-point.placement*Math.max(0,space);
+    // Shrinking a tall page can put the following page under the viewport
+    // center. Keep the saved text visible without changing the active page.
+    else if(space!==point.space)offset=Math.max(0,Math.min(offset,-space));
+    return {dy:rect.top-view.top+offset,dx:rect.left-view.left+point.x*rect.width-scroller.clientWidth/2};
+  }
+  function jump(number,kind='destination',point){
+    if(closed||!Number.isSafeInteger(number)||number<1||number>slots.length)return;
+    const node=slots[number-1].node;
+    const group=kind==='search'||kind==='scrub'?kind:null;
+    // One return point per search or slider gesture, even across many pages.
+    const remember=kind==='destination'||(group&&group!==series);
+    const origin=remember?position():null;
+    const top=scroller.scrollTop,left=scroller.scrollLeft;
+    if(kind!=='search')search.cancelNavigation();
+    if(point){
+      const {dx,dy}=displacement(node,point);
+      scroller.scrollTop+=dy;
+      scroller.scrollLeft+=dx;
+    }else node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
+    const moved=number!==current||Math.abs(top-scroller.scrollTop)>1||Math.abs(left-scroller.scrollLeft)>1;
+    // A same-page search can still scroll when its text layer arrives.
+    series=group;
+    if(origin&&!moved&&kind==='scrub')series=null;
+    if(origin&&(moved||kind==='search')){
+      positions.push(origin);
+      if(positions.length>50)positions.shift();
+      back.disabled=false;
+    }
     pinnedPage=number;
-    setCurrent(number,{fromJump:!restore});el('page-number').value=String(number);schedule();
+    setCurrent(number,{fromJump:kind!=='initial'});el('page-number').value=String(number);schedule();
+  }
+  back.onclick=()=>{
+    const point=positions.pop();
+    if(!point||closed)return;
+    back.disabled=!positions.length;
+    toggle('search-panel','search-toggle',false);
+    jump(point.page,'back',point);
+  };
+  function scrub(number){jump(number,'scrub');}
+  function endScrub(){
+    if(series!=='scrub')return;
+    series=null;
+    const origin=positions.at(-1);
+    if(origin?.page!==current)return;
+    const {dx,dy}=displacement(slots[current-1].node,origin);
+    if(Math.abs(dx)<=1&&Math.abs(dy)<=1){
+      positions.pop();
+      back.disabled=!positions.length;
+    }
   }
   function discard(number){
     const state=active.get(number);if(!state)return;
@@ -335,7 +398,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     reference=slots[current-1]??reference;
     updateMode();fitViewport(true);
   }
-  el('previous').onclick=()=>jump(current-1);el('next').onclick=()=>jump(current+1);
+  el('previous').onclick=()=>jump(current-1,'turn');el('next').onclick=()=>jump(current+1,'turn');
   el('page-number').onchange=()=>{jump(Number(el('page-number').value));el('page-number').value=String(current);};
   el('page-number').onkeydown=event=>{if(event.key==='Enter'){el('page-number').blur();}};
   el('zoom-out').onclick=()=>zoom(1/1.15);el('zoom-in').onclick=()=>zoom(1.15);
@@ -381,7 +444,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     for(let n=1;n<=pdf.numPages;n++)fragment.append((slots[n-1]??=createSlot(n)).node);
     pages.append(fragment);el('total').textContent='/ '+pdf.numPages;
     for(const id of ['page-number','zoom-in','zoom-out','fit','search-toggle'])el(id).disabled=false;
-    jump(current,{restore:true});
+    jump(current,'initial');
     observer=new ResizeObserver(()=>{if(mode!=='manual')fitViewport();else schedule();});observer.observe(scroller);stopResolution=watchReaderResolution({changed:resolutionChanged});
     resolutionChanged(globalThis.devicePixelRatio||1);
     void update();
@@ -392,5 +455,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function loadOutline(){
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   }
-  return {ready,attachHighlights,setTargetLanguage,zoom,fitWidth:()=>changeFit('width'),close(){closed=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();for(const n of [...active.keys()])discard(n);pages.replaceChildren();}};
+  return {ready,attachHighlights,setTargetLanguage,zoom,scrub,endScrub,fitWidth:()=>changeFit('width'),close(){
+    closed=true;positions.length=0;back.disabled=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();
+    for(const n of [...active.keys()])discard(n);
+    pages.replaceChildren();
+  }};
 }
