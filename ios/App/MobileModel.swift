@@ -121,6 +121,9 @@ final class MobileModel: ObservableObject {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    // The unsigned UI test runner has no usable Keychain. Represent a fresh
+    // install explicitly without altering live session recovery or the vault.
+    private let testingAccount = ProcessInfo.processInfo.arguments.contains("-testAccount")
     // A local UI test shelf. No session, credentials, network or saved library.
     private let testingShelf = ProcessInfo.processInfo.arguments.contains {
         $0 == "-testShelf" || $0 == "-testEmptyShelf"
@@ -131,6 +134,11 @@ final class MobileModel: ObservableObject {
         guard !started else { return }
         started = true
         #if DEBUG && targetEnvironment(simulator)
+        if testingAccount {
+            admissionMode = .waitlist
+            starting = false
+            return
+        }
         if testingShelf {
             user = AccountUser(id: "sample", name: "Orna", email: "test@example.invalid")
             func sample(_ key: String, _ title: String, _ page: Int?, _ age: Int, category: String? = nil) -> Book {
@@ -206,10 +214,7 @@ final class MobileModel: ObservableObject {
     func loadAdmission() async {
         guard user == nil, !hasSavedSession else { return }
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-testAccount") {
-            admissionMode = .waitlist
-            return
-        }
+        if testingAccount { return }
         #endif
         let generation = epoch
         guard let mode = try? await service.admissionMode(), generation == epoch, user == nil else { return }
