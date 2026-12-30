@@ -21,7 +21,7 @@ extension ModelTests {
         check(model.accountStep == .apply && model.errorMessage != nil, "failed challenge stays on form")
         fixture.registrationError = nil
         await model.apply(email: address, proof: "test")
-        check(model.accountStep == .submitted && model.accountEmail == address, "application without login")
+        check(model.accountStep == .submitted(existingAccount: false) && model.accountEmail == address, "application without login")
         model.showAccount(.register)
         await model.register(name: "Demo", email: address, password: "test fixture", proof: "test")
         check(model.accountStep == .verify && fixture.actions.isEmpty && Vault.saved == nil, "signup waits for verification")
@@ -49,6 +49,9 @@ extension ModelTests {
         await model.loadAdmission()
         model.showAccount(.apply)
         check(model.accountStep == .register, "open admission skips applications")
+        fixture.registrationError = "registration_unavailable"
+        await model.register(name: "Demo", email: address, password: "test fixture", proof: "test")
+        check(model.accountStep == .register && model.accountEmail.isEmpty && model.errorMessage != nil, "sign-up failure cannot offer resend")
         fixture.registrationError = "email_unavailable"
         await model.register(name: "Demo", email: address, password: "test fixture", proof: "test")
         check(model.accountStep == .verify && model.errorMessage != nil, "an interrupted verification email can be resent")
@@ -66,7 +69,22 @@ extension ModelTests {
         check(model.accountStep == .activate, "existing verified account must explicitly activate")
         fixture.loginError = "orna_invitation_pending"
         await model.activateOrna()
-        check(model.accountStep == .submitted && model.user == nil, "awaiting invitation never opens a shelf")
+        check(model.accountStep == .submitted(existingAccount: true) && model.user == nil, "awaiting invitation never opens a shelf")
+        fixture.registrationError = nil
+        for email in [address, "other@example.test"] {
+            model.showAccount(.login)
+            fixture.loginError = "orna_activation_required"
+            await model.signIn(email: address, password: "test fixture")
+            if email == address {
+                fixture.loginError = "orna_invitation_required"
+                await model.activateOrna()
+            } else {
+                model.showAccount(.apply)
+            }
+            check(model.accountStep == .apply && model.accountEmail == address, "apply with the verified address")
+            await model.apply(email: email, proof: "test")
+            check(model.accountStep == .submitted(existingAccount: email == address), "only the verified applicant should skip registration")
+        }
         for denial in ["orna_invitation_expired", "orna_invitation_revoked"] {
             model.showAccount(.login)
             fixture.loginError = "orna_activation_required"

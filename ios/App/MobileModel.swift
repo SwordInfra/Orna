@@ -34,7 +34,7 @@ private extension MobileService {
 }
 
 enum AccountStep: Equatable {
-    case login, apply, submitted, register, verify, activate, sync(SyncOffer)
+    case login, apply, submitted(existingAccount: Bool), register, verify, activate, sync(SyncOffer)
 }
 
 @MainActor
@@ -219,7 +219,9 @@ final class MobileModel: ObservableObject {
         let generation = epoch
         guard let mode = try? await service.admissionMode(), generation == epoch, user == nil else { return }
         admissionMode = mode
-        if mode == .open, accountStep == .apply, !busy { showAccount(.register) }
+        if mode == .open, accountStep == .apply, !busy {
+            showAccount(accountEmail.isEmpty ? .register : .login)
+        }
     }
 
     private func clearAccount() {
@@ -235,10 +237,17 @@ final class MobileModel: ObservableObject {
         guard !busy, user == nil else { return }
         // Only a real service reply may present the remaining steps.
         guard step == .login || (!hasSavedSession && (step == .apply || step == .register)) else { return }
+        // Carry only the verified address into the application, never its password.
+        let applicant = step == .apply && accountStep == .activate ? accountEmail : ""
         clearAccount()
         accessDenied = false
         errorMessage = nil
-        accountStep = step == .apply && admissionMode == .open ? .register : step
+        if step == .apply && admissionMode == .open {
+            accountStep = applicant.isEmpty ? .register : .login
+        } else {
+            accountEmail = applicant
+            accountStep = step
+        }
     }
 
     private func rememberAccount(_ email: String, _ password: String, for step: AccountStep) {
@@ -286,8 +295,9 @@ final class MobileModel: ObservableObject {
         await accountRequest({
             try await service.apply(email: email, proof: proof)
         }, success: {
+            let existing = !accountEmail.isEmpty && accountEmail.caseInsensitiveCompare(email) == .orderedSame
             accountEmail = email
-            accountStep = .submitted
+            accountStep = .submitted(existingAccount: existing)
         })
     }
 
@@ -402,7 +412,7 @@ final class MobileModel: ObservableObject {
                 case "orna_invitation_required", "orna_invitation_pending":
                     clearAccount()
                     accountEmail = email
-                    accountStep = issue.error == "orna_invitation_pending" ? .submitted : .apply
+                    accountStep = issue.error == "orna_invitation_pending" ? .submitted(existingAccount: true) : .apply
                 case "orna_invitation_expired", "orna_invitation_revoked",
                      "invalid_credentials", "cloud_sync_not_entitled", "device_limit_reached",
                      "sync_mode_confirmation_required", "reading_reset_required", "clear_in_progress":

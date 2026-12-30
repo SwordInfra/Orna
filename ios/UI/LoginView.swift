@@ -25,7 +25,7 @@ struct LoginView: View {
                 switch model.accountStep {
                 case .login: login
                 case .apply: application
-                case .submitted: submitted
+                case .submitted(let existing): submitted(existingAccount: existing)
                 case .register: registration
                 case .verify: verification
                 case .activate: activation
@@ -77,16 +77,15 @@ struct LoginView: View {
         heading("申请体验 Orna", "Orna 目前采用邀请制。请留下常用邮箱，邀请将通过邮件发送。")
         fields
         verificationButton
-        link("已收到邀请", "register", to: .register)
+        if model.accountEmail.isEmpty { link("已收到邀请", "register", to: .register) }
         link("返回登录", "login", to: .login)
     }
 
-    @ViewBuilder private var submitted: some View {
-        // Activation can also land here for an existing account waiting for approval.
-        heading("申请已提交", model.errorMessage ?? "获得邀请后，请使用收到邀请的邮箱创建账号。")
+    @ViewBuilder private func submitted(existingAccount: Bool) -> some View {
+        heading("申请已提交", existingAccount ? "收到邀请后，请用此邮箱登录并激活 Orna。" : "收到邀请后，请用此邮箱注册或登录。")
         detail("checkmark.circle.fill", model.accountEmail)
         primary("返回登录") { model.showAccount(.login) }
-        if model.errorMessage == nil { link("我已收到邀请", "register", to: .register) }
+        if !existingAccount { link("已收到邀请？创建账号", "register", to: .register) }
     }
 
     @ViewBuilder private var registration: some View {
