@@ -237,7 +237,11 @@ final class MobileModel: ObservableObject {
     }
 
     private func rememberAccount(_ email: String, _ password: String, for step: AccountStep) {
-        accountExpiry?.cancel()
+        // Retrying verification must not extend the pending credential's lifetime.
+        if accountDeadline != nil {
+            accountStep = step
+            return
+        }
         accountEmail = email
         accountPassword = password
         accountStep = step
@@ -304,8 +308,13 @@ final class MobileModel: ObservableObject {
         await continueAccount(.enableSync(offer))
     }
 
+    private var pendingAccountValid: Bool {
+        guard let deadline = accountDeadline else { return false }
+        return clock() < deadline
+    }
+
     private func continueAccount(_ action: AccessAction) async {
-        guard let password = accountPassword, let deadline = accountDeadline, clock() < deadline else {
+        guard let password = accountPassword, pendingAccountValid else {
             expireAccount()
             return
         }
@@ -329,6 +338,12 @@ final class MobileModel: ObservableObject {
             let platform = UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
             let credential = try await client.login(email: email, password: password, platform: platform, action: action)
             guard generation == epoch else {
+                await client.revoke(credential.refreshToken)
+                return
+            }
+            if action != .login && !pendingAccountValid {
+                busy = false
+                expireAccount()
                 await client.revoke(credential.refreshToken)
                 return
             }
@@ -361,6 +376,10 @@ final class MobileModel: ObservableObject {
             guard generation == epoch else { return }
             busy = false
             let issue = error as? ServiceError
+            if action != .login && !pendingAccountValid {
+                expireAccount()
+                return
+            }
             if interrupted == nil, let issue {
                 switch issue.error {
                 case "email_not_verified":
@@ -375,11 +394,12 @@ final class MobileModel: ObservableObject {
                         rememberAccount(email, password, for: .sync(offer))
                         return
                     }
-                case "orna_invitation_required", "orna_invitation_pending", "orna_invitation_expired":
+                case "orna_invitation_required", "orna_invitation_pending":
                     clearAccount()
                     accountEmail = email
                     accountStep = issue.error == "orna_invitation_pending" ? .submitted : .apply
-                case "invalid_credentials", "cloud_sync_not_entitled", "device_limit_reached",
+                case "orna_invitation_expired", "orna_invitation_revoked",
+                     "invalid_credentials", "cloud_sync_not_entitled", "device_limit_reached",
                      "sync_mode_confirmation_required", "reading_reset_required", "clear_in_progress":
                     clearAccount()
                 default: break

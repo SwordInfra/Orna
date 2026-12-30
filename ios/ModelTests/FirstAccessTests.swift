@@ -52,7 +52,10 @@ extension ModelTests {
         fixture.registrationError = "email_unavailable"
         await model.register(name: "Demo", email: address, password: "test fixture", proof: "test")
         check(model.accountStep == .verify && model.errorMessage != nil, "an interrupted verification email can be resent")
-        now.addTimeInterval(601)
+        now.addTimeInterval(590)
+        fixture.loginError = "email_not_verified"
+        await model.activateOrna()
+        now.addTimeInterval(11)
         let count = fixture.actions.count
         await model.activateOrna()
         check(fixture.actions.count == count && model.accountStep == .login && model.accountEmail.isEmpty, "expired continuation cannot submit")
@@ -64,6 +67,15 @@ extension ModelTests {
         fixture.loginError = "orna_invitation_pending"
         await model.activateOrna()
         check(model.accountStep == .submitted && model.user == nil, "awaiting invitation never opens a shelf")
+        for denial in ["orna_invitation_expired", "orna_invitation_revoked"] {
+            model.showAccount(.login)
+            fixture.loginError = "orna_activation_required"
+            await model.signIn(email: address, password: "test fixture")
+            fixture.loginError = denial
+            await model.activateOrna()
+            check(model.accountStep == .login && model.accountEmail.isEmpty, "expired and revoked invitations cannot be re-queued")
+            check(model.errorMessage == ServiceError(denial).message, "explain the next step to the account owner")
+        }
         model.showAccount(.apply)
         fixture.registrationError = nil
         fixture.onApplication = { await model.signOut() }

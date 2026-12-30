@@ -98,8 +98,8 @@ struct LoginView: View {
     }
 
     @ViewBuilder private var verification: some View {
-        heading(resent ? "验证邮件已发送" : "请验证邮箱",
-                resent ? "请查看收件箱或垃圾邮件。" : "打开邮件中的验证链接，完成后返回 Orna 激活账号。")
+        heading(resent ? "已请求发送验证邮件" : "请验证邮箱",
+                resent ? "请查看收件箱或垃圾邮件。邮箱已验证的用户可直接登录。" : "打开邮件中的验证链接，完成后返回 Orna 激活账号。")
         detail("envelope", model.accountEmail)
         error
         primary("已验证，激活 Orna") {
@@ -116,7 +116,7 @@ struct LoginView: View {
             .buttonStyle(AccountLinkStyle())
             .accessibilityIdentifier("account.resend")
         }
-        link("返回登录", "login", to: .login)
+        link("已有账号，去登录", "login", to: .login)
     }
 
     @ViewBuilder private var activation: some View {
