@@ -60,6 +60,28 @@ class Gate(unittest.TestCase):
 
 
 class Signing(unittest.TestCase):
+    def test_only_products_are_signed(self):
+        targets = {"Orna": {}, "OrnaNativeTests": {"type": "bundle.unit-test"}}
+        actions = {"Orna": "all", "OrnaNativeTests": ["test"]}
+        project = {"targets": targets, "schemes": {"Orna": {"build": {"targets": actions}}}}
+        self.assertEqual(signing.signing_targets(project), {"Orna": signing.APP})
+        targets["OrnaShare"] = {}
+        targets["Orna"]["dependencies"] = [{"target": "OrnaShare", "embed": True}]
+        products = {"Orna": signing.APP, "OrnaShare": signing.SHARE}
+        self.assertEqual(signing.signing_targets(project), products)
+        targets["OrnaUITests"] = {"type": "bundle.ui-testing"}
+        actions["OrnaUITests"] = ["test"]
+        self.assertEqual(signing.signing_targets(project), products)
+        for obj, key, value in (
+            (targets, "UnknownTests", {"type": "bundle.ui-testing"}),
+            (targets["OrnaUITests"], "type", "application"),
+            (actions, "OrnaUITests", ["test", "archive"]),
+            (targets["Orna"], "dependencies", [{"target": "OrnaUITests"}]),
+            (targets["OrnaShare"], "dependencies", [{"target": "OrnaNativeTests"}]),
+        ):
+            with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                signing.signing_targets(project)
+
     def test_environment_not_configured(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "Missing IOS_"):
             signing.distribute()
