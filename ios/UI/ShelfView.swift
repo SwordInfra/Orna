@@ -72,6 +72,8 @@ struct ShelfView: View {
     @State private var searching = false
     @State private var collection: ShelfCollection?
     @State private var status: ReadingStatus?
+    @State private var showingActivity = false
+    @State private var activityPeriod = Calendar.Component.month
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -101,6 +103,25 @@ struct ShelfView: View {
     }
 
     var body: some View {
+        NavigationStack {
+            shelf
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showingActivity) {
+                    ReadingFootprintPage(model: model, period: $activityPeriod)
+                        .refreshable { await refreshIfIdle() }
+                }
+        }
+        .tint(OrnaStyle.purple)
+    }
+
+    private func openActivity() {
+        guard !privacyLocked, model.openingID == nil else { return }
+        pendingSelection = nil
+        searchFocused = false
+        showingActivity = true
+    }
+
+    private var shelf: some View {
         GeometryReader { proxy in
             let width = min(proxy.size.width, 1440)
             let wide = width > 700
@@ -110,11 +131,13 @@ struct ShelfView: View {
                     header(wide: wide, width: width)
                     if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
                         ReadingHome(model: model, width: width, height: proxy.size.height,
-                                    pendingID: pendingSelection?.id, select: select, browse: browse)
+                                    pendingID: pendingSelection?.id, select: select, browse: browse,
+                                    activityPeriod: $activityPeriod, openActivity: openActivity)
                     } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
                         emptyState
                         if let activity = model.readingActivity, model.user != nil {
-                            ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize)
+                            ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize,
+                                             period: $activityPeriod, openDetails: openActivity)
                         }
                     } else {
                         fullShelf(width: width, wide: wide, grid: grid)
@@ -133,7 +156,6 @@ struct ShelfView: View {
             }
         }
         .foregroundStyle(OrnaStyle.text)
-        .tint(OrnaStyle.purple)
         .background(OrnaStyle.background.ignoresSafeArea())
         .buttonStyle(.plain)
         .safeAreaInset(edge: .bottom) {

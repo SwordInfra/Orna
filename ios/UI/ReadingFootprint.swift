@@ -4,10 +4,8 @@ import Charts
 struct ReadingFootprint: View {
     let activity: ReadingActivity?
     let wide: Bool
-    @State private var period = Calendar.Component.month
-    @State private var expanded = false
-    @State private var selectedDate = Date()
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Binding var period: Calendar.Component
+    let openDetails: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -15,13 +13,52 @@ struct ReadingFootprint: View {
                 Text("阅读足迹").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if activity != nil {
-                    Button { expanded.toggle() } label: {
-                        HomeLink(title: expanded ? "收起" : "查看详情", expanded: expanded)
+                    Button(action: openDetails) {
+                        HomeLink(title: "查看")
                     }
                     .accessibilityIdentifier("activity.details")
                 }
             }
             .frame(minHeight: 44)
+            ActivityCard(activity: activity, wide: wide, period: $period, detailed: false)
+        }
+    }
+}
+
+@MainActor
+struct ReadingFootprintPage: View {
+    @ObservedObject var model: MobileModel
+    @Binding var period: Calendar.Component
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width > 700 && proxy.size.height >= 470 && !typeSize.isAccessibilitySize
+            ScrollView {
+                ActivityCard(activity: model.readingActivity, wide: wide, period: $period, detailed: true)
+                    .padding(wide ? 32 : 18)
+                    .frame(maxWidth: 1100)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .foregroundStyle(OrnaStyle.text)
+        .background(OrnaStyle.background.ignoresSafeArea())
+        .navigationTitle("阅读足迹")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
+private struct ActivityCard: View {
+    let activity: ReadingActivity?
+    let wide: Bool
+    @Binding var period: Calendar.Component
+    let detailed: Bool
+    @State private var selectedDate = Date()
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
             if let activity {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     card(activity, today: context.date)
@@ -47,10 +84,10 @@ struct ReadingFootprint: View {
                     YearCalendar(activity: activity, today: today)
                 }
             }
-            if !wide || expanded {
+            if !wide || detailed {
                 MonthTrend(activity: activity, today: today)
             }
-            if expanded {
+            if detailed {
                 if !wide {
                     let year = ReadingActivity.calendar.component(.year, from: today)
                     Text("\(String(year)) 年阅读日历").font(.headline).accessibilityAddTraits(.isHeader)
@@ -105,6 +142,7 @@ struct ReadingFootprint: View {
             DatePicker("阅读日期", selection: $selectedDate, in: start...today, displayedComponents: .date)
                 .environment(\.calendar, calendar)
             Text("当日阅读 \(duration(activity.seconds(on: date)))").font(.headline.monospacedDigit())
+                .accessibilityIdentifier("activity.day")
             Text("日均时长按有阅读记录的天数计算。颜色越深，阅读时间越长。")
                 .font(.caption).foregroundStyle(OrnaStyle.muted)
         }
