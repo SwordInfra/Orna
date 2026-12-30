@@ -22,7 +22,7 @@ import { validateCategoryName, assertCategoryUnique, renameCategory, deleteCateg
 import { updateReadingStatus, promoteReadingStatus, READING_THRESHOLD_SECONDS } from './reading-status.mjs';
 import {stampRecordFields,stampRecordChanges,stampCategoryName} from './cloud-library.mjs';
 import {
-  normalizePdfUrl, describeRecordUrl, deriveRecordTitle, recordKind, createEnrolledBook, renameRecord
+  normalizePdfUrl, describeRecordUrl, recordKind, createEnrolledBook, renameRecord
 } from './core.mjs';
 import { COVER_RENDERER_VERSION, shouldRecoverCover, missingCoverPageCount, cloudCoverPresentation } from './cover-state.mjs';
 import {createCoverWatchdog} from './cover-transfer.mjs';
@@ -469,7 +469,7 @@ async function currentEnrollment(message,invalid){
     const current=await chrome.tabs.get(tab.id);
     if(mimeRecordUrl(current,target.url)!==target.url)throw new Error('页面已变化，请刷新后重试。');
   }
-  return {tab,input:{...target,title:deriveRecordTitle(tab,target)}};
+  return {tab,input:{...target,tab,title:message.title}};
 }
 function readerContext(tabId){
   return Promise.all([scopedReaderAllowed(chrome.storage.local),chrome.tabs.get(tabId)]);

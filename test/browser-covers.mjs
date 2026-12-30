@@ -816,11 +816,25 @@ try {
   assert.equal(await addPopup.locator('#current-source').innerText(),new URL(origin).hostname);
   assert.match(await addPopup.locator('#current-file').evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/activity-landscape\.webp/);
   assert.equal(await addPopup.locator('#add-current').textContent(),'添加到书架');
+  const currentTitle=addPopup.locator('#current-title-input');
+  await addPopup.locator('#current-title').click();
+  assert.equal(await currentTitle.inputValue(),'Plain Article');
+  await currentTitle.fill('Canceled');
+  await currentTitle.press('Escape');
+  assert.equal(await addPopup.locator('#current-title').textContent(),'Plain Article');
+  await addPopup.locator('#edit-current-title').click();
+  await currentTitle.fill('  My article  ');
+  await currentTitle.press('Enter');
+  assert.equal(await addPopup.locator('#current-title').textContent(),'My article');
+  assert.equal(await addPopup.locator('#add-current').isEnabled(),true);
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#current-file').isVisible(),false);
   await addPopup.locator('#online-url').fill(origin + '/suffixless-pdf');
+  const linkTitle=addPopup.locator('#link-title');
+  await linkTitle.fill('My other link');
   assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-mode-toggle').click();
+  assert.equal(await addPopup.locator('#current-title').textContent(),'My article');
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list()).then(s=>s.books.some(b=>b.url===url && b.kind==='web')),origin+'/plain-current');
   await addPopup.locator('#add-current:disabled').filter({hasText:'已添加到书架'}).waitFor();
@@ -831,10 +845,12 @@ try {
   await waitForAsync(addPopup,async ({url,shelfId})=>{
     const {books}=await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list());
     const matches=books.filter(b=>b.url===url);
-    return matches.length===1&&matches[0].shelfId===shelfId;
+    return matches.length===1&&matches[0].shelfId===shelfId&&matches[0].title==='My article';
   },{url:origin+'/plain-current',shelfId:category.category.id});
+  assert.equal(await addPopup.locator('#edit-current-title').isDisabled(),true);
   await addPopup.locator('#add-mode-toggle').click();
   assert.equal(await addPopup.locator('#online-url').inputValue(),origin+'/suffixless-pdf');
+  assert.equal(await linkTitle.inputValue(),'My other link');
   assert.equal(await addPopup.locator('#link-kind').count(),0);
   await addPopup.locator('#add-category-picker .category-trigger').click();
   await addPopup.locator('#add-category-picker .category-footer-action[data-option-id="__new_category__"]').click();
@@ -846,10 +862,11 @@ try {
     return {added:books.some(b=>b.url===url),created:shelves.some(c=>c.name==='Compact popup test')};
   },origin+'/suffixless-pdf');
   assert.deepEqual(pending,{added:false,created:false});
+  assert.equal(await linkTitle.inputValue(),'My other link');
   await addPopup.locator('#add-current').click();
   await waitForAsync(addPopup, url=>import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list(['shelves'])).then(s=>{
     const cat=s.shelves.find(c=>c.name==='Compact popup test');
-    return cat && s.books.some(b=>b.url===url && b.kind==='web' && b.shelfId===cat.id);
+    return cat && s.books.some(b=>b.url===url && b.kind==='web' && b.shelfId===cat.id && b.title==='My other link');
   }),origin+'/suffixless-pdf');
   await addPopup.locator('#add-current:disabled').filter({hasText:'已添加到书架'}).waitFor();
   await addPopup.locator('#add-mode-toggle').click();
@@ -882,6 +899,11 @@ try {
   await linkInput.fill('invalid');
   assert.equal(await linkSubmit.isDisabled(),true);
   await linkInput.fill(origin+'/full-link.PDF?token=1');
+  await linkPopup.locator('#link-title').fill('Discard when changing URL');
+  await linkInput.fill(origin+'/plain-replacement');
+  assert.equal(await linkPopup.locator('#link-title').inputValue(),new URL(origin).hostname+'/plain-replacement');
+  await linkInput.fill(origin+'/full-link.PDF?token=1');
+  await linkPopup.locator('#link-title').fill('  ');
   await linkSubmit.click();
   await linkSubmit.filter({hasText:'已添加'}).waitFor();
   assert.equal(await linkSubmit.isDisabled(),true);
@@ -920,10 +942,13 @@ try {
   await localPopup.bringToFront();
   await localPopup.locator('#add-category-picker .category-trigger').click();
   await localPopup.locator('#add-category-picker [data-option-id="reading"]').click();
+  await localPopup.locator('#edit-current-title').click();
+  await localPopup.locator('#current-title-input').fill('本地阅读 · 第一册');
   await localPopup.locator('#add-current').click();
   const browsed=await waitForAsync(page,async url=>(await import(chrome.runtime.getURL('src/_test-library-access.mjs')).then(m=>m.records()).then(store=>store.list())).books.find(b=>b.url===url),browseUrl);
   assert.equal(browsed.kind,'pdf');
   assert.equal(browsed.type,'local');
+  assert.equal(browsed.title,'本地阅读 · 第一册');
   await waitReady(browsed.id);
   await verifyCover(browsed.id);
   await localPopup.close();

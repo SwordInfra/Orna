@@ -42,6 +42,19 @@ test('the chosen mode alone determines enrollment and new category is atomic',()
   assert.throws(()=>buildAddAction({target,mode:'link',category:NEW_CATEGORY,name:'  '}));
 });
 
+test('custom titles stay separate from the new category and empty titles defer to the source',()=>{
+  const tab={id:7,url:'https://example.org/report.pdf'};
+  for(const mode of ['current','link']){
+    const target=resolveAddTarget({mode,tab,url:tab.url});
+    const options={target,mode,tabId:tab.id,category:NEW_CATEGORY,name:'Papers'};
+    const {params}=buildAddAction({...options,title:'  Thesis  '});
+    assert.equal(params.title,'Thesis');
+    assert.equal(params.name,'Papers');
+    assert.deepEqual(buildAddAction({...options,title:'  '}),buildAddAction(options));
+    assert.equal(buildAddAction({...options,category:'reading',title:'Title'}).params.title,'Title');
+  }
+});
+
 test('link mode cannot be clicked before the popup has registered its handlers',async()=>{
   const {readFile}=await import('node:fs/promises');
   const html=await readFile('src/popup.html','utf8');
