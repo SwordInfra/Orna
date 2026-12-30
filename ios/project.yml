@@ -31,8 +31,8 @@ targets:
         # Xcode uses Swift 5 language mode for Swift 5.9 sources.
         SWIFT_VERSION: "5.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "1.0.4"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.0.5"
+        CURRENT_PROJECT_VERSION: "6"
     info:
       path: Generated/Info.plist
       properties:
@@ -71,8 +71,8 @@ targets:
         SUPPORTS_MACCATALYST: NO
         SWIFT_VERSION: "5.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_EXTENSION"
-        MARKETING_VERSION: "1.0.4"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.0.5"
+        CURRENT_PROJECT_VERSION: "6"
     info:
       path: Generated/Share-Info.plist
       properties:
