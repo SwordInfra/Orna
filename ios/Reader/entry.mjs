@@ -1,5 +1,6 @@
 import {phoneFit} from './content-fit.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
+import {readerTranslation} from './translation.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {openReaderDocument} from '../../src/reader/document.mjs';
 import {installReaderView,READER_MAX_PAGES} from '../../src/reader/view.mjs';
@@ -221,6 +222,7 @@ async function open(){
   const cover=()=>coverTask??=renderCover(pdf);
   el('outline-toggle').addEventListener('click',cover,{once:true});
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
+    ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){

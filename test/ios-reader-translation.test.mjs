@@ -7,6 +7,35 @@ import {readerTranslation} from '../ios/Reader/translation.mjs';
 import {getLocale,resolveLanguage,setLocale} from '../src/i18n.mjs';
 import {installSelectionUI} from '../src/reader/selection-ui.mjs';
 
+// JSDOM cannot generate a trusted user click. Inject only the capture
+// listener's event while retaining the real selection and panel lifecycle.
+function setup({document,...options}){
+  let capture;
+  const bridge=readerTranslation({...options,document:{
+    defaultView:document?.defaultView,
+    getElementById:id=>document?.getElementById(id),
+    addEventListener(type,handler){assert.equal(type,'click');capture=handler;},
+  }});
+  const tap=(id='selection-translate',isTrusted=true,eventPhase=2)=>
+    capture({isTrusted,eventPhase,target:{closest:()=>({id})}});
+  return {bridge,tap};
+}
+
+test('a user gesture must be trusted, current, single-use and match the requested action',async()=>{
+  let calls=0;
+  const {bridge,tap}=setup({signal:new AbortController().signal,send:async()=>{calls++;return {ok:true,text:'ok'};}});
+  const translate=()=>bridge.translate('source','ja');
+  await translate();
+  tap('selection-translate',false);await translate();
+  tap('selection-translate',true,0);await translate();
+  tap('selection-copy');await translate();
+  tap('translation-settings');await translate();
+  tap('translation-run');await bridge.openTranslationSettings();
+  assert.equal(calls,0);
+  tap('translation-run');await translate();await translate();
+  assert.equal(calls,1);
+});
+
 test('the Safari translation adapter leaves transport and credentials outside the reader',async()=>{
   const {outputFiles}=await build({entryPoints:['ios/Reader/translation.mjs'],bundle:true,
     platform:'browser',target:'safari17',format:'esm',write:false});
@@ -20,7 +49,7 @@ test('the reader sends only an explicit PDF translation and opens settings witho
   const abort=new window.AbortController(),calls=[],language=getLocale();
   t.after(()=>{setLocale(language);abort.abort();window.close();});
   setLocale(resolveLanguage('auto','zh-Hant-HK'));
-  const options=readerTranslation({signal:abort.signal,send:async(...args)=>{
+  const {bridge:options,tap}=setup({document,signal:abort.signal,send:async(...args)=>{
     calls.push(args);
     return calls.length===1?{ok:false,error:'translation_not_configured'}:{ok:true,text:'  訳文  '};
   }});
@@ -44,27 +73,32 @@ test('the reader sends only an explicit PDF translation and opens settings witho
   await select(source);
   assert.equal($('selection-toolbar').hidden,false);
   assert.deepEqual(calls,[]);
+  tap();
   await $('selection-translate').onclick();
   assert.deepEqual(calls,[['translate',{text:'Selected text.',target:'zh-TW'}]]);
   assert.equal($('translation-settings').hidden,false);
+  tap('translation-settings');
   await $('translation-settings').onclick();
   assert.deepEqual(calls[1],['translationSettings']);
   const target=$('translation-target');
   target.value='ja';target.dispatchEvent(new window.Event('change'));
   assert.equal(calls.length,2);
+  tap('translation-run');
   await $('translation-run').onclick();
   assert.deepEqual(calls[2],['translate',{text:'Selected text.',target:'ja'}]);
   assert.equal($('translation-result').textContent,'訳文');
   $('translation-close').click();
   await select(source);
+  tap();
   await $('selection-translate').onclick();
   assert.equal(calls[3][1].target,'zh-TW');
 });
 
 test('translation validates before crossing the bridge and only exposes known failures',async()=>{
   let calls=0,reply;
-  const {translate}=readerTranslation({signal:new AbortController().signal,targetLanguage:'en',
+  const {bridge,tap}=setup({signal:new AbortController().signal,targetLanguage:'en',
     send:async()=>{calls++;return reply;}});
+  const translate=(...args)=>{tap();return bridge.translate(...args);};
   for(const [text,target] of [['   ','en'],['x'.repeat(6001),'ja'],['hello',['en']],['x','auto'],['x','constructor']]){
     assert.deepEqual(await translate(text,target),{ok:false,error:'translation_invalid_text'});
   }
@@ -81,17 +115,42 @@ test('translation validates before crossing the bridge and only exposes known fa
 
 test('late translations cannot replace a newer result or survive closure',async()=>{
   const abort=new AbortController(),finish=[];
-  const options=readerTranslation({signal:abort.signal,send:()=>new Promise(resolve=>finish.push(resolve))});
-  const older=options.translate('one'),newer=options.translate('two');
+  let cancels=0;
+  const {bridge:options,tap}=setup({signal:abort.signal,send:async type=>{
+    if(type==='cancelTranslation'){cancels++;return;}
+    return new Promise(resolve=>finish.push(resolve));
+  }});
+  tap();const older=options.translate('one');
+  tap();const newer=options.translate('two');
+  assert.equal(cancels,1);
   finish[1]({ok:true,text:'new'});finish[0]({ok:true,text:'old'});
   assert.deepEqual(await newer,{ok:true,text:'new'});
   const unavailable={ok:false,error:'translation_unavailable'};
   assert.deepEqual(await older,unavailable);
-  const pending=options.translate('three');
+  tap();const pending=options.translate('three');
   abort.abort();
+  assert.equal(cancels,2);
   finish[2]({ok:true,text:'stale'});
   assert.deepEqual(await pending,unavailable);
   assert.deepEqual(await options.translate('four'),unavailable);
   await options.openTranslationSettings();
   assert.equal(finish.length,3);
+});
+
+test('dismissing the panel revokes the pending bridge operation',async t=>{
+  const {window}=new JSDOM('<div id="translation-panel"></div>');
+  const abort=new window.AbortController(),calls=[];
+  t.after(()=>{abort.abort();window.close();});
+  let resolve;
+  const {bridge,tap}=setup({document:window.document,signal:abort.signal,send:async type=>{
+    calls.push(type);
+    if(type==='translate')return new Promise(r=>{resolve=r;});
+  }});
+  tap();
+  const request=bridge.translate('sample','en');
+  window.document.getElementById('translation-panel').hidden=true;
+  await Promise.resolve();
+  assert.deepEqual(calls,['translate','cancelTranslation']);
+  resolve({ok:true,text:'stale'});
+  assert.equal((await request).ok,false);
 });

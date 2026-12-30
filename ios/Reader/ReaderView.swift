@@ -15,6 +15,8 @@ struct ReaderView: UIViewRepresentable {
     let page: Int
     let onPage: (Int) -> Void
     let onClose: (CloseReason) -> Void
+    var onTranslate: ReaderTranslationBridge.Translate? = nil
+    var onTranslationSettings: @MainActor () -> Void = {}
     var onMetadata: (String?, Int) -> Void = { _, _ in }
     var onChapter: (String, Int) -> Void = { _, _ in }
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
@@ -103,6 +105,7 @@ struct ReaderView: UIViewRepresentable {
         private var bridgeTimeout: Duration?
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
+        private let translations = ReaderTranslationBridge()
 
         init(_ reader: ReaderView) { self.reader = reader }
 
@@ -137,6 +140,7 @@ struct ReaderView: UIViewRepresentable {
 
         func invalidate() {
             closed = true
+            translations.cancel()
             cancelHandshake()
             deliveries.values.forEach { $0.cancel() }
             deliveries.removeAll()
@@ -225,6 +229,13 @@ struct ReaderView: UIViewRepresentable {
                     return (nil, "invalid page")
                 }
                 reader.onPage(page)
+            case "translate", "cancelTranslation", "translationSettings":
+                guard total > 0, bridgeAt == nil, !waitingForOpen, !failed,
+                      let web = host, message.webView === web, web.url == Self.startURL,
+                      let translate = reader.onTranslate else { return (nil, "inactive") }
+                let result = await translations.handle(body, translate: translate, settings: reader.onTranslationSettings)
+                guard !closed, web === host, web.url == Self.startURL else { return (nil, "inactive") }
+                return (result, nil)
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {

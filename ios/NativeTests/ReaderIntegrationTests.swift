@@ -89,6 +89,11 @@ final class ReaderIntegrationTests: XCTestCase {
                                     XCTAssertEqual(reason, .back)
                                     closed = true
                                 },
+                                onTranslate: { _, _ in
+                                    XCTFail("Reading and navigating must never submit a translation")
+                                    throw CancellationError()
+                                },
+                                onTranslationSettings: { XCTFail("Unexpected account settings request") },
                                 onMetadata: { author = $0; pageCount = $1 })
         let coordinator = reader.makeCoordinator()
         let web = reader.makeWebView(coordinator: coordinator)
@@ -130,6 +135,14 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
         XCTAssertEqual(pageCount, 3)
+        // An otherwise valid message carrying an arbitrary destination
+        // must be rejected before the document's translation callback.
+        let denied = try await web.callAsyncJavaScript("""
+            return await window.webkit.messageHandlers.reader.postMessage({
+              type:'translate', text:'fixture', target:'en', url:'https://invalid.test/'
+            })
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual((denied as? [String: Any])?["ok"] as? Bool, false)
         let paint = try await web.evaluateJavaScript("performance.getEntriesByName('orna.reader.firstPaint')[0].duration")
         let milliseconds = try XCTUnwrap(paint as? NSNumber)
         XCTAssertGreaterThan(milliseconds.doubleValue, 0)

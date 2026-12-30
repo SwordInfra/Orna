@@ -5,6 +5,7 @@ import SwiftUI
 struct OrnaApp: App {
     @StateObject private var model = MobileModel()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
@@ -33,6 +34,14 @@ struct OrnaApp: App {
                                        guard document.file == model.document?.file else { return }
                                        model.closeDocument()
                                        if reason == .failed { model.errorMessage = "阅读器加载失败，请重新打开这份 PDF。" }
+                                   },
+                                   onTranslate: { text, target in
+                                       try await model.translate(text, target: target, file: document.file)
+                                   },
+                                   onTranslationSettings: {
+                                       guard phase == .active, !model.shielded, model.user != nil,
+                                             document.file == model.document?.file else { return }
+                                       openURL(ReaderTranslation.settingsURL)
                                    },
                                    onMetadata: { model.metadata(author: $0, pages: $1, file: document.file) },
                                    onChapter: { model.chapter($0, page: $1, file: document.file) },
