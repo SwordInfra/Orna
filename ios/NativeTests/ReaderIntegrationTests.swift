@@ -57,8 +57,66 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertTrue(exits.isEmpty)
     }
 
+    // Select the real PDF.js text. A DOM click must reach the UI without
+    // authorizing a translation through the native message handler.
+    @MainActor
+    private func attemptSyntheticTranslation(in web: WKWebView) async throws {
+        let deadline = Date().addingTimeInterval(15)
+        var state = "waiting for page"
+        while Date() < deadline {
+            let result = try await web.evaluateJavaScript("""
+                (() => {
+                  const page = document.querySelector('.pdf-page[data-page="2"][data-rendered=true]');
+                  const mark = page?.querySelector(
+                    '.highlight-layer[aria-hidden=true] > .highlight-rect[data-color="2"][data-id="00000000-0000-4000-8000-000000000002"]'
+                  );
+                  if (!mark) return 'waiting for highlight';
+                  const box = mark.getBoundingClientRect(), style = getComputedStyle(mark);
+                  if (!box.width || !box.height || style.visibility === 'hidden' || style.pointerEvents !== 'none')
+                    return 'highlight hidden or intercepting text selection';
+                  const toolbar = document.getElementById('selection-toolbar');
+                  const button = document.getElementById('selection-translate');
+                  if (typeof button?.onclick !== 'function') return 'waiting for selection handlers';
+                  const text = [...page.querySelectorAll('.textLayer span')].find(node => node.textContent.trim());
+                  if (!text) return 'waiting for text';
+                  const selected = window.getSelection();
+                  if (!selected?.toString().trim() || !page.contains(selected.anchorNode)) {
+                    const range = document.createRange();
+                    range.selectNodeContents(text);
+                    selected.removeAllRanges();
+                    selected.addRange(range);
+                    document.dispatchEvent(new Event('selectionchange'));
+                    return 'selecting PDF text';
+                  }
+                  if (!toolbar || toolbar.hidden || button.disabled || !button.getClientRects().length) {
+                    // A late initial layout can dismiss the selection toolbar.
+                    document.dispatchEvent(new Event('selectionchange'));
+                    return 'waiting for translation action';
+                  }
+                  button.click();
+                  return 'clicked';
+                })()
+                """)
+            state = result as? String ?? "missing reader state"
+            if state == "clicked" { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Reader selection unavailable, \(state)")
+        throw URLError(.cannotDecodeContentData)
+    }
+
     @MainActor
     func testBundledReaderRestoresAndReportsANewPage() async throws {
+        try await exerciseBundledReader(withHighlight: false)
+    }
+
+    @MainActor
+    func testBundledHighlightAndSyntheticTranslationClick() async throws {
+        try await exerciseBundledReader(withHighlight: true)
+    }
+
+    @MainActor
+    private func exerciseBundledReader(withHighlight: Bool) async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: file) }
         let format = UIGraphicsPDFRendererFormat()
@@ -92,7 +150,7 @@ final class ReaderIntegrationTests: XCTestCase {
                                     closed = true
                                 },
                                 onTranslate: { _, _ in
-                                    XCTFail("Reading and navigating must never submit a translation")
+                                    XCTFail("Reading, navigating or programmatic clicks must never submit a translation")
                                     throw CancellationError()
                                 },
                                 onTranslationSettings: { XCTFail("Unexpected account settings request") },
@@ -105,7 +163,12 @@ final class ReaderIntegrationTests: XCTestCase {
                                     XCTAssertTrue(digest.allSatisfy { $0.isHexDigit })
                                     annotationReads += 1
                                     // Offline annotations must not interrupt author lookup or navigation.
-                                    return nil
+                                    guard withHighlight else { return nil }
+                                    return """
+                                    {"version":1,"fingerprint":"\(digest)","items":[
+                                      {"id":"00000000-0000-4000-8000-000000000002","color":2,"rects":[[2,35,706,155,742]]}
+                                    ]}
+                                    """
                                 })
         let coordinator = reader.makeCoordinator()
         let web = reader.makeWebView(coordinator: coordinator)
@@ -147,6 +210,9 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
         XCTAssertEqual(pageCount, 3)
+        if withHighlight {
+            try await attemptSyntheticTranslation(in: web)
+        }
         // An otherwise valid message carrying an arbitrary destination
         // must be rejected before the document's translation callback.
         let denied = try await web.callAsyncJavaScript("""
@@ -155,6 +221,13 @@ final class ReaderIntegrationTests: XCTestCase {
             })
             """, arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual((denied as? [String: Any])?["ok"] as? Bool, false)
+        if withHighlight {
+            _ = try await web.evaluateJavaScript("""
+                if (!document.getElementById('translation-panel').hidden)
+                    document.getElementById('translation-close').click();
+                true
+                """)
+        }
         let paint = try await web.evaluateJavaScript("performance.getEntriesByName('orna.reader.firstPaint')[0].duration")
         let milliseconds = try XCTUnwrap(paint as? NSNumber)
         XCTAssertGreaterThan(milliseconds.doubleValue, 0)
