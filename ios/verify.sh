@@ -53,16 +53,26 @@ app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
 check_bundle "$app"
 for family in iPhone iPad; do
   spec=$(xcrun simctl list devices available --json | python3 -c '
-import json, sys
+import json, re, sys
+family = sys.argv[1]
 devices = json.load(sys.stdin)["devices"]
-for runtime in sorted(devices, reverse=True):
-    if ".iOS-" not in runtime:
+# Specialized runtimes (e.g. ...iOS-27-2-iPhone19-4) sort ahead of
+# their base runtime, even when a standard iPhone is available.
+candidates = []
+for runtime, items in devices.items():
+    version = re.search(r"\.iOS-(\d+(?:-\d+)*)(.*)$", runtime)
+    if not version:
         continue
-    for item in devices[runtime]:
-        if item["name"].startswith(sys.argv[1]) and item["isAvailable"]:
-            print(item["deviceTypeIdentifier"], runtime)
-            sys.exit(0)
-sys.exit("Install an available simulator for " + sys.argv[1])
+    for item in items:
+        name = item["name"]
+        if not name.startswith(family) or not item["isAvailable"]:
+            continue
+        standard = bool(re.fullmatch(r"iPhone \d+", name)) if family == "iPhone" else "11-inch" in name
+        rank = (tuple(map(int, version[1].split("-"))), not version[2], standard)
+        candidates.append((rank, item["deviceTypeIdentifier"], runtime))
+if not candidates:
+    sys.exit("Install an available simulator for " + family)
+print(*max(candidates, key=lambda c: c[0])[1:])
 ' "$family")
   read -r kind runtime <<< "$spec"
   echo "Testing $kind on $runtime"

@@ -157,9 +157,15 @@ struct ShelfView: View {
         }
         .alert("Orna", isPresented: Binding(
             get: { !privacyLocked && model.errorMessage != nil && panel == nil },
-            set: { if !$0 && !privacyLocked { model.errorMessage = nil } }
+            set: { presented in
+                guard !presented, !privacyLocked, let message = model.errorMessage else { return }
+                // SwiftUI can dismiss an alert during a view update.
+                Task { @MainActor in
+                    if model.errorMessage == message { model.errorMessage = nil }
+                }
+            }
         )) {
-            Button("知道了", role: .cancel) { model.errorMessage = nil }
+            Button("知道了", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
         }
