@@ -123,7 +123,6 @@ struct ShelfView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingActivity)
-        .opacity(opening == nil ? 1 : 0)
         .allowsHitTesting(opening == nil)
         .accessibilityHidden(opening != nil)
         .overlay {
@@ -151,7 +150,7 @@ struct ShelfView: View {
             ScrollView {
                 // A transparent background can still expose its buttons to
                 // VoiceOver. Preserve only its height and the scroll offset.
-                if showingActivity {
+                if showingActivity || opening != nil || model.document != nil {
                     Color.clear.frame(height: shelfHeight).accessibilityHidden(true)
                 } else {
                     VStack(spacing: 0) {
