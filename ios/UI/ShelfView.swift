@@ -107,11 +107,13 @@ struct ShelfView: View {
         // Keep the live shelf at its scroll position behind the full-page destination.
         ZStack {
             shelf
+                .opacity(showingActivity ? 0 : 1)
                 .allowsHitTesting(!showingActivity)
                 .accessibilityHidden(showingActivity)
             if showingActivity {
                 ReadingFootprintPage(model: model, period: $activityPeriod) { showingActivity = false }
                     .refreshable { await refreshIfIdle() }
+                    .accessibilityAddTraits(.isModal)
                     .transition(.move(edge: .trailing))
             }
         }
@@ -153,6 +155,7 @@ struct ShelfView: View {
                 .frame(maxWidth: .infinity)
             }
             .id(collection)
+            .accessibilityHidden(showingActivity)
             .refreshable { await refreshIfIdle() }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: wide) { _, newValue in
