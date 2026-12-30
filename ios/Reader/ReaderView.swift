@@ -17,6 +17,7 @@ struct ReaderView: UIViewRepresentable {
     var onMetadata: (String?, Int) -> Void = { _, _ in }
     var onChapter: (String, Int) -> Void = { _, _ in }
     var onFailure: (Book.SourceFailure.Kind) -> Void = { _ in }
+    var onPainted: () -> Void = {}
     var needsThumbnail = false
     var onThumbnail: (Data) -> Void = { _ in }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
@@ -186,6 +187,7 @@ struct ReaderView: UIViewRepresentable {
             case "painted":
                 guard total > 0, let bridgeAt else { return (nil, "invalid paint") }
                 self.bridgeAt = nil
+                reader.onPainted()
                 // Fixed source labels only. Never log a title, URL, book or account ID.
                 if let timing = reader.timing {
                     let bridgeMS = Int(timing.start.duration(to: bridgeAt) / .milliseconds(1))

@@ -9,6 +9,7 @@ struct ShelfSnapshot {
     let checkpoint: ShelfCheckpoint?
     let books: [String: Book]
     private let page: LibraryPage
+    var categories: [ShelfCategory] { page.categories ?? [] }
 
     private struct Archive: Codable {
         let schema: Int
@@ -33,11 +34,11 @@ struct ShelfSnapshot {
         guard first.shelfScope == "library-web", let cursor = first.catalogCursor,
               first.storeOnlinePdfs != nil else { clear(); return }
         queue.async {
-            let complete = LibraryPage(storeOnlinePdfs: first.storeOnlinePdfs, shelfVersion: first.shelfVersion,
+            let complete = LibraryPage(categories: first.categories, storeOnlinePdfs: first.storeOnlinePdfs, shelfVersion: first.shelfVersion,
                 shelfScope: first.shelfScope, catalogCursor: cursor, records: books.values.map(\.row),
                 nextCursor: cursor, hasMore: false, plan: first.plan, onlinePdfPreference: first.onlinePdfPreference,
                 syncLocalPdfs: first.syncLocalPdfs, resetVersion: first.resetVersion)
-            let archive = Archive(schema: 1, account: auth.user.id, device: auth.deviceId, count: books.count, page: complete)
+            let archive = Archive(schema: 2, account: auth.user.id, device: auth.deviceId, count: books.count, page: complete)
             do {
                 var data = try PropertyListEncoder().encode(archive)
                 #if canImport(CryptoKit)
@@ -71,7 +72,7 @@ struct ShelfSnapshot {
         data.removeLast(SHA256.byteCount)
         #endif
         guard let archive = try? PropertyListDecoder().decode(Archive.self, from: data),
-              archive.schema == 1, archive.account == auth.user.id, archive.device == auth.deviceId else { return nil }
+              archive.schema == 2, archive.account == auth.user.id, archive.device == auth.deviceId else { return nil }
         let page = archive.page
         guard page.resetVersion == auth.resetVersion, page.shelfScope == "library-web", !page.hasMore,
               page.records.count == archive.count, page.storeOnlinePdfs != nil else { return nil }

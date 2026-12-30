@@ -24,8 +24,83 @@ final class PresentationTests: XCTestCase {
         let recent = book("recent", 2, time: 4)
         let older = book("old", 55, time: 3)
         XCTAssertEqual(Book.resumeCandidate(in: [limited, unread, recent, older]), recent)
-        XCTAssertEqual(Book.resumeCandidate(in: [limited, unread]), unread)
+        XCTAssertNil(Book.resumeCandidate(in: [limited, unread]))
         XCTAssertNil(Book.resumeCandidate(in: [limited]))
+    }
+
+    func testRecentReadingMatchesTheExtensionEvenWithoutPageTurns() {
+        let justAdded = book("new", nil, time: 900)
+        let turned = book("turned", 3, time: 80)
+        var still = book("still", nil, time: 4)
+        still.row.lastReadAt = 95
+        XCTAssertEqual([justAdded, turned, still].sorted(by: Book.recent).map(\.id), ["still", "turned", "new"])
+        XCTAssertEqual(Book.resumeCandidate(in: [still, turned]), still)
+        still.row.lastReadAt = 3
+        XCTAssertNil(still.recentReadingAt, "A timestamp from an older generation must be ignored")
+        still.row.page = 2
+        still.row.operationAt = 96
+        still.row.lastReadAt = 95
+        XCTAssertEqual(still.recentReadingAt, 96)
+
+        var first = book("z", 2, time: 80)
+        first.row.url = "https://example.org/a.pdf"
+        XCTAssertTrue(Book.recent(first, turned), "Stable tie-breaker is the URL, not a device-local row id")
+        first.row.source = "local_pdf"
+        first.row.localId = "local-id"
+        XCTAssertTrue(Book.recent(first, turned))
+    }
+
+    func testReenrolledURLDoesNotResumeOrPromoteAnOldPage() {
+        var item = book("again", 28, time: 500)
+        item.row.categoryId = "new-category"
+        item.row.readingStatus = .unread
+        item.row.operationAt = 499
+        item.row.lastReadAt = 483
+        XCTAssertNil(item.page)
+        XCTAssertNil(item.recentReadingAt)
+        XCTAssertNil(Book.resumeCandidate(in: [item]))
+        XCTAssertEqual(item.readingStatus, .unread)
+        XCTAssertEqual(item.categoryId, "new-category")
+        item.row.operationAt = 501
+        item.row.lastReadAt = Int.max
+        XCTAssertEqual(item.recentReadingAt, 501)
+        XCTAssertEqual(item.readingStatus, .reading)
+        item.row.operationAt = Int.max
+        item.row.lastReadAt = 502
+        XCTAssertEqual(item.recentReadingAt, 502)
+        XCTAssertEqual(item.readingStatus, .unread)
+    }
+
+    func testStatusResetAndCompletedBooks() {
+        var value = book("a", 12, time: 100)
+        value.row.readingStatus = .unread
+        value.row.readingStatusAt = 100
+        XCTAssertEqual(value.readingStatus, .unread)
+        value.row.operationAt = 101
+        XCTAssertEqual(value.readingStatus, .reading)
+        value.row.readingStatus = .finished
+        XCTAssertEqual(value.readingStatus, .finished)
+        value.row.readingStatus = .reading
+        value.row.page = 1
+        XCTAssertEqual(value.readingStatus, .reading)
+    }
+
+    func testShelfFieldsDecodeFromTheSharedAPI() throws {
+        let page = try Wire.decode(LibraryPage.self, Data("""
+        {"plan":"plus","sync_local_pdfs":false,"online_pdf_preference":"source","reset_version":0,
+         "categories":[{"key":"cat-key","id":"cat-a","name":"文学"}],
+         "records":[{"key":"k","title":"A","source":"local_pdf","created_at":1,"revision":0,
+                     "category_id":"cat-a","local_id":"local-id","reading_status":"finished",
+                     "reading_status_at":89,"last_read_at":99,"stored":false,"cover":false}],
+         "next_cursor":2,"has_more":false}
+        """.utf8))
+        let item = try XCTUnwrap(page.books.first)
+        XCTAssertEqual(item.categoryId, page.categories?.first?.id)
+        XCTAssertEqual(item.row.localId, "local-id")
+        XCTAssertEqual(item.readingStatus, .finished)
+        XCTAssertEqual(item.row.readingStatusAt, 89)
+        XCTAssertEqual(item.recentReadingAt, 99)
+        XCTAssertNotNil(item.unavailableReason)
     }
 
     func testAlternateRequiresAnotherPermittedSource() throws {

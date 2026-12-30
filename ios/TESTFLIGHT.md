@@ -1,6 +1,8 @@
 # Orna 的 TestFlight 内测
 
-仅用于 App Store Connect 团队内部测试。现有 GitHub 预发布中的未签名 IPA 保持原样。此流程从已经通过 CI 的同一 Git 树重新归档，用 Apple Distribution 签名。不要将 Apple 账户密码、私钥、证书或描述文件提交到仓库、Issue、聊天或构建日志。
+仅用于 App Store Connect 团队内部测试。GitHub 预发布只记录版本和源码，不添加 IPA。此流程从已经通过 CI 的同一 Git 树重新归档，用 Apple Distribution 签名。不要将 Apple 账户密码、私钥、证书或描述文件提交到仓库、Issue、聊天或构建日志。
+
+模拟器验收和签名流程均使用 `xcode-27` 运行器。构建前检查 Xcode 和 iPhoneOS SDK 版本均达到 27。设备构建和签名归档分别检查主应用与分享扩展的 SDK 和最低系统版本，仍支持 iOS 17.0。遇到旧 SDK 时先修正运行环境，不降低检查标准。
 
 ## 一次性配置
 
@@ -23,7 +25,7 @@
 
 在可信环境直接将文件的 Base64 放入对应环境密钥。Base64 可逆，避免使用在线转换服务。GitHub 托管的临时 macOS 运行器在任务结束时销毁，脚本另行清理本次安装的配置文件、临时钥匙串与密钥。
 
-主应用的 `App/PrivacyInfo.xcprivacy` 声明外观与阅读配色使用应用私有的 UserDefaults。每次变更数据收集范围或引入需要声明用途的 API 时，重新审查隐私清单与 App Store Connect 的隐私披露。
+主应用的 `App/PrivacyInfo.xcprivacy` 声明外观与阅读偏好使用应用私有的 UserDefaults。核对 App Store Connect 的隐私披露时应包括与账号关联的最近阅读、页码、阅读状态和每日阅读秒数。每次变更数据收集范围或引入需要声明用途的 API 时，重新审查隐私清单与 App Store Connect 的隐私披露。
 
 ## 分发和验收
 
