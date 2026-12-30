@@ -66,6 +66,12 @@ final class MobileModel: ObservableObject {
     @Published private(set) var downloadTotal: Int64?
     @Published private(set) var hasSavedSession = false
     @Published private(set) var document: ReadingDocument?
+    // A verified book can open before the remaining shelf has finished
+    // loading and before the account is exposed by the home screen.
+    var readingKey: [String]? {
+        guard let book = document?.book, let session else { return nil }
+        return [session.credential.user.id, book.id, String(book.createdAt)]
+    }
     @Published private(set) var syncPending = false
     @Published private(set) var syncFailure: String?
     @Published var errorMessage: String?

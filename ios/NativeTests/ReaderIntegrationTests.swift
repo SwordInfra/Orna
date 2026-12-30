@@ -6,6 +6,33 @@ import WebKit
 /// Runs in the simulator host app. Never signs in or changes the app's auth flow.
 final class ReaderIntegrationTests: XCTestCase {
     @MainActor
+    func testReadingAppearanceIsPrivateToOneAccountAndEnrollment() throws {
+        let suite = "ReaderTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let parts = ["reader", "book", "1"]
+        let original = try XCTUnwrap(ReaderView.Appearance(parts, defaults: defaults))
+        XCTAssertFalse(original.reflow)
+        XCTAssertEqual(original.fontSize, 20)
+        original.reflow = true
+        original.fontSize = 26
+        original.palette = "night"
+        let reopened = try XCTUnwrap(ReaderView.Appearance(parts, defaults: defaults))
+        XCTAssertTrue(reopened.reflow)
+        XCTAssertEqual(reopened.fontSize, 26)
+        XCTAssertEqual(reopened.palette, "night")
+        for other in [["reader", "other", "1"], ["another", "book", "1"], ["reader", "book", "2"]] {
+            let fresh = try XCTUnwrap(ReaderView.Appearance(other, defaults: defaults))
+            XCTAssertFalse(fresh.reflow)
+            XCTAssertEqual(fresh.fontSize, 20)
+            XCTAssertNil(fresh.palette)
+        }
+        reopened.reflow = false
+        XCTAssertFalse(original.reflow)
+        XCTAssertEqual(original.fontSize, 26)
+    }
+
+    @MainActor
     func testNavigationDeadlineIsCancelledWhenReaderHTMLCommits() async throws {
         var exits: [ReaderView.CloseReason] = []
         let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "Startup", page: 1,

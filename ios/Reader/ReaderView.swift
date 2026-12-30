@@ -87,14 +87,42 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
+    // A new enrollment, even of the same URL, starts in the original layout.
+    // Preferences stay on this device. The key contains no readable account or URL.
+    struct Appearance {
+        private let key: String
+        private let defaults: UserDefaults
+        init?(_ parts: [String]?, defaults: UserDefaults = .standard) {
+            guard let parts, let data = try? JSONEncoder().encode(parts) else { return nil }
+            self.defaults = defaults
+            key = "orna.reader.book." + Data(SHA256.hash(data: data)).base64EncodedString()
+        }
+
+        var reflow: Bool {
+            get { defaults.bool(forKey: key) }
+            nonmutating set {
+                if newValue { defaults.set(true, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        var fontSize: Int {
+            get {
+                let size = defaults.integer(forKey: key + ".size")
+                return (14...32).contains(size) && size.isMultiple(of: 2) ? size : 20
+            }
+            nonmutating set { defaults.set(newValue, forKey: key + ".size") }
+        }
+
+        var palette: String? {
+            get { defaults.string(forKey: key + ".palette") }
+            nonmutating set { defaults.set(newValue, forKey: key + ".palette") }
+        }
+    }
+
     final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         static let startURL = URL(string: "orna://reader/index.html")!
-        private static let paletteKey = "orna.reader.paper"
-        // Keep per-book preferences on this device, outside the web view.
-        private var layoutKey: String? {
-            guard let parts = reader.readingKey, let data = try? JSONEncoder().encode(parts) else { return nil }
-            return "orna.reader.reflow." + Data(SHA256.hash(data: data)).base64EncodedString()
-        }
+        private let appearance: Appearance?
         private let folder = Bundle.main.resourceURL?.appendingPathComponent("OrnaReader", isDirectory: true)
         let reader: ReaderView
         weak var host: WKWebView?
@@ -109,7 +137,10 @@ struct ReaderView: UIViewRepresentable {
         var waitingForOpen: Bool { handshake != nil }
         private var deliveries = [ObjectIdentifier: Task<Void, Never>]()
 
-        init(_ reader: ReaderView) { self.reader = reader }
+        init(_ reader: ReaderView) {
+            self.reader = reader
+            appearance = Appearance(reader.readingKey)
+        }
 
         // A cold WebKit process can consume most of the launch time before
         // reader.js gets to run. Give the bridge one bounded window after
@@ -174,14 +205,9 @@ struct ReaderView: UIViewRepresentable {
             case "open":
                 bridgeAt = ContinuousClock.now
                 cancelHandshake()
-                let defaults = UserDefaults.standard
-                let key = layoutKey
-                let palette = key.flatMap { defaults.string(forKey: $0 + ".palette") }
-                    ?? defaults.string(forKey: Self.paletteKey) ?? "original"
-                let fontSize = key.map { defaults.integer(forKey: $0 + ".size") } ?? 0
+                let palette = appearance?.palette ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
-                         "reflow": key.map { defaults.bool(forKey: $0) } ?? false,
-                         "fontSize": (14...32).contains(fontSize) ? fontSize : 20,
+                         "reflow": appearance?.reflow ?? false, "fontSize": appearance?.fontSize ?? 20,
                          "needsThumbnail": reader.needsThumbnail], nil)
             case "failure":
                 guard !waitingForOpen, !failed, total == 0 else { return (nil, "invalid failure") }
@@ -230,21 +256,20 @@ struct ReaderView: UIViewRepresentable {
                 }
                 reader.onPage(page)
             case "reflow":
-                guard total > 0, let key = layoutKey, let enabled = body["enabled"] as? Bool else {
+                guard total > 0, let appearance, let enabled = body["enabled"] as? Bool else {
                     return (nil, "invalid layout")
                 }
-                if enabled { UserDefaults.standard.set(true, forKey: key) }
-                else { UserDefaults.standard.removeObject(forKey: key) }
+                appearance.reflow = enabled
             case "fontSize":
-                guard total > 0, let key = layoutKey, let size = body["fontSize"] as? Int, (14...32).contains(size),
+                guard total > 0, let appearance, let size = body["fontSize"] as? Int, (14...32).contains(size),
                       size.isMultiple(of: 2) else { return (nil, "invalid font size") }
-                UserDefaults.standard.set(size, forKey: key + ".size")
+                appearance.fontSize = size
             case "palette":
                 guard let value = body["palette"] as? String,
                       ["original", "warm", "green", "night"].contains(value) else {
                     return (nil, "invalid palette")
                 }
-                UserDefaults.standard.set(value, forKey: layoutKey.map { $0 + ".palette" } ?? Self.paletteKey)
+                appearance?.palette = value
             case "close":
                 if let chapter = body["chapter"] as? String, !chapter.isEmpty,
                    let page = body["page"] as? Int, page > 0, page <= total {

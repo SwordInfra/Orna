@@ -27,7 +27,7 @@ struct OrnaApp: App {
                     .accessibilityHidden(model.document != nil)
                     if let document = model.document {
                         ReaderView(file: document.file, title: document.book.title,
-                                   readingKey: model.user.map { [$0.id, document.book.id, String(document.book.createdAt)] },
+                                   readingKey: model.readingKey,
                                    page: document.book.page ?? 1,
                                    onPage: { model.observe($0, file: document.file) },
                                    onClose: { reason in
