@@ -119,17 +119,22 @@ struct ReaderView: UIViewRepresentable {
             let trace = WKUserScript(source: """
             (() => {
                 const counts = {};
+                const events = [];
                 const title = document.getElementById('reader-title');
                 const bar = document.getElementById('selection-toolbar');
                 const update = () => {
                     const s = getSelection();
-                    title.setAttribute('aria-label', JSON.stringify({...counts,
+                    title.setAttribute('aria-label', JSON.stringify({...counts, events,
                         length:s.toString().length, hidden:bar.hidden,
                         ready:!!document.getElementById('selection-copy').onclick}));
                 };
-                for (const kind of ['pointerdown','pointerup','pointercancel','selectionchange']) {
-                    document.addEventListener(kind, () => {
+                for (const kind of ['pointerdown','pointerup','pointercancel','selectionchange',
+                                    'touchstart','touchend','touchcancel','click']) {
+                    document.addEventListener(kind, event => {
                         counts[kind] = (counts[kind] || 0) + 1;
+                        const target = event.target.closest?.('button')?.id || '-';
+                        events.push(kind + '/' + target + '/' + getSelection().toString().length);
+                        if (events.length > 13) events.shift();
                         requestAnimationFrame(update);
                     }, true);
                 }

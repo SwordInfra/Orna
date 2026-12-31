@@ -409,6 +409,34 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     }};
   }
 
+  await t.test('repeated physical bookmark taps survive a missing pointerup and early WebKit collapse',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),script:()=>{
+      for(const type of ['pointerdown','pointerup']){
+        document.addEventListener(type,event=>{
+          if(!event.target.closest?.('#selection-bookmark')||!window.omitRelease)return;
+          if(type==='pointerdown')getSelection().removeAllRanges();
+          if(type==='pointerup'||window.omitRelease===2)event.stopImmediatePropagation();
+        },true);
+      }
+    }});
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    const span=page.locator('.pdf-page[data-page="2"] .textLayer span').first();
+    for(const [i,quote] of ['River','winds','past'].entries()){
+      await span.evaluate((node,{i,quote})=>{
+        window.omitRelease=i;
+        const start=node.firstChild.data.indexOf(quote);
+        getSelection().setBaseAndExtent(node.firstChild,start,node.firstChild,start+quote.length);
+      },{i,quote});
+      await page.tap('#selection-bookmark');
+      await page.waitForSelector('dialog[open] .bookmark-canvas');
+      assert.equal(await page.getAttribute('.bookmark-canvas','aria-label'),quote);
+      await page.tap('#bookmark-cancel');
+      assert.ok(await page.isHidden('#bookmark-editor'));
+    }
+    assert.deepEqual(await messages('bookmark'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
+
   await t.test('bookmark rejects a replacement range, supports keyboard and restores field editing',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true})});
     await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');

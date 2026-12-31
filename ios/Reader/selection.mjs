@@ -26,9 +26,12 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
     return current.startContainer===range.startContainer&&current.startOffset===range.startOffset&&
       current.endContainer===range.endContainer&&current.endOffset===range.endOffset&&selected.toString()===text;
   }
-  function snapshot(){
+  function snapshot(physical=false){
     const source=getOrigin();
-    if(!openBookmark||bar.hidden||!source?.range||!matches(source))return;
+    if(!openBookmark||bar.hidden||!source?.range)return;
+    // WebKit can collapse the live selection as the finger lands. The
+    // visible action still belongs to the last range drawn by the toolbar.
+    if(!matches(source)&&!(physical&&win.getSelection()?.isCollapsed))return;
     return {range:source.range,text:source.text};
   }
   function open(source){
@@ -48,7 +51,7 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
     cancel();
     if(!event.isTrusted)return;
     if(button?.contains(event.target)&&event.isPrimary&&event.button===0){
-      const source=snapshot();
+      const source=snapshot(true);
       if(source)press={source,id:event.pointerId,rect:button.getBoundingClientRect()};
     }else if(layer(event.target))setScope(true);
     else if(!bar.contains(event.target))setScope(false);
@@ -56,15 +59,41 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
   document.addEventListener('pointermove',event=>{
     if(press&&event.pointerId===press.id&&!inside(event,press.rect))cancel();
   },capture);
-  // A native tap can collapse the selection, hide the bar and swallow click.
-  // Consume only a matching physical release inside the original button.
-  document.addEventListener('pointerup',event=>{
+  // On iOS the WebKit selection interaction may consume pointerup. Track
+  // the same contact by touch identifier as well. Prevent default only on
+  // the bookmark action, never on the text or the two native handles.
+  button?.addEventListener('touchstart',event=>{
     if(!event.isTrusted)return;
+    if(event.touches.length!==1){cancel();return;}
+    if(!press){
+      const source=snapshot(true);
+      if(!source)return;
+      press={source,rect:button.getBoundingClientRect()};
+    }
+    press.finger=event.touches[0].identifier;
+    event.preventDefault();
+  },{signal,passive:false});
+  function release(point){
     const tap=press;
     cancel();
-    if(tap&&tap.id===event.pointerId&&inside(event,tap.rect)&&
-        (win.getSelection()?.isCollapsed||matches(tap.source)))open(tap.source);
+    if(tap&&inside(point,tap.rect)&&(win.getSelection()?.isCollapsed||matches(tap.source)))open(tap.source);
     updateScope();
+  }
+  button?.addEventListener('touchmove',event=>{
+    if(!event.isTrusted||!press)return;
+    const finger=event.touches[0];
+    if(event.touches.length!==1||finger.identifier!==press.finger||!inside(finger,press.rect))cancel();
+  },{signal,passive:true});
+  button?.addEventListener('touchend',event=>{
+    if(!event.isTrusted||!press||press.finger!==event.changedTouches[0]?.identifier)return;
+    event.preventDefault();
+    release(event.changedTouches[0]);
+  },{signal,passive:false});
+  button?.addEventListener('touchcancel',cancel,{signal});
+  document.addEventListener('pointerup',event=>{
+    if(!event.isTrusted)return;
+    if(press?.id===event.pointerId)release(event);
+    else updateScope();
   },capture);
   document.addEventListener('pointercancel',()=>{cancel();updateScope();},capture);
   button?.addEventListener('click',event=>{
