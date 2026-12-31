@@ -409,13 +409,13 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     }};
   }
 
-  await t.test('repeated physical bookmark taps survive a missing pointerup and early WebKit collapse',async t=>{
+  await t.test('repeated bookmark taps survive lost pointerup, lost touchend and early WebKit collapse',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true}),script:()=>{
-      for(const type of ['pointerdown','pointerup']){
+      for(const type of ['pointerdown','pointerup','touchend']){
         document.addEventListener(type,event=>{
           if(!event.target.closest?.('#selection-bookmark')||!window.omitRelease)return;
           if(type==='pointerdown')getSelection().removeAllRanges();
-          if(type==='pointerup'||window.omitRelease===2)event.stopImmediatePropagation();
+          if(type!=='pointerdown'||window.omitRelease===2)event.stopImmediatePropagation();
         },true);
       }
     }});

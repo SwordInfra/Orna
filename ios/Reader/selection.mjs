@@ -5,7 +5,7 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
   const bar=document.getElementById('selection-toolbar'),button=document.getElementById('selection-bookmark');
   const layer=node=>(node?.nodeType===1?node:node?.parentElement)?.closest(textSelector);
   const editable='input,textarea,select,[contenteditable=true]';
-  let scoped=false,press;
+  let scoped=false,press,openingTouch;
   function setScope(body){
     if(scoped===body)return;
     scoped=body;
@@ -42,14 +42,16 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
     bar.hidden=true;
     win.getSelection()?.removeAllRanges();
     openBookmark(source.text);
+    return true;
   }
   const cancel=()=>{press=null;};
   const inside=(event,rect)=>event.clientX>=rect.left&&event.clientX<=rect.right&&
     event.clientY>=rect.top&&event.clientY<=rect.bottom;
   const capture={signal,capture:true};
   document.addEventListener('pointerdown',event=>{
-    cancel();
     if(!event.isTrusted)return;
+    openingTouch=null;
+    cancel();
     if(button?.contains(event.target)&&event.isPrimary&&event.button===0){
       const source=snapshot(true);
       if(source)press={source,id:event.pointerId,rect:button.getBoundingClientRect()};
@@ -59,41 +61,40 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
   document.addEventListener('pointermove',event=>{
     if(press&&event.pointerId===press.id&&!inside(event,press.rect))cancel();
   },capture);
-  // On iOS the WebKit selection interaction may consume pointerup. Track
-  // the same contact by touch identifier as well. Prevent default only on
-  // the bookmark action, never on the text or the two native handles.
+  // On a repeated selection WebKit may consume BOTH pointerup and touchend.
+  // Activate the reversible, local editor on the trusted contact itself.
+  // Nothing here authorizes saving or sharing. Leave the handles untouched.
   button?.addEventListener('touchstart',event=>{
     if(!event.isTrusted)return;
     if(event.touches.length!==1){cancel();return;}
-    if(!press){
-      const source=snapshot(true);
-      if(!source)return;
-      press={source,rect:button.getBoundingClientRect()};
-    }
-    press.finger=event.touches[0].identifier;
-    event.preventDefault();
-  },{signal,passive:false});
-  function release(point){
-    const tap=press;
+    const finger=event.touches[0],rect=press?.rect??button.getBoundingClientRect();
+    const source=press?.source??snapshot(true);
     cancel();
-    if(tap&&inside(point,tap.rect)&&(win.getSelection()?.isCollapsed||matches(tap.source)))open(tap.source);
-    updateScope();
-  }
-  button?.addEventListener('touchmove',event=>{
-    if(!event.isTrusted||!press)return;
-    const finger=event.touches[0];
-    if(event.touches.length!==1||finger.identifier!==press.finger||!inside(finger,press.rect))cancel();
-  },{signal,passive:true});
-  button?.addEventListener('touchend',event=>{
-    if(!event.isTrusted||!press||press.finger!==event.changedTouches[0]?.identifier)return;
+    if(!source||!inside(finger,rect)||(!win.getSelection()?.isCollapsed&&!matches(source)))return;
     event.preventDefault();
-    release(event.changedTouches[0]);
-  },{signal,passive:false});
-  button?.addEventListener('touchcancel',cancel,{signal});
+    if(open(source))openingTouch={id:finger.identifier,rect};
+  },{...capture,passive:false});
+  // A touch keeps its initial target even when the toolbar is hidden.
+  // Cancel a slide off the button without affecting a later editor gesture.
+  function finishOpening(event){
+    if(!event.isTrusted||!openingTouch)return;
+    const finger=Array.from(event.changedTouches).find(t=>t.identifier===openingTouch.id);
+    if(!finger)return;
+    const outside=!inside(finger,openingTouch.rect);
+    if(!outside&&event.type==='touchmove')return;
+    openingTouch=null;
+    const editor=document.getElementById('bookmark-editor');
+    if(outside&&editor?.open)editor.dispatchEvent(new win.Event('cancel',{cancelable:true}));
+  }
+  for(const type of ['touchmove','touchend','touchcancel'])
+    button?.addEventListener(type,finishOpening,{signal,passive:true});
   document.addEventListener('pointerup',event=>{
     if(!event.isTrusted)return;
-    if(press?.id===event.pointerId)release(event);
-    else updateScope();
+    const tap=press;
+    cancel();
+    if(tap&&tap.id===event.pointerId&&inside(event,tap.rect)&&
+        (win.getSelection()?.isCollapsed||matches(tap.source)))open(tap.source);
+    updateScope();
   },capture);
   document.addEventListener('pointercancel',()=>{cancel();updateScope();},capture);
   button?.addEventListener('click',event=>{
