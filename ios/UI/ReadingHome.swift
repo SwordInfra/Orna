@@ -44,11 +44,11 @@ struct ReadingHome: View {
     let pendingID: String?
     let select: (Book) -> Void
     let browse: (ShelfCollection) -> Void
+    let openCategories: () -> Void
     @Binding var activityPeriod: Calendar.Component
     let openActivity: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var allCategories = false
 
     private var wide: Bool { width > 700 && height >= 470 && !typeSize.isAccessibilitySize }
     private var gap: CGFloat { wide ? 26 : 14 }
@@ -153,28 +153,42 @@ struct ReadingHome: View {
 
     private func categories(_ stacks: [ShelfStack]) -> some View {
         let limit = wide ? 4 : 2
-        let columns = typeSize.isAccessibilitySize ? 1 : limit
-        let tracks = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("分类书架").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if stacks.count > limit {
-                    Button { allCategories.toggle() } label: {
-                        HomeLink(title: allCategories ? "收起" : "查看全部", expanded: allCategories)
+                    Button(action: openCategories) {
+                        HomeLink(title: "查看全部")
                     }
                     .accessibilityIdentifier("shelf.categories")
                 }
             }
             .frame(minHeight: 44)
-            LazyVGrid(columns: tracks, spacing: 12) {
-                ForEach(stacks.prefix(allCategories ? stacks.count : limit)) { stack in
-                    Button { browse(stack.id) } label: {
-                        categoryCard(stack)
-                    }
-                    .accessibilityLabel("\(stack.title)，\(stack.books.count) 本")
-                    .accessibilityIdentifier(stack.accessibilityID)
+            ShelfCategoryGrid(model: model, stacks: stacks.prefix(limit), width: width, wide: wide, browse: browse)
+        }
+    }
+}
+
+@MainActor
+struct ShelfCategoryGrid: View {
+    let model: MobileModel
+    let stacks: ArraySlice<ShelfStack>
+    let width: CGFloat
+    let wide: Bool
+    let browse: (ShelfCollection) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : (wide ? 4 : 2)
+        let tracks = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)
+        LazyVGrid(columns: tracks, spacing: 12) {
+            ForEach(stacks) { stack in
+                Button { browse(stack.id) } label: {
+                    categoryCard(stack)
                 }
+                .accessibilityLabel("\(stack.title)，\(stack.books.count) 本")
+                .accessibilityIdentifier(stack.accessibilityID)
             }
         }
     }
@@ -230,12 +244,11 @@ struct ShelfCoverStack: View {
 
 struct HomeLink: View {
     let title: String
-    var expanded = false
 
     var body: some View {
         HStack(spacing: 5) {
             Text(title)
-            Image(systemName: expanded ? "chevron.up" : "chevron.right").font(.caption2)
+            Image(systemName: "chevron.right").font(.caption2)
         }
         .font(.subheadline)
         .foregroundStyle(OrnaStyle.purple)

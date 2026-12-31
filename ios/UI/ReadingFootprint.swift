@@ -30,13 +30,28 @@ struct ReadingFootprintPage: View {
     @ObservedObject var model: MobileModel
     @Binding var period: Calendar.Component
     let close: () -> Void
+
+    var body: some View {
+        HomeDetailPage(title: "阅读足迹", backID: "activity.back", close: close) { _, wide in
+            ActivityCard(activity: model.readingActivity, wide: wide, period: $period, detailed: true)
+                .frame(maxWidth: 1036)
+        }
+    }
+}
+
+@MainActor
+struct HomeDetailPage<Content: View>: View {
+    let title: String
+    let backID: String
+    let close: () -> Void
+    @ViewBuilder var content: (CGFloat, Bool) -> Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width > 700 && proxy.size.height >= 470 && !typeSize.isAccessibilitySize
             VStack(spacing: 0) {
-                Text("阅读足迹")
+                Text(title)
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .frame(maxWidth: .infinity, minHeight: wide ? 56 : 52)
@@ -52,13 +67,12 @@ struct ReadingFootprintPage: View {
                         }
                         .padding(.leading, wide ? 27 : 14)
                         .accessibilityLabel("首页")
-                        .accessibilityIdentifier("activity.back")
+                        .accessibilityIdentifier(backID)
                     }
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 Divider()
                 ScrollView {
-                    ActivityCard(activity: model.readingActivity, wide: wide, period: $period, detailed: true)
-                        .frame(maxWidth: 1036)
+                    content(proxy.size.width, wide)
                         .padding(.horizontal, wide ? 42 : 20)
                         .padding(.vertical, wide ? 32 : 18)
                         .frame(maxWidth: .infinity)

@@ -208,6 +208,7 @@ function installTouchControls(total){
   });
   document.addEventListener('keydown',e=>{
     if(el('bookmark-editor').open)return;
+    if(e.key==='Tab'&&(e.target===scroller||e.target===document.body))document.body.classList.remove('quiet');
     if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))intent();
   });
   document.addEventListener('click',e=>{
@@ -234,6 +235,8 @@ function installTouchControls(total){
       start=null;
     },{passive:true});
   }
+  // Command-F can open search without a tap on the toolbar.
+  el('search-input').addEventListener('focus',()=>document.body.classList.remove('quiet'));
   el('search-input').addEventListener('input',idle);
   el('palette-toggle').disabled=false;
   el('navigation').hidden=false;
@@ -301,7 +304,6 @@ function waitForRetry(){
   if(retrying)return retrying;
   const status=el('status'),label=el('loading-label'),button=document.createElement('button');
   const stage=status.dataset.stage,previous=label.textContent;
-  document.body.classList.remove('quiet');
   el('workspace').setAttribute('aria-busy','false');
   status.hidden=false;
   status.dataset.stage='error';
@@ -458,6 +460,9 @@ async function open(){
     onPresented(){void highlights?.presented()?.then(()=>marks?.refresh());},
     onFirstPaint(){
       painted=true;
+      // Switch atomically with the loading cover. An opening page error may
+      // already have exposed the controls for navigation to a readable page.
+      if(!el('status').hidden)document.body.classList.add('quiet');
       if(!retrying)loading.complete();
       performance.measure('orna.reader.firstPaint');
       notify('painted');

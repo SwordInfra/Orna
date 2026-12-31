@@ -240,6 +240,55 @@ final class ShelfInteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testAllCategoriesOpensPageAndRestoresBothScrollPositions() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-testShelf", "-testManyShelves"]
+        app.launch()
+        defer { app.terminate() }
+
+        let all = app.buttons["shelf.categories"]
+        XCTAssertTrue(all.waitForExistence(timeout: 15))
+        app.swipeUp()
+        XCTAssertTrue(all.isHittable)
+        let homeY = all.frame.midY
+        let columns = app.frame.width > 700 && app.frame.height >= 470 ? 4 : 2
+        let nextRow = app.buttons["category.extra\(columns - 1)"]
+        XCTAssertFalse(nextRow.exists)
+        all.tap()
+
+        let home = app.buttons["categories.back"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        XCTAssertEqual(home.label, "首页")
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["分类书架"].exists)
+        let first = app.buttons["category.fiction"]
+        let rowEnd = app.buttons["category.extra\(columns - 2)"]
+        XCTAssertEqual(first.frame.minY, rowEnd.frame.minY, accuracy: 3)
+        XCTAssertGreaterThan(nextRow.frame.minY, first.frame.minY)
+        app.swipeUp()
+        let category = app.buttons["category.extra14"]
+        XCTAssertTrue(category.isHittable)
+        XCTAssertTrue(home.isHittable)
+        let categoryY = category.frame.midY
+        category.tap()
+
+        let back = app.buttons["categories.detail.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.label.contains("分类书架"))
+        XCTAssertTrue(app.buttons["shelf.book.extra14"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["shelf.home"].exists)
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(category.isHittable)
+        XCTAssertEqual(category.frame.midY, categoryY, accuracy: 8)
+        home.tap()
+        XCTAssertTrue(home.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(all.isHittable)
+        XCTAssertEqual(all.frame.midY, homeY, accuracy: 8)
+        XCTAssertFalse(nextRow.exists)
+    }
+
+    @MainActor
     func testActivityPageShowsBothSeriesAndReturnsToHome() {
         let app = XCUIApplication()
         app.launchArguments.append("-testShelf")

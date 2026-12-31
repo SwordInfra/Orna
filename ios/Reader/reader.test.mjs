@@ -98,9 +98,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     ?await webkit.launch({executablePath:process.env.WEBKIT_PATH})
     :await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
-  async function open(t,{pdf=fixture(),length=pdf.length,failBlock,needsThumbnail,cachedThumbnail,script,initial=2,pages=0,reflow,fontSize}={}){
+  async function open(t,{pdf=fixture(),length=pdf.length,failBlock,needsThumbnail,cachedThumbnail,script,initial=2,pages=0,reflow,fontSize,dpr=1}={}){
     book=pdf;
-    const page=await browser.newPage({viewport:{width:393,height:852},hasTouch:true,locale:'zh-CN'});
+    const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:dpr,hasTouch:true,locale:'zh-CN'});
     const errors=[];
     page.on('pageerror',err=>errors.push(String(err)));
     page.on('request',req=>{if(!req.url().startsWith('http://127.0.0.1:')&&!req.url().startsWith('blob:'))errors.push(req.url())});
@@ -133,6 +133,32 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     return {page,messages};
   }
 
+  async function showTools(page){
+    await page.waitForSelector('#status[hidden]',{state:'attached'});
+    assert.ok(await page.isHidden('#toolbar')&&await page.isHidden('#navigation'));
+    await page.touchscreen.tap(190,344);
+    await page.waitForSelector('#navigation');
+    assert.ok(await page.isVisible('#toolbar'));
+  }
+
+  for(const reflow of [false,true]){
+    await t.test('the first readable frame hides both bars, including on restore in '+(reflow?'reflow':'PDF'),async t=>{
+      const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow,script:()=>{
+        window.onPaint=()=>{window.hadBars=['toolbar','navigation'].some(id=>document.getElementById(id).getClientRects().length>0);};
+      }});
+      await page.waitForSelector('[data-page="2"] '+(reflow?'.flow-text p':'.textLayer span'));
+      assert.equal(await page.evaluate(()=>window.hadBars),false);
+      await showTools(page);
+      await page.touchscreen.tap(190,344);
+      await page.waitForSelector('#navigation',{state:'hidden'});
+      assert.ok(await page.isHidden('#toolbar'));
+      await page.keyboard.press('Meta+f');
+      await page.waitForSelector('#search-input');
+      assert.ok(await page.isVisible('#navigation'));
+      assert.deepEqual(await messages('page'),[]);
+    });
+  }
+
   await t.test('worker and authorized PDF reads overlap before the first canvas',async t=>{
     const {page,messages}=await open(t,{script:()=>{
       const fetch=window.fetch;
@@ -156,6 +182,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(await page.isHidden('#status'));
     assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
     assert.deepEqual(await messages('painted'),[{type:'painted'}]);
+    await showTools(page);
     await page.tap('#next');
     await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
     assert.equal((await messages('painted')).length,1);
@@ -178,6 +205,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const [fingerprints,bytes]=JSON.parse(request.identity);
     assert.equal(bytes,pdf.byteLength);
     assert.match(fingerprints[0],/^[0-9a-f]+$/);
+    await showTools(page);
     await page.tap('#next');
     await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
     await page.tap('#palette-toggle');
@@ -208,6 +236,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const mark='.pdf-page[data-page="2"] .highlight-rect[data-color="0"]';
       await page.waitForSelector(mark);
       assert.equal(await page.locator(mark).evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      await showTools(page);
       await page.tap('#marks-toggle');
       await page.waitForFunction(()=>document.querySelector('.mark-row span')?.textContent==='River');
       assert.equal(await page.locator('#marks-count').textContent(),'共 2 处');
@@ -283,6 +312,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const before=await article.boundingBox();
     await page.waitForSelector(mark,{state:'attached'});
     assert.ok(await page.isHidden(mark));
+    await showTools(page);
     await page.tap('#marks-toggle');
     await page.tap('.mark-row[data-page="1"]');
     await page.waitForSelector(mark+'[data-current=true]');
@@ -440,6 +470,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('bookmark rejects a replacement range, supports keyboard and restores field editing',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true})});
     await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    await showTools(page);
     const lines=page.locator('.pdf-page[data-page="2"] .textLayer span').filter({hasText:'River'});
     const select=node=>{
       const range=new Range();
@@ -598,6 +629,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       window.onTranslate=()=>({ok:false,error:'translation_not_configured'});
     }});
     await page.setViewportSize({width:320,height:568});
+    await showTools(page);
     await page.tap('#palette-toggle');
     await page.tap('button[data-palette=night]');
     await page.tap('#palette-close');
@@ -739,11 +771,13 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       };
     }});
     await page.waitForSelector('#status[data-stage=error] button');
+    assert.ok(await page.isVisible('#back'));
     assert.ok(await page.isHidden('#loading-position'));
     assert.deepEqual(await messages('document'),[]);
     assert.deepEqual(await messages('painted'),[]);
     await page.tap('#status button');
     await page.waitForSelector('[data-page="2"][data-rendered=true]');
+    assert.ok(await page.isHidden('#toolbar')&&await page.isHidden('#navigation'));
     assert.deepEqual(await messages('document'),[{type:'document',pages:3}]);
     assert.deepEqual(await messages('failure'),[]);
     assert.deepEqual(await messages('page'),[]);
@@ -762,7 +796,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(pdf.requested(7)&&!pdf.requested(4)&&!pdf.requested(10));
   });
   await t.test('short reversals reuse the rendered canvas and text, distant jumps release them',async t=>{
-    const {page}=await open(t,{pdf:fixture({extraPages:7,tall:true}),initial:2});
+    const {page}=await open(t,{pdf:fixture({extraPages:7}),initial:2,dpr:3});
     const second=page.locator('.pdf-page[data-page="2"]');
     await page.waitForSelector('[data-page="2"][data-rendered=true]');
     const canvas=await second.locator('canvas').elementHandle();
@@ -772,6 +806,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await slot.evaluate(node=>node.scrollIntoView({block:'center'}));
       await page.waitForFunction(n=>document.getElementById('page-number').value===String(n)&&
         document.querySelector('.pdf-page[data-page="'+n+'"][data-rendered=true]'),n);
+      const pixels=await page.locator('#pages canvas').evaluateAll(nodes=>nodes.reduce((sum,c)=>sum+c.width*c.height,0));
+      assert.ok(pixels<=48_000_000,'page '+n+' had '+pixels+' backing pixels');
     };
     for(const n of [3,4,5,2]){
       await scroll(n);
@@ -806,6 +842,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(pdf.transferred()<pdf.length/10);
     const [snapshot]=await messages('annotations');
     assert.equal(JSON.parse(snapshot.identity)[1],pdf.length);
+    await showTools(page);
     await page.tap('#page-number');
     await page.fill('#target-page','11');
     await page.tap('#go-page');
@@ -832,6 +869,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const {page,messages}=await open(t,{pdf:sparsePdf(),initial:7,failBlock});
       if(missing==='jump'){
         await page.waitForSelector('[data-page="7"][data-rendered=true]');
+        await showTools(page);
         await page.tap('#page-number');
         await page.fill('#target-page','11');
         await page.tap('#go-page');
@@ -864,6 +902,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(await width()>before*1.5);
     await page.waitForSelector('.pdf-page[data-page="2"][data-rendered=true]');
     assert.deepEqual(await messages('page'),[]);
+    await showTools(page);
     await page.tap('#page-number');
     await page.fill('#target-page','4');
     assert.ok(await page.isDisabled('#go-page'));
@@ -910,6 +949,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const {page,messages}=await open(t,{pdf:fixture({tall:true})});
     await page.setViewportSize({width:320,height:640});
     await box(page,2);
+    await showTools(page);
     const back=page.locator('#reading-back');
     const button=await back.boundingBox();
     assert.ok(button.x>=0&&button.width>=44&&button.height>=44);
@@ -942,6 +982,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const {page,messages}=await open(t,{pdf:fixture({extraPages:4})});
     await page.setViewportSize({width:1194,height:834});
     await box(page,2);
+    await showTools(page);
     const drag=(numbers,end)=>page.locator('#slider').evaluate((slider,{numbers,end})=>{
       for(const n of numbers){
         slider.value=String(n);
@@ -1032,6 +1073,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await t.test('selecting '+query+' reveals the text near the bottom of a tall page',async t=>{
       const {page,messages}=await open(t,{initial:1,pdf:fixture({tall:true,extraPages:destination>3?3:0})});
       const before=await box(page,1);
+      await showTools(page);
       await page.tap('#search-toggle');
       await page.fill('#search-input',query);
       await page.waitForSelector('#hits button');
@@ -1082,6 +1124,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const {page,messages}=await open(t,{pdf:fixture({a4:true})});
       await page.setViewportSize({width,height:834});
       await box(page,1);
+      await showTools(page);
       for(const layout of ['.textLayer span','.flow-text p']){
         if(layout==='.flow-text p'){
           await page.tap('#palette-toggle');
@@ -1109,6 +1152,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('diagonal scrolling locks fitted pages but leaves manual panning available',async t=>{
     const {page}=await open(t,{pdf:fixture({paragraph:true,wide:true})});
     await box(page,3);
+    await showTools(page);
     const port=page.locator('#scroller');
     const position=()=>port.evaluate(s=>[s.scrollLeft,s.scrollTop]);
     for(const mode of ['content','width','manual']){
@@ -1146,6 +1190,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
   await t.test('phone fits the body without hiding edge notes or overriding manual zoom',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({paragraph:true})});
+    await showTools(page);
     const fitted=await box(page,2);
     assert.ok(fitted.width>393*1.15&&fitted.width<=393*1.35+1);
     assert.ok(Math.abs(fitted.x+fitted.width/2-196.5)<2);
@@ -1196,6 +1241,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const {page,messages}=await open(t,{pdf:fixture({a4:true,extraPages:4}),initial:1});
     await page.setViewportSize({width:320,height:568});
     await box(page,1);
+    await showTools(page);
     await page.tap('#search-toggle');
     const term='River winds past a quiet village';
     await page.fill('#search-input',term);
@@ -1242,6 +1288,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('IME confirmation does not jump and an early Enter takes the first result once',async t=>{
     const {page,messages}=await open(t);
     await box(page,2);
+    await showTools(page);
     await page.tap('#search-toggle');
     await page.locator('#search-input').evaluate(input=>{
       input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
@@ -1272,6 +1319,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('.flowing[data-page="4"]');
     await page.locator('#scroller').evaluate(node=>{node.scrollTop+=1100;});
     const before=await article.boundingBox();
+    await showTools(page);
     await page.tap('#search-toggle');
     await page.fill('#search-input','Start');
     await page.waitForSelector('#hits button:nth-child(3)');
@@ -1302,6 +1350,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await t.test('return from a match respects an explicit '+(text?'larger font':'original layout'),async t=>{
       const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:26});
       await flowMetrics(page,26);
+      await showTools(page);
       await page.tap('#search-toggle');
       await page.fill('#search-input','Start');
       await page.tap('#hits button');
@@ -1324,6 +1373,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(fitted.width>393*1.45&&fitted.width<=393*1.65+1);
     const line=await page.locator('[data-page="2"] .textLayer span').first().boundingBox();
     assert.ok(line.x>0&&line.x+line.width<393);
+    await showTools(page);
     await page.tap('#palette-toggle');
     assert.equal(await page.getAttribute('#paper-mode','aria-pressed'),'true');
     await page.tap('#text-mode');
@@ -1347,6 +1397,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
   await t.test('rotation rewraps the text and keeps the reading page anchored',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:20});
+    await showTools(page);
     await page.waitForSelector('[data-page="1"].flowing');
     const portrait=await flowMetrics(page,20);
     for(const [width,height] of [[852,393],[393,852]]){
@@ -1365,6 +1416,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('[data-page="1"].flowing');
     await flowMetrics(page,26);
     assert.deepEqual(await messages('page'),[]);
+    await showTools(page);
     await page.tap('#next');
     await page.waitForSelector('[data-page="3"][data-rendered=true] canvas');
     await page.tap('#palette-toggle');
@@ -1395,6 +1447,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('a wide opening chart does not shrink adjacent portrait pages on a phone',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true}),initial:3});
     await box(page,2);
+    await showTools(page);
     await page.tap('#previous');
     await assertFitted(page,2);
     assert.deepEqual(await messages('page'),[{type:'page',page:2}]);
@@ -1414,6 +1467,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('Fit Width re-centers the current page and uses its own dimensions each time',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true})});
     await box(page,3);
+    await showTools(page);
     await page.tap('#next');
     await fit(page);
     await assertFitted(page,3);
@@ -1428,6 +1482,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('a landscape chart fits edge to edge until manually enlarged, then keeps its pan',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true})});
     await box(page,3);
+    await showTools(page);
     await page.tap('#next');
     await assertFitted(page,3);
     await page.tap('#palette-toggle');
@@ -1460,6 +1515,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('#status[data-stage=ready]',{state:'attached'});
     await assertFitted(page,3);
     assert.equal(await page.evaluate(()=>window.pageStage),'ready');
+    await showTools(page);
     await page.tap('#back');
     assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
   });
@@ -1467,6 +1523,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('tapping a cross-line excerpt selects that occurrence and keeps it highlighted',async t=>{
     const {page,messages}=await open(t,{pdf:fixturePdf('Orna Reader',{searchRuns:true})});
     await box(page,2);
+    await showTools(page);
     await page.tap('#search-toggle');
     await page.fill('#search-input','Search Phrase');
     await page.waitForSelector('#hits button');
@@ -1491,6 +1548,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await t.test(key+' on a search result records the selected page only',async t=>{
       const {page,messages}=await open(t);
       await box(page,2);
+      await showTools(page);
       await page.tap('#search-toggle');
       await page.fill('#search-input',query);
       await page.waitForSelector('#hits button:nth-child(2)');
@@ -1543,6 +1601,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('failure'),[]);
     await box(page,2);
     const canvas=await page.locator('[data-page="2"] canvas').elementHandle();
+    await showTools(page);
     await page.tap('#next');
     await page.tap('[data-page="3"] button');
     await box(page,3);
@@ -1557,6 +1616,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.waitForSelector('[data-page="3"] button,#status[data-stage=error]');
       assert.equal(await page.isHidden('#status'),true);
       await box(page,2);
+      if(initial===2)await showTools(page);
       if(initial===3){
         await page.waitForSelector('#outline-toggle:enabled');
         await page.tap('#previous');
@@ -1571,6 +1631,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('the outline and idle export reuse one cached thumbnail without rendering page one',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'hit'});
     await page.waitForFunction(()=>window.events.some(m=>m.type==='cachedThumbnail'));
+    await showTools(page);
     await page.tap('#outline-toggle');
     const canvas=page.locator('#outline-cover:not([hidden])');
     await canvas.waitFor();
@@ -1582,6 +1643,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   await t.test('a corrupt cache hit falls back to one thumbnail export after first paint',async t=>{
     const {page,messages}=await open(t,{needsThumbnail:true,cachedThumbnail:'not-a-jpeg'});
     await page.waitForFunction(()=>window.events.some(m=>m.type==='thumbnail'));
+    await showTools(page);
     await page.tap('#outline-toggle');
     await page.waitForSelector('#outline-cover:not([hidden])');
     const images=await messages('thumbnail');
@@ -1611,6 +1673,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       };
     }});
     await page.waitForFunction(()=>!!window.finishEncoding);
+    await showTools(page);
     await page.tap('#back');
     await page.evaluate(async()=>{
       window.finishEncoding();

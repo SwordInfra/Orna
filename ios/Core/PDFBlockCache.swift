@@ -194,7 +194,10 @@ actor PDFBlockCache {
     func info(_ key: Key, expectedVersion: String? = nil) -> Info? {
         guard current(key) else { return nil }
         if let expectedVersion { sessions[key.id]?.expectedVersion = expectedVersion }
-        return blocks.first { $0.key == key.id }?.info
+        guard let info = blocks.first(where: { $0.key == key.id })?.info else { return nil }
+        // An origin 304 is useful only if every block survived eviction.
+        if !key.id.cloud && !complete(key, info) { return nil }
+        return info
     }
 
     func read(_ key: Key, version: String, length: Int, index: Int) -> Data? {
@@ -219,6 +222,11 @@ actor PDFBlockCache {
         guard info.size(at: index) == data.count, data.count <= maxBytes, current(key) else { return }
         if let pinned = sessions[key.id]?.pinned, pinned != info { return }
         guard let hash = try? checksum(data, for: key.id, info: info, index: index) else { return }
+        // A 200 may reuse its previous weak validator. Retire all old blocks
+        // before the first write so a cancelled replacement cannot mix editions.
+        if !key.id.cloud && sessions[key.id]?.pinned == nil {
+            prune { $0.key == key.id }
+        }
         sessions[key.id]?.pinned = info
         let block = Block(key: key.id, info: info, index: index, file: UUID(), checksum: hash, saved: Date())
         do {
@@ -244,12 +252,15 @@ actor PDFBlockCache {
         persist()
     }
 
+    private func complete(_ key: Key, _ info: Info) -> Bool {
+        info.size(at: 0) != nil && info.length <= maxBytes &&
+            blocks.filter { $0.key == key.id && $0.info == info }.count == (info.length - 1) / PDFRanges.chunkSize + 1
+    }
+
     // Whole-file origins may be reused only when every verified block is present.
     func restore(_ key: Key, version: String, length: Int, to target: URL) -> Bool {
         let info = Info(version: version, length: length)
-        guard current(key), info.size(at: 0) != nil, length <= maxBytes,
-              blocks.filter({ $0.key == key.id && $0.info == info }).count == (length - 1) / PDFRanges.chunkSize + 1
-        else { return false }
+        guard current(key), complete(key, info) else { return false }
         do {
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try write(Data(), to: target, options: .withoutOverwriting)

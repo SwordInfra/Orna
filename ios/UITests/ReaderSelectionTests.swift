@@ -15,9 +15,12 @@ final class ReaderSelectionTests: XCTestCase {
         let slider = web.sliders.firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 45), web.debugDescription)
         XCTAssertTrue(line.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertTrue(slider.waitForExistence(timeout: 5), web.debugDescription)
+        XCTAssertFalse(slider.exists, web.debugDescription)
         let before = line.frame
         let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.6))
+        start.tap()
+        XCTAssertTrue(slider.waitForExistence(timeout: 5), web.debugDescription)
+        XCTAssertEqual(line.frame.minY, before.minY, accuracy: 1)
         start.tap()
         XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
         XCTAssertEqual(line.frame.minY, before.minY, accuracy: 1)

@@ -463,7 +463,11 @@ private struct PDFSource {
             }
         }
         let limit = Int64(cloud ? PDFCopy.maxBytes : PDFRanges.maxBytes)
-        var result = try await PDFDownload.transfer(first, cloud: cloud, configuration: api.configuration,
+        // A whole external file can take much longer than one cloud range.
+        // Use the session configuration copy and retain the idle timeout.
+        let transferConfig = api.configuration
+        if !cloud { transferConfig.timeoutIntervalForResource = 60 * 60 }
+        var result = try await PDFDownload.transfer(first, cloud: cloud, configuration: transferConfig,
                                                     directory: directory, limit: limit, index: cloud ? 0 : nil,
                                                     progress: progress)
         if result.notModified {
@@ -472,7 +476,7 @@ private struct PDFSource {
                let hit = try await restored(info) { return hit }
             // Incomplete legacy ranges or corrupt entries need a fresh snapshot.
             if result.noStore { await PDFBlockCache.shared.remove(key) }
-            result = try await PDFDownload.transfer(base, cloud: false, configuration: api.configuration,
+            result = try await PDFDownload.transfer(base, cloud: false, configuration: transferConfig,
                                                      directory: directory, limit: limit, progress: progress)
         }
 

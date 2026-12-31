@@ -59,6 +59,8 @@ private struct ProtectedShelfPanel<Content: View>: View {
 
 @MainActor
 struct ShelfView: View {
+    private enum HomePage { case activity, categories }
+
     @ObservedObject var model: MobileModel
     @Environment(\.openURL) private var openURL
     @State private var panel: ShelfPanel?
@@ -73,8 +75,9 @@ struct ShelfView: View {
     @State private var collection: ShelfCollection?
     @State private var status: ReadingStatus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showingActivity = false
+    @State private var homePage: HomePage?
     @State private var shelfHeight: CGFloat = 0
+    @State private var detailHeight: CGFloat = 0
     @State private var activityPeriod = Calendar.Component.month
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -109,20 +112,46 @@ struct ShelfView: View {
         return model.openingBook
     }
 
-    var body: some View {
-        // Keep the scroll container alive when pushing a full-page destination.
+    private var showingCategoryDetail: Bool { homePage == .categories && collection != nil }
+
+    private var pages: some View {
+        // Each level keeps its own scroll container when the next page is pushed.
         ZStack {
-            shelf
-                .allowsHitTesting(!showingActivity)
-                .accessibilityHidden(showingActivity)
-            if showingActivity {
-                ReadingFootprintPage(model: model, period: $activityPeriod) { showingActivity = false }
+            shelf(covered: homePage != nil, contentHeight: $shelfHeight)
+                .allowsHitTesting(homePage == nil)
+                .accessibilityHidden(homePage != nil)
+            if homePage == .activity {
+                ReadingFootprintPage(model: model, period: $activityPeriod) { homePage = nil }
                     .refreshable { await refreshIfIdle() }
                     .accessibilityAddTraits(.isModal)
                     .transition(.move(edge: .trailing))
             }
+            if homePage == .categories {
+                HomeDetailPage(title: "分类书架", backID: "categories.back", close: { homePage = nil }) { width, wide in
+                    let categories = shelves.dropFirst()
+                    if categories.isEmpty {
+                        Text("暂无分类书架").foregroundStyle(OrnaStyle.muted)
+                    } else {
+                        ShelfCategoryGrid(model: model, stacks: categories, width: width, wide: wide, browse: browse)
+                            .frame(maxWidth: 1356)
+                    }
+                }
+                .buttonStyle(.plain)
+                .refreshable { await refreshIfIdle() }
+                .allowsHitTesting(!showingCategoryDetail)
+                .accessibilityHidden(showingCategoryDetail)
+                .accessibilityAddTraits(.isModal)
+                .transition(.move(edge: .trailing))
+            }
+            if showingCategoryDetail {
+                shelf(covered: false, contentHeight: $detailHeight)
+                    .accessibilityAction(.escape) { browse(nil) }
+                    .accessibilityAddTraits(.isModal)
+                    .transition(.move(edge: .trailing))
+            }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingActivity)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: homePage)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingCategoryDetail)
         .allowsHitTesting(opening == nil)
         .accessibilityHidden(opening != nil)
         .overlay {
@@ -135,14 +164,14 @@ struct ShelfView: View {
         }
     }
 
-    private func openActivity() {
+    private func openPage(_ page: HomePage) {
         guard !privacyLocked, model.openingID == nil else { return }
         pendingSelection = nil
         searchFocused = false
-        showingActivity = true
+        homePage = page
     }
 
-    private var shelf: some View {
+    private func shelf(covered: Bool, contentHeight: Binding<CGFloat>) -> some View {
         GeometryReader { proxy in
             let width = min(proxy.size.width, 1440)
             let wide = width > 700
@@ -150,20 +179,21 @@ struct ShelfView: View {
             ScrollView {
                 // A transparent background can still expose its buttons to
                 // VoiceOver. Preserve only its height and the scroll offset.
-                if showingActivity || opening != nil || model.document != nil {
-                    Color.clear.frame(height: shelfHeight).accessibilityHidden(true)
+                if covered || opening != nil || model.document != nil {
+                    Color.clear.frame(height: contentHeight.wrappedValue).accessibilityHidden(true)
                 } else {
                     VStack(spacing: 0) {
                         header(wide: wide, width: width)
                         if collection == nil && term.isEmpty && !model.displayedBooks.isEmpty {
                             ReadingHome(model: model, width: width, height: proxy.size.height,
                                         pendingID: pendingSelection?.id, select: select, browse: browse,
-                                        activityPeriod: $activityPeriod, openActivity: openActivity)
+                                        openCategories: { openPage(.categories) },
+                                        activityPeriod: $activityPeriod, openActivity: { openPage(.activity) })
                         } else if model.displayedBooks.isEmpty && collection == nil && term.isEmpty {
                             emptyState
                             if let activity = model.readingActivity, model.user != nil {
                                 ReadingFootprint(activity: activity, wide: wide && !typeSize.isAccessibilitySize,
-                                                 period: $activityPeriod, openDetails: openActivity)
+                                                 period: $activityPeriod, openDetails: { openPage(.activity) })
                             }
                         } else {
                             fullShelf(width: width, wide: wide, grid: grid)
@@ -174,20 +204,24 @@ struct ShelfView: View {
                     .frame(maxWidth: 1440)
                     .frame(maxWidth: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if height > 0 { shelfHeight = height }
+                        if height > 0 { contentHeight.wrappedValue = height }
                     }
                 }
             }
-            .id(collection)
+            .id(covered ? nil : collection)
             .refreshable { await refreshIfIdle() }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: wide) { _, newValue in
-                searching = !newValue && !query.isEmpty
+                if !covered { searching = !newValue && !query.isEmpty }
             }
         }
         .foregroundStyle(OrnaStyle.text)
         .background(OrnaStyle.background.ignoresSafeArea())
         .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        pages
         .sheet(item: $panel, onDismiss: retryAfterDismissal) { item in
             ProtectedShelfPanel(model: model) {
                 switch item {
@@ -416,11 +450,11 @@ struct ShelfView: View {
             Button { browse(nil) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.left")
-                    Text("返回首页")
+                    Text(showingCategoryDetail ? "分类书架" : "返回首页")
                 }
                 .frame(minHeight: 44)
             }
-            .accessibilityIdentifier("shelf.home")
+            .accessibilityIdentifier(showingCategoryDetail ? "categories.detail.back" : "shelf.home")
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 Button {

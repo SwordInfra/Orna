@@ -118,6 +118,28 @@ final class PDFBlockCacheTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: last.path))
     }
 
+    func testInterruptedOriginReplacementCannotReuseAnOldTailWithTheSameValidator() async throws {
+        let cache = PDFBlockCache(directory: directory)
+        let item = book()
+        let source = try XCTUnwrap(item.sources.last)
+        let first = Key(book: item, auth: account(), source: source)
+        let tag = "full:W/\"same\""
+        await cache.save(chunk, for: first, version: tag, length: length, index: 0)
+        await cache.save(tail, for: first, version: tag, length: length, index: 1)
+        let before = await cache.info(first)
+        XCTAssertEqual(before?.length, length)
+        let second = Key(book: item, auth: account(), source: source)
+        let replacement = Data(repeating: 42, count: chunk.count)
+        await cache.save(replacement, for: second, version: tag, length: length, index: 0)
+        let reopened = PDFBlockCache(directory: directory)
+        let fresh = Key(book: item, auth: account(), source: source)
+        let partial = await reopened.info(fresh)
+        XCTAssertNil(partial)
+        let restored = await reopened.restore(fresh, version: tag, length: length,
+                                              to: directory.appendingPathComponent("mixed.pdf"))
+        XCTAssertFalse(restored)
+    }
+
     func testCatalogArrivesWhileOpeningSameVersion() async {
         let cache = PDFBlockCache(directory: directory)
         let original = key()
