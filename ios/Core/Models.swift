@@ -154,7 +154,7 @@ struct Book: Identifiable, Hashable {
         var detail: String {
             let file = source == .cloud ? "云端副本" : "原链接中的文件"
             switch kind {
-            case .tooLarge: return "\(file)超过读取上限。按需读取支持 1 GiB，整份下载支持 128 MiB。"
+            case .tooLarge: return "\(file)超过读取上限。原站下载和云端按需读取均支持最大 1 GiB。"
             case .tooManyPages: return "\(file)超过 20,000 页，请在原设备上打开。"
             case .invalidPDF: return "\(file)可能已损坏，请在原设备上检查 PDF 后重试。"
             case .missing: return "找不到这份 PDF 的云端副本，请在原设备上检查文件同步状态。"

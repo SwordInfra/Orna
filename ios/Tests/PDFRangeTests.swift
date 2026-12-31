@@ -8,7 +8,9 @@ import XCTest
 private final class RangeProtocol: URLProtocol {
     static let first = Data("%PDF-".utf8) + Data(count: 1_048_571)
     static let tail = Data("tail".utf8)
-    static let whole = Data("%PDF-whole".utf8)
+    static let whole = first + tail
+    static let replacement = Data("%PDF-new".utf8)
+    static let modified = "Fri, 15 May 2026 02:29:51 GMT"
     private static let lock = NSLock()
     private static var log: [String: [URLRequest]] = [:]
 
@@ -35,29 +37,49 @@ private final class RangeProtocol: URLProtocol {
                             : ["ETag": "\"v1\""]
         var status = 206
         var body = initial ? Self.first : Self.tail
-        if name == "denied" && count > 1 {
+        if !cloud {
+            status = 200
+            body = Self.whole
+            if name.hasPrefix("date") { headers = ["Last-Modified": Self.modified] }
+            switch name {
+            case "weak": headers["ETag"] = "W/\"v1\""
+            case "private": headers["Cache-Control"] = "private, NO-STORE"
+            case "date-invalid": headers["Last-Modified"] = "Fri, 32 May 2026 02:29:51 GMT"
+            case "plain": headers = [:]
+            case "partial":
+                status = 206
+                body = Self.first
+                headers["Content-Range"] = "bytes 0-1048575/1048580"
+            default: break
+            }
+            if request.value(forHTTPHeaderField: "If-None-Match") != nil ||
+                request.value(forHTTPHeaderField: "If-Modified-Since") != nil {
+                status = 304
+                body = Data()
+                switch name {
+                case "omitted", "date-omitted": headers = [:]
+                case "stale": headers["ETag"] = "\"v2\""
+                case "date-stale": headers["Last-Modified"] = "Fri, 15 May 2026 02:30:00 GMT"
+                default: break
+                }
+            } else if count == 3 { body = Self.replacement }
+        } else if name == "denied" && count > 1 {
             status = 403
             body = Data(#"{"error":"pdf_storage_not_entitled"}"#.utf8)
         } else if request.httpMethod == "HEAD" {
             status = 200
             body = Data()
             headers["Content-Length"] = "1048580"
-        } else if request.value(forHTTPHeaderField: "If-None-Match") == "\"v1\"" {
-            status = 304
-            body = Data()
-        } else if range == nil || name == "full" || (!initial && name == "ignored") {
+        } else if !initial && name == "ignored" {
             status = 200
             body = Self.whole
         } else {
             headers["Content-Range"] = initial ? "bytes 0-1048575/1048580" : "bytes 1048576-1048579/1048580"
             switch name {
-            case "weak": headers["ETag"] = "W/\"v1\""
-            case "private": headers["Cache-Control"] = "private, NO-STORE"
             case "offset": headers["Content-Range"] = "bytes 1-1048576/1048580"
             case "oversized": headers["Content-Range"] = "bytes 0-1048575/1073741825"
             case "encoding": headers["Content-Encoding"] = "br"
             case "short": body.removeLast()
-            case "changed" where !initial: headers["ETag"] = "\"v2\""
             case "cloud-changed" where !initial: headers["X-Orna-File-Version"] = "replacement"
             case "total" where !initial: headers["Content-Range"] = "bytes 1048576-1048578/1048579"; body.removeLast()
             default: break
@@ -91,37 +113,66 @@ final class PDFRangeTests: XCTestCase {
         return copy
     }
 
-    func testOriginRevalidatesOnceAndReusesBothVerifiedBlocks() async throws {
-        let copy = try await open("origin")
-        let ranges = try XCTUnwrap(copy.ranges)
-        XCTAssertEqual(ranges.length, 1_048_580)
-        XCTAssertNil(ranges.readAuthorized)
-        XCTAssertNil(copy.checksum)
-        let first = try await ranges.read(0)
-        XCTAssertEqual(first, RangeProtocol.first)
-        XCTAssertEqual(try Data(contentsOf: copy.file), first)
-        XCTAssertEqual(RangeProtocol.requests("origin").count, 1)
-        let tail = try await ranges.read(1)
-        XCTAssertEqual(tail, RangeProtocol.tail)
-        let reopened = try await open("origin")
-        XCTAssertNotEqual(copy.file, reopened.file)
-        let second = try XCTUnwrap(reopened.ranges)
-        let hit = try await second.read(1)
-        XCTAssertEqual(hit, tail)
-        let requests = RangeProtocol.requests("origin")
-        XCTAssertEqual(requests.compactMap { $0.value(forHTTPHeaderField: "Range") },
-                       ["bytes=0-1048575", "bytes=1048576-1048579", "bytes=0-1048575"])
-        XCTAssertEqual(requests.compactMap { $0.value(forHTTPHeaderField: "If-Match") }, ["\"v1\""])
-        XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "If-None-Match"), "\"v1\"")
-        for request in requests {
-            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-            XCTAssertNil(request.value(forHTTPHeaderField: "X-Orna-Reset-Version"))
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+    func testOriginUsesOneFullGETAndRevalidatesOnlyWholeCopies() async throws {
+        for name in ["origin", "weak", "date", "omitted", "date-omitted"] {
+            let copy = try await open(name)
+            XCTAssertNil(copy.ranges, name)
+            XCTAssertEqual(try Data(contentsOf: copy.file), RangeProtocol.whole)
+            XCTAssertEqual(RangeProtocol.requests(name).count, 1)
+            let reopened = try await open(name)
+            XCTAssertNotEqual(copy.file, reopened.file)
+            XCTAssertNil(reopened.ranges)
+            XCTAssertEqual(try Data(contentsOf: reopened.file), RangeProtocol.whole)
+            let requests = RangeProtocol.requests(name)
+            XCTAssertEqual(requests.compactMap(\.httpMethod), ["GET", "GET"], name)
+            let byDate = name.hasPrefix("date")
+            let tag = name == "weak" ? "W/\"v1\"" : "\"v1\""
+            XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "If-None-Match"), byDate ? nil : tag)
+            XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "If-Modified-Since"), byDate ? RangeProtocol.modified : nil)
+            for request in requests {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Range"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "X-Orna-Reset-Version"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+            }
         }
+    }
+
+    func testOriginRejectsConflicting304AndRefetchesWithoutConditions() async throws {
+        for name in ["stale", "date-stale"] {
+            _ = try await open(name)
+            let copy = try await open(name)
+            XCTAssertEqual(try Data(contentsOf: copy.file), RangeProtocol.replacement, name)
+            let requests = RangeProtocol.requests(name)
+            XCTAssertEqual(requests.count, 3)
+            XCTAssertNil(requests.last?.value(forHTTPHeaderField: "If-Modified-Since"))
+            XCTAssertNil(requests.last?.value(forHTTPHeaderField: "If-None-Match"))
+            XCTAssertNil(requests.last?.value(forHTTPHeaderField: "Range"))
+        }
+    }
+
+    func testUncacheableOriginsAndUnexpectedPartialContent() async throws {
+        for name in ["date-invalid", "private", "plain"] {
+            _ = try await open(name)
+            _ = try await open(name)
+            let requests = RangeProtocol.requests(name)
+            XCTAssertEqual(requests.count, 2, name)
+            for request in requests {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Range"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "If-None-Match"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "If-Modified-Since"))
+            }
+        }
+        do { _ = try await open("partial"); XCTFail("Unexpected 206") }
+        catch let error as ServiceError { XCTAssertEqual(error.error, "invalid_pdf") }
+        XCTAssertEqual(RangeProtocol.requests("partial").count, 1)
     }
 
     func testCloudCanRenewButCannotReadAcrossResetOrSkipHead() async throws {
         let copy = try await open("cloud", cloud: true)
+        XCTAssertEqual(copy.ranges?.length, 1_048_580)
+        XCTAssertEqual(try Data(contentsOf: copy.file), RangeProtocol.first)
+        XCTAssertEqual(RangeProtocol.requests("cloud").count, 1)
         let read = try XCTUnwrap(copy.ranges?.readAuthorized)
         do { _ = try await read(1, auth(reset: 8)); XCTFail("Crossed reset") }
         catch is CancellationError {}
@@ -133,6 +184,8 @@ final class PDFRangeTests: XCTestCase {
         XCTAssertEqual(hit, tail)
         let requests = RangeProtocol.requests("cloud")
         XCTAssertEqual(requests.compactMap(\.httpMethod), ["GET", "GET", "HEAD"])
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Range") },
+                       ["bytes=0-1048575", "bytes=1048576-1048579", nil])
         XCTAssertEqual(requests.compactMap { $0.value(forHTTPHeaderField: "Authorization") },
                        ["Bearer access", "Bearer renewed", "Bearer access"])
         XCTAssertTrue(requests.allSatisfy { $0.value(forHTTPHeaderField: "X-Orna-Record-Created-At") == "11" })
@@ -144,34 +197,16 @@ final class PDFRangeTests: XCTestCase {
         catch let error as ServiceError { XCTAssertEqual(error.error, "pdf_storage_not_entitled") }
     }
 
-    func testWholeAndWeakValidatorFallbackAndNoStore() async throws {
-        for name in ["full", "weak"] {
-            let copy = try await open(name)
-            XCTAssertNil(copy.ranges)
-            XCTAssertEqual(try Data(contentsOf: copy.file), RangeProtocol.whole)
-        }
-        XCTAssertEqual(RangeProtocol.requests("full").count, 1)
-        let cached = try await open("full")
-        XCTAssertEqual(try Data(contentsOf: cached.file), RangeProtocol.whole)
-        XCTAssertEqual(RangeProtocol.requests("full").count, 2)
-        XCTAssertEqual(RangeProtocol.requests("full").last?.value(forHTTPHeaderField: "If-None-Match"), "\"v1\"")
-        XCTAssertEqual(RangeProtocol.requests("weak").count, 2)
-        XCTAssertNil(RangeProtocol.requests("weak").last?.value(forHTTPHeaderField: "Range"))
-        _ = try await open("private")
-        _ = try await open("private")
-        XCTAssertNil(RangeProtocol.requests("private").last?.value(forHTTPHeaderField: "If-None-Match"))
-    }
-
     func testInvalidExtentsAndChangedResponsesFailClosed() async throws {
         for name in ["offset", "short", "oversized", "encoding"] {
-            do { _ = try await open(name); XCTFail(name) }
+            do { _ = try await open(name, cloud: true); XCTFail(name) }
             catch let error as ServiceError {
                 XCTAssertEqual(error.error, name == "oversized" ? "pdf_too_large" : "invalid_pdf")
             }
             XCTAssertEqual(RangeProtocol.requests(name).count, 1)
         }
-        for name in ["changed", "cloud-changed", "ignored", "total"] {
-            let copy = try await open(name, cloud: name == "cloud-changed")
+        for name in ["cloud-changed", "ignored", "total"] {
+            let copy = try await open(name, cloud: true)
             let ranges = try XCTUnwrap(copy.ranges)
             do { _ = try await ranges.read(1); XCTFail(name) }
             catch let error as ServiceError { XCTAssertEqual(error.error, name == "ignored" ? "invalid_pdf" : "pdf_changed") }

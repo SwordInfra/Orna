@@ -434,7 +434,7 @@ async function open(){
   const cover=()=>coverTask??=renderCover(pdf);
   highlights=readerHighlights({pdf,byteLength:length,send,signal:abort.signal,isActive:n=>view?.isPageActive(n)});
   el('outline-toggle').addEventListener('click',cover,{once:true});
-  view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
+  view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,retainNearby:true,
     ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     onFindChange:continuousFind({getView:()=>view,signal:abort.signal,locale:getLocale()}),

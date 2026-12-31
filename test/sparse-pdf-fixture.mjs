@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 
-// Keep the page tree together but separate the content streams by 12 MiB.
+// Space content streams by 12 MiB. Scans often store each page dictionary
+// beside its image instead of grouping all dictionaries in the first block.
 // Large unreferenced streams are virtual. Materialize only requested bytes.
-export function sparsePdf(){
+export function sparsePdf({distributed=false}={}){
   const pages=12,stride=12*1024*1024;
   const pieces=[],offsets=[],contents=[],requests=[];
   let length=0;
@@ -17,17 +18,19 @@ export function sparsePdf(){
   }
   append('%PDF-1.4\n');
   object('<< /Type /Catalog /Pages 2 0 R >>');
-  const kids=Array.from({length:pages},(_,i)=>(4+i)+' 0 R');
+  const kids=Array.from({length:pages},(_,i)=>(distributed?5+3*i:4+i)+' 0 R');
   object('<< /Type /Pages /Count '+pages+' /Kids ['+kids.join(' ')+'] >>');
   object('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  for(let i=0;i<pages;i++){
-    object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+(5+pages+2*i)+' 0 R >>');
+  function dictionary(stream){
+    object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents '+stream+' 0 R >>');
   }
+  if(!distributed)for(let i=0;i<pages;i++)dictionary(5+pages+2*i);
   for(let page=1;page<=pages;page++){
     offsets.push(length);
     append(offsets.length+' 0 obj\n<< /Length '+stride+' >>\nstream\n');
     length+=stride;
     append('\nendstream\nendobj\n');
+    if(distributed)dictionary(offsets.length+2);
     contents[page]=length;
     const text='BT /F1 28 Tf 80 700 Td (Sparse archive page '+page+') Tj ET';
     object('<< /Length '+text.length+' >>\nstream\n'+text+'\nendstream');
