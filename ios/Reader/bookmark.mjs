@@ -159,6 +159,7 @@ export function installBookmark({document,signal,locale,title,send}){
   },{signal});
 
   $('label').textContent=strings.make;
+  document.getElementById('selection-bookmark').setAttribute('aria-label',strings.make);
   $('expand').setAttribute('aria-label',strings.preview);
   for(const key of ['cancel','edit','reset','done','save','share','preview'])
     ($(key).querySelector('span')??$(key)).textContent=strings[key];

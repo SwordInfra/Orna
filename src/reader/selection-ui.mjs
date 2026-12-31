@@ -80,11 +80,14 @@ export function installSelectionUI({document,scroller,signal,translate,openTrans
  document.addEventListener('pointerdown',event=>{
   if(own(event.target))return;
   if(!panel.hidden&&presentation()&&scroller.contains(event.target))return;
-  hide();dragging=scroller.contains(event.target);
+  // A native long press can hand the pointer to WebKit. Selection changes
+  // continue even if the document never receives pointerup/pointercancel.
+  hide();dragging=scroller.contains(event.target)&&!(presentation()&&event.pointerType==='touch');
  },{signal});
  document.addEventListener('pointerup',event=>{dragging=false;if(scroller.contains(event.target))win.requestAnimationFrame(capture);},{signal});
  document.addEventListener('pointercancel',()=>{dragging=false;if(presentation())win.requestAnimationFrame(capture);},{signal});
  document.addEventListener('selectionchange',()=>{if(!dragging&&panel.hidden)win.requestAnimationFrame(capture);},{signal});
+ if(presentation()&&win.getSelection()?.rangeCount)win.requestAnimationFrame(capture);
  document.addEventListener('keyup',event=>{if(!own(event.target)&&event.key!=='Escape')win.requestAnimationFrame(capture);},{signal});
  document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented)return;

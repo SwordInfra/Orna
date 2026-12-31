@@ -278,6 +278,25 @@ test('language hints stay local, manual target changes wait for a new action, an
   assert.equal($('translation-result').textContent,'');
 });
 
+test('native selection without a terminal pointer event still shows and updates the toolbar',async t=>{
+  const {window,document,bar,pages,frame,translate,$}=mobilePanel(t);
+  const first=pages[0].querySelector('span');
+  first.textContent='Willow Meadow';
+  const down=new window.Event('pointerdown',{bubbles:true});
+  Object.defineProperty(down,'pointerType',{value:'touch'});
+  first.dispatchEvent(down);
+  const selected=window.getSelection();
+  selected.setBaseAndExtent(first.firstChild,0,first.firstChild,6);
+  document.dispatchEvent(new window.Event('selectionchange'));
+  await frame();
+  assert.equal(bar.hidden,false);
+  selected.extend(first.firstChild,13);
+  document.dispatchEvent(new window.Event('selectionchange'));
+  await frame();
+  await translate();
+  assert.equal($('translation-source').textContent,'Willow Meadow');
+});
+
 test('the toolbar avoids an iPad sidebar and both selection handles',async t=>{
   const {$,window,select,bar,translate,panel}=mobilePanel(t);
   window.webkit={messageHandlers:{reader:{}}};

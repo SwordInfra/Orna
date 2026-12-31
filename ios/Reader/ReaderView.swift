@@ -112,6 +112,33 @@ struct ReaderView: UIViewRepresentable {
         config.userContentController.addScriptMessageHandler(
             coordinator, contentWorld: .page, name: "reader"
         )
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-testReaderSelection") {
+            // Report only interaction state in the fixture's accessibility
+            // tree so a failed long press can be diagnosed from the CI log.
+            let trace = WKUserScript(source: """
+            (() => {
+                const counts = {};
+                const title = document.getElementById('reader-title');
+                const bar = document.getElementById('selection-toolbar');
+                const update = () => {
+                    const s = getSelection();
+                    title.setAttribute('aria-label', JSON.stringify({...counts,
+                        length:s.toString().length, hidden:bar.hidden,
+                        ready:!!document.getElementById('selection-copy').onclick}));
+                };
+                for (const kind of ['pointerdown','pointerup','pointercancel','selectionchange']) {
+                    document.addEventListener(kind, () => {
+                        counts[kind] = (counts[kind] || 0) + 1;
+                        requestAnimationFrame(update);
+                    }, true);
+                }
+                new MutationObserver(update).observe(bar, {attributes:true, attributeFilter:['hidden']});
+            })();
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            config.userContentController.addUserScript(trace)
+        }
+        #endif
         let web = ReaderWebView(frame: .zero, configuration: config)
         web.uiDelegate = web
         web.navigationDelegate = coordinator
