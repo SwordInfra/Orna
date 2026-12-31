@@ -116,8 +116,8 @@ body:has(.reader-panel:not([hidden])) #veil { display:block; }
 #password::backdrop{background:#1810214a}
 #secret { display:block; margin:15px 0; width:100%; border-radius:8px; padding:10px; background:var(--panel-hover); }
 #password button { color:var(--brand); width:49%; }
-body.quiet #toolbar { transform:translateY(-105%); }
-body.quiet #navigation { display:none; }
+/* Suppress the first toolbar frame, but always allow Back while loading or retrying. */
+body.quiet:has(#status[hidden]) :is(#toolbar,#navigation) { display:none; }
 @media(min-width:850px) {
   #palette-panel { inset:15px 18px auto auto; margin:0; width:394px; border-radius:22px; }
   body:has(#outline:not([hidden])) { --side:min(300px,30vw); }
