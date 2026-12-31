@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import UIKit
+#endif
 
 @main
 @MainActor
@@ -95,6 +98,9 @@ struct OrnaApp: App {
                 if newPhase == .active { Task { await model.resume() } }
                 else { model.suspend() }
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .modifier(ReaderSelectionFixture())
+            #endif
         }
     }
 
@@ -137,3 +143,36 @@ struct OrnaApp: App {
         .frame(maxWidth: 280)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Replace the entire root, including its account startup task, for this test only.
+@MainActor
+private struct ReaderSelectionFixture: ViewModifier {
+    private static let file: URL? = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("reader-selection.pdf")
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 480, height: 720))
+        do {
+            try pdf.writePDF(to: url) { context in
+                context.beginPage()
+                ("Willow Meadow" as NSString).draw(at: CGPoint(x: 110, y: 150), withAttributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: 32, weight: .regular),
+                    .foregroundColor: UIColor.black
+                ])
+            }
+            return url
+        } catch { return nil }
+    }()
+
+    func body(content: Content) -> some View {
+        if ProcessInfo.processInfo.arguments.contains("-testReaderSelection") {
+            if let file = Self.file {
+                ReaderView(file: file, title: "Selection", page: 1, onPage: { _ in }, onClose: { _ in })
+            } else {
+                Text("Failed to create selection fixture")
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif

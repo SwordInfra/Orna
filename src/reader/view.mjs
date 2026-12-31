@@ -10,7 +10,7 @@ import {installReaderSearch} from './search-ui.mjs';
 const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
-  onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onError=()=>{},onPageError,
+  onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onFindChange,beforeJump,onError=()=>{},onPageError,
   translate,openTranslationSettings,targetLanguage,chat,contentFit,canvasCache}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
@@ -68,13 +68,21 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   const back=el('reading-back'),positions=[];
   let series=null;
   back.disabled=true;
-  const search=installReaderSearch({document,pdf,scroller,signal:controller.signal,jump:n=>jump(n,'search'),active,onSearchHit,
+  const search=installReaderSearch({document,pdf,scroller,signal:controller.signal,jump:n=>jump(n,'search'),active,onSearchHit,onFindChange,
     onSearchEnd(){if(series==='search')series=null;},
     collapse:()=>toggle('search-panel','search-toggle',false,{keepSearch:true})});
-  function toggle(id,button,open,{keepSearch=false}={}){
+  function toggle(id,button,open,{keepSearch=onFindChange&&search.hasSelection}={}){
     if(id==='search-panel'&&!open&&!keepSearch)search.clear();
     el(id).hidden=!open;el(button).setAttribute('aria-expanded',String(open));
     if(id!=='outline'){if(open)toolbar.show();else toolbar.release();}
+  }
+  function showFindResults(){
+    if(closed)return;
+    toggle('palette-panel','palette-toggle',false);
+    toggle('search-panel','search-toggle',true);
+  }
+  function endFind(){
+    toggle('search-panel','search-toggle',false,{keepSearch:false});
   }
   function applyPalette(value,store){
     palette=normalizePalette(value);root.dataset.palette=palette;
@@ -139,20 +147,28 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const node=slots[number-1].node;
     const group=kind==='search'||kind==='scrub'?kind:null;
     // One return point per search or slider gesture, even across many pages.
-    const remember=kind==='destination'||(group&&group!==series);
+    const remember=kind==='destination'||kind==='highlight'||(group&&group!==series);
     const origin=remember?position():null;
+    // Capture the reading position before a client switches layouts to
+    // reveal PDF coordinates. Keep the inverse with that same history item.
+    const restore=beforeJump?.(kind);
     const top=scroller.scrollTop,left=scroller.scrollLeft;
     if(kind!=='search')search.cancelNavigation();
     if(point){
-      const {dx,dy}=displacement(node,point);
-      scroller.scrollTop+=dy;
-      scroller.scrollLeft+=dx;
+      const align=()=>{
+        const {dx,dy}=displacement(node,point);
+        scroller.scrollTop+=dy;
+        scroller.scrollLeft+=dx;
+      };
+      point.restore?.(node,align);
+      align();
     }else node.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
     const moved=number!==current||Math.abs(top-scroller.scrollTop)>1||Math.abs(left-scroller.scrollLeft)>1;
-    // A same-page search can still scroll when its text layer arrives.
+    // A same-page match can still scroll when its text or mark layer arrives.
     series=group;
     if(origin&&!moved&&kind==='scrub')series=null;
-    if(origin&&(moved||kind==='search')){
+    if(origin&&(moved||kind==='search'||kind==='highlight')){
+      if(restore)origin.restore=restore;
       positions.push(origin);
       if(positions.length>50)positions.shift();
       back.disabled=false;
@@ -164,7 +180,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     const point=positions.pop();
     if(!point||closed)return;
     back.disabled=!positions.length;
-    toggle('search-panel','search-toggle',false);
+    endFind();
     jump(point.page,'back',point);
   };
   function scrub(number){jump(number,'scrub');}
@@ -424,8 +440,9 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   el('fit').onclick=()=>changeFit(nextMode());
   scroller.addEventListener('scroll',schedule,{passive:true,signal:controller.signal});
   document.addEventListener('keydown',event=>{
+    if(onFindChange&&(event.isComposing||event.keyCode===229||search.composing))return;
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){event.preventDefault();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',true);el('search-input').focus();el('search-input').select();}
-    if(event.key==='Escape'&&!event.isComposing){if(!el('search-panel').hidden)el('search-toggle').focus();toggle('palette-panel','palette-toggle',false);toggle('search-panel','search-toggle',false);}
+    if(event.key==='Escape'&&!event.isComposing){if(!el('search-panel').hidden)el('search-toggle').focus();toggle('palette-panel','palette-toggle',false);endFind();}
   },{signal:controller.signal});
   const ready=(async()=>{
     if(pdf.numPages>READER_MAX_PAGES)throw Error(t('暂不支持超过 20,000 页的 PDF。'));
@@ -474,7 +491,8 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function loadOutline(){
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   }
-  return {ready,attachHighlights,observeHighlights,isPageActive:n=>active.has(n),jump,setTargetLanguage,zoom,scrub,endScrub,fitWidth:()=>changeFit('width'),close(){
+  return {ready,attachHighlights,observeHighlights,isPageActive:n=>active.has(n),jump,setTargetLanguage,zoom,scrub,endScrub,
+    findNext:search.move,showFindResults,endFind,fitWidth:()=>changeFit('width'),close(){
     closed=true;positions.length=0;back.disabled=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();
     for(const n of [...active.keys()])discard(n);
     pages.replaceChildren();

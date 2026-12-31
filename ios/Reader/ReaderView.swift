@@ -1,9 +1,53 @@
 import SwiftUI
+import UIKit
 import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 import OSLog
 import CryptoKit
+
+/// Only PDF text uses Orna's floating toolbar. Leave WebKit's selection
+/// gestures, handles, keyboard commands and form-field editing intact.
+@MainActor
+final class ReaderWebView: WKWebView, WKUIDelegate {
+    var selectingBody = false {
+        didSet {
+            // A selection change can arrive after WebKit starts presentation.
+            if selectingBody && !oldValue { dismissBodyMenuIfNeeded() }
+        }
+    }
+    private var presentingEditMenu = false
+
+    func suppressesMenu(in system: UIMenuSystem) -> Bool {
+        selectingBody && system === UIMenuSystem.context
+    }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard suppressesMenu(in: builder.system) else { return }
+        builder.replaceChildren(ofMenu: .root) { _ in [] }
+    }
+
+    func webView(_ webView: WKWebView, willPresentEditMenuWithAnimator animator: any UIEditMenuInteractionAnimating) {
+        presentingEditMenu = true
+        // Some system actions can be appended after the responder chain
+        // builds the menu. Avoid re-entering UIKit during presentation.
+        Task { @MainActor [weak self] in self?.dismissBodyMenuIfNeeded() }
+    }
+
+    func webView(_ webView: WKWebView, willDismissEditMenuWithAnimator animator: any UIEditMenuInteractionAnimating) {
+        presentingEditMenu = false
+    }
+
+    private func dismissBodyMenuIfNeeded() {
+        guard selectingBody, presentingEditMenu else { return }
+        var views: [UIView] = [self]
+        while let view = views.popLast() {
+            for case let menu as UIEditMenuInteraction in view.interactions { menu.dismissMenu() }
+            views.append(contentsOf: view.subviews)
+        }
+    }
+}
 
 /// The app owns authorization and transport. WebKit can request only numbered
 /// blocks of this document and the Reader assets bundled with this build.
@@ -68,7 +112,40 @@ struct ReaderView: UIViewRepresentable {
         config.userContentController.addScriptMessageHandler(
             coordinator, contentWorld: .page, name: "reader"
         )
-        let web = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-testReaderSelection") {
+            // Report only interaction state in the fixture's accessibility
+            // tree so a failed long press can be diagnosed from the CI log.
+            let trace = WKUserScript(source: """
+            (() => {
+                const counts = {};
+                const events = [];
+                const title = document.getElementById('reader-title');
+                const bar = document.getElementById('selection-toolbar');
+                const update = () => {
+                    const s = getSelection();
+                    title.setAttribute('aria-label', JSON.stringify({...counts, events,
+                        length:s.toString().length, hidden:bar.hidden,
+                        ready:!!document.getElementById('selection-copy').onclick}));
+                };
+                for (const kind of ['pointerdown','pointerup','pointercancel','selectionchange',
+                                    'touchstart','touchend','touchcancel','click']) {
+                    document.addEventListener(kind, event => {
+                        counts[kind] = (counts[kind] || 0) + 1;
+                        const target = event.target.closest?.('button')?.id || '-';
+                        events.push(kind + '/' + target + '/' + getSelection().toString().length);
+                        if (events.length > 13) events.shift();
+                        requestAnimationFrame(update);
+                    }, true);
+                }
+                new MutationObserver(update).observe(bar, {attributes:true, attributeFilter:['hidden']});
+            })();
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            config.userContentController.addUserScript(trace)
+        }
+        #endif
+        let web = ReaderWebView(frame: .zero, configuration: config)
+        web.uiDelegate = web
         web.navigationDelegate = coordinator
         web.allowsLinkPreview = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -93,6 +170,7 @@ struct ReaderView: UIViewRepresentable {
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.invalidate()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "reader", contentWorld: .page)
+        web.uiDelegate = nil
         web.navigationDelegate = nil
         web.stopLoading()
     }
@@ -191,6 +269,7 @@ struct ReaderView: UIViewRepresentable {
 
         func invalidate() {
             closed = true
+            (host as? ReaderWebView)?.selectingBody = false
             translations.cancel()
             bookmarks.cancel()
             cancelHandshake()
@@ -265,6 +344,10 @@ struct ReaderView: UIViewRepresentable {
                     let log = Logger(subsystem: "dev.swordlab.orna", category: "Reader")
                     log.info("Open source=\(timing.source, privacy: .public) bridge_ms=\(bridgeMS) first_canvas_ms=\(paintMS)")
                 }
+            case "selectionScope":
+                guard total > 0, !failed, body.count == 2, let value = body["body"] as? Bool,
+                      let web = host as? ReaderWebView else { return (nil, "invalid selection scope") }
+                web.selectingBody = value
             case "annotations":
                 // A range-backed file only contains block zero. The open
                 // handshake validated the length of the entire PDF.

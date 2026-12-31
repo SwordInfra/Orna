@@ -3,6 +3,7 @@ import {registerSelectionPresentation} from '../../src/reader/selection-ui.mjs';
 import {captureHighlight} from '../../src/reader/highlight-geometry.mjs';
 import {safeModelError} from '../../src/reader/ai-transport.mjs';
 import {validTranslationInput,translationText} from '../../src/reader/translation.mjs';
+import {installSelectionGestures} from './selection.mjs';
 
 // This label is a local hint only. Never add a language guess to the request.
 function sourceLanguage(text,locale){
@@ -32,7 +33,7 @@ async function copyText(document,text){
   }
 }
 
-// Keep the current selection in view without covering WebKit's edit menu.
+// Keep both draggable endpoints free. A selection may fill the viewport.
 function placeToolbar(document,bar,rect,range){
   const win=document.defaultView,viewport=win.visualViewport;
   const x=viewport?.offsetLeft||0,y=viewport?.offsetTop||0;
@@ -47,10 +48,11 @@ function placeToolbar(document,bar,rect,range){
   const lines=Array.from(range.getClientRects?.()??[]).filter(line=>
     line.width&&line.height&&line.bottom>top&&line.top<bottom&&line.right>start&&line.left<end);
   const first=lines[0]??rect,last=lines.at(-1)??rect;
-  const above=first.top-height-(win.webkit?.messageHandlers?.reader?72:12);
-  const below=last.bottom+12;
-  const position=above>=top||below+height>bottom?above:below;
-  bar.dataset.side=position===below?'below':'above';
+  const gap=win.webkit?.messageHandlers?.reader?20:12;
+  const above=first.top-height-gap,below=last.bottom+gap;
+  const side=above>=top?'above':below+height<=bottom?'below':'inside';
+  const position=side==='above'?above:side==='below'?below:first.bottom+gap;
+  bar.dataset.side=side;
   const line=position===below?last:first;
   const left=(line.left+line.right-width)/2;
   bar.style.top=Math.max(top,Math.min(position,bottom-height))+'px';
@@ -175,7 +177,7 @@ function trackPassage({document,signal,view,pageNode}){
   };
 }
 
-export function installMobileTranslation({document,signal,locale=getLocale(),view,openBookmark}){
+export function installMobileTranslation({document,signal,locale=getLocale(),view,openBookmark,notify}){
   const $=id=>document.getElementById(id),win=document.defaultView;
   const panel=$('translation-panel'),source=$('translation-source'),from=$('translation-from');
   if(signal.aborted||!panel||!source)return;
@@ -183,19 +185,16 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
   const run=$('translation-run'),close=$('translation-close');
   const passage=trackPassage({document,signal,view,pageNode});
   let origin;
-  $('selection-bookmark')?.addEventListener('click',event=>{
-    if(!event.isTrusted||!openBookmark||!origin?.range||$('selection-toolbar').hidden||signal.aborted)return;
-    const selected=win.getSelection();
-    if(!selected?.rangeCount||selected.isCollapsed||selected.toString()!==origin.text)return;
-    const text=origin.text;
-    selected.removeAllRanges();
-    $('selection-toolbar').hidden=true;
-    origin=null;
-    openBookmark(text);
-  },{signal});
+  const matches=installSelectionGestures({document,signal,textSelector,notify,getOrigin:()=>origin,openBookmark});
   registerSelectionPresentation(document,{
     textSelector,
-    copy:text=>copyText(document,text),
+    async copy(text){
+      const source=origin;
+      await copyText(document,text);
+      // Only a successful explicit copy may release its own range. Hiding
+      // while the user drags a handle must never remove the live selection.
+      if(source?.range&&source===origin&&matches(source))win.getSelection().removeAllRanges();
+    },
     capture({page,endPage,text},range){
       if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(endPage)||endPage<page)return false;
       const bounds=pageNode(page)?.getBoundingClientRect();
@@ -229,8 +228,6 @@ export function installMobileTranslation({document,signal,locale=getLocale(),vie
     },
     dismiss(){
       passage.stop();
-      const selected=win.getSelection();
-      if(origin&&selected?.rangeCount&&$('pages').contains(selected.anchorNode))selected.removeAllRanges();
       source.textContent=from.textContent=$('translation-page').textContent='';
       origin=null;
     },

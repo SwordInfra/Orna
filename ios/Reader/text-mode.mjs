@@ -6,7 +6,10 @@ export function textMode({pdf,signal,changed}){
   const pages=document.getElementById('pages'),scroller=document.getElementById('scroller');
   const current=()=>pages.children[Number(document.getElementById('slider').value)-1];
   const active=new Map();
-  let enabled=false;
+  let enabled=false,anchor;
+  const cancelRestore=()=>{anchor=null;};
+  for(const type of ['pointerdown','wheel','keydown'])
+    document.addEventListener(type,cancelRestore,{signal,passive:true});
 
   // A neighboring page can change height above the viewport. Keep the same
   // place in the visible page even when no new navigation event was fired.
@@ -46,7 +49,7 @@ export function textMode({pdf,signal,changed}){
       if(active.get(node)!==state)return;
       const {items}=await page.getTextContent();
       blocks=reflowPage(items,page.getViewport({scale:1}),state);
-    }catch{/* A page without readable text stays in its original layout. */}
+    }catch{state.reason='error';}
     if(active.get(node)!==state)return;
     if(blocks.length){
       const article=document.createElement('article');
@@ -54,12 +57,20 @@ export function textMode({pdf,signal,changed}){
       for(const text of blocks){
         const heading=state.heading&&!article.childElementCount;
         const paragraph=document.createElement(heading?'h2':'p');
+        paragraph.dir='auto';
         paragraph.textContent=text;
         article.append(paragraph);
       }
       state.article=article;
       adjust(()=>{node.append(article);node.classList.add('flowing');});
     }else state.unsupported=true;
+    // A short PDF placeholder can clamp the requested offset before a long
+    // article has been rebuilt. Reapply it once, unless the user moved on.
+    if(anchor?.node===node){
+      const {align}=anchor;
+      cancelRestore();
+      if(state.article)align();
+    }
     if(node===current())changed();
   }
 
@@ -79,6 +90,7 @@ export function textMode({pdf,signal,changed}){
     }
   });
   function stop(){
+    cancelRestore();
     enabled=false;
     observer.disconnect();
     sizeObserver.disconnect();
@@ -90,7 +102,20 @@ export function textMode({pdf,signal,changed}){
   }
   signal.addEventListener('abort',stop,{once:true});
   return {
+    cancelRestore,
+    restore(node,align){
+      this.set(true);
+      if(!active.get(node)?.article)anchor={node,align};
+    },
     get enabled(){return enabled;},
+    get reason(){return enabled?active.get(current())?.reason:null;},
+    retry(){
+      const node=current();
+      if(!enabled||active.get(node)?.reason!=='error')return;
+      active.delete(node);
+      void attach(node);
+      changed();
+    },
     get unsupported(){return enabled&&active.get(current())?.unsupported===true;},
     get visible(){return enabled&&!!active.get(current())?.article;},
     resize(value){adjust(()=>pages.style.setProperty('--reading-size',value+'px'));},
