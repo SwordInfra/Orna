@@ -254,7 +254,12 @@ final class ReaderIntegrationTests: XCTestCase {
                                     ready = true
                                 })
         let coordinator = reader.makeCoordinator()
-        let web = reader.makeWebView(coordinator: coordinator)
+        // A new simulator WebContent process can take over 18s to launch.
+        // Keep one 35s page budget including cold startup. The bridge still
+        // has its normal 15s deadline after commit, within that same budget.
+        let pageBudget = 35
+        let started = Date()
+        let web = reader.makeWebView(coordinator: coordinator, navigationTimeout: .seconds(pageBudget))
         web.frame = window.bounds
         window.addSubview(web)
         defer {
@@ -265,8 +270,8 @@ final class ReaderIntegrationTests: XCTestCase {
         // Observe the actual PDF.js canvas and messages. Do not invoke the
         // native handler directly or install a replacement JavaScript bridge.
         @MainActor
-        func waitForPage(_ page: Int) async throws {
-            let deadline = Date().addingTimeInterval(35)
+        func waitForPage(_ page: Int, from start: Date = Date()) async throws {
+            let deadline = start.addingTimeInterval(TimeInterval(pageBudget))
             var state = "loading"
             while !closed && Date() < deadline {
                 if !web.isLoading, web.url == ReaderView.Coordinator.startURL {
@@ -291,7 +296,8 @@ final class ReaderIntegrationTests: XCTestCase {
             throw URLError(.cannotDecodeContentData)
         }
 
-        try await waitForPage(2)
+        try await waitForPage(2, from: started)
+        print("Orna Reader open to first canvas including WebContent startup (s): \(Date().timeIntervalSince(started))")
         XCTAssertTrue(ready)
         XCTAssertFalse(coordinator.waitingForOpen)
         XCTAssertTrue(pages.isEmpty, "Restoring a saved page must not write progress")
