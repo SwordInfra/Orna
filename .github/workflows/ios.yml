@@ -7,6 +7,7 @@ on:
       - 'src/reader/**'
       - 'src/pdf-progress.mjs'
       - 'src/i18n*.mjs'
+      - 'src/assets/activity-landscape.webp'
       - 'src/assets/icon-32.png'
       - 'src/assets/icon-128.png'
       - 'package-lock.json'
@@ -34,19 +35,23 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Check mobile session and synchronization behavior
+      - name: Install browsers and check mobile session and synchronization behavior
         run: |
+          npx playwright install --with-deps chromium webkit &
+          browsers=$!
           python3 -B -m unittest discover -s scripts/ios-testflight
           bash ios/ModelTests/run.sh
           swift test --package-path ios --parallel --num-workers 1
-      - run: npx playwright install --with-deps chromium webkit
+          wait "$browsers"
       - run: ORNA_TEST_READER=1 node --test ios/Reader/*.test.mjs
       - run: ORNA_TEST_READER=webkit node --test ios/Reader/*.test.mjs
 
-  simulator:
-    # Only Xcode can validate the iOS SDK, resource copy and native launches.
-    needs: reader
-    # Use Apple silicon for both the native device and simulator builds.
+  device:
+    # Queue both Macs alongside Linux. Neither simulator consumes Reader job artifacts.
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
     runs-on: xcode-27
     # Both simulators boot from scratch, including the initial data migration.
     timeout-minutes: 60
@@ -69,22 +74,36 @@ jobs:
           ./xcodegen/bin/xcodegen --version
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Verify Swift package on macOS
+        if: matrix.family == 'iPad'
         timeout-minutes: 8
         run: swift test --package-path ios --parallel --num-workers 1
-      - name: Compile for devices and prepare both simulator test suites
-        run: bash ios/verify.sh --build
-      - name: Verify iPhone launch, UI and native Reader
-        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPhone
-      - name: Verify iPad launch, UI and native Reader
-        run: ORNA_PREVIEWS="$RUNNER_TEMP/orna-previews" bash ios/verify.sh iPad
+      - name: Build and verify ${{ matrix.family }} launch, UI and native Reader
+        env:
+          FAMILY: ${{ matrix.family }}
+          ORNA_PREVIEWS: ${{ runner.temp }}/orna-previews
+        run: |
+          bash ios/verify.sh "$FAMILY"
+          test -s "$ORNA_PREVIEWS/$FAMILY.png"
+          test -s "$ORNA_PREVIEWS/$FAMILY-Dark.png"
       - name: Retain only light and dark simulator previews of the sample library
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ios-home-previews
+          name: ios-home-previews-${{ matrix.family }}
+          overwrite: true
           path: |
-            ${{ runner.temp }}/orna-previews/iPhone.png
-            ${{ runner.temp }}/orna-previews/iPad.png
-            ${{ runner.temp }}/orna-previews/iPhone-Dark.png
-            ${{ runner.temp }}/orna-previews/iPad-Dark.png
+            ${{ runner.temp }}/orna-previews/${{ matrix.family }}.png
+            ${{ runner.temp }}/orna-previews/${{ matrix.family }}-Dark.png
           if-no-files-found: error
           retention-days: 3
+
+  # Keep the check name required by the TestFlight release verifier.
+  simulator:
+    needs: [reader, device]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require Reader and both device suites
+        run: |
+          test "${{ needs.reader.result }}" = success
+          test "${{ needs.device.result }}" = success

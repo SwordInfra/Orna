@@ -3,31 +3,23 @@
 # or sign a distribution build. Use temporary simulators, leaving user ones alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# All Actions steps share a single unsigned build on the same runner.
-stage=${1:-}
-families=(iPhone iPad)
-case "$stage" in
-  --build|iPhone|iPad)
-    work="${RUNNER_TEMP:?}/orna-verify"
-    if [[ "$stage" == --build ]]; then
-      mkdir "$work"
-    else
-      families=("$stage")
-    fi
-    ;;
+# Actions runs one family per Mac. Local verification shares a single build.
+case "${1:-}" in
+  iPhone|iPad) families=("$1") ;;
   "")
     swift test --package-path ios --parallel --num-workers 1
-    work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
+    families=(iPhone iPad)
     ;;
   *) exit 2 ;;
 esac
+work=$(mktemp -d "${TMPDIR:-/tmp}/orna-tests.XXXXXX")
 device=''
 cleanup() {
   if [[ -n "$device" ]]; then
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device" || true
   fi
-  if [[ -z "$stage" ]]; then rm -rf "$work"; fi
+  rm -rf "$work"
 }
 trap cleanup EXIT
 build=(-project ios/Orna.xcodeproj -scheme Orna -derivedDataPath "$work" CODE_SIGNING_ALLOWED=NO)
@@ -55,17 +47,20 @@ PY
   done
 }
 
-if [[ -z "$stage" || "$stage" == --build ]]; then
-  bash ios/prepare.sh
+bash ios/prepare.sh
+# Run the device SDK checks once, on iPhone CI or during local verification.
+if [[ "${1:-}" != iPad ]]; then
   xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
   check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
   python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
-
-  xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
 fi
+
+# Each CI simulator runs on the same Mac that built it. Keep the device
+# build and the local two-family build on Xcode's default architectures.
+if [[ $# == 1 ]]; then build+=("ARCHS=$(uname -m)"); fi
+xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
 app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
 check_bundle "$app"
-if [[ "$stage" == --build ]]; then exit 0; fi
 for family in "${families[@]}"; do
   spec=$(xcrun simctl list devices available --json | python3 -c '
 import json, re, sys
@@ -106,10 +101,14 @@ def simctl(action, *args, timeout, capture=False):
 # A wedged cold simulator should not consume the whole verification job.
 # Only retry infrastructure timeouts on this temporary device. A launch
 # error, a process exit or a failed test remains a hard failure.
+installed = False
 for attempt in range(2):
     try:
         simctl("bootstatus", "-b", timeout=600 if not attempt else 240)
-        simctl("install", app, timeout=300)
+        # Rebooting the same temporary device retains a completed install.
+        if not installed:
+            simctl("install", app, timeout=300)
+            installed = True
         launch = simctl("launch", bundle, timeout=90, capture=True).stdout.strip()
         break
     except subprocess.TimeoutExpired as failure:
@@ -154,7 +153,7 @@ PYBOOT
 done
 
 # Retain the unsigned device build only after both simulator suites pass.
-if [[ -z "$stage" && -n "${ORNA_IPA_DIR:-}" ]]; then
+if [[ $# == 0 && -n "${ORNA_IPA_DIR:-}" ]]; then
   mkdir -p "$ORNA_IPA_DIR" "$work/Payload"
   mv "$work/Build/Products/Release-iphoneos/Orna.app" "$work/Payload/"
   version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$work/Payload/Orna.app/Info.plist")
