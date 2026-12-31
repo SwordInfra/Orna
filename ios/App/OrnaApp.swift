@@ -150,7 +150,8 @@ struct OrnaApp: App {
 private struct ReaderSelectionFixture: ViewModifier {
     private static let file: URL? = {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("reader-selection.pdf")
-        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 480, height: 720))
+        let scrollable = ProcessInfo.processInfo.arguments.contains("-testReaderViewport")
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 480, height: scrollable ? 1440 : 720))
         do {
             try pdf.writePDF(to: url) { context in
                 context.beginPage()
@@ -158,6 +159,11 @@ private struct ReaderSelectionFixture: ViewModifier {
                     .font: UIFont.monospacedSystemFont(ofSize: 32, weight: .regular),
                     .foregroundColor: UIColor.black
                 ])
+                if scrollable {
+                    // Give fit-content enough ink to trim both margins on phones.
+                    context.cgContext.setFillColor(UIColor.darkGray.cgColor)
+                    context.cgContext.fill(CGRect(x: 110, y: 760, width: 260, height: 330))
+                }
             }
             return url
         } catch { return nil }

@@ -3,6 +3,36 @@ import UIKit
 
 final class ReaderSelectionTests: XCTestCase {
     @MainActor
+    func testTappingKeepsTextStillAndDiagonalDragScrollsVertically() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-testReaderSelection", "-testReaderViewport"]
+        app.launch()
+        defer { app.terminate() }
+
+        let web = app.webViews.firstMatch
+        let line = web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Willow")).firstMatch
+        let slider = web.sliders.firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 45), web.debugDescription)
+        XCTAssertTrue(line.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(slider.waitForExistence(timeout: 5), web.debugDescription)
+        let before = line.frame
+        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.6))
+        start.tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(line.frame.minY, before.minY, accuracy: 1)
+        start.tap()
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        XCTAssertEqual(line.frame.minY, before.minY, accuracy: 1)
+
+        let end = start.withOffset(CGVector(dx: -65, dy: -95))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
+        XCTAssertLessThan(line.frame.minY, before.minY - 15)
+        XCTAssertEqual(line.frame.minX, before.minX, accuracy: 1)
+    }
+
+    @MainActor
     func testLongPressOpensOneBookmarkEditorAndCanSelectAgain() {
         continueAfterFailure = false
         let app = XCUIApplication()
