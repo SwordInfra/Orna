@@ -460,6 +460,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(await page.isHidden('#bookmark-editor'));
     await page.focus('#page-number');
     await page.waitForFunction(()=>window.events.filter(m=>m.type==='selectionScope').at(-1)?.body===false);
+    // Keyboard activation must target the freshly selected line.
+    await button.waitFor({state:'hidden'});
     await page.locator('#page-number').blur();
     await lines.first().evaluate(select);
     await button.waitFor();
@@ -1073,14 +1075,22 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       }
       assert.equal(await page.getAttribute('#fit','data-mode'),mode);
       const [left,top]=await position();
-      if(mode==='content')assert.ok(left>20,'content has cropped margins');
+      if(mode==='content')assert.ok((await box(page,2)).x<-20,'content has cropped margins');
+      if(mode!=='manual')assert.equal(await port.evaluate(s=>s.scrollWidth-s.clientWidth),0);
       if(mode==='width')await assertFitted(page,2);
       await page.mouse.move(194,420);
+      // WebKit distributes a single wheel gesture over several animation frames.
+      // Check the whole path, including any sideways movement before it settles.
+      await port.evaluate(s=>{
+        const x=s.scrollLeft;
+        s.maxDrift=0;
+        s.onscroll=()=>{s.maxDrift=Math.max(s.maxDrift,Math.abs(s.scrollLeft-x));};
+      });
       await page.mouse.wheel(40,76);
-      await page.waitForFunction(y=>document.getElementById('scroller').scrollTop>y+10,top);
-      const [after]=await position();
-      if(mode==='manual')assert.ok(after>left+10);
-      else assert.equal(after,left);
+      await page.waitForFunction(y=>document.getElementById('scroller').scrollTop>=y+75,top);
+      const drift=await port.evaluate(s=>{s.onscroll=null;return s.maxDrift;});
+      if(mode==='manual')assert.ok((await position())[0]>left+30);
+      else assert.equal(drift,0);
       await page.touchscreen.tap(194,420);
       await page.waitForSelector('#navigation');
     }

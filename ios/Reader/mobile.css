@@ -32,10 +32,11 @@ button:disabled { opacity:.32 }
    document and when jumping to a page, never on the scrolling element. */
 #scroller { scroll-padding-top:var(--top); scrollbar-gutter:auto; overscroll-behavior:contain;
   overscroll-behavior-x:none; overflow-x:hidden; touch-action:pan-y; }
-#pages { padding-block:var(--top) 88px; }
-/* A cropped margin or a wider neighbor can create real overflow. Keep
-   programmatic centering, and allow horizontal gestures only in manual zoom. */
+/* Center the sheets inside a fixed-width column and clip the blank margins
+   here. WKWebView can reset a hidden horizontal scroll offset during a drag. */
+#pages { padding-block:var(--top) 88px; width:100%; overflow-x:clip; }
 body:has(#zoom:not([hidden]) #fit[data-mode=manual]) #scroller { overflow-x:auto; touch-action:pan-x pan-y; }
+body:has(#zoom:not([hidden]) #fit[data-mode=manual]) #pages { width:max-content; overflow-x:visible; }
 /* PDF.js sizes its text layer in raster viewport units before the reader
    scales it down to the fitted canvas. Keep selection in the same space. */
 .textLayer { --scale-round-x:0.015625px; --scale-round-y:0.015625px; }

@@ -106,8 +106,12 @@ export function installSelectionGestures({document,signal,textSelector,notify,ge
     updateScope();
   },{signal});
   document.addEventListener('focusin',event=>{
-    if(event.target.closest(editable+',dialog')){cancel();setScope(false);}
-    else updateScope();
+    if(!event.target.closest(editable+',dialog'))return updateScope();
+    // WebKit may clear the page range on field focus without reporting a
+    // selectionchange. Don't leave an actionable toolbar for the old range.
+    cancel();
+    bar.hidden=true;
+    setScope(false);
   },capture);
   document.addEventListener('focusout',updateScope,capture);
   document.addEventListener('keydown',cancel,capture);
