@@ -33,6 +33,7 @@ import plistlib, sys
 root = Path(sys.argv[1])
 app = plistlib.loads((root / 'Info.plist').read_bytes())
 share = plistlib.loads((root / 'PlugIns/OrnaShare.appex/Info.plist').read_bytes())
+assert app.get('ITSAppUsesNonExemptEncryption') is False, 'Check the TestFlight encryption declaration in Orna.app/Info.plist'
 assert share['CFBundleIdentifier'] == app['CFBundleIdentifier'] + '.Share'
 for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
     assert share[key] == app[key]
