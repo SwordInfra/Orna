@@ -18,7 +18,7 @@ function a4Content(label){
 
 // A self-contained fixture with an internal outline.
 function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false,a4=false}={}) {
-  const dimensions=ref=>a4?'595 842':tall?'400 1700':wide&&ref===9?'1240 400':'400 830';
+  const dimensions=ref=>a4?'595 842':tall?'400 1700':wide&&ref===9?'4960 1600':'400 830';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
     empty?'<< /Type /Pages /Kids [] /Count 0 >>':
@@ -928,17 +928,20 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[{type:'page',page:1}]);
   });
   for(const duringInertia of [false,true]){
-    await t.test('toolbar reflow never writes, but each explicit page selection does '+(duringInertia?'during inertia':'after idle'),async t=>{
+    await t.test('toolbar overlay preserves the page and only deliberate jumps write '+(duringInertia?'during inertia':'after idle'),async t=>{
       const {page,messages}=await open(t,{pdf:fixture({extraPages:3})});
       await box(page,2);
       await page.locator('#scroller').evaluate(node=>{
-        node.dispatchEvent(new WheelEvent('wheel',{deltaY:414,bubbles:true}));
-        node.scrollTop+=414;
+        node.dispatchEvent(new WheelEvent('wheel',{deltaY:480,bubbles:true}));
+        node.scrollTop+=480;
       });
       await page.waitForFunction(()=>window.events.some(m=>m.type==='page'&&m.page===3));
       if(!duringInertia)await page.waitForTimeout(1450);
+      const before=await box(page,3);
       await page.touchscreen.tap(201,334);
-      await page.waitForFunction(()=>document.getElementById('page-number').value==='2');
+      await page.waitForSelector('#navigation');
+      assert.equal(await page.inputValue('#page-number'),'3');
+      assert.ok(Math.abs((await box(page,3)).y-before.y)<1);
       assert.deepEqual(await messages('page'),[{type:'page',page:3}]);
       for(let i=0;i<2;i++){
         await page.tap('#page-number');
@@ -992,7 +995,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         const rects=[...range.getClientRects()].filter(rect=>rect.width>0);
         const text=range.startContainer===range.endContainer?[range.toString()]:
           [range.startContainer.data.slice(range.startOffset),range.endContainer.data.slice(0,range.endOffset)];
-        const top=document.getElementById('scroller').getBoundingClientRect().top;
+        const top=document.getElementById('toolbar').getBoundingClientRect().bottom;
         const bottom=document.getElementById('navigation').getBoundingClientRect().top;
         return {text,visible:rects.length>0&&rects.every(r=>r.top>=top&&r.bottom<=bottom)};
       });
@@ -1025,6 +1028,65 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(Math.abs(width-target.width)<=1,'page '+n+' has width '+width);
     assert.equal(await page.inputValue('#page-number'),String(n));
   };
+  for(const width of [393,1194]){
+    await t.test('tapping toggles only the bars in both layouts at '+width+'px',async t=>{
+      const {page,messages}=await open(t,{pdf:fixture({a4:true})});
+      await page.setViewportSize({width,height:834});
+      await box(page,1);
+      for(const layout of ['.textLayer span','.flow-text p']){
+        if(layout==='.flow-text p'){
+          await page.tap('#palette-toggle');
+          await page.tap('#text-mode');
+          await page.tap('#palette-close');
+          await page.waitForSelector('[data-page="1"].flowing');
+        }
+        const line=page.locator('[data-page="2"] '+layout).first();
+        const rect=await line.boundingBox();
+        const header=await page.locator('#toolbar').boundingBox();
+        assert.ok(rect.y>=header.height,'opening line must clear the top bar');
+        const port=()=>page.locator('#scroller').evaluate(s=>[s.clientHeight,s.scrollTop,s.scrollLeft]);
+        const before=await port();
+        for(const state of ['hidden','visible']){
+          await page.touchscreen.tap(190,344);
+          await page.locator('#navigation').waitFor({state});
+          assert.deepEqual(await port(),before);
+          assert.deepEqual(await line.boundingBox(),rect);
+          assert.equal(await page.inputValue('#page-number'),'2');
+        }
+      }
+      assert.deepEqual(await messages('page'),[]);
+    });
+  }
+  await t.test('diagonal scrolling locks fitted pages but leaves manual panning available',async t=>{
+    const {page}=await open(t,{pdf:fixture({paragraph:true,wide:true})});
+    await box(page,3);
+    const port=page.locator('#scroller');
+    const position=()=>port.evaluate(s=>[s.scrollLeft,s.scrollTop]);
+    for(const mode of ['content','width','manual']){
+      if(mode==='width')await fit(page);
+      if(mode==='manual'){
+        await page.tap('#palette-toggle');
+        await page.tap('#zoom-in');
+        await page.tap('#palette-close');
+        const sheet=await box(page,2);
+        assert.ok(Math.abs(sheet.x+sheet.width/2-196.5)<1,'zoom keeps the portrait sheet centered');
+      }
+      assert.equal(await page.getAttribute('#fit','data-mode'),mode);
+      const [left,top]=await position();
+      if(mode==='content')assert.ok(left>20,'content has cropped margins');
+      if(mode==='width')await assertFitted(page,2);
+      await page.mouse.move(194,420);
+      await page.mouse.wheel(40,76);
+      await page.waitForFunction(y=>document.getElementById('scroller').scrollTop>y+10,top);
+      const [after]=await position();
+      if(mode==='manual')assert.ok(after>left+10);
+      else assert.equal(after,left);
+      await page.touchscreen.tap(194,420);
+      await page.waitForSelector('#navigation');
+    }
+    await fit(page);
+    await assertFitted(page,2);
+  });
   await t.test('phone fits the body without hiding edge notes or overriding manual zoom',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({paragraph:true})});
     const fitted=await box(page,2);
@@ -1236,7 +1298,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.waitForSelector('[data-page="1"].flowing');
       const lines=await flowMetrics(page,20);
       assert.ok(width>height?lines<portrait:lines===portrait);
-      const top=await page.locator('#scroller').evaluate(node=>node.getBoundingClientRect().top);
+      const top=await page.locator('#toolbar').evaluate(node=>node.getBoundingClientRect().bottom);
       assert.ok(Math.abs((await box(page,2)).y-top)<3,'second page must stay at its opening line');
     }
     assert.deepEqual(await messages('page'),[]);
@@ -1306,10 +1368,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await assertFitted(page,2);
     assert.deepEqual(await messages('page'),[{type:'page',page:3},{type:'page',page:2}]);
   });
-  await t.test('hiding the toolbar keeps a wide chart panned',async t=>{
+  await t.test('a landscape chart fits edge to edge until manually enlarged, then keeps its pan',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({wide:true})});
     await box(page,3);
     await page.tap('#next');
+    await assertFitted(page,3);
+    await page.tap('#palette-toggle');
+    for(let i=0;i<3;i++)await page.tap('#zoom-in');
+    await page.tap('#palette-close');
     const left=await page.locator('#scroller').evaluate(async scroller=>{
       scroller.scrollLeft=157;
       document.body.classList.add('quiet');

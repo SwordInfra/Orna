@@ -122,11 +122,16 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       marks?.pageChanged?.(number);
     }
   }
+  // Match the stable scroll padding used by scrollIntoView even in quiet mode.
+  function readingInset(){
+    return contentFit?parseFloat(getComputedStyle(scroller).scrollPaddingTop)||0:0;
+  }
   // Page-relative coordinates survive zoom, rotation, and lazy measurement
   // of preceding pages. Preserve the horizontal center for panned pages.
   function position(){
     const rect=slots[current-1].node.getBoundingClientRect(),view=scroller.getBoundingClientRect();
-    const inset=rect.top-view.top,space=scroller.clientHeight-rect.height;
+    const padding=readingInset();
+    const inset=rect.top-view.top-padding,space=scroller.clientHeight-padding-rect.height;
     // Several whole pages can be visible. Preserve the placement within
     // the spare space, which may disappear after zooming in.
     return {page:current,x:(view.left+scroller.clientWidth/2-rect.left)/rect.width,
@@ -134,13 +139,14 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   }
   function displacement(node,point){
     const rect=node.getBoundingClientRect(),view=scroller.getBoundingClientRect();
-    const space=scroller.clientHeight-rect.height;
+    const padding=readingInset();
+    const space=scroller.clientHeight-padding-rect.height;
     let offset=point.y*rect.height;
     if(point.placement!==null)offset=-point.placement*Math.max(0,space);
     // Shrinking a tall page can put the following page under the viewport
     // center. Keep the saved text visible without changing the active page.
     else if(space!==point.space)offset=Math.max(0,Math.min(offset,-space));
-    return {dy:rect.top-view.top+offset,dx:rect.left-view.left+point.x*rect.width-scroller.clientWidth/2};
+    return {dy:rect.top-view.top-padding+offset,dx:rect.left-view.left+point.x*rect.width-scroller.clientWidth/2};
   }
   function jump(number,kind='destination',point){
     if(closed||!Number.isSafeInteger(number)||number<1||number>slots.length)return;
@@ -308,11 +314,15 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       if(!state.done&&active.get(number)===state){discard(number);}
     }
   }
-  // Portrait pages need their own fit even when the book opens on a wide
-  // cover. Keep wide charts pannable and respect explicit zoom everywhere.
+  // A mobile fit must include the whole width of each sheet, even when a
+  // landscape chart follows a narrow page. Only portrait margins are cropped.
   function adaptPage(slot){return adapt&&slot&&slot.width<slot.height;}
+  // Oversized sheets can require a scale below 10% on a phone.
+  function paperFit(slot){return fitReaderScale(slot.width,availableWidth,0);}
   function slotScale(slot){
-    return adaptPage(slot)?Math.min(8,fitReaderScale(slot.width,availableWidth)*(slot.boost??1)):scale;
+    if(!contentFit||mode==='manual')return scale;
+    const boost=adaptPage(slot)?(slot.boost??1):1;
+    return Math.min(8,paperFit(slot)*boost);
   }
   function sizeSlot(slot){
     const factor=slotScale(slot);
@@ -379,12 +389,13 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
   function invalidate(){
     hideSelection();
     const anchor=slots[current-1]?.node;
-    const position=anchor?Math.max(0,(scroller.getBoundingClientRect().top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
+    const top=scroller.getBoundingClientRect().top+readingInset();
+    const position=anchor?Math.max(0,(top-anchor.getBoundingClientRect().top)/Math.max(1,anchor.getBoundingClientRect().height)):0;
     epoch++;
     if(onPageError)for(const n of failed)slots[n-1].node.replaceChildren();
     failed.clear();for(const n of [...active.keys()])discard(n);
     for(const slot of slots){delete slot.node.dataset.rendered;sizeSlot(slot);}
-    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current);schedule();}
+    if(anchor){scroller.scrollTop+=anchor.getBoundingClientRect().top-top+position*anchor.getBoundingClientRect().height;pinnedPage=current;setCurrent(current);schedule();}
   }
   const modeLabels={auto:'自动缩放',width:'适应宽度',page:'适应页面',manual:'缩放'};
   function nextMode(){
@@ -400,8 +411,12 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     el('zoom-label').title=mode==='content'?contentFit.label:t(modeLabels[mode]);
   }
   function zoom(multiplier,number=current){
-    scale=Math.min(8,Math.max(.1,slotScale(slots[number-1])*multiplier));
+    // A wider neighbor can expand the scroll area when manual zoom starts.
+    const slot=slots[number-1],point=contentFit&&position();
+    const minimum=contentFit?Math.min(.1,paperFit(slot)):.1;
+    scale=Math.min(8,Math.max(minimum,slotScale(slot)*multiplier));
     mode='manual';adapt=false;updateMode();invalidate();
+    if(point)scroller.scrollLeft+=displacement(slots[point.page-1].node,point).dx;
   }
   function fitViewport(force=false){
     if(!reference)return;
@@ -414,9 +429,12 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     adapt=mode==='content'&&contentFit.enabled(width);
     if(contentFit)updateMode();
     const next=readerScale(mode==='content'?'width':mode,reference.width,reference.height,width,height);
-    if(previous===adapt&&Math.abs(next-scale)<.0001){
+    // A mobile refit can resize other sheets even if this one stays at
+    // the same scale, e.g. when returning from manual zoom to paper width.
+    const unchanged=contentFit?!refit:Math.abs(next-scale)<.0001;
+    if(previous===adapt&&unchanged){
       schedule();
-      if(!refit)return; // Hiding toolbars changes only the height. Keep any pan.
+      if(!refit)return;
     }else{
       scale=next;if(slots.length)invalidate();
     }

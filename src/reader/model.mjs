@@ -111,9 +111,9 @@ export async function resolveOutline(pdf){
 }
 
 export const READER_PAGE_GUTTER=40;
-export function fitReaderScale(pageWidth,availableWidth){
+export function fitReaderScale(pageWidth,availableWidth,minScale=.1){
   if(!Number.isFinite(pageWidth)||pageWidth<=0||!Number.isFinite(availableWidth)||availableWidth<=0)return 1;
-  return Math.min(8,Math.max(.1,(availableWidth-READER_PAGE_GUTTER)/pageWidth));
+  return Math.min(8,Math.max(minScale,Math.max(1,availableWidth-READER_PAGE_GUTTER)/pageWidth));
 }
 export function readerDocumentTitle(source,recordTitle){
   return deriveBookTitle(null,source,{savedTitle:recordTitle,placeholder:'PDF'});
