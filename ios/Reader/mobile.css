@@ -148,6 +148,26 @@ body.quiet #scroller { margin-block:0; }
 #hits button { display:grid; width:100%; justify-content:stretch; text-align:left; padding:12px; gap:12px; font-size:14px; color:var(--panel-text); border-bottom:1px solid var(--panel-border); border-radius:0; }
 #hits span { color:var(--panel-text); line-height:1.65; overflow-wrap:anywhere; }
 #hits mark { background:#ffdf8b; color:#423520; }
+#hits button[aria-current=true] { border-radius:14px; background:var(--panel-hover); }
+#navigation:has(#find-controls:not([hidden])) { gap:0; height:52px; padding:3px 5px; }
+#navigation:has(#find-controls:not([hidden])) > :not(#find-controls,#reading-back) { display:none; }
+body:has(#find-controls:not([hidden])) #search-toggle { color:var(--brand); background:var(--panel-hover); }
+#find-controls { display:flex; flex:1; min-width:0; align-items:center; font-variant-numeric:tabular-nums; }
+#navigation #find-results { flex:1; min-width:0; justify-content:flex-start; gap:6px; padding-left:11px; border-radius:22px; }
+#find-query { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:15px; font-weight:550; }
+#navigation #find-results svg { flex:none; width:16px; color:var(--brand); }
+#find-status { white-space:nowrap; color:var(--panel-muted); font-size:14px; padding:0 6px; }
+#find-index { color:var(--brand); font-size:16px; }
+#find-prev,#find-next { color:var(--brand); }
+#find-controls button:active { background:var(--panel-hover); }
+#find-end { position:relative; color:var(--panel-muted); }
+#navigation #find-end svg { width:18px; }
+#find-end::before { content:""; position:absolute; left:0; height:17px; width:1px; background:var(--panel-border); }
+@media(max-width:359px) {
+  #navigation #find-results svg { display:none; }
+  #navigation #find-results { padding-left:7px; }
+  #find-status { padding-inline:2px; }
+}
 #jump { color:var(--panel-text); background:var(--panel); padding:0; border-radius:24px; border:0; width:min(390px,95vw); }
 #jump::backdrop { background:#18102140; }
 #jump-form { padding:22px 24px 30px; text-align:center; }

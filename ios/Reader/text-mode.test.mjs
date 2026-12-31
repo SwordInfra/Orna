@@ -24,7 +24,7 @@ test('retry only a failed extraction, preserving the current mode and size',asyn
       }
     };
   }};
-  const controller=new AbortController();
+  const controller=new window.AbortController();
   const flow=textMode({pdf,signal:controller.signal,changed(){}});
   flow.set(true);
   flow.resize(26);

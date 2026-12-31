@@ -1,7 +1,7 @@
 import {t} from '../i18n.mjs';
 import {searchPattern,searchPage,scanDocument} from './search.mjs';
 
-export function installReaderSearch({document,pdf,scroller,signal,jump,active,onSearchHit,onSearchEnd,collapse}){
+export function installReaderSearch({document,pdf,scroller,signal,jump,active,onSearchHit,onSearchEnd,onFindChange,collapse}){
   const el=id=>document.getElementById('search-'+id);
   const input=el('input'),counter=el('count');
   const {CSS,Highlight}=document.defaultView??{};
@@ -14,6 +14,10 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
   // TextLayer and must not outlive its text nodes after a zoom or eviction.
   const pages=new Map(),ranges=new Map();
   let timer,request,query,pattern,total=0,index=-1,selected,pendingScroll=false,autoSelect=true;
+  let pendingMove=0,composing=false;
+  function publish(){
+    onFindChange?.({query:query??'',index,total,busy:counter.getAttribute('aria-busy')==='true'});
+  }
   function getLayer(n){
     const state=active.get(n);
     return state?.done?state.layer:null;
@@ -32,7 +36,9 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     pendingScroll=false;
     const viewport=scroller.getBoundingClientRect();
     let top=Math.max(viewport.top,document.getElementById('toolbar').getBoundingClientRect().bottom);
-    const bottom=viewport.top+scroller.clientHeight,right=viewport.left+scroller.clientWidth;
+    const dock=onFindChange&&document.getElementById('navigation')?.getBoundingClientRect();
+    const bottom=Math.min(viewport.top+scroller.clientHeight,dock?.height?dock.top:Infinity);
+    const right=viewport.left+scroller.clientWidth;
     let box=range.getBoundingClientRect();
     if(box.width>scroller.clientWidth||box.height>bottom-top)box=range.getClientRects()[0];
     if(!box)return;
@@ -69,14 +75,19 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     counter.textContent=index<0?String(total):(index+1)+' / '+total;
     el('caption').hidden=false;
     el('prev').disabled=el('next').disabled=false;
+    publish();
   }
-  function select(n,i){
+  function select(n,i,excerpt=false){
+    pendingMove=0;
+    if(onFindChange)input.blur();
+    if(excerpt||onFindChange)collapse?.();
     index=i;selected=n;pendingScroll=true;
     updateCount();
     jump(n);
     showCurrent();
   }
   function move(delta){
+    if(!total||signal.aborted||(delta!==1&&delta!==-1))return;
     const next=index<0?(delta>0?0:total-1):(index+delta+total)%total;
     for(const [n,{first,count}] of pages){
       if(next<first+count){select(n,next);return;}
@@ -84,7 +95,7 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
   }
   function reset(){
     clearTimeout(timer);request?.abort();request=query=pattern=null;
-    autoSelect=true;
+    autoSelect=true;pendingMove=0;
     if(!input.value.trim())onSearchEnd?.();
     pages.clear();ranges.clear();total=0;index=-1;selected=null;pendingScroll=false;
     all?.clear();current?.clear();
@@ -94,18 +105,20 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
     counter.setAttribute('aria-busy','false');
     counter.textContent='';
     onSearchHit?.(null);
+    publish();
   }
-  function clear(){input.value='';reset();}
+  function clear(){composing=false;input.value='';reset();}
   // The touch reader stores this callback with each short excerpt. Keep only
   // its page and ordinal, never the page text or the full list of hits.
   function excerptAction(signal,n,i){
-    return ()=>{if(!signal.aborted){collapse();select(n,i);}};
+    return ()=>{if(!signal.aborted)select(n,i,true);};
   }
   async function search(){
     query=input.value;
     request=new AbortController();
     const {signal}=request;
     counter.setAttribute('aria-busy','true');
+    publish();
     if(all){
       registry.set('orna-search',all);
       registry.set('orna-search-current',current);
@@ -123,34 +136,47 @@ export function installReaderSearch({document,pdf,scroller,signal,jump,active,on
         if(onSearchHit){
           hits.forEach(({offset,length},i)=>onSearchHit(n,text,offset,length,excerptAction(signal,n,first+i)));
         }
-        if(!first&&!onSearchHit&&autoSelect)select(n,0);
+        const immediate=!onSearchHit&&!onFindChange&&autoSelect;
+        if(!first&&(immediate||pendingMove===1))select(n,0);
         else updateCount();
       }});
       if(signal.aborted)return;
       if(!total)counter.textContent=t('未找到匹配项');
       counter.setAttribute('aria-busy','false');
+      if(total&&pendingMove===-1)move(-1);
+      else publish();
     }catch{
       if(!signal.aborted){reset();counter.textContent=t('搜索失败，请重试。');}
     }
   }
   function submit(delta){
-    if(input.value!==query){reset();if(input.value.trim())void search();}
-    else if(total)move(delta);
+    if(composing)return;
+    // A hardware Enter can beat both the debounce and the first result.
+    // Forward search can start at the first hit. Reverse needs the last.
+    if(input.value!==query){
+      reset();
+      if(!input.value.trim())return;
+      if(onFindChange)pendingMove=delta;
+      void search();
+    }else if(total)move(delta);
+    else if(onFindChange)pendingMove=delta;
   }
   el('panel').addEventListener('submit',event=>{event.preventDefault();submit(1);},{signal});
   el('prev').addEventListener('click',()=>move(-1),{signal});
   function queue(event){
     reset();
-    if(!event.isComposing&&input.value.trim())timer=setTimeout(search,220);
+    if(!composing&&!event.isComposing&&input.value.trim())timer=setTimeout(search,220);
   }
   input.addEventListener('input',queue,{signal});
-  input.addEventListener('compositionend',queue,{signal});
+  if(onFindChange)input.addEventListener('compositionstart',()=>{composing=true;reset();},{signal});
+  input.addEventListener('compositionend',event=>{composing=false;queue(event);},{signal});
   el('clear').addEventListener('click',()=>{clear();input.focus();},{signal});
   input.addEventListener('keydown',event=>{
-    if(event.key!=='Enter'||event.isComposing)return;
+    if(event.key!=='Enter'||event.isComposing||composing||(onFindChange&&event.keyCode===229))return;
     event.preventDefault();submit(event.shiftKey?-1:1);
   },{signal});
   signal.addEventListener('abort',clear,{once:true});
   // A late first match or text layer must not undo a newer navigation.
-  return {attach,detach,clear,cancelNavigation(){pendingScroll=false;autoSelect=false;}};
+  return {attach,detach,clear,move,get hasSelection(){return index>=0;},get composing(){return composing;},
+    cancelNavigation(){pendingScroll=false;autoSelect=false;pendingMove=0;}};
 }

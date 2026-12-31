@@ -269,23 +269,39 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     });
   }
   await t.test('a synced highlight from reflow opens PDF coordinates and can return without changing the book preference',async t=>{
-    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,script:()=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:26,script:()=>{
       window.onAnnotations=()=>JSON.stringify({version:1,fingerprint:'a'.repeat(64),items:[
-        {id:'46747646-45b2-4fe6-b014-67e3bac95619',color:0,rects:[[1,132,762,430,773]]}
+        {id:'46747646-45b2-4fe6-b014-67e3bac95619',color:0,rects:[[1,132,762,430,773]]},
+        {id:'46747646-45b2-4fe6-b014-67e3bac95620',color:1,rects:[[2,132,762,430,773]]}
       ]});
     }});
     const mark='[data-page="1"].pdf-page .highlight-rect';
     await page.waitForSelector('.flowing[data-page="1"] .flow-text');
+    const article=page.locator('.flowing[data-page="2"] .flow-text');
+    await article.waitFor();
+    await page.locator('#scroller').evaluate(node=>{node.scrollTop+=720;});
+    const before=await article.boundingBox();
     await page.waitForSelector(mark,{state:'attached'});
     assert.ok(await page.isHidden(mark));
     await page.tap('#marks-toggle');
     await page.tap('.mark-row[data-page="1"]');
     await page.waitForSelector(mark+'[data-current=true]');
     assert.ok(await page.isVisible('.pdf-page[data-page="1"] canvas'));
+    await page.tap('#marks-toggle');
+    await page.tap('.mark-row[data-page="2"]');
+    await page.waitForSelector('[data-page="2"] .highlight-rect[data-current=true]');
+    await page.tap('#reading-back');
+    assert.equal(await page.inputValue('#page-number'),'1');
+    assert.ok(await page.isVisible('.pdf-page[data-page="1"] canvas'));
     await page.tap('#reading-back');
     assert.equal(await page.inputValue('#page-number'),'2');
+    await article.waitFor();
+    assert.ok(Math.abs((await article.boundingBox()).y-before.y)<3);
+    assert.equal(await article.evaluate(node=>getComputedStyle(node).fontSize),'26px');
+    assert.ok(await page.isDisabled('#reading-back'));
+    assert.deepEqual(await messages('fontSize'),[]);
     assert.deepEqual(await messages('reflow'),[]);
-    assert.deepEqual((await messages('page')).map(m=>m.page),[1,2]);
+    assert.deepEqual((await messages('page')).map(m=>m.page),[1,2,1,2]);
   });
   await t.test('reflow translates only the selected words and locates that occurrence after sidebar resizing',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,script:()=>{
@@ -1029,6 +1045,132 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal(await page.inputValue('#page-number'),'2');
     return metrics.lines;
   };
+  await t.test('compact search wraps, reopens the selected excerpt and exits in place without losing Back',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true,extraPages:4}),initial:1});
+    await page.setViewportSize({width:320,height:568});
+    await box(page,1);
+    await page.tap('#search-toggle');
+    const term='River winds past a quiet village';
+    await page.fill('#search-input',term);
+    await page.waitForSelector('#hits button:nth-child(100)');
+    await page.waitForFunction(()=>document.getElementById('search-count').getAttribute('aria-busy')==='false');
+    assert.deepEqual(await messages('page'),[]);
+    await page.tap('#hits button:nth-child(3)');
+    assert.equal(await page.textContent('#find-status'),'3 / 140');
+    assert.equal(await page.textContent('#find-query'),term);
+    assert.ok(await page.isHidden('#slider'));
+    for(const id of ['reading-back','find-results','find-prev','find-next','find-end']){
+      const rect=await page.locator('#'+id).boundingBox();
+      assert.ok(rect.x>=0&&rect.x+rect.width<=320&&rect.height>=44&&rect.width>=44,id);
+    }
+    await page.tap('#find-prev');
+    await page.tap('#find-prev');
+    await page.tap('#find-prev');
+    assert.equal(await page.textContent('#find-status'),'140 / 140');
+    assert.equal(await page.inputValue('#page-number'),'6');
+    await page.tap('#find-next');
+    assert.equal(await page.textContent('#find-status'),'1 / 140');
+    await page.tap('#find-results');
+    assert.ok(await page.isVisible('#hits button:first-child[aria-current]'));
+    await page.tap('#search-close');
+    assert.equal(await page.textContent('#find-status'),'1 / 140');
+    await page.tap('#find-next');
+    await page.waitForFunction(()=>CSS.highlights.get('orna-search-current')?.size===1);
+    const y=await page.locator('#scroller').evaluate(n=>n.scrollTop);
+    const turns=await messages('page');
+    await page.tap('#find-end');
+    assert.ok(await page.isHidden('#find-controls'));
+    assert.ok(await page.isVisible('#slider'));
+    assert.ok(!await page.evaluate(()=>CSS.highlights.has('orna-search-current')));
+    assert.equal(await page.textContent('#find-query'),'');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.ok(Math.abs(await page.locator('#scroller').evaluate(n=>n.scrollTop)-y)<2);
+    assert.deepEqual(await messages('page'),turns);
+    await page.tap('#reading-back');
+    assert.equal(await page.inputValue('#page-number'),'1');
+    assert.ok(await page.isDisabled('#reading-back'));
+    assert.ok(!JSON.stringify(await page.evaluate(()=>window.events)).includes(term));
+  });
+
+  await t.test('IME confirmation does not jump and an early Enter takes the first result once',async t=>{
+    const {page,messages}=await open(t);
+    await box(page,2);
+    await page.tap('#search-toggle');
+    await page.locator('#search-input').evaluate(input=>{
+      input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      input.value='开始';
+      input.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));
+    });
+    assert.ok(await page.isVisible('#search-panel'));
+    assert.deepEqual(await messages('page'),[]);
+    await page.locator('#search-input').evaluate(input=>{
+      input.value='Start';
+      input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    });
+    await page.waitForSelector('#find-controls');
+    assert.equal(await page.textContent('#find-status'),'1 / 1');
+    assert.ok(await page.isDisabled('#find-prev'));
+    assert.ok(await page.isDisabled('#find-next'));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isHidden('#find-controls'));
+    assert.deepEqual((await messages('page')).map(m=>m.page),[1]);
+  });
+
+  await t.test('keyboard and touch matches share one return to an evicted reflow position',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true,extraPages:5}),initial:5,reflow:true,fontSize:28});
+    const article=page.locator('.flowing[data-page="5"] .flow-text');
+    await article.waitFor();
+    await page.waitForSelector('.flowing[data-page="4"]');
+    await page.locator('#scroller').evaluate(node=>{node.scrollTop+=1100;});
+    const before=await article.boundingBox();
+    await page.tap('#search-toggle');
+    await page.fill('#search-input','Start');
+    await page.waitForSelector('#hits button:nth-child(3)');
+    assert.deepEqual(await messages('page'),[]);
+    await page.press('#search-input','Enter');
+    await page.waitForSelector('.pdf-page[data-page="1"] canvas');
+    assert.equal(await page.getAttribute('#paper-mode','aria-pressed'),'true');
+    assert.ok(await page.isHidden('#search-panel'));
+    await page.keyboard.press('Shift+Enter');
+    assert.equal(await page.textContent('#find-status'),'28 / 28');
+    await page.tap('#find-results');
+    assert.equal(await page.evaluate(()=>document.activeElement?.id==='search-input'),false);
+    await page.tap('#hits button:nth-child(3)');
+    assert.equal(await page.textContent('#search-count'),'3 / 28');
+    await page.waitForSelector('.pdf-page[data-page="5"]:not([data-rendered])',{state:'attached'});
+    await page.tap('#reading-back');
+    await article.waitFor();
+    await page.waitForSelector('.flowing[data-page="4"]');
+    assert.equal(await page.inputValue('#page-number'),'5');
+    assert.ok(Math.abs((await article.boundingBox()).y-before.y)<3);
+    assert.equal(await article.evaluate(node=>getComputedStyle(node).fontSize),'28px');
+    assert.ok(await page.isDisabled('#reading-back'));
+    assert.deepEqual(await messages('reflow'),[]);
+    assert.deepEqual(await messages('fontSize'),[]);
+    assert.deepEqual((await messages('page')).map(m=>m.page),[1,1,1,5]);
+  });
+  for(const text of [false,true]){
+    await t.test('return from a match respects an explicit '+(text?'larger font':'original layout'),async t=>{
+      const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:true,fontSize:26});
+      await flowMetrics(page,26);
+      await page.tap('#search-toggle');
+      await page.fill('#search-input','Start');
+      await page.tap('#hits button');
+      await page.tap('#palette-toggle');
+      await page.tap(text?'#text-mode':'#paper-mode');
+      if(text)await page.tap('#font-larger');
+      await page.tap('#palette-close');
+      await page.tap('#reading-back');
+      assert.equal(await page.inputValue('#page-number'),'2');
+      if(text)await flowMetrics(page,28);
+      else assert.equal(await page.getAttribute('#paper-mode','aria-pressed'),'true');
+      assert.deepEqual((await messages('reflow')).map(m=>m.enabled),[text]);
+      assert.deepEqual((await messages('fontSize')).map(m=>m.fontSize),text?[28]:[]);
+      assert.deepEqual((await messages('page')).map(m=>m.page),[1,2]);
+    });
+  }
   await t.test('10 pt A4 text fits the phone and rewraps immediately as the font changes',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow:false,fontSize:20});
     const fitted=await box(page,2);
@@ -1205,7 +1347,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       await page.press('#search-input',key);
       assert.equal(await page.inputValue('#page-number'),String(destination));
       assert.deepEqual(await messages('page'),[{type:'page',page:destination}]);
-      await page.tap('#search-close');
+      assert.ok(await page.isHidden('#search-panel'));
+      await page.tap('#find-end');
       await page.tap('#back');
       assert.equal((await messages('page')).length,1);
     });

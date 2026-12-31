@@ -1,4 +1,5 @@
 import {phoneFit} from './content-fit.mjs';
+import {continuousFind} from './continuous-find.mjs';
 import {textMode} from './text-mode.mjs';
 import {pinchZoom,searchHit,jumpPanel} from './touch.mjs';
 import {getDocument, GlobalWorkerOptions, InvalidPDFException, PDFDataRangeTransport, PDFWorker, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -122,6 +123,7 @@ function installAppearance(pdf,reflow,fontSize){
   el('font-smaller').setAttribute('aria-label',smaller);
   el('font-larger').setAttribute('aria-label',larger);
   let font=Number.isInteger(fontSize)&&fontSize%2===0&&fontSize>=14&&fontSize<=32?fontSize:20;
+  let preferred=reflow===true;
   const flow=textMode({pdf,signal:abort.signal,changed:refresh});
   function refresh(){
     const showSize=flow.enabled&&!flow.unsupported;
@@ -146,6 +148,8 @@ function installAppearance(pdf,reflow,fontSize){
   for(const [id,enabled] of [['paper-mode',false],['text-mode',true]]){
     el(id).onclick=()=>{
       if(enabled&&flow.reason==='error')return flow.retry();
+      if(!el('find-controls').hidden)view.endFind();
+      preferred=enabled;
       flow.set(enabled);
       notify('reflow',{enabled});
     };
@@ -161,15 +165,19 @@ function installAppearance(pdf,reflow,fontSize){
     el('palette-toggle').click();
     swatch.focus({preventScroll:true});
   });
-  // Search matches and synced marks use PDF.js coordinates. Reveal the source
-  // for an explicit destination without overwriting the saved reading preference.
-  document.addEventListener('click',event=>{
-    if(event.target.closest('#hits button,#search-prev,#search-next,.mark-row'))flow.set(false);
-  },{capture:true,signal:abort.signal});
+  // The same jump handles touch, keyboard and repeated matches. Only an
+  // explicit appearance action changes the preference or the font size.
+  const restore=(node,align)=>{if(preferred)flow.restore(node,align);};
+  function beforeJump(kind){
+    flow.cancelRestore();
+    if(!flow.enabled||(kind!=='search'&&kind!=='highlight'))return;
+    flow.set(false);
+    return restore;
+  }
   flow.resize(font);
-  flow.set(reflow===true);
+  flow.set(preferred);
   refresh();
-  return {refresh,zoom(ratio,page){
+  return {refresh,beforeJump,zoom(ratio,page){
     if(flow.visible)resize(font*ratio);
     else view.zoom(ratio,page);
   }};
@@ -429,6 +437,8 @@ async function open(){
   view=installReaderView({pdf,source:location.href,title,TextLayer,initialPage:initial,initialPalette:palette,
     ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
+    onFindChange:continuousFind({getView:()=>view,signal:abort.signal,locale:getLocale()}),
+    beforeJump:kind=>appearance?.beforeJump(kind),
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       updateSlider(page);

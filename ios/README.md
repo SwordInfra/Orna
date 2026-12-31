@@ -83,6 +83,10 @@ The selection and annotation adapters use the same device APIs and PDF identity 
 
 Use generated PDFs and a stub model transport for tests. No production account, API key or network model call is required.
 
+### Find in the current document
+
+Open Search and tap an excerpt. The page slider becomes a compact find bar. Use the arrows or Enter and Shift+Enter to step through matches. Tap the query to reopen the excerpts without opening the keyboard. The close button clears the search and leaves the current page visible. The return arrow goes back to the position before the first match. Following a search result or highlight from Reflow temporarily shows the PDF. Returning restores the previous layout and size unless you changed them in Aa.
+
 ### Share a bookmark
 
 Drag either system selection handle to adjust the excerpt. Only a PDF body selection uses Orna's toolbar in place of the system menu. Search and page number fields retain normal editing. The web view sends the native menu controller a Boolean scope flag. The excerpt stays in the Reader. Sliding off the bookmark button cancels the tap.

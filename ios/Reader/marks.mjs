@@ -120,7 +120,7 @@ export function installMarks({document,view,highlights,signal,locale,close,wide}
     if(!wide())close();
     selected=target.id;
     pending=target;
-    view.jump(target.page);
+    view.jump(target.page,'highlight');
     reveal();
   },{signal});
 

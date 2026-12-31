@@ -43,6 +43,16 @@
   <input id="slider" aria-label="页码" type="range" min="1" value="1">
   <label><input id="page-number" readonly role="button" aria-label="页码" inputmode="numeric" enterkeyhint="go" value="1" disabled> <span id="total">/ –</span></label>
   <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+  <div id="find-controls" hidden>
+    <button id="find-results" type="button" aria-controls="search-panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg>
+      <span id="find-query" dir="auto"></span>
+    </button>
+    <span id="find-status" role="status" aria-atomic="true"><b id="find-index"></b><span id="find-total"></span></span>
+    <button id="find-prev" type="button" aria-keyshortcuts="Shift+Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+    <button id="find-next" type="button" aria-keyshortcuts="Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button id="find-end" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+  </div>
 </footer>
 <button id="veil" aria-label="关闭"></button>
 <div id="selection-toolbar" class="selection-surface" role="toolbar" aria-label="划词工具栏" hidden>
