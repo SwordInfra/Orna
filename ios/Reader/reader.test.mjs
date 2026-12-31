@@ -750,6 +750,53 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   });
 
   const streamBlock=page=>page*12; // Sparse page streams are 12 MiB apart.
+  await t.test('flat page dictionaries beside images do not pull the whole scan',async t=>{
+    const pdf=sparsePdf({distributed:true});
+    const {page}=await open(t,{pdf,initial:1});
+    await page.waitForSelector('[data-page="2"][data-rendered=true]');
+    assert.ok(pdf.requested(1)&&pdf.requested(2)&&!pdf.requested(7));
+    assert.ok(pdf.transferred()<6*1024*1024);
+    await page.locator('[data-page="7"].pdf-page').evaluate(node=>node.scrollIntoView({block:'center'}));
+    await page.waitForSelector('[data-page="7"][data-rendered=true]');
+    assert.match(await page.locator('[data-page="7"]').textContent(),/Sparse archive page 7/);
+    assert.ok(pdf.requested(7)&&!pdf.requested(4)&&!pdf.requested(10));
+  });
+  await t.test('short reversals reuse the rendered canvas and text, distant jumps release them',async t=>{
+    const {page}=await open(t,{pdf:fixture({extraPages:7,tall:true}),initial:2});
+    const second=page.locator('.pdf-page[data-page="2"]');
+    await page.waitForSelector('[data-page="2"][data-rendered=true]');
+    const canvas=await second.locator('canvas').elementHandle();
+    const text=await second.locator('.textLayer').elementHandle();
+    const scroll=async n=>{
+      const slot=page.locator('.pdf-page[data-page="'+n+'"]');
+      await slot.evaluate(node=>node.scrollIntoView({block:'center'}));
+      await page.waitForFunction(n=>document.getElementById('page-number').value===String(n)&&
+        document.querySelector('.pdf-page[data-page="'+n+'"][data-rendered=true]'),n);
+    };
+    for(const n of [3,4,5,2]){
+      await scroll(n);
+      assert.ok(await canvas.evaluate(c=>c.isConnected&&c.width>0));
+      assert.ok(await text.evaluate(layer=>layer.isConnected&&layer.textContent.includes('River')));
+    }
+    await scroll(9);
+    assert.ok(await canvas.evaluate(c=>!c.isConnected&&c.width===0));
+    assert.ok(await text.evaluate(layer=>!layer.isConnected));
+  });
+  await t.test('a delayed neighbor cannot hold the next visible page behind it',async t=>{
+    const {page}=await open(t,{pdf:sparsePdf(),initial:7,script:()=>{
+      const original=window.fetch;
+      window.fetch=async(url,options)=>{
+        if(String(url).endsWith('/document-block/72'))await new Promise(resolve=>{window.releaseSix=resolve;});
+        return original(url,options);
+      };
+    }});
+    await page.waitForFunction(()=>!!window.releaseSix);
+    try{
+      await page.locator('.pdf-page[data-page="8"]').evaluate(node=>node.scrollIntoView({block:'center'}));
+      await page.waitForSelector('[data-page="8"][data-rendered=true]');
+    }finally{await page.evaluate(()=>window.releaseSix());}
+  });
+
   await t.test('a sparse archive restores and retries a distant block without downloading the book',async t=>{
     const pdf=sparsePdf();
     const {page,messages}=await open(t,{pdf,initial:7,failBlock:streamBlock(11)});

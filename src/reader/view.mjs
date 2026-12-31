@@ -11,7 +11,7 @@ const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
   onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onFindChange,beforeJump,onError=()=>{},onPageError,
-  translate,openTranslationSettings,targetLanguage,chat,contentFit,canvasCache}){
+  translate,openTranslationSettings,targetLanguage,chat,contentFit,canvasCache,retainNearby=false}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -209,6 +209,23 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     // Pending renders are cancelled; never call cleanup while a render owns the page.
     if(state.done)state.page?.cleanup();
   }
+  // Never fetch a page just to fill this cache. Keep completed canvases and
+  // their live text layers for short reversals, within the existing pixel cap.
+  function trimNearby(reserve=0){
+    let available=raster.maxPixels*READER_MAX_ACTIVE_PAGES-reserve;
+    const extra=[];
+    for(const [n,state] of active){
+      const pixels=state.canvas.width*state.canvas.height;
+      if(wanted.has(n))available-=pixels;
+      else extra.push({n,pixels,distance:Math.abs(n-current)});
+    }
+    available=Math.min(available,raster.maxPixels);
+    extra.sort((a,b)=>a.distance-b.distance);
+    for(const {n,pixels,distance} of extra){
+      if(distance>3||pixels>available)discard(n);
+      else available-=pixels;
+    }
+  }
   function measurePage(slot,number,page){
     const base=page.getViewport({scale:1});
     if(slot.width===base.width&&slot.height===base.height)return;
@@ -253,6 +270,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       // Later renders know this page's margins and use the exact scale.
       const measure=adaptPage(slot)&&slot.boost===undefined;
       const renderScale=measure?Math.min(8,slotScale(slot)*contentFit.maxZoom):slotScale(slot);
+      if(retainNearby)trimNearby(maxPixels);
       let {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale:renderScale,...raster,maxPixels,signal:state.abort.signal,openingCache,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
@@ -364,17 +382,34 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     if(!painted&&slots[current-1]?.node.dataset.painted==='true')void firstPaint().catch(onError);
     // Give visible pages priority. Only prefetch when the normal window has room.
     wanted=new Set([current,...rects.map(r=>r.page)]);
-    for(const n of [current-1,current+1]){
+    for(const n of retainNearby?[current+1,current-1]:[current-1,current+1]){
       if(wanted.size<READER_MAX_ACTIVE_PAGES&&n>=1&&n<=slots.length)wanted.add(n);
     }
     const maxPixels=Math.min(raster.maxPixels,Math.floor(raster.maxPixels*READER_MAX_ACTIVE_PAGES/wanted.size));
+    // Reflow replaces page boxes with variable-height articles. Preserve
+    // its original eviction window and scroll anchoring.
+    const keepPaper=retainNearby&&!pages.classList.contains('reflow');
     for(const [n,state] of active){
       // Enforce the new budget before allocating. Keep full-density pages
       // that already fit, even if the visible count changes during scrolling.
-      if(!wanted.has(n)||state.canvas.width*state.canvas.height>maxPixels||
+      if((!wanted.has(n)&&(!keepPaper||!state.done))||state.canvas.width*state.canvas.height>maxPixels||
          (state.maxPixels!==maxPixels&&(!state.done||state.capped)))discard(n);
     }
+    if(keepPaper)trimNearby();
     for(const n of wanted)alignSlot(slots[n-1]);
+    if(retainNearby){
+      // Let the opening canvas paint first. Then overlap the two neighbors
+      // so one slow range or text layer cannot block the next visible page.
+      let pending=0;
+      for(const state of active.values())if(!state.done)pending++;
+      for(const n of wanted){
+        if(pending>=(painted?2:1))break;
+        if(active.has(n)||failed.has(n))continue;
+        pending++;
+        void render(n,epoch,maxPixels).finally(()=>{if(!closed)schedule();});
+      }
+      return;
+    }
     if(rendering)return;rendering=true;const version=epoch,batch=wanted;
     try{
       for(const n of batch){

@@ -304,8 +304,7 @@ struct ReaderView: UIViewRepresentable {
             case "open":
                 guard waitingForOpen else { return (nil, "inactive") }
                 let size = reader.rangeLength ?? (try? reader.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                let limit = reader.rangeLength == nil ? PDFCopy.maxBytes : PDFRanges.maxBytes
-                guard (1...limit).contains(size) else {
+                guard (1...PDFRanges.maxBytes).contains(size) else {
                     close(.failed)
                     return (nil, "invalid length")
                 }

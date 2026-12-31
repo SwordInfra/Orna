@@ -450,38 +450,42 @@ private struct PDFSource {
         }
 
         var first = base
-        first.setValue("bytes=0-\(PDFRanges.chunkSize - 1)", forHTTPHeaderField: "Range")
-        if !cloud, let info {
+        if cloud {
+            first.setValue("bytes=0-\(PDFRanges.chunkSize - 1)", forHTTPHeaderField: "Range")
+        } else if let info {
+            // The origin supplies a complete representation in a single GET.
+            // Its validator is only for revalidation, never for splicing bytes.
             let tag = info.version.hasPrefix("full:") ? String(info.version.dropFirst(5)) : info.version
-            if HTTPURLResponse.isStrong(tag) { first.setValue(tag, forHTTPHeaderField: "If-None-Match") }
+            if HTTPURLResponse.isEntityTag(tag) {
+                first.setValue(tag, forHTTPHeaderField: "If-None-Match")
+            } else if HTTPURLResponse.httpDate(tag) != nil {
+                first.setValue(tag, forHTTPHeaderField: "If-Modified-Since")
+            }
         }
+        let limit = Int64(cloud ? PDFCopy.maxBytes : PDFRanges.maxBytes)
         var result = try await PDFDownload.transfer(first, cloud: cloud, configuration: api.configuration,
-                                                    directory: directory, index: 0, progress: progress)
+                                                    directory: directory, limit: limit, index: cloud ? 0 : nil,
+                                                    progress: progress)
         if result.notModified {
-            if result.noStore { await PDFBlockCache.shared.remove(key) }
-            if !result.noStore, let info, let tag = result.version,
-               tag == first.value(forHTTPHeaderField: "If-None-Match"),
+            if !result.noStore, let info, let tag = result.version, tag == first.originCondition,
                result.notModifiedLength.map({ $0 == String(info.length) }) ?? true,
                let hit = try await restored(info) { return hit }
-            // Eviction or corruption during validation is a cache miss.
-            first.setValue(nil, forHTTPHeaderField: "If-None-Match")
-            result = try await PDFDownload.transfer(first, cloud: cloud, configuration: api.configuration,
-                                                     directory: directory, index: 0, progress: progress)
+            // Incomplete legacy ranges or corrupt entries need a fresh snapshot.
+            if result.noStore { await PDFBlockCache.shared.remove(key) }
+            result = try await PDFDownload.transfer(base, cloud: false, configuration: api.configuration,
+                                                     directory: directory, limit: limit, progress: progress)
         }
 
         var keep = false
         defer { if !keep { try? FileManager.default.removeItem(at: result.target) } }
         if let length = result.length, length > PDFRanges.chunkSize,
-           result.version?.isEmpty != false || (cloud && book.row.fileVersion == nil) {
-            // A weak or absent validator cannot bind later requests. The
-            // replacement 200 still goes through all normal storage checks.
+           result.version?.isEmpty != false || book.row.fileVersion == nil {
+            // Legacy cloud responses without a version cannot bind ranges.
             guard length <= PDFCopy.maxBytes else { throw ServiceError("pdf_too_large") }
-            if result.noStore { await PDFBlockCache.shared.remove(key) }
             try? FileManager.default.removeItem(at: result.target)
-            result = try await PDFDownload.transfer(base, cloud: cloud, configuration: api.configuration,
+            result = try await PDFDownload.transfer(base, cloud: true, configuration: api.configuration,
                                                      directory: directory, progress: progress)
         }
-        if result.noStore { await PDFBlockCache.shared.remove(key) }
         if cloud, let version = result.version, let expected = book.row.fileVersion, version != expected {
             throw ServiceError("record_unavailable")
         }
@@ -495,9 +499,12 @@ private struct PDFSource {
             return ranged(result.target, first: data, version: version, length: length, store: !result.noStore)
         }
 
-        // A 200 to the initial Range is already the complete download.
-        if !cloud, !result.noStore, let tag = result.version {
-            await saveWhole(result.target, tag: tag, length: Int(result.received))
+        if !cloud {
+            if !result.noStore, let tag = result.version, result.received <= Int64(PDFCopy.maxBytes) {
+                await saveWhole(result.target, tag: tag, length: Int(result.received))
+            } else if info != nil {
+                await PDFBlockCache.shared.remove(key)
+            }
         }
         let copy = result.copy(expected: book.row.fileVersion)
         try Task.checkCancellation()
@@ -519,7 +526,7 @@ private struct PDFSource {
         let target = destination
         let cache = PDFBlockCache.shared
         let version = info.version, length = info.length
-        if !cloud, version.hasPrefix("full:") {
+        if !cloud {
             guard length <= PDFCopy.maxBytes,
                   await cache.restore(key, version: version, length: length, to: target) else { return nil }
             if Task.isCancelled {
@@ -553,7 +560,6 @@ private struct PDFSource {
             var next = try request(auth)
             let start = index * PDFRanges.chunkSize, end = min(start + PDFRanges.chunkSize, length)
             next.setValue("bytes=\(start)-\(end - 1)", forHTTPHeaderField: "Range")
-            if !cloud { next.setValue(version, forHTTPHeaderField: "If-Match") }
             let part = try await PDFDownload.transfer(next, cloud: cloud, configuration: api.configuration,
                                                        directory: directory, index: index) { _, _ in }
             if part.noStore { await PDFBlockCache.shared.remove(key) }
@@ -564,11 +570,16 @@ private struct PDFSource {
             try Task.checkCancellation()
             return part.block
         }
-        var ranges = PDFRanges(length: length, read: { try await read($0, session) })
-        if cloud { ranges.readAuthorized = read }
+        let ranges = PDFRanges(length: length, read: { try await read($0, session) }, readAuthorized: read)
         var copy = PDFCopy(file: file, checksum: nil)
         copy.ranges = ranges
         return copy
+    }
+}
+
+private extension URLRequest {
+    var originCondition: String? {
+        value(forHTTPHeaderField: "If-None-Match") ?? value(forHTTPHeaderField: "If-Modified-Since")
     }
 }
 
@@ -581,14 +592,31 @@ private extension HTTPURLResponse {
         value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") == true
     }
 
-    // Store and replay only one bounded, quoted, strong entity tag.
-    var strongTag: String? {
-        guard let tag = value(forHTTPHeaderField: "ETag"), Self.isStrong(tag) else { return nil }
-        return tag
+    private static let dateFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return format
+    }()
+
+    static func httpDate(_ value: String?) -> Date? {
+        guard let value, value.utf8.count == 29, let date = dateFormat.date(from: value),
+              dateFormat.string(from: date) == value else { return nil }
+        return date
     }
-    static func isStrong(_ tag: String) -> Bool {
-        (2...2043).contains(tag.utf8.count) && tag.first == "\"" && tag.last == "\"" &&
-            tag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) })
+
+    var originVersion: String? {
+        if let tag = value(forHTTPHeaderField: "ETag"), Self.isEntityTag(tag) { return tag }
+        let modified = value(forHTTPHeaderField: "Last-Modified")
+        return Self.httpDate(modified) == nil ? nil : modified
+    }
+
+    // Weak validators are suitable for If-None-Match on whole files only.
+    static func isEntityTag(_ tag: String) -> Bool {
+        let quoted = tag.hasPrefix("W/") ? tag.dropFirst(2) : tag[...]
+        return tag.utf8.count <= 2043 && quoted.utf8.count >= 2 && quoted.first == "\"" && quoted.last == "\"" &&
+            quoted.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) })
     }
 
     func extent(index: Int) throws -> (length: Int, count: Int64) {
@@ -695,15 +723,17 @@ final class PDFDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                   file == nil, !cloudError, length == nil, !notModified else {
                 throw ServiceError("mobile_unavailable")
             }
-            version = cloud ? http.value(forHTTPHeaderField: "X-Orna-File-Version") : http.strongTag
+            version = cloud ? http.value(forHTTPHeaderField: "X-Orna-File-Version") : http.originVersion
             noStore = !cloud && http.noStore
-            if http.statusCode == 304, !cloud, index == 0, http.identity,
-               dataTask.originalRequest?.value(forHTTPHeaderField: "If-None-Match") != nil {
+            if http.statusCode == 304, !cloud, index == nil, http.identity,
+               let condition = dataTask.originalRequest?.originCondition {
+                if http.value(forHTTPHeaderField: "ETag") == nil && http.value(forHTTPHeaderField: "Last-Modified") == nil {
+                    version = condition
+                }
                 notModified = true
                 notModifiedLength = http.value(forHTTPHeaderField: "Content-Length")
             } else if http.statusCode != 200 && http.statusCode != 206 {
                 // Only the API is trusted to report session or entitlement errors.
-                if !cloud, (index ?? 0) > 0, [412, 416].contains(http.statusCode) { throw ServiceError("pdf_changed") }
                 guard cloud else { throw ServiceError("source_unavailable") }
                 cloudError = true
             } else {
