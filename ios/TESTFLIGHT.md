@@ -27,6 +27,12 @@
 
 主应用的 `App/PrivacyInfo.xcprivacy` 声明外观与阅读偏好使用应用私有的 UserDefaults。核对 App Store Connect 的隐私披露时应包括与账号关联的最近阅读、页码、阅读状态和每日阅读秒数。每次变更数据收集范围或引入需要声明用途的 API 时，重新审查隐私清单与 App Store Connect 的隐私披露。
 
+## 加密使用声明
+
+Orna 通过系统框架使用 HTTPS、钥匙串和摘要，也随包提供 PDF.js 的标准 PDF 解密实现，用于打开有密码的文档。当前仅在 TestFlight 内测，不在法国 App Store 上架。按 Apple 的[文稿要求](https://developer.apple.com/cn/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)，主应用在 `project.yml` 中将 [ITSAppUsesNonExemptEncryption](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption) 设为布尔值 `false`，表示当前加密用途无需向 Apple 提交证明文稿。更换加密实现、引入新的加密依赖或调整分发范围时，须重新核对这项声明。
+
+已上传的构建不会随配置更新。若旧构建显示“缺少出口合规证明”，在 [TestFlight 中管理该构建](https://developer.apple.com/cn/help/app-store-connect/test-a-beta-version/provide-export-compliance-information-for-beta-builds/)，按实际算法和分发地区回答，页面确认无须文稿后保存。
+
 ## 分发和验收
 
 1. 打开 [Orna iOS · TestFlight Internal Only](https://github.com/SwordInfra/Orna/actions/workflows/ios-testflight.yml)，选择 `main`，填入已发布的 `ios-vX.Y.Z` 标签和该版本未使用过的正整数构建号。首次可使用工程中的构建号，重发前先检查 Apple 已收到哪些构建。`ios-v1.0.1` 不包含分享扩展或新增的隐私清单，可用于流程预检。真机验收优先选择已合入分享扩展及隐私清单的新版标签。
