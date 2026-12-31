@@ -88,11 +88,31 @@ function updateSlider(page){
 }
 
 function installAppearance(pdf,reflow,fontSize){
-  const [paper,text,size,reset,zoom,smaller,larger,unavailable]=({
-    'zh-CN':['原版','文字重排','字号','默认','缩放','减小字号','增大字号','此页不适合重排，已保留原版。'],
-    'zh-TW':['原版','文字重排','字級','預設','縮放','縮小字級','放大字級','此頁不適合重排，已保留原版。'],
-    ja:['原版','リフロー','文字サイズ','標準','倍率','文字を小さく','文字を大きく','このページは元のレイアウトで表示します。'],
-    en:['Original','Reflow','Size','Reset','Zoom','Decrease font size','Increase font size','This page will keep its original layout.']
+  const [paper,text,size,reset,zoom,smaller,larger,notes]=({
+    'zh-CN':['原版','文字重排','字号','默认','缩放','减小字号','增大字号',{
+      empty:'此页未提取到文字。其他页将继续尝试。',noBody:'此页未找到可读正文，已保留原版。',
+      dense:'此页文字过多，已保留原版。',
+      layout:'此页版面复杂，已保留原版。其他页将继续尝试。',
+      error:'文字提取失败。点「文字重排」重试。',partial:'已重排可读正文，完整内容和图表请查看原版。'
+    }],
+    'zh-TW':['原版','文字重排','字級','預設','縮放','縮小字級','放大字級',{
+      empty:'此頁未擷取到文字。其他頁會繼續嘗試。',noBody:'此頁未找到可讀正文，已保留原版。',
+      dense:'此頁文字過多，已保留原版。',
+      layout:'此頁版面複雜，已保留原版。其他頁會繼續嘗試。',
+      error:'文字擷取失敗。點「文字重排」重試。',partial:'已重排可讀正文，完整內容和圖表請查看原版。'
+    }],
+    ja:['原版','リフロー','文字サイズ','標準','倍率','文字を小さく','文字を大きく',{
+      empty:'文字が見つかりません。他のページで再試行します。',noBody:'本文が見つからないため、原版を表示します。',
+      dense:'文字量が多すぎるため、原版を表示します。',
+      layout:'複雑なレイアウトのため、他のページで再試行します。',
+      error:'文字を抽出できません。「リフロー」をタップして再試行してください。',partial:'本文の一部をリフローしました。全文と図表は原版でご覧ください。'
+    }],
+    en:['Original','Reflow','Size','Reset','Zoom','Decrease font size','Increase font size',{
+      empty:'No text found. Reflow will try other pages.',noBody:'No body text found. Showing Original.',
+      dense:'Too much text on this page. Showing Original.',
+      layout:'Complex layout. Reflow will try other pages.',
+      error:'Text extraction failed. Tap Reflow to retry.',partial:'Some content was omitted. See Original for the full text and figures.'
+    }]
   })[getLocale()];
   el('paper-mode').textContent=paper;
   el('text-mode').textContent=text;
@@ -101,7 +121,6 @@ function installAppearance(pdf,reflow,fontSize){
   el('zoom-caption').textContent=zoom;
   el('font-smaller').setAttribute('aria-label',smaller);
   el('font-larger').setAttribute('aria-label',larger);
-  el('flow-note').textContent=unavailable;
   let font=Number.isInteger(fontSize)&&fontSize%2===0&&fontSize>=14&&fontSize<=32?fontSize:20;
   const flow=textMode({pdf,signal:abort.signal,changed:refresh});
   function refresh(){
@@ -110,7 +129,8 @@ function installAppearance(pdf,reflow,fontSize){
     el('text-mode').setAttribute('aria-pressed',String(flow.enabled));
     el('zoom').hidden=showSize;
     el('font-controls').hidden=!showSize;
-    el('flow-note').hidden=!flow.unsupported;
+    el('flow-note').textContent=notes[flow.reason]??'';
+    el('flow-note').hidden=!flow.reason;
     el('font-size').textContent=String(font);
     el('font-smaller').disabled=font<=14;
     el('font-larger').disabled=font>=32;
@@ -125,6 +145,7 @@ function installAppearance(pdf,reflow,fontSize){
   }
   for(const [id,enabled] of [['paper-mode',false],['text-mode',true]]){
     el(id).onclick=()=>{
+      if(enabled&&flow.reason==='error')return flow.retry();
       flow.set(enabled);
       notify('reflow',{enabled});
     };
@@ -450,7 +471,7 @@ async function open(){
   });
   const controls={document,signal:abort.signal,locale:getLocale(),view};
   const openBookmark=installBookmark({...controls,title,send});
-  installMobileTranslation({...controls,openBookmark});
+  installMobileTranslation({...controls,openBookmark,notify});
   marks=installReadingSheets({...controls,highlights});
   await view.ready;
   if(closed)return;

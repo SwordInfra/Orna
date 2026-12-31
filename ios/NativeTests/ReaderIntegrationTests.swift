@@ -33,6 +33,21 @@ final class ReaderIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyBodySelectionsSuppressTheReadersOwnContextMenu() {
+        let web = ReaderWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let other = ReaderWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        XCTAssertTrue(web.configuration.preferences.isTextInteractionEnabled)
+        XCTAssertFalse(web.suppressesMenu(in: .context))
+        web.selectingBody = true
+        XCTAssertTrue(web.suppressesMenu(in: .context))
+        XCTAssertFalse(web.suppressesMenu(in: .main))
+        XCTAssertFalse(other.suppressesMenu(in: .context))
+        web.selectingBody = false
+        XCTAssertFalse(web.suppressesMenu(in: .context))
+        XCTAssertTrue(web.configuration.preferences.isTextInteractionEnabled)
+    }
+
+    @MainActor
     func testNavigationDeadlineIsCancelledWhenReaderHTMLCommits() async throws {
         var exits: [ReaderView.CloseReason] = []
         let reader = ReaderView(file: URL(fileURLWithPath: "/unused.pdf"), title: "Startup", page: 1,
@@ -88,6 +103,8 @@ final class ReaderIntegrationTests: XCTestCase {
     // authorizing a translation through the native message handler.
     @MainActor
     private func attemptSyntheticTranslation(in web: WKWebView) async throws {
+        let reader = try XCTUnwrap(web as? ReaderWebView)
+        XCTAssertTrue(web.uiDelegate === reader)
         let deadline = Date().addingTimeInterval(15)
         var state = "waiting for page"
         while Date() < deadline {
@@ -120,12 +137,21 @@ final class ReaderIntegrationTests: XCTestCase {
                     document.dispatchEvent(new Event('selectionchange'));
                     return 'waiting for translation action';
                   }
-                  button.click();
-                  return 'clicked';
+                  return 'selected';
                 })()
                 """)
             state = result as? String ?? "missing reader state"
-            if state == "clicked" { return }
+            if state == "selected", reader.suppressesMenu(in: .context) {
+                // The scope notification alone must never clear the selection.
+                let clicked = try await web.evaluateJavaScript("""
+                    (() => {
+                      if (!getSelection()?.toString().trim()) return false;
+                      document.getElementById('selection-translate').click();
+                      return true;
+                    })()
+                    """)
+                if clicked as? Bool == true { return }
+            }
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTFail("Reader selection unavailable, \(state)")
@@ -319,8 +345,12 @@ final class ReaderIntegrationTests: XCTestCase {
             _ = try await web.evaluateJavaScript("""
                 if (!document.getElementById('translation-panel').hidden)
                     document.getElementById('translation-close').click();
+                getSelection()?.removeAllRanges();
                 true
                 """)
+            let view = try XCTUnwrap(web as? ReaderWebView)
+            for _ in 0..<50 where view.selectingBody { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertFalse(view.suppressesMenu(in: .context), "Form fields need their normal editing menu")
         }
         let paint = try await web.evaluateJavaScript("performance.getEntriesByName('orna.reader.firstPaint')[0].duration")
         let milliseconds = try XCTUnwrap(paint as? NSNumber)

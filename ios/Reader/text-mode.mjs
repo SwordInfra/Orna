@@ -46,7 +46,7 @@ export function textMode({pdf,signal,changed}){
       if(active.get(node)!==state)return;
       const {items}=await page.getTextContent();
       blocks=reflowPage(items,page.getViewport({scale:1}),state);
-    }catch{/* A page without readable text stays in its original layout. */}
+    }catch{state.reason='error';}
     if(active.get(node)!==state)return;
     if(blocks.length){
       const article=document.createElement('article');
@@ -54,6 +54,7 @@ export function textMode({pdf,signal,changed}){
       for(const text of blocks){
         const heading=state.heading&&!article.childElementCount;
         const paragraph=document.createElement(heading?'h2':'p');
+        paragraph.dir='auto';
         paragraph.textContent=text;
         article.append(paragraph);
       }
@@ -91,6 +92,14 @@ export function textMode({pdf,signal,changed}){
   signal.addEventListener('abort',stop,{once:true});
   return {
     get enabled(){return enabled;},
+    get reason(){return enabled?active.get(current())?.reason:null;},
+    retry(){
+      const node=current();
+      if(!enabled||active.get(node)?.reason!=='error')return;
+      active.delete(node);
+      void attach(node);
+      changed();
+    },
     get unsupported(){return enabled&&active.get(current())?.unsupported===true;},
     get visible(){return enabled&&!!active.get(current())?.article;},
     resize(value){adjust(()=>pages.style.setProperty('--reading-size',value+'px'));},

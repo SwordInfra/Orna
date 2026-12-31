@@ -359,6 +359,11 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const cursor=await page.evaluate(()=>window.events.length);
     await page.evaluate(()=>document.getElementById('selection-bookmark').click());
     assert.ok(await page.isHidden('#bookmark-editor'));
+    if(!reflow)await page.evaluate(()=>{
+      // iOS can collapse its document selection on touch, before firing click.
+      document.getElementById('selection-bookmark').addEventListener('pointerdown',
+        ()=>getSelection().removeAllRanges(),{once:true});
+    });
     await page.tap('#selection-bookmark');
     await page.waitForSelector('dialog#bookmark-editor[open] .bookmark-canvas');
     const canvas=page.locator('#bookmark-editor .bookmark-canvas');
@@ -379,11 +384,87 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       assert.ok(await page.isDisabled('#reading-back'));
       assert.deepEqual(await messages('page'),[]);
       assert.deepEqual(requests,[]);
-      const calls=await page.evaluate(cursor=>window.events.slice(cursor).map(event=>
+      const scopes=await messages('selectionScope');
+      assert.ok(scopes.some(m=>m.body)&&!scopes.at(-1).body);
+      assert.ok(scopes.every(m=>typeof m.body==='boolean'&&Object.keys(m).sort().join()==='body,type'));
+      const calls=await page.evaluate(cursor=>window.events.slice(cursor).filter(m=>m.type!=='selectionScope').map(event=>
         [event.type,event.action,Object.keys(event).sort()]),cursor);
       assert.deepEqual(calls,actions.map(action=>['bookmark',action,['action','png','type']]));
     }};
   }
+
+  await t.test('bookmark rejects a replacement range, supports keyboard and restores field editing',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true})});
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    const lines=page.locator('.pdf-page[data-page="2"] .textLayer span').filter({hasText:'River'});
+    const select=node=>{
+      const range=new Range();
+      range.setStart(node.firstChild,0);
+      range.setEnd(node.firstChild,5);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    };
+    await lines.first().evaluate(select);
+    const button=page.locator('#selection-bookmark');
+    await button.waitFor();
+    await button.evaluate(el=>el.click());
+    assert.ok(await page.isHidden('#bookmark-editor'));
+    await button.hover();
+    await page.mouse.down();
+    await lines.nth(1).evaluate(select);
+    await page.mouse.up();
+    assert.ok(await page.isHidden('#bookmark-editor'));
+    await page.focus('#page-number');
+    await page.waitForFunction(()=>window.events.filter(m=>m.type==='selectionScope').at(-1)?.body===false);
+    await page.locator('#page-number').blur();
+    await lines.first().evaluate(select);
+    await button.waitFor();
+    await button.press('Enter');
+    await page.waitForSelector('dialog[open] .bookmark-canvas');
+    assert.equal(await page.getAttribute('.bookmark-canvas','aria-label'),'River');
+    assert.deepEqual(await messages('bookmark'),[]);
+  });
+
+  await t.test('selection handles keep a live range and a delayed bookmark tap uses the adjusted text once',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({a4:true})});
+    await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
+    const span=page.locator('.pdf-page[data-page="2"] .textLayer span').first();
+    await span.evaluate(node=>{
+      const range=new Range();
+      range.setStart(node.firstChild,0);
+      range.setEnd(node.firstChild,5);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForSelector('#selection-bookmark');
+    await span.evaluate(node=>{
+      // Simulate a native handle adjustment. The toolbar hides on down,
+      // but WebKit still needs the old anchor to extend the selection.
+      node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+      if(getSelection().toString()!=='River')throw Error('lost drag anchor');
+      getSelection().extend(node.firstChild,11);
+      node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    });
+    await page.waitForSelector('#selection-bookmark');
+    const button=page.locator('#selection-bookmark');
+    const box=await button.boundingBox();
+    const point=()=>page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await point();
+    await page.mouse.down();
+    await page.mouse.move(1,1);
+    await page.mouse.up();
+    assert.ok(await page.isHidden('#bookmark-editor'));
+    await point();
+    await page.mouse.down();
+    await page.evaluate(()=>getSelection().removeAllRanges());
+    await page.waitForSelector('#selection-toolbar',{state:'hidden'});
+    await page.mouse.up();
+    await page.waitForSelector('dialog[open] .bookmark-canvas');
+    assert.equal(await page.getAttribute('.bookmark-canvas','aria-label'),'River winds');
+    await page.tap('#bookmark-cancel');
+    assert.deepEqual(await messages('bookmark'),[]);
+    assert.deepEqual(await messages('page'),[]);
+  });
 
   await t.test('320px phone edits a PDF selection locally, resets the bookmark and cancels',async t=>{
     const {page,canvas,finish}=await openBookmark(t);
@@ -999,6 +1080,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('[data-page="3"][data-rendered=true] canvas');
     await page.tap('#palette-toggle');
     await page.waitForSelector('#flow-note');
+    assert.match(await page.textContent('#flow-note'),/未提取到文字/u);
+    assert.ok(await page.isHidden('#font-controls'));
+    assert.equal(await page.getAttribute('#text-mode','aria-pressed'),'true');
     assert.ok(await page.isVisible('#zoom'));
     assert.equal(await page.locator('[data-page="3"] .flow-text').count(),0);
     // Evicting the first article makes its wide PDF placeholder the widest
@@ -1011,6 +1095,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('[data-page="1"].flowing');
     await flowMetrics(page,26);
     assert.ok(Math.abs((await box(page,2)).x)<3,'reading column moved after returning');
+    await page.tap('#palette-toggle');
+    assert.ok(await page.isHidden('#flow-note'));
+    assert.ok(await page.isVisible('#font-controls'));
     assert.deepEqual((await messages('page')).map(m=>m.page),[3,2]);
     assert.deepEqual(await messages('reflow'),[]);
     assert.deepEqual(await messages('fontSize'),[]);

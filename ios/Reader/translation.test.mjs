@@ -278,14 +278,14 @@ test('language hints stay local, manual target changes wait for a new action, an
   assert.equal($('translation-result').textContent,'');
 });
 
-test('the toolbar avoids an iPad sidebar and leaves room for the WebKit selection menu',async t=>{
+test('the toolbar avoids an iPad sidebar and both selection handles',async t=>{
   const {$,window,select,bar,translate,panel}=mobilePanel(t);
   window.webkit={messageHandlers:{reader:{}}};
   $('scroller').getBoundingClientRect=()=>({left:302,right:910,top:60,bottom:670});
   window.Range.prototype.getBoundingClientRect=()=>({left:310,right:336,width:26,top:606,bottom:627,height:21});
   await select('First');
   assert.equal(bar.dataset.side,'above');
-  assert.equal(bar.style.top,'486px');
+  assert.equal(bar.style.top,'538px');
   assert.equal(bar.style.left,'310px');
   await translate();
   $('translation-close').click();
@@ -294,7 +294,7 @@ test('the toolbar avoids an iPad sidebar and leaves room for the WebKit selectio
   window.Range.prototype.getBoundingClientRect=()=>({left:310,right:336,width:26,top:91,bottom:112,height:21});
   await select('Second');
   assert.equal(bar.dataset.side,'below');
-  assert.equal(bar.style.top,'124px');
+  assert.equal(bar.style.top,'132px');
   assert.equal(bar.style.left,'310px');
   await translate();
   assert.equal($('translation-source').textContent,'Second');
