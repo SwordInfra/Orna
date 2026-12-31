@@ -47,18 +47,20 @@ PY
   done
 }
 
+bash ios/prepare.sh
+# Run the device SDK checks once, on iPhone CI or during local verification.
+if [[ "${1:-}" != iPad ]]; then
+  xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
+  check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+  python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
+fi
+
+# Each CI simulator runs on the same Mac that built it. Keep the device
+# build and the local two-family build on Xcode's default architectures.
+if [[ $# == 1 ]]; then build+=("ARCHS=$(uname -m)"); fi
+xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
 app="$work/Build/Products/Debug-iphonesimulator/Orna.app"
-build_products() {
-  bash ios/prepare.sh
-  # Only the iPhone job needs to compile and inspect the common device build.
-  if [[ "$1" == iPhone ]]; then
-    xcodebuild "${build[@]}" -configuration Release -destination 'generic/platform=iOS' build
-    check_bundle "$work/Build/Products/Release-iphoneos/Orna.app"
-    python3 -I scripts/ios-testflight/distribute.py --check-bundle "$work/Build/Products/Release-iphoneos/Orna.app"
-  fi
-  xcodebuild "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
-  check_bundle "$app"
-}
+check_bundle "$app"
 for family in "${families[@]}"; do
   spec=$(xcrun simctl list devices available --json | python3 -c '
 import json, re, sys
@@ -85,12 +87,6 @@ print(*max(candidates, key=lambda c: c[0])[1:])
   read -r kind runtime <<< "$spec"
   echo "Testing $kind on $runtime"
   device=$(xcrun simctl create "Orna test $family" "$kind" "$runtime")
-  if [[ "$family" == "${families[0]}" ]]; then
-    # Start cold migration while Xcode compiles. bootstatus below still
-    # waits for a usable simulator before attempting the first install.
-    xcrun simctl boot "$device"
-    build_products "$family"
-  fi
   python3 - "$device" "$app" "$family" <<'PYBOOT'
 import os, subprocess, sys, time
 
@@ -105,10 +101,14 @@ def simctl(action, *args, timeout, capture=False):
 # A wedged cold simulator should not consume the whole verification job.
 # Only retry infrastructure timeouts on this temporary device. A launch
 # error, a process exit or a failed test remains a hard failure.
+installed = False
 for attempt in range(2):
     try:
         simctl("bootstatus", "-b", timeout=600 if not attempt else 240)
-        simctl("install", app, timeout=300)
+        # Rebooting the same temporary device retains a completed install.
+        if not installed:
+            simctl("install", app, timeout=300)
+            installed = True
         launch = simctl("launch", bundle, timeout=90, capture=True).stdout.strip()
         break
     except subprocess.TimeoutExpired as failure:
