@@ -161,8 +161,27 @@ final class MobileModel: ObservableObject {
 
     @Published private(set) var progressOverdue = false
 
+    private var progressWarning: Task<Void, Never>?
+
+    private func updateProgressWarning() {
+        progressWarning?.cancel()
+        progressWarning = nil
+        guard let first = session?.oldestProgressAt else {
+            if progressOverdue { progressOverdue = false }
+            return
+        }
+        let remaining = PendingPages.warningDelay - (now - first)
+        progressOverdue = remaining <= 0
+        guard remaining > 0 else { return }
+        progressWarning = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(remaining)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.updateProgressWarning()
+        }
+    }
+
     private func updateSyncStatus() {
-        progressOverdue = session?.hasOverdueProgress(at: now) == true
+        updateProgressWarning()
         syncPending = session?.pending.entries.isEmpty == false || session?.activity.hasPending == true
         guard let failure = session?.latestFailure else { syncFailure = nil; return }
         let title = confirmed[failure.change.key].map { "《\($0.title)》" } ?? ""
@@ -1650,7 +1669,7 @@ final class MobileModel: ObservableObject {
     #endif
 
     func heartbeat() async {
-        progressOverdue = session?.hasOverdueProgress(at: now) == true
+        updateProgressWarning()
         #if DEBUG && targetEnvironment(simulator)
         if testingShelf { shielded = false; return }
         #endif

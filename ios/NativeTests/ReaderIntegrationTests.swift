@@ -45,6 +45,8 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertEqual(book.fontSize, 26)
         XCTAssertEqual(book.paper, "warm")
         book.rememberDefaults()
+        let savedMode = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("orna.reader.book.") && !$0.hasSuffix(".size") })
+        defaults.set("original", forKey: savedMode + ".palette") // Legacy automatic snapshot.
         defaults.set(false, forKey: "orna.reader.defaultReflow")
         defaults.set(23, forKey: "orna.reader.defaultFontSize")
         defaults.set("green", forKey: "orna.reader.paper")
