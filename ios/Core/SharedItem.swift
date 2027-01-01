@@ -7,6 +7,9 @@ struct SharedItem: Codable {
     let title: String
     let url: String?
     let sharedAt: Int
+    var selection: ShareSelection?
+    var moving: ShareRecord?
+    var needsUpload: Bool { source == .local && moving == nil }
     static let maxBytes = 32 * 1024 * 1024
 
     static func link(_ input: String) -> URL? {
@@ -65,7 +68,7 @@ struct SharedItem: Codable {
     }
 
     func checkFileAccess(plan: String, sync: Bool) throws {
-        guard source == .local else { return }
+        guard needsUpload else { return }
         guard plan == "pro" else { throw ServiceError("pdf_storage_not_entitled") }
         guard sync else { throw ServiceError("pdf_storage_inactive") }
     }
@@ -88,6 +91,8 @@ extension ServiceError {
         case "pdf_storage_not_entitled": return "分享本地 PDF 需要 Pro 权益。网页和在线 PDF 链接仍可添加。"
         case "pdf_storage_inactive": return "请先在 SwordLab 控制台开启本地 PDF 同步。"
         case "pdf_provider_unavailable": return "当前存储服务暂不支持上传，请检查云端存储设置。"
+        case "category_unavailable": return "书架已变更，请重新选择。"
+        case "category_name_taken": return "已存在同名书架，请更换名称。"
         case "record_quota_exceeded": return "书架已达到记录上限。"
         case "storage_quota_exceeded": return "云端空间不足，清理后请重新分享。"
         case "record_unavailable": return "这条记录已变更，请刷新书架后重试。"

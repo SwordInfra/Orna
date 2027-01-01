@@ -239,6 +239,7 @@ import Foundation
         try await pendingOnAnotherBook()
         try await unfinishedShelf()
         try await incrementalShelf()
+        try await shareWhileReading()
         await restartShelf()
         await restoredDelta()
         try await restoreBoundaries()

@@ -8,6 +8,7 @@ on:
       - 'src/pdf-progress.mjs'
       - 'src/i18n*.mjs'
       - 'src/assets/activity-landscape.webp'
+      - 'src/assets/activity-covers.webp'
       - 'src/assets/icon-32.png'
       - 'src/assets/icon-128.png'
       - 'package-lock.json'
@@ -85,7 +86,7 @@ jobs:
           bash ios/verify.sh "$FAMILY"
           test -s "$ORNA_PREVIEWS/$FAMILY.png"
           test -s "$ORNA_PREVIEWS/$FAMILY-Dark.png"
-      - name: Retain only light and dark simulator previews of the sample library
+      - name: Retain only simulator previews with sample content
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-home-previews-${{ matrix.family }}
@@ -93,6 +94,7 @@ jobs:
           path: |
             ${{ runner.temp }}/orna-previews/${{ matrix.family }}.png
             ${{ runner.temp }}/orna-previews/${{ matrix.family }}-Dark.png
+            ${{ runner.temp }}/orna-previews/${{ matrix.family }}-Share-*.png
           if-no-files-found: error
           retention-days: 3
 

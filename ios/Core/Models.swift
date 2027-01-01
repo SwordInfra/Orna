@@ -284,6 +284,12 @@ struct Book: Identifiable, Hashable {
         return (isWeb ? "web:" : "pdf:") + (row.url ?? id)
     }
 
+    // New imports belong at the top of the shelf, without becoming reading activity.
+    static func newest(_ a: Self, _ b: Self) -> Bool {
+        if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+        return recent(a, b)
+    }
+
     static func recent(_ a: Self, _ b: Self) -> Bool {
         // Match the extension's stable tie-breaker, independent of local row ids.
         let x = a.recentReadingAt ?? 0, y = b.recentReadingAt ?? 0

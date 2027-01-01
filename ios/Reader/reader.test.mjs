@@ -158,6 +158,18 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       ['outline-toggle','search-toggle','marks-toggle','palette-toggle']);
     assert.ok(await page.isVisible('#toolbar #back'));
     await page.waitForFunction(()=>document.querySelector('#dock-chapter span').textContent==='Chapter one');
+    const range=page.getByRole('slider',{name:'页码'});
+    const checkHandle=async()=>{
+      // A native range painted on top of the custom thumb must not affect any pixel.
+      const region=page.locator('#scrubber');
+      const rendered=await region.screenshot();
+      await range.evaluate(node=>node.style.visibility='hidden');
+      const custom=await region.screenshot();
+      await page.locator('#slider').evaluate(node=>node.style.removeProperty('visibility'));
+      assert.ok(rendered.equals(custom));
+      assert.equal(await page.locator('#knob').evaluate(node=>getComputedStyle(node).borderRadius),'50%');
+    };
+    await checkHandle();
     const rail=await page.locator('#rail').boundingBox();
     const x=n=>rail.x+(n-1)*rail.width/6,y=rail.y+rail.height/2;
     await page.evaluate(()=>document.addEventListener("pointerdown",e=>{window.lastPointer=e.pointerId}));
@@ -169,6 +181,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const thumb=await page.locator('#knob').boundingBox();
       assert.ok(Math.abs(thumb.x+thumb.width/2-x(n))<1);
       assert.ok(thumb.width>=44);
+      assert.equal(thumb.width,thumb.height);
+      if(n===4)await checkHandle();
       assert.equal(await page.textContent('#scrub-tip b'),String(n));
       assert.equal(await page.textContent('#dock-percent'),Math.round(n/7*1000)/10+'%');
       assert.equal(await page.inputValue('#page-number'),'2');
@@ -514,6 +528,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const canvas=page.locator('#bookmark-editor .bookmark-canvas');
     assert.equal(await canvas.evaluate(node=>node.width),1080);
     assert.equal(await canvas.getAttribute('aria-label'),quote);
+    // A compatibility click left over from the toolbar must not enter preview.
+    await canvas.evaluate(node=>node.dispatchEvent(new MouseEvent('click',{detail:1,bubbles:true})));
+    assert.ok(await page.isVisible('#bookmark-preview'));
+    assert.ok(await page.isHidden('#bookmark-edit'));
     const box=await canvas.boundingBox();
     assert.ok(box.width>0&&box.height>0&&box.x>=0&&box.x+box.width<=width+1);
     // Some templates place the title one glyph at a time. Reject extra text,

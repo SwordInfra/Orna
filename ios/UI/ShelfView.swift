@@ -2,10 +2,11 @@ import SwiftUI
 import UIKit
 
 enum ShelfOrder: String, CaseIterable {
-    case recent, title, progress
+    case added, recent, title, progress
 
     var label: String {
         switch self {
+        case .added: return "最近添加"
         case .recent: return "最近阅读"
         case .title: return "书名排序"
         case .progress: return "阅读进度"
@@ -71,7 +72,7 @@ struct ShelfView: View {
     @Environment(\.scenePhase) private var scenePhase
     // First launch follows the available width. Only an explicit choice persists.
     @AppStorage("shelf.grid") private var showGrid: Bool?
-    @AppStorage("shelf.order") private var order = ShelfOrder.recent
+    @AppStorage("shelf.order") private var order = ShelfOrder.added
     @State private var query = ""
     @State private var searching = false
     @State private var collection: ShelfCollection?
@@ -104,6 +105,7 @@ struct ShelfView: View {
                 book.shelfAuthor?.localizedStandardContains(filter) == true
         }
         switch order {
+        case .added: return result.sorted(by: Book.newest)
         case .recent: return result
         case .title: return result.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .progress: return result.sorted { ($0.readFraction ?? -1) > ($1.readFraction ?? -1) }
@@ -557,7 +559,7 @@ struct ShelfView: View {
             }
             .padding(.vertical, 40)
         } else if let collection, collection != .all && term.isEmpty {
-            Text("此分类暂无 PDF").foregroundStyle(OrnaStyle.muted).padding(.vertical, 40)
+            Text("此分类暂无书籍或网页").foregroundStyle(OrnaStyle.muted).padding(.vertical, 40)
         } else {
             VStack(spacing: 13) {
                 Image(systemName: term.isEmpty ? "books.vertical" : "magnifyingglass")

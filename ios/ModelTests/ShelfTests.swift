@@ -131,6 +131,50 @@ extension ModelTests {
         await model.signOut()
     }
 
+    static func shareWhileReading() async throws {
+        let lookup = "library?key=book", delta = "library?after=9&since=100&scope=library-web"
+        let web = """
+        {"key":"shared","title":"Article","source":"web","url":"https://example.org/story",
+         "created_at":200,"revision":0,"stored":false,"cover":false}
+        """
+        for mode in ["import", "closeDuringCheck", "manualRefresh", "progressOnly", "logout"] {
+            let server = Fixture(), model = server.model()
+            var initial = try page(100, records: [row("book")])
+            initial.shelfScope = "library-web"
+            server.pages["library?after=0"] = initial
+            server.pages[lookup] = initial
+            await model.start()
+            await model.open(model.books[0])
+            check(model.document != nil, "open the reader before switching apps")
+            server.paths = []
+            model.suspend()
+            var latest = try page(101, cursor: mode == "progressOnly" ? 9 : 10, records: [row("book")])
+            latest.shelfScope = initial.shelfScope
+            server.pages[lookup] = latest
+            var added = try page(101, cursor: 10, records: [web], delta: true, changes: 1)
+            added.shelfScope = initial.shelfScope
+            server.pages[delta] = added
+            if mode == "closeDuringCheck" { server.afterSnapshot = { model.closeDocument() } }
+            await model.resume()
+            if mode != "closeDuringCheck" {
+                check(server.paths == [lookup] && model.document != nil, "verify only the open PDF on resume")
+                model.closeDocument()
+            }
+            if mode == "manualRefresh" { await model.refresh() }
+            if mode == "logout" { await model.signOut() }
+            if mode == "progressOnly" || mode == "logout" {
+                for _ in 0..<20 { await Task.yield() }
+                check(server.paths == [lookup] && !model.books.contains(where: { $0.id == "shared" }),
+                      "page turns and a superseded account never trigger a deferred shelf pull")
+            } else {
+                for _ in 0..<1000 where model.books.count != 2 || model.busy { await Task.yield() }
+                check(server.paths == [lookup, delta] && model.books.sorted(by: Book.newest).first?.id == "shared",
+                      "a single catalog delta exposes the imported page as soon as reading ends")
+            }
+            if mode != "logout" { await model.signOut() }
+        }
+    }
+
     static func incrementalShelf() async throws {
         let server = Fixture(), model = server.model()
         let first = "library?after=0", since100 = "library?after=9&since=100"

@@ -39,7 +39,7 @@ struct ShareInbox {
         try folder.setResourceValues(attributes)
         try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: staging.path)
         #endif
-        if item.source == .local {
+        if item.needsUpload {
             guard let file else { throw ServiceError("invalid_pdf") }
             try SharedItem.validatePDF(file)
             let target = staging.appendingPathComponent(envelope.filename)
@@ -67,7 +67,7 @@ struct ShareInbox {
     }
 
     func file(for entry: Envelope) -> URL? {
-        entry.item.source == .local ? pending.appendingPathComponent(entry.filename) : nil
+        entry.item.needsUpload ? pending.appendingPathComponent(entry.filename) : nil
     }
 
     func remove(_ entry: Envelope) {
