@@ -52,7 +52,7 @@ struct ReadingFrame: ViewModifier {
                 .frame(height: top)
                 content
             }
-            .ignoresSafeArea(.container, edges: .top)
+            .ignoresSafeArea(.container, edges: .vertical)
         }
         .background(colors.paper.ignoresSafeArea())
         .onAppear {

@@ -32,9 +32,13 @@ export function createReaderOutline(root,items,{jump,translate=x=>x}){
     }
   }
   append(items,root);
-  return {select(page){
+  function sectionAt(page){
     let next=null;
     for(const s of sections)if(s.page<=page&&(!next||s.page>next.page||s.page===next.page&&s.depth>=next.depth))next=s;
+    return next;
+  }
+  return {titleAt:page=>sectionAt(page)?.label.textContent,select(page){
+    const next=sectionAt(page);
     if(next===selected)return;
     selected?.label.removeAttribute('aria-current');selected=next;
     if(next){for(const a of next.ancestors)a.setOpen(true);next.label.setAttribute('aria-current','location');}
