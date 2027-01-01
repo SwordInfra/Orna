@@ -45,6 +45,7 @@ export async function buildReader(out) {
   await Promise.all([
     ...['index.html','mobile.css'].map(name=>cp(join(here,name),join(out,name))),
     cp(join(root,'src/reader/view.css'),join(out,'reader/view.css')),
+    ...['bookmark-scenes.webp','bookmark-fonts'].map(name=>cp(join(here,name),join(out,'assets',name),{recursive:true})),
     cp(join(root,'src/assets/activity-landscape.webp'),join(out,'assets/activity-landscape.webp')),
     ...[32,128].map(size=>cp(join(root,'src/assets/icon-'+size+'.png'),join(out,'assets/icon-'+size+'.png'))),
     ...['cmaps','wasm','standard_fonts','iccs','LICENSE'].map(dir=>

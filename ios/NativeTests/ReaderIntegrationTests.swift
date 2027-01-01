@@ -364,19 +364,28 @@ final class ReaderIntegrationTests: XCTestCase {
                         context.drawImage(image, x, y, w, h);
                     } finally { URL.revokeObjectURL(url); }
                 }
-                await draw('assets/activity-landscape.webp', 'image/webp', 0, 0, 1080, 540);
+                await draw('assets/bookmark-scenes.webp', 'image/webp', 0, 0, 1080, 540);
                 await draw(document.getElementById('loading-logo').src, 'image/png', 32, 1040, 128, 128);
+                for (const name of ['wen', 'brush', 'cormorant-garamond', 'lora', 'inter', 'caveat']) {
+                    const font = await (await fetch('assets/bookmark-fonts/' + name + '.woff2')).blob();
+                    if (font.type !== 'font/woff2') throw new Error('Unexpected font MIME type: ' + name);
+                    await new FontFace('BookmarkTest', await font.arrayBuffer()).load();
+                }
                 return canvas.toDataURL('image/png').split(',')[1];
                 """, arguments: [:], in: nil, contentWorld: .page)
             let encoded = try XCTUnwrap(bookmark as? String)
             XCTAssertNotNil(BookmarkExport.sanitizedPNG(encoded))
             // Exports default to disabled. No Photos permission or share sheet.
             let result = try await web.callAsyncJavaScript("""
-                return await window.webkit.messageHandlers.reader.postMessage({
-                  type: 'bookmark', action: 'save', png
-                });
+                const reader = window.webkit.messageHandlers.reader;
+                const share = {type: 'bookmark', action: 'share', png};
+                return [
+                    await reader.postMessage({type: 'bookmark', action: 'save', png}),
+                    await reader.postMessage({...share, includeWebsite: true}),
+                    await reader.postMessage({...share, includeWebsite: 1})
+                ];
                 """, arguments: ["png": encoded], in: nil, contentWorld: .page)
-            XCTAssertEqual(result as? String, "cancelled")
+            XCTAssertEqual(result as? [String], ["cancelled", "cancelled", "failed"])
         }
         // An otherwise valid message carrying an arbitrary destination
         // must be rejected before the document's translation callback.

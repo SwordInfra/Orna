@@ -69,7 +69,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
   assert.doesNotMatch(js,/chrome\.runtime|chrome\.storage|chrome\.tabs/);
   assert.match(js,/installReaderView/);
   assert.match(js,/openReaderDocument/);
-  for(const file of ['assets/activity-landscape.webp','vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
+  const bookmarkAssets=['assets/bookmark-scenes.webp','assets/icon-128.png',
+    ...['brush','caveat','cormorant-garamond','inter','lora','wen'].map(name=>'assets/bookmark-fonts/'+name+'.woff2')];
+  for(const file of [...bookmarkAssets,'assets/activity-landscape.webp','vendor/pdf.worker.mjs','vendor/standard_fonts/FoxitSerif.pfb','vendor/cmaps/Adobe-GB1-UCS2.bcmap','vendor/LICENSE']){
     assert.ok((await readFile(join(dir,file))).length);
   }
 
@@ -95,7 +97,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         return res.end(book.subarray(start,end));
       }
       const bytes=await readFile(join(dir,name));
-      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.webp':'image/webp','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
+      res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.css':'text/css','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2','.pdf':'application/pdf'})[extname(name)]||'application/octet-stream');
       res.writeHead(200);res.end(bytes);
     }catch{res.writeHead(404);res.end()}
   });
@@ -418,7 +420,7 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[]);
     assert.ok(await page.isDisabled('#reading-back'));
   });
-  async function openBookmark(t,{reflow=false,width=320,height=568}={}){
+  async function openBookmark(t,{reflow=false,width=320,height=568,chinese=false}={}){
     const {page,messages}=await open(t,{pdf:fixture({a4:true}),reflow,script:()=>{
       window.bookmarkText=[];
       const fill=CanvasRenderingContext2D.prototype.fillText;
@@ -426,27 +428,32 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
         if(this.canvas.matches?.('.bookmark-canvas'))window.bookmarkText.push(text);
         return fill.call(this,text,...rest);
       };
-      const replies=['denied','failed','saved','cancelled','shared'];
+      const replies=['denied','failed','saved','cancelled','shared','shared'];
       window.onBookmark=()=>replies.shift();
     }});
     await page.setViewportSize({width,height});
     await page.waitForSelector('.pdf-page[data-page="3"][data-rendered=true]');
     const layer=reflow?'.flowing[data-page="2"] .flow-text p':'.pdf-page[data-page="2"] .textLayer span';
-    const quote=reflow?'a quiet village':'winds past';
-    await page.locator(layer).first().evaluate((node,quote)=>{
-      const text=node.firstChild,offset=text.data.indexOf(quote),range=new Range();
+    const quote=chinese?'村边的河流':reflow?'a quiet village':'winds past';
+    await page.locator(layer).first().evaluate((node,{chinese,quote})=>{
+      // The fixture uses Helvetica. Supply a Chinese passage in the reflow text
+      // layer while keeping the title and interface locale the same.
+      const text=node.firstChild;
+      if(chinese)text.data=text.data.replace('a quiet village',quote);
+      const offset=text.data.indexOf(quote),range=new Range();
       range.setStart(text,offset);
       range.setEnd(text,offset+quote.length);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-    },quote);
+    },{chinese,quote});
     await page.waitForSelector('#selection-bookmark');
     const bar=await page.locator('#selection-toolbar').boundingBox();
     assert.ok(bar.x>=0&&bar.x+bar.width<=width&&bar.y>=0&&bar.y+bar.height<=height);
     const requests=[];
-    const artwork=['activity-landscape.webp','icon-128.png'].map(name=>new URL('assets/'+name,page.url()).href);
+    const artwork=bookmarkAssets.map(name=>new URL(name,page.url()).href);
     page.on('request',request=>{
-      if(!request.url().startsWith('blob:')&&(!artwork.includes(request.url())||request.method()!=='GET'))requests.push(request.url());
+      if(request.method()!=='GET'||(!request.url().startsWith('blob:')&&!artwork.includes(request.url())))
+        requests.push(request.url());
     });
     const cursor=await page.evaluate(()=>window.events.length);
     await page.evaluate(()=>document.getElementById('selection-bookmark').click());
@@ -463,9 +470,14 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.equal(await canvas.getAttribute('aria-label'),quote);
     const box=await canvas.boundingBox();
     assert.ok(box.width>0&&box.height>0&&box.x>=0&&box.x+box.width<=width+1);
-    // Exclude decorative punctuation. No page, notes or neighboring text.
-    const drawn=await page.evaluate(()=>window.bookmarkText.filter(text=>/[\p{L}\p{N}]/u.test(text)));
-    assert.deepEqual(drawn,[quote,'《<b>River</b>》','Orna']);
+    // Some templates place the title one glyph at a time. Reject extra text,
+    // including decorative opening quotes, page numbers and QR instructions.
+    const drawn=await page.evaluate(()=>window.bookmarkText.join(''));
+    assert.ok(drawn.includes(quote)&&drawn.includes('<b>River</b>')&&drawn.includes('Orna Reader'),drawn);
+    assert.match(drawn.replace(quote,'').replace('<b>River</b>','').replace('Orna Reader',''),/^\d{4}\.\d{2}\.\d{2}$/);
+    const save=await page.locator('#bookmark-save').boundingBox(),share=await page.locator('#bookmark-share').boundingBox();
+    assert.ok(save&&share&&save.width>0&&Math.abs(save.width-share.width)<1);
+    assert.ok(save.x>=0&&save.x+save.width<=share.x&&share.x+share.width<=width+1);
     assert.deepEqual(await messages('bookmark'),[]);
     return {page,canvas,async finish(actions){
       await page.waitForSelector('#bookmark-editor',{state:'hidden'});
@@ -480,8 +492,9 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       assert.ok(scopes.some(m=>m.body)&&!scopes.at(-1).body);
       assert.ok(scopes.every(m=>typeof m.body==='boolean'&&Object.keys(m).sort().join()==='body,type'));
       const calls=await page.evaluate(cursor=>window.events.slice(cursor).filter(m=>m.type!=='selectionScope').map(event=>
-        [event.type,event.action,Object.keys(event).sort()]),cursor);
-      assert.deepEqual(calls,actions.map(action=>['bookmark',action,['action','png','type']]));
+        [event.type,event.action,event.includeWebsite,Object.keys(event).sort()]),cursor);
+      assert.deepEqual(calls,actions.map(({action,includeWebsite})=>['bookmark',action,includeWebsite,
+        includeWebsite?['action','includeWebsite','png','type']:['action','png','type']]));
     }};
   }
 
@@ -589,65 +602,135 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.deepEqual(await messages('page'),[]);
   });
 
+  async function selectedOption(page,group){
+    const states=await page.locator('#bookmark-'+group+' button').evaluateAll(
+      nodes=>nodes.map(node=>node.getAttribute('aria-pressed')));
+    assert.equal(states.filter(value=>value==='true').length,1,group);
+    assert.ok(states.every(value=>value==='true'||value==='false'),group);
+    return states.indexOf('true');
+  }
+
   await t.test('320px phone edits a PDF selection locally, resets the bookmark and cancels',async t=>{
     const {page,canvas,finish}=await openBookmark(t);
-    const choices=async expected=>{
-      for(const [i,group] of ['theme','type','size'].entries()){
-        const buttons=page.locator('[data-bookmark-'+group+']');
-        const count=i===0?5:3;
-        assert.equal(await buttons.count(),count);
-        assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(el=>el.getAttribute('aria-pressed'))),
-          Array.from({length:count},(_,j)=>String(j===expected[i])));
-      }
-    };
-    await choices([0,0,1]);
+    const buttons=group=>page.locator('#bookmark-'+group+' button');
+    const options=()=>Promise.all(['themes','swatches','types','sizes','forms'].map(group=>selectedOption(page,group)));
+    const flags=()=>Promise.all(['credit','dated','qr'].map(id=>page.getAttribute('#bookmark-'+id,'aria-checked')));
+    assert.deepEqual(await buttons('themes').allTextContents(),['扉页','相纸','映色']);
+    assert.deepEqual(await buttons('types').allTextContents(),['Garamond','Lora','Inter','Caveat']);
+    assert.equal(await buttons('sizes').count(),3);
+    const defaults=await options();
+    assert.equal(defaults[0],0);
+    assert.equal(defaults[2],1);
+    assert.equal(defaults[3],1);
+    assert.deepEqual(await flags(),['true','true','true']);
+    assert.ok(await page.isHidden('#bookmark-details'));
     await page.keyboard.press('Control+f');
     assert.ok(await page.isHidden('#search-panel'));
     await canvas.evaluate(node=>{window.originalPNG=node.toDataURL();});
-    const styles=new Set();
-    for(let i=0;i<5;i++){
-      await page.tap('[data-bookmark-theme="'+i+'"]');
-      // Use a small downsample so the test never moves five full PNGs across Playwright.
-      styles.add(await canvas.evaluate(node=>{
-        const sample=document.createElement('canvas');
-        sample.width=sample.height=24;
-        sample.getContext('2d').drawImage(node,0,0,24,24);
-        return sample.toDataURL();
-      }));
+    for(const [group,count] of [['themes',3],['swatches',6]]){
+      const styles=new Set();
+      assert.equal(await buttons(group).count(),count);
+      for(let i=0;i<count;i++){
+        await buttons(group).nth(i).tap();
+        assert.equal(await selectedOption(page,group),i);
+        // Keep full-sized PNGs in the browser.
+        styles.add(await canvas.evaluate(node=>{
+          const sample=document.createElement('canvas');
+          sample.width=sample.height=24;
+          sample.getContext('2d').drawImage(node,0,0,24,24);
+          return sample.toDataURL();
+        }));
+      }
+      assert.equal(styles.size,count,group);
     }
-    assert.equal(styles.size,5);
-    await page.tap('[data-bookmark-type="2"]');
-    await page.tap('[data-bookmark-size="0"]');
-    await choices([4,2,0]);
-    await page.tap('#bookmark-expand');
+    await buttons('types').nth(2).tap();
+    await page.tap('#bookmark-more');
+    await page.waitForSelector('#bookmark-details');
+    assert.ok(await page.isHidden('#bookmark-quick'));
+    await buttons('sizes').first().tap();
+    const form=defaults[4]===0?1:0;
+    await buttons('forms').nth(form).tap();
+    await page.tap('#bookmark-credit');
+    await page.tap('#bookmark-dated');
+    await page.evaluate(()=>window.bookmarkText=[]);
+    await page.tap('#bookmark-qr');
+    assert.deepEqual(await flags(),['false','false','false']);
+    assert.equal(await page.evaluate(()=>window.bookmarkText.join('')),'winds pastOrna');
+    await page.tap('#bookmark-finish');
+    await page.waitForSelector('#bookmark-quick');
+    assert.deepEqual(await options(),[2,5,2,0,form]);
+    assert.equal(await page.getAttribute('#bookmark-preview','aria-label'),'预览书签');
+    await page.tap('#bookmark-preview');
     await page.waitForSelector('#bookmark-edit');
-    assert.equal(await page.locator('[data-bookmark-theme]:visible,[data-bookmark-type]:visible,[data-bookmark-size]:visible').count(),0);
+    assert.ok(await page.isHidden('#bookmark-tray'));
     assert.ok(await canvas.evaluate(node=>node.toDataURL()!==window.originalPNG));
     await page.tap('#bookmark-edit');
-    await choices([4,2,0]);
+    await page.tap('#bookmark-more');
+    assert.deepEqual(await options(),[2,5,2,0,form]);
+    assert.deepEqual(await flags(),['false','false','false']);
     await page.tap('#bookmark-reset');
-    await choices([0,0,1]);
+    assert.deepEqual(await options(),defaults);
+    assert.deepEqual(await flags(),['true','true','true']);
     assert.ok(await canvas.evaluate(node=>node.toDataURL()===window.originalPNG));
+    if(await page.isVisible('#bookmark-finish'))await page.tap('#bookmark-finish');
     await page.tap('#bookmark-cancel');
     await finish([]);
   });
 
-  await t.test('iPad reflow bookmark exports the preview only on trusted taps and allows retry',async t=>{
+  await t.test('a Chinese excerpt selects Chinese fonts independent of its English title',async t=>{
+    const {page,finish}=await openBookmark(t,{reflow:true,chinese:true,width:393,height:852});
+    const types=page.locator('#bookmark-types button');
+    assert.deepEqual(await types.allTextContents(),['书宋','黑体','文楷','手书']);
+    assert.equal(await selectedOption(page,'types'),2);
+    await types.last().tap();
+    assert.equal(await selectedOption(page,'types'),3);
+    await page.tap('#bookmark-cancel');
+    await finish([]);
+  });
+
+  // Check all three finder patterns on the default 1080 px layout. Read
+  // pixels from the actual preview, independently of the bridge payload.
+  function hasBookmarkQR(canvas){
+    const cell=6,side=37*cell;
+    const data=canvas.getContext('2d').getImageData(canvas.width-94-side,canvas.height-249,side,side).data;
+    for(const [x,y] of [[4,4],[26,4],[4,26]]){
+      for(let v=-1;v<=7;v++)for(let u=-1;u<=7;u++){
+        const radius=Math.max(Math.abs(u-3),Math.abs(v-3));
+        const index=((y+v)*cell+3)*side+(x+u)*cell+3;
+        if((data[index*4]<128)!==(radius===3||radius<=1))return false;
+      }
+    }
+    return true;
+  }
+
+  await t.test('iPad reflow bookmark exports only on trusted taps, with an optional website',async t=>{
     const {page,canvas,finish}=await openBookmark(t,{width:1024,height:768,reflow:true});
+    const rejectScriptedClicks=async()=>{
+      await page.evaluate(async()=>{
+        document.getElementById('bookmark-save').click();
+        document.getElementById('bookmark-share').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      });
+      assert.equal(await page.evaluate(()=>window.events.some(m=>m.type==='bookmark')),false);
+    };
+    await rejectScriptedClicks();
     await page.tap('#bookmark-preview');
     await page.waitForSelector('#bookmark-save');
-    await page.evaluate(async()=>{
-      document.getElementById('bookmark-save').click();
-      document.getElementById('bookmark-share').dispatchEvent(new MouseEvent('click',{bubbles:true}));
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    });
-    assert.equal(await page.evaluate(()=>window.events.some(m=>m.type==='bookmark')),false);
-    const actions=['save','save','save','share','share'];
-    const notices=[/允许.*添加照片/,/失败.*重试/,/已保存/,null,null];
-    for(const [i,action] of actions.entries()){
+    await rejectScriptedClicks();
+    await page.tap('#bookmark-edit');
+    // Both surfaces allow trusted save/share and recovery after failure.
+    const actions=[
+      {action:'save',notice:/允许.*添加照片/},
+      {action:'save',switchTo:'preview',notice:/失败.*重试/},
+      {action:'save',notice:/已保存/},
+      {action:'share',switchTo:'edit',includeWebsite:true},
+      {action:'share',switchTo:'preview',includeWebsite:true},
+    ];
+    for(const [i,{action,switchTo,notice}] of actions.entries()){
+      if(switchTo)await page.tap('#bookmark-'+switchTo);
       await page.tap('#bookmark-'+action);
       await page.waitForFunction(n=>window.events.filter(m=>m.type==='bookmark').length===n,i+1);
-      if(notices[i])assert.match(await page.textContent('#bookmark-message'),notices[i]);
+      if(notice)assert.match(await page.textContent('#bookmark-message'),notice);
       else assert.ok(await page.isHidden('#bookmark-message'));
     }
     const matches=await canvas.evaluate(async node=>{
@@ -665,8 +748,25 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       return copy.toDataURL()===node.toDataURL();
     });
     assert.ok(matches);
+    assert.ok(await canvas.evaluate(hasBookmarkQR));
+    await page.tap('#bookmark-edit');
+    await page.tap('#bookmark-more');
+    await page.evaluate(()=>window.bookmarkText=[]);
+    await page.tap('#bookmark-qr');
+    assert.equal(await page.getAttribute('#bookmark-qr','aria-checked'),'false');
+    assert.equal(await canvas.evaluate(hasBookmarkQR),false);
+    const footer=await page.evaluate(()=>window.bookmarkText.join(''));
+    assert.ok(footer.includes('Orna')&&!footer.includes('Orna Reader'),footer);
+    await page.tap('#bookmark-finish');
+    await page.tap('#bookmark-preview');
+    await page.tap('#bookmark-share');
+    await page.waitForFunction(n=>window.events.filter(m=>m.type==='bookmark').length===n,actions.length+1);
+    assert.ok(await canvas.evaluate(node=>{
+      const calls=window.events.filter(m=>m.type==='bookmark');
+      return calls.at(-1).png!==calls[0].png&&'data:image/png;base64,'+calls.at(-1).png===node.toDataURL();
+    }));
     await page.tap('#bookmark-done');
-    await finish(actions);
+    await finish([...actions,{action:'share'}]);
   });
 
   await t.test('copy is local and a missing model has an explicit settings action',async t=>{
