@@ -161,11 +161,18 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
       const [r,g,b]=c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data;
       return r<80&&g>120&&b>160;
     }));
-    await page.waitForSelector('.flowing[data-page="1"] .flow-text');
-    await figure.evaluate(el=>el.scrollIntoView({block:'center'}));
-    const top=()=>figure.evaluate(el=>el.getBoundingClientRect().top);
-    const before=await top();
+    await page.waitForSelector('#status[hidden]',{state:'attached'});
+    // WebKit may still move the viewport as the adjacent page reflows and
+    // Playwright brings the button into view. Measure at the actual touch.
+    await figure.evaluate(el=>{
+      el.scrollIntoView({block:'center'});
+      el.addEventListener('pointerdown',()=>{
+        window.figureTop=el.getBoundingClientRect().top;
+      },{once:true,capture:true});
+    });
     await figure.tap();
+    const before=await page.evaluate(()=>window.figureTop);
+    assert.ok(Number.isFinite(before));
     const viewer=page.locator('#figure-viewer');
     await viewer.waitFor();
     await viewer.getByText('2×',{exact:true}).tap();
@@ -173,7 +180,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(await page.locator('#figure-port').evaluate(el=>el.scrollWidth>el.clientWidth));
     await page.locator('#figure-close').tap();
     await viewer.waitFor({state:'hidden'});
-    assert.ok(Math.abs(await top()-before)<2);
+    const after=await figure.evaluate(el=>el.getBoundingClientRect().top);
+    assert.ok(Math.abs(after-before)<2,'figure moved from '+before+' to '+after);
     assert.equal(await viewer.locator('canvas').count(),0);
     assert.ok(await page.isHidden('#toolbar'));
     assert.deepEqual(await messages('reflow'),[]);
