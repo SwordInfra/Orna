@@ -67,7 +67,7 @@ struct AccountPage: View {
         VStack(spacing: 16) {
             if let user = model.user { identity(user) }
             group("账号与同步") {
-                row("profile.cloud", "checkmark.icloud", "Orna Cloud", model.shelfSyncStatus, sync: true, action: cloud)
+                row("profile.cloud", "checkmark.icloud", "Orna Cloud", model.progressOverdue || model.busy ? model.shelfSyncStatus : "", sync: true, action: cloud)
                 separator
                 link("devices", "desktopcomputer", "设备管理", "", "https://swordlab.dev/console/orna/devices/")
             }
@@ -221,9 +221,8 @@ struct AccountPage: View {
     @ViewBuilder private var statusIndicator: some View {
         if model.busy {
             ProgressView().controlSize(.small)
-        } else {
-            let pending = model.syncPending || model.syncFailure != nil || model.errorMessage != nil
-            Circle().fill(pending ? Color.orange : Color(red: 0.22, green: 0.59, blue: 0.51))
+        } else if model.progressOverdue {
+            Circle().fill(Color.orange)
                 .frame(width: 7, height: 7)
         }
     }

@@ -85,7 +85,7 @@ struct ShelfView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var needsSync: Bool { model.syncPending || model.syncFailure != nil }
+    private var needsSync: Bool { model.progressOverdue }
     private var hasAuthors: Bool { model.displayedBooks.contains { $0.shelfAuthor != nil } }
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var privacyLocked: Bool { scenePhase != .active || model.shielded || model.user == nil }

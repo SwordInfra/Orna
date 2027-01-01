@@ -422,3 +422,18 @@ body:has(.reading-sheet:not([hidden])) #reading-veil { display:block; }
   #bookmark-panel { align-self:center; border-radius:24px; max-height:100%; overflow-y:auto; padding:18px 18px 22px; }
   #bookmark-editor.result #bookmark-panel { padding:0 12px 18px; background:transparent; box-shadow:none; }
 }
+
+/* Same paper from the native clock through page gutters to the footer. */
+:root, #workspace { background:var(--paper); }
+.pdf-page { box-shadow:none; }
+#reading-position {
+  display:flex; flex:0 0 38px; align-items:center; justify-content:flex-end;
+  gap:11px; padding-right:26px; font-size:13px; line-height:17px;
+  font-variant-numeric:tabular-nums; color:var(--ink); opacity:.74; pointer-events:none;
+}
+#reading-position::before {
+  content:""; order:1; width:3px; height:3px; border-radius:50%; background:currentColor; opacity:.65;
+}
+#reading-percent { order:2; }
+body:has(#status:not([hidden])) #reading-position { visibility:hidden; }
+body #navigation, body:has(.reading-sheet:not([hidden])) #navigation { bottom:38px; }

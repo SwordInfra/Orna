@@ -54,7 +54,9 @@ final class ReaderIntegrationTests: XCTestCase {
         XCTAssertEqual(other.paper, "green")
         XCTAssertTrue(book.reflow)
         XCTAssertEqual(book.fontSize, 26)
-        XCTAssertEqual(book.paper, "warm")
+        XCTAssertEqual(book.paper, "green")
+        book.palette = "original"
+        XCTAssertEqual(ReaderView.Appearance(["me", "book", "1"], defaults: defaults)?.paper, "original")
         book.reflow = false
         defaults.set(true, forKey: "orna.reader.defaultReflow")
         XCTAssertFalse(book.reflow)

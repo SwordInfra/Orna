@@ -1288,6 +1288,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
           await page.touchscreen.tap(190,344);
           await page.locator('#navigation').waitFor({state});
           assert.deepEqual(await port(),before);
+          assert.equal(await page.textContent("#reading-pages"),"2 / 3");
+          assert.equal(await page.textContent("#reading-percent"),"66.7%");
           assert.deepEqual(await line.boundingBox(),rect);
           assert.equal(await page.inputValue('#page-number'),'2');
         }

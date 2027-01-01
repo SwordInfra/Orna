@@ -331,6 +331,9 @@ struct Change: Codable, Equatable {
     let createdAt, page, operationAt: Int
     var baseRevision: Int
     var mutationId = UUID().uuidString.lowercased()
+    // Local queue age only. Progress requests use the latest operationAt.
+    var pendingSince: Int?
+    func overdue(at now: Int) -> Bool { (pendingSince ?? operationAt) <= now - 86_400_000 }
 }
 
 struct PendingPages: Codable {
@@ -339,8 +342,10 @@ struct PendingPages: Codable {
     mutating func capture(_ book: Book, page: Int, at time: Int) {
         guard page > 0, page <= (book.pageCount ?? 10_000_000),
               page != book.page || time > (book.operationAt ?? 0) else { return }
+        let previous = entries[book.id]
+        let since = previous?.createdAt == book.createdAt ? previous?.pendingSince ?? previous?.operationAt : nil
         entries[book.id] = Change(key: book.id, createdAt: book.createdAt, page: page,
-                                  operationAt: time, baseRevision: book.row.revision)
+                                  operationAt: time, baseRevision: book.row.revision, pendingSince: since ?? time)
     }
     mutating func merge(_ key: String, remote: Position) {
         guard var change = entries[key], remote.revision >= change.baseRevision else { return }

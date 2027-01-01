@@ -33,6 +33,11 @@ struct SavedSession: Codable {
         }
     }
 
+    func hasOverdueProgress(at now: Int) -> Bool {
+        pending.entries.values.contains { $0.overdue(at: now) } ||
+            rejected?.values.contains { $0.change.overdue(at: now) } == true
+    }
+
     var latestFailure: RejectedPage? {
         rejected?.values.max(by: { $0.change.operationAt < $1.change.operationAt })
     }

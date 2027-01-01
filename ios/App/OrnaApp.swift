@@ -8,6 +8,7 @@ import UIKit
 struct OrnaApp: App {
     @StateObject private var model = MobileModel()
     @State private var readyFile: URL?
+    @State private var readerPaper = "original"
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @AppStorage("appearance") private var appearance = 0
@@ -59,6 +60,7 @@ struct OrnaApp: App {
                                    rangeLength: document.copy.ranges?.length,
                                    readBlock: { try await model.readBlock($0, file: document.file) },
                                    knownPages: document.book.pageCount ?? 0,
+                                   onPaper: { readerPaper = $0 },
                                    onReady: {
                                        if document.file == model.document?.file { readyFile = document.file }
                                    },
@@ -67,6 +69,7 @@ struct OrnaApp: App {
                                        model.document?.file == document.file
                                    },
                                    timing: document.timing)
+                            .modifier(ReadingFrame(palette: readerPaper))
                             .id(document.file)
                             .allowsHitTesting(readyFile == document.file)
                             .accessibilityHidden(readyFile != document.file)
@@ -85,6 +88,8 @@ struct OrnaApp: App {
                     else { OrnaWordmark(wide: true) }
                 }
             }
+            .statusBarHidden(model.document != nil)
+            .persistentSystemOverlays(model.document == nil ? .automatic : .hidden)
             .tint(OrnaStyle.purple)
             .preferredColorScheme(appearance == 0 ? nil : (appearance == 1 ? .light : .dark))
             .task {

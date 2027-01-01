@@ -85,6 +85,12 @@ function layout(stage,page,total){
 function updateSlider(page){
   const slider=el('slider');
   slider.value=String(page);
+  const total=Number(slider.max);
+  if(total>0){
+    el("reading-pages").textContent=page+" / "+total;
+    const percent=page===total?100:Math.min(99.9,Math.max(0.1,Math.round(page*1000/total)/10));
+    el("reading-percent").textContent=percent+"%";
+  }
   const fraction=(page-1)/Math.max(1,Number(slider.max)-1);
   slider.style.setProperty('--progress',fraction*100+'%');
 }

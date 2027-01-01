@@ -159,7 +159,10 @@ final class MobileModel: ObservableObject {
 
     init(clock: @escaping () -> Date = Date.init) { self.clock = clock }
 
+    @Published private(set) var progressOverdue = false
+
     private func updateSyncStatus() {
+        progressOverdue = session?.hasOverdueProgress(at: now) == true
         syncPending = session?.pending.entries.isEmpty == false || session?.activity.hasPending == true
         guard let failure = session?.latestFailure else { syncFailure = nil; return }
         let title = confirmed[failure.change.key].map { "《\($0.title)》" } ?? ""
@@ -1647,6 +1650,7 @@ final class MobileModel: ObservableObject {
     #endif
 
     func heartbeat() async {
+        progressOverdue = session?.hasOverdueProgress(at: now) == true
         #if DEBUG && targetEnvironment(simulator)
         if testingShelf { shielded = false; return }
         #endif
