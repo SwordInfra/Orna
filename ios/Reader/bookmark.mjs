@@ -37,7 +37,13 @@ export function installBookmark({document,signal,locale,title,send}){
   const strings=labels[locale]??labels.en;
   let text='',date,options,hero,assets,preview=false,busy=false,timer;
   const defaults=()=>({theme:0,scene:0,type:isLatin(text)?1:2,size:1,form:0,credit:true,dated:true,qr:true});
+  // The selection toolbar opens the editor on touchstart. WebKit can
+  // retarget the rest of that same tap to the newly painted canvas.
+  // Require a fresh press in the editor, but keep non-pointer activation.
+  let pressedInEditor=false;
+  dialog.addEventListener('pointerdown',()=>{pressedInEditor=true;},{capture:true,signal});
   const click=(node,fn)=>node.addEventListener('click',event=>{
+    if(event.detail>0&&!pressedInEditor)return;
     if(dialog.open&&!busy&&!signal.aborted)fn(event);
   },{signal});
   dialog.lang=locale;
@@ -227,6 +233,7 @@ export function installBookmark({document,signal,locale,title,send}){
     canvas.setAttribute('aria-label',text);
     details(false);
     showResult(false);
+    pressedInEditor=false;
     dialog.showModal();
     paint();
     if(hero)return;

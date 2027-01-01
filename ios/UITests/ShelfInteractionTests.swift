@@ -175,6 +175,9 @@ final class ShelfInteractionTests: XCTestCase {
         XCTAssertTrue(restore.waitForExistence(timeout: 5))
         restore.tap()
         XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(mode.value as? String, wasReflow ? "图文重排" : "原版自适应")
+        back.tap()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 10))
     }
 
     @MainActor

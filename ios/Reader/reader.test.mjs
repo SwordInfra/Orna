@@ -528,6 +528,10 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     const canvas=page.locator('#bookmark-editor .bookmark-canvas');
     assert.equal(await canvas.evaluate(node=>node.width),1080);
     assert.equal(await canvas.getAttribute('aria-label'),quote);
+    // A compatibility click left over from the toolbar must not enter preview.
+    await canvas.evaluate(node=>node.dispatchEvent(new MouseEvent('click',{detail:1,bubbles:true})));
+    assert.ok(await page.isVisible('#bookmark-preview'));
+    assert.ok(await page.isHidden('#bookmark-edit'));
     const box=await canvas.boundingBox();
     assert.ok(box.width>0&&box.height>0&&box.x>=0&&box.x+box.width<=width+1);
     // Some templates place the title one glyph at a time. Reject extra text,

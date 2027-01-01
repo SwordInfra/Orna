@@ -17,7 +17,11 @@ final class ReaderSelectionTests: XCTestCase {
         XCTAssertTrue(line.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertFalse(slider.exists, web.debugDescription)
         let before = line.frame
-        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.6))
+        let bounds = web.frame
+        let origin = app.frame.origin
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: bounds.minX + bounds.width * 0.55 - origin.x,
+            dy: bounds.minY + bounds.height * 0.6 - origin.y))
         start.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5), web.debugDescription)
         XCTAssertEqual(line.frame.minY, before.minY, accuracy: 1)
@@ -31,8 +35,12 @@ final class ReaderSelectionTests: XCTestCase {
         let end = start.withOffset(CGVector(dx: -65, dy: -95))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
         XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
-        XCTAssertLessThan(line.frame.minY, before.minY - 15)
-        XCTAssertEqual(line.frame.minX, before.minX, accuracy: 1)
+        // WebKit can publish the toolbar change before its scrolled text frames.
+        let deadline = Date().addingTimeInterval(10)
+        var after = line.frame
+        while after.minY >= before.minY - 15 && Date() < deadline { after = line.frame }
+        XCTAssertLessThan(after.minY, before.minY - 15)
+        XCTAssertEqual(after.minX, before.minX, accuracy: 1)
     }
 
     @MainActor
@@ -79,7 +87,12 @@ final class ReaderSelectionTests: XCTestCase {
             XCTAssertEqual(app.buttons.matching(copy).count, 1)
             XCTAssertTrue(bookmark.isHittable, web.debugDescription)
             // A physical tap must reach the button even with the selection handles up.
-            bookmark.coordinate(withNormalizedOffset: center).tap()
+            // Resolve the position once. The web button disappears on touch-down,
+            // so XCTest cannot keep resolving it throughout the gesture.
+            let target = bookmark.frame
+            let origin = app.frame.origin
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y)).tap()
             XCTAssertTrue(preview.waitForExistence(timeout: 18), web.debugDescription)
             XCTAssertTrue(preview.wait(for: \.isEnabled, toEqual: true, timeout: 10))
             cancel.coordinate(withNormalizedOffset: center).tap()
