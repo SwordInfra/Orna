@@ -108,6 +108,7 @@ final class MobileModel: ObservableObject {
     private var checking = false
     private var access: LibraryAccess?
     private var checkpoint: ShelfCheckpoint?
+    private var shelfChangedWhileReading = false
     private var accessVersion = UUID()
     private var confirmed: [String: Book] = [:]
     private var opening: Task<Void, Never>?
@@ -536,6 +537,7 @@ final class MobileModel: ObservableObject {
         plan = ""
         access = nil
         checkpoint = nil
+        shelfChangedWhileReading = false
         ShelfSnapshot.clear()
         previewVersions.removeAll()
         startupPreview = nil
@@ -842,6 +844,7 @@ final class MobileModel: ObservableObject {
     func refresh() async {
         guard session != nil, !busy, openingID == nil, document == nil else { return }
         busy = true
+        shelfChangedWhileReading = false
         let generation = epoch
         defer {
             if epoch == generation {
@@ -1503,6 +1506,19 @@ final class MobileModel: ObservableObject {
         books.sort(by: Book.recent)
         sendPending()
         sendActivity()
+        refreshAfterReadingIfNeeded()
+    }
+
+    // Either the close or the reader's last access check may finish first.
+    // A manual refresh or account switch can supersede the scheduled pull.
+    private func refreshAfterReadingIfNeeded() {
+        guard shelfChangedWhileReading, !checking, document == nil else { return }
+        let generation = epoch
+        Task { [weak self] in
+            guard let self, self.epoch == generation, self.shelfChangedWhileReading,
+                  self.foreground, !self.shielded, self.user != nil else { return }
+            await self.refresh()
+        }
     }
 
     private func rejectedPage(_ change: Change, code: String, generation: UUID) async throws {
@@ -1658,6 +1674,8 @@ final class MobileModel: ObservableObject {
             }
             guard generation == epoch else { return }
             inbox.remove(entry)
+            // refresh() intentionally defers catalog work while a PDF is open.
+            shelfChangedWhileReading = true
             await refresh()
         } catch is CancellationError {
             return
@@ -1695,6 +1713,7 @@ final class MobileModel: ObservableObject {
                 if foreground && !shielded {
                     startReading()
                     sendActivity()
+                    refreshAfterReadingIfNeeded()
                 }
             }
         }
@@ -1702,6 +1721,12 @@ final class MobileModel: ObservableObject {
             if let active = document {
                 let page = try await libraryPage(.init(key: active.book.id), generation)
                 guard generation == epoch else { return }
+                // A share can change the catalog while this document stays open.
+                // Ordinary page turns only advance shelfVersion, not the cursor.
+                if let cursor = page.catalogCursor,
+                   cursor > (checkpoint?.cursor ?? -1) || page.shelfScope != checkpoint?.scope {
+                    shelfChangedWhileReading = true
+                }
                 if document?.file == active.file {
                     let latest = page.books.first { $0.canResume(active.book) }
                     if latest == nil {
@@ -1735,7 +1760,7 @@ final class MobileModel: ObservableObject {
                 try validateAccess(changed, reset: grant.resetVersion, auth: auth, generation: generation, version: version)
                 let changedShelf = grant.shelfScope != checkpoint?.scope ||
                     (grant.shelfVersion.map { $0 != checkpoint?.version } ?? (Date().timeIntervalSince(lastCatalog) >= 300))
-                if changedShelf {
+                if changedShelf || shelfChangedWhileReading {
                     shielded = false
                     await refresh()
                     return
