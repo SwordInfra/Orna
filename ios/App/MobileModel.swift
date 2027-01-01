@@ -223,7 +223,7 @@ final class MobileModel: ObservableObject {
                          sample("third", "园冶", 3, 2_000), sample("finished", "山海经", 25, 3_000),
                          sample("unread", "诗经", nil, 0, category: "fiction")]
                 let site = LibraryRow(key: "site", title: "示例网页", source: "web", url: "https://example.org/",
-                                      createdAt: 1, revision: 1, stored: false, cover: false, categoryId: "fiction")
+                                      createdAt: now, revision: 1, stored: false, cover: false, categoryId: "fiction")
                 books.append(Book(site, plan: "pro", syncLocal: true, cloudFirst: true))
                 if ProcessInfo.processInfo.arguments.contains("-testManyShelves") {
                     for n in 0..<15 {

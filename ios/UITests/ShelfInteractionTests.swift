@@ -180,7 +180,7 @@ final class ShelfInteractionTests: XCTestCase {
     @MainActor
     func testReadingHomeAndCategoryFilters() {
         let app = XCUIApplication()
-        app.launchArguments.append("-testShelf")
+        app.launchArguments += ["-testShelf", "-shelf.order", "added", "-shelf.grid", "NO"]
         app.launch()
         defer { app.terminate() }
         let resume = app.buttons["shelf.resume"]
@@ -195,16 +195,22 @@ final class ShelfInteractionTests: XCTestCase {
         let fiction = app.buttons["category.fiction"]
         if !fiction.isHittable { app.swipeUp() }
         XCTAssertTrue(fiction.waitForExistence(timeout: 5))
-        XCTAssertTrue(fiction.label.contains("2 本"))
+        XCTAssertTrue(fiction.label.contains("3 本"))
         fiction.tap()
         let reading = app.buttons["shelf.book.second"]
         let unread = app.buttons["shelf.book.unread"]
         XCTAssertTrue(reading.waitForExistence(timeout: 5))
         XCTAssertTrue(unread.exists)
         XCTAssertFalse(app.buttons["shelf.book.sample"].exists)
-        XCTAssertFalse(app.buttons["shelf.book.site"].exists)
+        let web = app.buttons["shelf.book.site"]
+        XCTAssertTrue(web.exists)
+        for other in [reading, unread] {
+            // Wide layouts show two list columns. Check row first, then column.
+            XCTAssertTrue(web.frame.maxY <= other.frame.minY || web.frame.maxX <= other.frame.minX)
+        }
         app.buttons["status.unread"].tap()
         XCTAssertTrue(reading.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["shelf.book.site"].exists)
         XCTAssertTrue(unread.exists)
         app.buttons["status.reading"].tap()
         XCTAssertTrue(reading.waitForExistence(timeout: 5))
@@ -229,7 +235,7 @@ final class ShelfInteractionTests: XCTestCase {
         fiction.tap()
         let unread = app.buttons["shelf.book.unread"]
         XCTAssertTrue(unread.waitForExistence(timeout: 5))
-        XCTAssertEqual(fiction.value as? String, "2 项")
+        XCTAssertEqual(fiction.value as? String, "3 项")
         app.buttons["status.unread"].tap()
         XCTAssertEqual(fiction.value as? String, "1 项")
         let picker = app.buttons["shelf.switch"]
@@ -238,7 +244,7 @@ final class ShelfInteractionTests: XCTestCase {
             picker.tap()
             let choice = app.buttons["choice.category.fiction"]
             XCTAssertTrue(choice.waitForExistence(timeout: 5))
-            XCTAssertEqual(choice.value as? String, "2 项")
+            XCTAssertEqual(choice.value as? String, "3 项")
             choice.tap()
             XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
         } else {

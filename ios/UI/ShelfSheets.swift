@@ -162,7 +162,7 @@ struct OrderSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ShelfSheet(title: "书架排序", height: 258) {
+        ShelfSheet(title: "书架排序", height: 308) {
             VStack(spacing: 0) {
                 ForEach(ShelfOrder.allCases, id: \.self) { option in
                     Button {

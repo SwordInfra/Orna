@@ -31,7 +31,7 @@ struct AccountPage: View {
     @State private var showingAbout = false
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("shelf.grid") private var grid: Bool?
-    @AppStorage("shelf.order") private var order = ShelfOrder.recent
+    @AppStorage("shelf.order") private var order = ShelfOrder.added
     @AppStorage("orna.reader.defaultReflow") private var reflow = false
     @AppStorage("orna.reader.paper") private var paper = "original"
     @AppStorage("orna.reader.defaultFontSize") private var fontSize = 20

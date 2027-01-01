@@ -193,8 +193,8 @@ struct ShareShelfView: View {
             Group {
                 if fileBytes != nil {
                     HStack(spacing: 5) {
-                        Image(systemName: "icloud.and.arrow.up")
-                        Text("将上传至 Orna Cloud")
+                        Image(systemName: existing ? "checkmark.icloud" : "icloud.and.arrow.up")
+                        Text(existing ? "已在书架中" : "将上传至 Orna Cloud")
                     }
                 } else {
                     Button {
@@ -327,7 +327,11 @@ struct ShareShelfView: View {
                         .font(.system(size: 17)).focused($naming)
                         .submitLabel(.done).onSubmit(confirmNew)
                         .onChange(of: newName) { _, value in
-                            if value.utf16.count > 40 { newName = String(decoding: value.utf16.prefix(40), as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: "�")) }
+                            if value.utf16.count > 40 {
+                                var clipped = String(value.prefix(40))
+                                while clipped.utf16.count > 40 { clipped.removeLast() }
+                                newName = clipped
+                            }
                         }
                         .accessibilityIdentifier("share.shelfName")
                     Text("\(newName.utf16.count) / 40").font(.system(size: 12)).foregroundStyle(Palette.muted)

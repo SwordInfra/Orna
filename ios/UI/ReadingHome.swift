@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Keep the complete shelf (including web links) separate from PDF collections.
+/// Every saved record belongs to one shelf. Reading activity remains PDF-only.
 enum ShelfCollection: Hashable {
     case all, uncategorized, category(String)
 
@@ -23,7 +23,7 @@ struct ShelfStack: Identifiable {
 
     static func groups(books: [Book], categories: [ShelfCategory]) -> [Self] {
         let known = Set(categories.map(\.id))
-        let grouped = Dictionary(grouping: books.filter { !$0.isWeb }) { ShelfCollection.group($0, known: known) }
+        let grouped = Dictionary(grouping: books) { ShelfCollection.group($0, known: known) }
         var stacks = categories.compactMap { category -> Self? in
             let id = ShelfCollection.category(category.id)
             guard let members = grouped[id] else { return nil }
@@ -226,7 +226,7 @@ struct ShelfCoverStack: View {
     let large: Bool
 
     var body: some View {
-        let covers = Array(stack.books.prefix(3))
+        let covers = Array(stack.books.sorted(by: Book.newest).prefix(3))
         ZStack {
             ForEach(covers.indices.reversed(), id: \.self) { index in
                 let offset = CGFloat(index) - CGFloat(covers.count - 1) / 2

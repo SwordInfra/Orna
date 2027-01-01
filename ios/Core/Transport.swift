@@ -325,7 +325,7 @@ final class MobileService {
     func isPDFLink(_ url: URL) async -> Bool {
         guard url.scheme?.lowercased() == "https" else { return false }
         if url.pathExtension.lowercased() == "pdf" { return true }
-        guard url.pathExtension.isEmpty || !["html", "htm"].contains(url.pathExtension.lowercased()) else { return false }
+        guard !["html", "htm"].contains(url.pathExtension.lowercased()) else { return false }
         var request = Self.externalRequest(url)
         request.httpMethod = "HEAD"
         request.setValue(nil, forHTTPHeaderField: "Accept")

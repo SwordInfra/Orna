@@ -38,7 +38,7 @@ private struct DocumentJacket: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             VStack(alignment: .leading, spacing: width * 0.055) {
-                Text(book.isWeb ? "ORNA     /     WEB" : "ORNA     /     PDF")
+                Text("ORNA     /     PDF")
                     .font(.system(size: width * 0.053, weight: .bold))
                     .tracking(width * 0.004)
                     .foregroundStyle(Color(red: 0.44, green: 0.26, blue: 0.75))
@@ -113,12 +113,13 @@ struct BookJacket: View {
             .aspectRatio(0.708, contentMode: .fit)
             .overlay {
                 ShelfArtwork(model: model, book: book) { image in
-                    if book.isWeb {
-                        OrnaStyle.lavender.overlay {
-                            Image(systemName: "link").font(.title3).foregroundStyle(OrnaStyle.purple)
-                        }
-                    } else if let image {
+                    if let image {
                         Image(uiImage: image).resizable().scaledToFill()
+                    } else if book.isWeb {
+                        let jacket = WebJacket(url: book.webURL, title: book.title)
+                        let bitmap = jacket.image(owner: model, account: model.user?.id,
+                                                  id: book.id, createdAt: book.createdAt)
+                        Image(uiImage: bitmap).resizable().scaledToFill()
                     } else {
                         DocumentJacket(book: book)
                     }

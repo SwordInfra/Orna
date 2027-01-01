@@ -118,7 +118,7 @@ private struct ShareForm: View {
             task = nil
         }
         do {
-            guard let current = ShareAccess.load(), current.owner == original.owner else {
+            guard ShareAccess.load()?.owner == original.owner else {
                 throw ServiceError("share_changed")
             }
             let service = MobileService()
@@ -138,9 +138,9 @@ private struct ShareForm: View {
             item.selection = selection
             item.moving = catalog.existing
             try Task.checkCancellation()
-            guard ShareAccess.load()?.owner == current.owner else { throw ServiceError("share_changed") }
+            guard let current = ShareAccess.load(), current.owner == original.owner else { throw ServiceError("share_changed") }
             let destination = selection.name ?? catalog.shelves.first { $0.id == selection.id }?.name ?? "未分类"
-            if current.expiresAt <= now + 5_000 {
+            if current.expiresAt <= Int(Date().timeIntervalSince1970 * 1000) + 5_000 {
                 try item.checkFileAccess(plan: current.plan, sync: current.syncLocal)
                 guard let inbox = ShareAccess.inbox else { throw ServiceError("share_unavailable") }
                 let file = input.file

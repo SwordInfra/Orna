@@ -1,8 +1,41 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import OrnaCore
 
+private final class ShareMIMEProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        XCTAssertEqual(request.httpMethod, "HEAD")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertTrue(["/document", "/article", "/denied"].contains(url.path))
+        let type = url.path == "/article" ? "text/html" : "application/pdf"
+        let response = HTTPURLResponse(url: url, statusCode: url.path == "/denied" ? 403 : 200,
+                                       httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 final class ShareShelvesTests: XCTestCase {
+    func testLinkClassificationUsesMetadataOnlyForAmbiguousURLs() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShareMIMEProtocol.self]
+        let service = MobileService(configuration: config)
+        for (path, expected) in [("file.PDF?x=1", true), ("index.html", false), ("document", true),
+                                 ("article", false), ("denied", false)] {
+            let url = try XCTUnwrap(URL(string: "https://example.org/" + path))
+            let pdf = await service.isPDFLink(url)
+            XCTAssertEqual(pdf, expected, path)
+        }
+    }
+
     let id = "11223344-1122-4455-8899-111122223333"
     let key = String(repeating: "A", count: 43)
 
@@ -51,7 +84,8 @@ final class ShareShelvesTests: XCTestCase {
         }
         let first = try lookup("#page=2", "a")
         let next = try lookup("#page=3", "a")
-        XCTAssertEqual(first["web_key"]?.count, 43)
+        XCTAssertEqual(first["web_key"], "2183nd5YvhJn_vlz5Osx7-6QeduOOmNqiILuEU8Yx_o")
+        XCTAssertEqual(first["pdf_key"], "RDCR4tfW1qltnulYoKzyeXcfRrKdyJIluxRKJjVZz0o")
         XCTAssertNotEqual(first["web_key"], next["web_key"])
         XCTAssertEqual(first["pdf_key"], next["pdf_key"])
         XCTAssertNotEqual(first["pdf_key"], try lookup("#page=2", "b")["pdf_key"])

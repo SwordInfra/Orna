@@ -28,6 +28,19 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(Book.resumeCandidate(in: [limited]))
     }
 
+    func testNewImportsLeadTheShelfWithoutChangingReadingHistory() {
+        var read = book("read", 4, time: 1)
+        read.row.operationAt = 500
+        let web = Book(LibraryRow(key: "web", title: "网页", source: "web", url: "https://example.org/",
+                                  createdAt: 200, revision: 1, stored: false, cover: false),
+                       plan: "plus", syncLocal: false, cloudFirst: false)
+        let books = [read, web, book("new", nil, time: 201)]
+        XCTAssertEqual(books.sorted(by: Book.newest).map(\.id), ["new", "web", "read"])
+        XCTAssertEqual(books.sorted(by: Book.recent).first?.id, "read")
+        XCTAssertEqual(Book.resumeCandidate(in: books.sorted(by: Book.recent)), read)
+        XCTAssertNil(web.recentReadingAt)
+    }
+
     func testRecentReadingMatchesTheExtensionEvenWithoutPageTurns() {
         let justAdded = book("new", nil, time: 900)
         let turned = book("turned", 3, time: 80)
