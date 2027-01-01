@@ -73,6 +73,7 @@ struct ReaderView: UIViewRepresentable {
     var rangeLength: Int? = nil
     var readBlock: (@MainActor (Int) async throws -> Data)? = nil
     var knownPages = 0
+    var onPaper: (String) -> Void = { _ in }
     var onReady: () -> Void = {}
     var canExportBookmark: @MainActor () -> Bool = { false }
     var timing: (start: ContinuousClock.Instant, source: String)? = nil
@@ -176,7 +177,7 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
-    // First use inherits device defaults. A later change only affects new books.
+    // Mode and size are frozen at first use. Paper follows the device until explicitly chosen.
     // Preferences stay on this device. The key contains no readable account or URL.
     struct Appearance {
         private let key: String
@@ -209,18 +210,24 @@ struct ReaderView: UIViewRepresentable {
         }
 
         var palette: String? {
-            get { defaults.string(forKey: key + ".palette") }
-            nonmutating set { defaults.set(newValue, forKey: key + ".palette") }
+            get {
+                // Legacy builds also wrote "original" automatically on first open.
+                let value = defaults.string(forKey: key + ".palette")
+                return value == "original" && !defaults.bool(forKey: key + ".explicitPaper") ? nil : value
+            }
+            nonmutating set {
+                defaults.set(newValue, forKey: key + ".palette")
+                defaults.set(newValue == "original", forKey: key + ".explicitPaper")
+            }
         }
 
         var paper: String {
-            palette ?? (inheritsDefaults ? defaults.string(forKey: "orna.reader.paper") : nil) ?? "original"
+            palette ?? defaults.string(forKey: "orna.reader.paper") ?? "original"
         }
 
         func rememberDefaults() {
             if defaults.object(forKey: key) == nil { defaults.set(reflow, forKey: key) }
             if defaults.object(forKey: key + ".size") == nil { defaults.set(fontSize, forKey: key + ".size") }
-            if palette == nil { palette = paper }
         }
     }
 
@@ -328,6 +335,7 @@ struct ReaderView: UIViewRepresentable {
                 cancelHandshake()
                 reader.onReady()
                 let palette = appearance?.paper ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
+                reader.onPaper(palette)
                 return (["title": reader.title, "page": reader.page, "palette": palette,
                          "length": length, "pages": reader.knownPages,
                          "reflow": appearance?.reflow ?? false, "fontSize": appearance?.fontSize ?? 20,
@@ -427,6 +435,7 @@ struct ReaderView: UIViewRepresentable {
                     return (nil, "invalid palette")
                 }
                 appearance?.palette = value
+                reader.onPaper(value)
             case "close":
                 if let chapter = body["chapter"] as? String, !chapter.isEmpty,
                    let page = body["page"] as? Int, page > 0, page <= total {

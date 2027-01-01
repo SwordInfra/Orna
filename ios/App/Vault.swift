@@ -21,6 +21,7 @@ struct SavedSession: Codable {
         let change: Change
         let fileVersion: String?
         let countMismatch: Bool
+        var pendingSince: Int?
     }
 
     init(credential: Credential, recovering old: SavedSession? = nil) {
@@ -33,6 +34,11 @@ struct SavedSession: Codable {
         }
     }
 
+    var oldestProgressAt: Int? {
+        let failed = rejected?.values.lazy.map { $0.pendingSince ?? $0.change.operationAt }.min()
+        return [pending.oldestPendingAt, failed].compactMap { $0 }.min()
+    }
+
     var latestFailure: RejectedPage? {
         rejected?.values.max(by: { $0.change.operationAt < $1.change.operationAt })
     }
@@ -40,7 +46,9 @@ struct SavedSession: Codable {
     func hasFailure(for key: String) -> Bool { rejected?[key] != nil }
 
     mutating func capture(_ book: Book, page: Int, at time: Int, confirmed: Book) -> Bool {
-        pending.capture(book, page: page, at: time)
+        let failure = rejected?[book.id]
+        let since = failure?.change.createdAt == book.createdAt ? failure?.pendingSince ?? failure?.change.operationAt : nil
+        pending.capture(book, page: page, at: time, retrySince: since)
         guard let change = pending.entries[book.id], change.page == page else { return false }
         if rejected?[book.id]?.countMismatch == true, let limit = confirmed.pageCount, page > limit {
             // Keep the latest local turn without repeating a known invalid write.
@@ -54,7 +62,8 @@ struct SavedSession: Codable {
     mutating func reject(_ change: Change, book: Book, countMismatch: Bool) {
         guard pending.entries[change.key]?.mutationId == change.mutationId else { return }
         if rejected == nil { rejected = [:] }
-        rejected?[change.key] = RejectedPage(change: change, fileVersion: book.row.fileVersion, countMismatch: countMismatch)
+        rejected?[change.key] = RejectedPage(change: change, fileVersion: book.row.fileVersion,
+                                             countMismatch: countMismatch, pendingSince: pending.since(change))
         pending.discard(change.key)
     }
 
@@ -88,7 +97,7 @@ struct SavedSession: Codable {
         }
         guard failure.countMismatch, let count = book.pageCount, change.page <= count else { return }
         rejected?.removeValue(forKey: book.id)
-        pending.capture(book, page: change.page, at: change.operationAt)
+        pending.capture(book, page: change.page, at: change.operationAt, retrySince: failure.pendingSince)
     }
 }
 

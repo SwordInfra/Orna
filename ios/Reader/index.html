@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-palette="original">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' orna: blob: 'wasm-unsafe-eval'; worker-src blob:; img-src 'self' orna: blob: data:; style-src 'self' orna: 'unsafe-inline'; font-src 'self' orna: blob: data:; connect-src 'self' orna: blob:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
   <title>Orna Reader</title>
   <link rel="stylesheet" href="reader/view.css">
@@ -13,14 +13,8 @@
 <header id="toolbar" aria-label="阅读工具栏">
   <div id="toolbar-left" class="toolbar-section">
     <button id="back" aria-label="返回"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span id="back-label">书架</span></button>
-    <button id="outline-toggle" aria-label="目录" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16M5 8h1m-1 3h1"/></svg></button>
-    <button id="marks-toggle" aria-controls="marks-panel" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 9-9 4 4-9 9-4-4Zm0 0-4 5 3 3 5-4M6 17l-3 3h4l1-1M13 21h8"/></svg><span>高亮</span></button>
   </div>
   <h1 id="reader-title"></h1>
-  <div id="toolbar-right" class="toolbar-section">
-    <button id="search-toggle" aria-label="搜索" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg></button>
-    <button id="palette-toggle" aria-label="阅读配色" aria-expanded="false" disabled>Aa</button>
-  </div>
 </header>
 <main id="workspace" aria-busy="true">
   <aside id="outline" aria-label="文档目录" hidden>
@@ -37,12 +31,31 @@
     <div id="loading-label">正在打开 PDF…</div><div id="loading-detail"></div>
   </div>
 </main>
+<div id="reading-position"><span id="reading-pages"></span><span id="reading-percent"></span></div>
 <footer id="navigation" hidden>
-  <button id="reading-back" type="button" title="返回上一阅读位置" aria-label="返回上一阅读位置" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-5 5 5 5M4 9h10a5 5 0 0 1 0 10H9"/></svg></button>
-  <button id="previous" aria-label="上一页" disabled><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-  <input id="slider" aria-label="页码" type="range" min="1" value="1">
-  <label><input id="page-number" readonly role="button" aria-label="页码" inputmode="numeric" enterkeyhint="go" value="1" disabled> <span id="total">/ –</span></label>
-  <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+  <button id="dock-close" type="button" aria-label="收起工具栏"></button>
+  <button id="reading-back" type="button" title="返回上一阅读位置" aria-label="返回上一阅读位置" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-5 5 5 5M4 9h10a5 5 0 0 1 0 10H9"/></svg><span></span></button>
+  <div id="dock-info">
+    <button id="dock-chapter"><span dir="auto"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <label><input id="page-number" readonly role="button" aria-label="页码" inputmode="numeric" enterkeyhint="go" value="1" disabled><b id="target-number"></b><span id="total">/ –</span><span id="dock-percent"></span></label>
+  </div>
+  <div id="seek">
+    <button id="previous" aria-label="上一页" disabled><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+    <div id="scrubber">
+      <div id="track"><div id="rail"><div id="fill"></div><div id="knob"></div></div></div>
+      <input id="slider" aria-label="页码" type="range" min="1" value="1">
+    </div>
+    <button id="next" aria-label="下一页" disabled><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+  </div>
+  <div id="scrub-tip" aria-hidden="true">
+    <div dir="auto"></div><b></b><span></span><em></em><div id="ruler"></div>
+  </div>
+  <div id="dock-actions">
+    <button id="outline-toggle" aria-label="目录" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.6M3 12h.6M3 19h.6"/></svg><span>目录</span></button>
+    <button id="search-toggle" aria-label="搜索" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg><span>查找</span></button>
+    <button id="marks-toggle" aria-controls="marks-panel" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 9-9 4 4-9 9-4-4Zm0 0-4 5 3 3 5-4M6 17l-3 3h4l1-1M13 21h8"/></svg><span>高亮</span></button>
+    <button id="palette-toggle" aria-label="阅读配色" aria-expanded="false" disabled><span aria-hidden="true">Aa</span><span>外观</span></button>
+  </div>
   <div id="find-controls" hidden>
     <button id="find-results" type="button" aria-controls="search-panel">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 4 4"/></svg>

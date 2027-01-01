@@ -150,6 +150,52 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     assert.ok(await page.isVisible('#toolbar'));
   }
 
+  await t.test('bottom dock previews without navigating, commits once and can return',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({extraPages:4})});
+    await showTools(page);
+    const dock=page.locator('#navigation');
+    assert.deepEqual(await dock.locator('#dock-actions button').evaluateAll(nodes=>nodes.map(n=>n.id)),
+      ['outline-toggle','search-toggle','marks-toggle','palette-toggle']);
+    assert.ok(await page.isVisible('#toolbar #back'));
+    await page.waitForFunction(()=>document.querySelector('#dock-chapter span').textContent==='Chapter one');
+    const rail=await page.locator('#rail').boundingBox();
+    const x=n=>rail.x+(n-1)*rail.width/6,y=rail.y+rail.height/2;
+    await page.evaluate(()=>document.addEventListener("pointerdown",e=>{window.lastPointer=e.pointerId}));
+    const before=await page.locator('#scroller').evaluate(node=>node.scrollTop);
+    await page.mouse.move(x(2),y);
+    await page.mouse.down();
+    for(const n of [4,7,1,5]){
+      await page.mouse.move(x(n),y);
+      const thumb=await page.locator('#knob').boundingBox();
+      assert.ok(Math.abs(thumb.x+thumb.width/2-x(n))<1);
+      assert.ok(thumb.width>=44);
+      assert.equal(await page.textContent('#scrub-tip b'),String(n));
+      assert.equal(await page.textContent('#dock-percent'),Math.round(n/7*1000)/10+'%');
+      assert.equal(await page.inputValue('#page-number'),'2');
+      assert.equal(await page.locator('#scroller').evaluate(node=>node.scrollTop),before);
+      assert.deepEqual(await messages('page'),[]);
+    }
+    await page.mouse.up();
+    await page.waitForFunction(()=>window.events.some(e=>e.type==='page'));
+    assert.ok(await page.isHidden('#scrub-tip'));
+    assert.deepEqual((await messages('page')).map(m=>m.page),[5]);
+    assert.match(await page.textContent('#reading-back'),/2/);
+    await page.tap('#reading-back');
+    assert.equal(await page.inputValue('#page-number'),'2');
+    await page.mouse.move(x(2),y);
+    await page.mouse.down();
+    await page.mouse.move(x(6),y);
+    await page.evaluate(()=>document.getElementById('scrubber').dispatchEvent(
+      new PointerEvent('pointercancel',{pointerId:window.lastPointer})));
+    await page.mouse.up();
+    assert.ok(await page.isHidden('#scrub-tip'));
+    assert.equal(await page.inputValue('#page-number'),'2');
+    assert.deepEqual((await messages('page')).map(m=>m.page),[5,2]);
+    await page.tap('#dock-close');
+    assert.ok(await dock.isHidden());
+    assert.ok(await page.isVisible('#reading-position'));
+  });
+
   await t.test('illustrated reflow keeps the type hierarchy, caption and zoom local to the page',async t=>{
     const {page,messages}=await open(t,{pdf:fixture({illustrated:true}),reflow:true,fontSize:20,dpr:2});
     const article=page.locator('.flowing[data-page="2"] .flow-text');
@@ -1288,6 +1334,8 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
           await page.touchscreen.tap(190,344);
           await page.locator('#navigation').waitFor({state});
           assert.deepEqual(await port(),before);
+          assert.equal(await page.textContent("#reading-pages"),"2 / 3");
+          assert.equal(await page.textContent("#reading-percent"),"66.7%");
           assert.deepEqual(await line.boundingBox(),rect);
           assert.equal(await page.inputValue('#page-number'),'2');
         }

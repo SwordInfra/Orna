@@ -97,7 +97,7 @@ struct AccountChoiceSheet: View {
                 }
             }
             if choice.readerDefault {
-                Text("适用于这台设备上还没有阅读设置的书。每本书会记住自己的设置。")
+                Text(choice.id == "paper" ? "未单独选择纸张的书会跟随这里的设置。" : "适用于这台设备上还没有阅读设置的书。每本书会记住自己的设置。")
                     .font(.footnote).foregroundStyle(OrnaStyle.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

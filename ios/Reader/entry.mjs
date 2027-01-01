@@ -1,3 +1,4 @@
+import {installDock} from './dock.mjs';
 import {illustrationBudget} from './flow-article.mjs';
 import {phoneFit} from './content-fit.mjs';
 import {continuousFind} from './continuous-find.mjs';
@@ -82,12 +83,7 @@ function layout(stage,page,total){
   position.hidden=false;
 }
 
-function updateSlider(page){
-  const slider=el('slider');
-  slider.value=String(page);
-  const fraction=(page-1)/Math.max(1,Number(slider.max)-1);
-  slider.style.setProperty('--progress',fraction*100+'%');
-}
+let dock;
 
 function installAppearance(pdf,reflow,fontSize){
   const [paper,text,size,reset,zoom,smaller,larger,notes]=({
@@ -185,8 +181,7 @@ function installAppearance(pdf,reflow,fontSize){
 }
 
 function installTouchControls(total){
-  const slider=el('slider'),number=el('page-number'),scroller=el('scroller');
-  number.style.width=Math.max(34,12+String(total).length*11)+'px';
+  const scroller=el('scroller');
   const intent=()=>{intentUntil=performance.now()+1300;};
   const idle=()=>{intentUntil=0;};
   const scroll=()=>{intent();document.body.classList.add('quiet');};
@@ -216,8 +211,7 @@ function installTouchControls(total){
     if(e.target.closest('#outline-toggle,#outline-close,#fit,#zoom-in,#zoom-out,#palette-panel,#marks-toggle,.reading-sheet,#reading-veil,#selection-toolbar'))idle();
   },true);
 
-  slider.oninput=()=>view.scrub(Number(slider.value));
-  slider.onchange=slider.onpointerup=slider.onpointercancel=slider.onblur=view.endScrub;
+  dock=installDock({view,total,locale:getLocale(),signal:abort.signal});
   el('outline').addEventListener('click',e=>{
     if(compact()&&e.target.closest('.outline-link'))el('outline-close').click();
   });
@@ -441,10 +435,13 @@ async function open(){
     ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     onFindChange:continuousFind({getView:()=>view,signal:abort.signal,locale:getLocale()}),
-    beforeJump:kind=>appearance?.beforeJump(kind),
+    beforeJump(kind){
+      dock?.beforeJump(kind);
+      return appearance?.beforeJump(kind);
+    },
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
-      updateSlider(page);
+      dock?.update(page);
       appearance?.refresh();
       // Search, outline and page controls all use the shared jump path.
       // Only scrolling needs a time window to include inertial motion.
@@ -492,7 +489,7 @@ async function open(){
   await view.ready;
   if(closed)return;
   el('slider').max=String(count);
-  updateSlider(Number(el('page-number').value)||initial);
+  el('slider').value=el('page-number').value;
   appearance=installAppearance(pdf,reflow,fontSize);
   installTouchControls(count);
 }

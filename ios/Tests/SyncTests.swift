@@ -13,6 +13,18 @@ final class SyncTests: XCTestCase {
         try XCTUnwrap(Wire.decode(LibraryPage.self, Data(fixture.utf8)).books.first)
     }
 
+    func testProgressWarningSurvivesRepeatedTurnsUntilAcknowledged() throws {
+        var pending = PendingPages()
+        let book = try sample()
+        pending.capture(book, page: 43, at: 1000)
+        pending.capture(book, page: 44, at: 80000)
+        pending = try JSONDecoder().decode(PendingPages.self, from: JSONEncoder().encode(pending))
+        let first = try XCTUnwrap(pending.oldestPendingAt)
+        XCTAssertEqual(first + PendingPages.warningDelay, 601_000)
+        pending.merge(book.id, remote: Position(page: 44, revision: 5, operationAt: 80000))
+        XCTAssertNil(pending.oldestPendingAt)
+    }
+
     func testPlanAndStorageAreDifferentGates() throws {
         let b = try sample()
         XCTAssertEqual(b.unavailableReason, "仅原设备可读")

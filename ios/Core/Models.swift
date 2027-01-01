@@ -336,28 +336,47 @@ struct Change: Codable, Equatable {
 struct PendingPages: Codable {
     private(set) var entries: [String: Change] = [:]
 
-    mutating func capture(_ book: Book, page: Int, at time: Int) {
+    // Keep first unsynced time local, outside the change sent to the server.
+    // Optional so existing Keychain queues decode without a migration.
+    private var started: [String: Int]?
+    static let warningDelay = 10 * 60 * 1000
+
+    func since(_ change: Change) -> Int { started?[change.key] ?? change.operationAt }
+
+    var oldestPendingAt: Int? { entries.values.lazy.map { since($0) }.min() }
+
+    mutating func capture(_ book: Book, page: Int, at time: Int, retrySince: Int? = nil) {
         guard page > 0, page <= (book.pageCount ?? 10_000_000),
               page != book.page || time > (book.operationAt ?? 0) else { return }
+        if started == nil { started = [:] }
+        if let previous = entries[book.id], previous.createdAt == book.createdAt {
+            let first = since(previous)
+            started?[book.id] = first
+        } else {
+            started?[book.id] = retrySince
+        }
         entries[book.id] = Change(key: book.id, createdAt: book.createdAt, page: page,
                                   operationAt: time, baseRevision: book.row.revision)
     }
     mutating func merge(_ key: String, remote: Position) {
         guard var change = entries[key], remote.revision >= change.baseRevision else { return }
         if let t = remote.operationAt, t >= change.operationAt {
-            entries.removeValue(forKey: key)
+            discard(key)
         } else if remote.revision > change.baseRevision {
-            guard remote.operationAt != nil else { entries.removeValue(forKey: key); return }
+            guard remote.operationAt != nil else { discard(key); return }
             change.baseRevision = remote.revision
             change.mutationId = UUID().uuidString.lowercased()
             entries[key] = change
         }
     }
-    mutating func discard(_ key: String) { entries.removeValue(forKey: key) }
+    mutating func discard(_ key: String) {
+        entries.removeValue(forKey: key)
+        started?.removeValue(forKey: key)
+    }
 
     mutating func reconcile(_ books: [Book]) {
         let known = Set(books.map(\.id))
-        entries = entries.filter { known.contains($0.key) }
+        for key in entries.keys where !known.contains(key) { discard(key) }
         for book in books where entries[book.id] != nil {
             guard entries[book.id]?.createdAt == book.createdAt, !book.sources.isEmpty else {
                 discard(book.id)
