@@ -435,7 +435,10 @@ async function open(){
     ...readerTranslation({send,signal:abort.signal,document}),
     onSearchHit:searchHit,contentFit:phoneFit(getLocale()),
     onFindChange:continuousFind({getView:()=>view,signal:abort.signal,locale:getLocale()}),
-    beforeJump:kind=>appearance?.beforeJump(kind),
+    beforeJump(kind){
+      dock?.beforeJump(kind);
+      return appearance?.beforeJump(kind);
+    },
     savePalette:palette=>notify('palette',{palette}),
     onPage(page,{fromJump}={}){
       dock?.update(page);

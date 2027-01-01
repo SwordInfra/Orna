@@ -551,7 +551,6 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     void resolveOutline(pdf).then(outline=>{if(!closed&&outline.length){outlineTree=createReaderOutline(el('outline-items'),outline,{jump,translate:t});el('outline-toggle').disabled=false;setCurrent(current);}}).catch(()=>{});
   }
   return {ready,attachHighlights,observeHighlights,isPageActive:n=>active.has(n),jump,setTargetLanguage,zoom,scrub,endScrub,
-    chapterAt:n=>outlineTree?.titleAt(n),get returnPage(){return positions.at(-1)?.page;},
     findNext:search.move,showFindResults,endFind,fitWidth:()=>changeFit('width'),close(){
     closed=true;positions.length=0;back.disabled=true;epoch++;controller.abort();observer?.disconnect();stopResolution?.();
     for(const n of [...active.keys()])discard(n);

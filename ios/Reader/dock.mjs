@@ -21,13 +21,35 @@ export function installDock({view,total,locale,signal}){
   grip.onpointerdown=e=>{start=e.clientY;grip.setPointerCapture(e.pointerId);};
   grip.onpointerup=e=>{if(e.clientY-start>25)grip.click();};
   let current=Number(slider.value),pointer=null,target;
+  // The shared Reader owns the history stack. Only label an immediate jump
+  // with a known source; a prior search series can span several pages.
+  const returnLabel=back.getAttribute('aria-label');
+  function beforeJump(kind){
+    if(kind==='turn')return;
+    back.querySelector('span').textContent=['scrub','destination','highlight'].includes(kind)
+      ?returnTo(current):returnLabel;
+  }
+  // Index the existing outline once, including collapsed subchapters. A drag
+  // should neither request PDF data nor select or expand a chapter.
+  const titles=[];
+  function indexOutline(){
+    const depths=[];
+    for(const link of el('outline-items').querySelectorAll('[data-destination]')){
+      const page=Number(link.dataset.destination);
+      const depth=Number(link.parentElement.style.getPropertyValue('--depth'));
+      if(depth<(depths[page]??0))continue;
+      depths[page]=depth;
+      titles[page]=link.textContent;
+    }
+    for(let page=2;page<=total;page++)titles[page]??=titles[page-1];
+  }
   function percent(page){
     const rounded=Math.round(page*1000/total)/10;
     return (page===total?100:Math.min(99.9,Math.max(0.1,rounded)))+'%';
   }
   function display(page){
     const value=percent(page);
-    const title=view.chapterAt(page)||(outline.disabled?el('reader-title').textContent:contents);
+    const title=titles[page]||(outline.disabled?el('reader-title').textContent:contents);
     chapter.firstElementChild.textContent=title;
     chapter.disabled=outline.disabled;
     el('dock-percent').textContent=value;
@@ -45,13 +67,20 @@ export function installDock({view,total,locale,signal}){
     number.style.width=Math.max(18,4+String(page).length*11)+'px';
     el('reading-pages').textContent=page+' / '+total;
     el('reading-percent').textContent=percent(page);
-    back.querySelector('span').textContent=view.returnPage?returnTo(view.returnPage):'';
     if(pointer===null)display(page);
   }
   // Outline loading finishes asynchronously, sometimes after first paint.
-  const observer=new MutationObserver(()=>display(target??current));
-  observer.observe(outline,{attributes:true,attributeFilter:['disabled']});
-  signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  if(!outline.disabled)indexOutline();
+  else{
+    const observer=new MutationObserver(()=>{
+      if(outline.disabled)return;
+      observer.disconnect();
+      indexOutline();
+      display(target??current);
+    });
+    observer.observe(outline,{attributes:true,attributeFilter:['disabled']});
+    signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  }
   tip.querySelector('span').textContent=' / '+total;
   slider.disabled=total===1;
   update(current);
@@ -92,5 +121,5 @@ export function installDock({view,total,locale,signal}){
   // Retain native range semantics for VoiceOver and hardware keyboards.
   slider.oninput=()=>view.scrub(Number(slider.value));
   slider.onchange=slider.onpointerup=slider.onpointercancel=slider.onblur=view.endScrub;
-  return {update};
+  return {update,beforeJump};
 }
