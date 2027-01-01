@@ -457,7 +457,11 @@ struct ReaderView: UIViewRepresentable {
             case "/reader.js": mime = "text/javascript"
             case "/reader/view.css", "/mobile.css": mime = "text/css"
             case "/assets/icon-128.png", "/assets/icon-32.png": mime = "image/png"
-            case "/assets/activity-landscape.webp": mime = "image/webp"
+            case "/assets/activity-landscape.webp", "/assets/bookmark-scenes.webp": mime = "image/webp"
+            case "/assets/bookmark-fonts/wen.woff2", "/assets/bookmark-fonts/brush.woff2",
+                 "/assets/bookmark-fonts/cormorant-garamond.woff2", "/assets/bookmark-fonts/lora.woff2",
+                 "/assets/bookmark-fonts/inter.woff2", "/assets/bookmark-fonts/caveat.woff2":
+                mime = "font/woff2"
             default:
                 guard url.path.hasPrefix("/vendor/") else { return nil }
                 switch file.pathExtension {

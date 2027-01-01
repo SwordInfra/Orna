@@ -69,6 +69,10 @@ final class BookmarkExportTests: XCTestCase {
         extra["url"] = "https://example.invalid/private"
         let rejected = await exporter.handle(extra, from: source) { active }
         XCTAssertEqual(rejected, "failed")
+        let flaggedSave = await exporter.handle([
+            "type": "bookmark", "action": "save", "png": encoded, "includeWebsite": true
+        ], from: source) { active }
+        XCTAssertEqual(flaggedSave, "failed")
         XCTAssertEqual(authorizations, 0)
 
         let denied = await exporter.handle(body, from: source) { active }
@@ -80,6 +84,19 @@ final class BookmarkExportTests: XCTestCase {
         let saved = await exporter.handle(body, from: source) { active }
         XCTAssertEqual(saved, "saved")
         XCTAssertEqual(writes, 1)
+    }
+
+    @MainActor
+    func testShareItemsOnlyAddOrnasPublicWebsiteWhenRequested() throws {
+        let bookmark = image()
+        let plain = BookmarkExport.shareItems(bookmark, includeWebsite: false)
+        XCTAssertEqual(plain.count, 1)
+        XCTAssertTrue((plain.first as? UIImage) === bookmark)
+        let linked = BookmarkExport.shareItems(bookmark, includeWebsite: true)
+        XCTAssertEqual(linked.count, 2)
+        XCTAssertTrue((linked.first as? UIImage) === bookmark)
+        let website = try XCTUnwrap(linked.last as? URL)
+        XCTAssertEqual(website.absoluteString, "https://swordlab.dev/products/orna/")
     }
 
     @MainActor
@@ -118,7 +135,19 @@ final class BookmarkExportTests: XCTestCase {
         let closed = await pending.value
         XCTAssertEqual(closed, "cancelled")
         stale(nil, true, nil, nil)
-        let shared = await exporter.handle(body, from: source) { true }
+        var linked: [String: Any] = body
+        for value in [1, "true", NSNull(), "https://example.invalid/private"] as [Any] {
+            linked["includeWebsite"] = value
+            let result = await exporter.handle(linked, from: source) { true }
+            XCTAssertEqual(result, "failed")
+        }
+        linked["includeWebsite"] = true
+        linked["url"] = "https://example.invalid/private"
+        let extra = await exporter.handle(linked, from: source) { true }
+        XCTAssertEqual(extra, "failed")
+        XCTAssertEqual(count, 1)
+        linked.removeValue(forKey: "url")
+        let shared = await exporter.handle(linked, from: source) { true }
         XCTAssertEqual(shared, "shared")
         XCTAssertEqual(count, 2)
     }

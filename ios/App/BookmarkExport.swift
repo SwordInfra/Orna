@@ -3,8 +3,8 @@ import Photos
 import ImageIO
 import UniformTypeIdentifiers
 
-/// One export at a time, owned by the mounted Reader. Only sanitized pixels
-/// cross into Photos or the share sheet. Never pass through a book URL or PDF.
+/// One export at a time, owned by the mounted Reader. Photos receives only
+/// sanitized pixels. Sharing may also include Orna's fixed public URL.
 @MainActor
 final class BookmarkExport {
     struct Actions {
@@ -77,9 +77,19 @@ final class BookmarkExport {
 
     func handle(_ body: [String: Any], from source: UIView,
                 active: @escaping @MainActor () -> Bool) async -> String {
-        guard body.count == 3, body["type"] as? String == "bookmark",
+        guard body["type"] as? String == "bookmark",
               let action = body["action"] as? String, action == "save" || action == "share",
               let encoded = body["png"] as? String else { return "failed" }
+        let includeWebsite: Bool
+        if let flag = body["includeWebsite"] {
+            // WebKit bridges both JS numbers and booleans to NSNumber.
+            guard action == "share", body.count == 4, let value = flag as? NSNumber,
+                  CFGetTypeID(value) == CFBooleanGetTypeID() else { return "failed" }
+            includeWebsite = value.boolValue
+        } else {
+            guard body.count == 3 else { return "failed" }
+            includeWebsite = false
+        }
         guard pending == nil, !Task.isCancelled, active() else { return "cancelled" }
         let id = UUID()
         pending = id
@@ -92,7 +102,7 @@ final class BookmarkExport {
         guard let png = data else { return "failed" }
 
         if action == "share" {
-            return await share(png, from: source, id: id, active: active)
+            return await share(png, includeWebsite: includeWebsite, from: source, id: id, active: active)
         }
 
         let status = await actions.authorize()
@@ -117,10 +127,18 @@ final class BookmarkExport {
         } catch { return "failed" }
     }
 
-    private func share(_ png: Data, from source: UIView, id: UUID,
+    static func shareItems(_ image: UIImage, includeWebsite: Bool) -> [Any] {
+        if includeWebsite, let website = URL(string: "https://swordlab.dev/products/orna/") {
+            return [image, website]
+        }
+        return [image]
+    }
+
+    private func share(_ png: Data, includeWebsite: Bool, from source: UIView, id: UUID,
                        active: @escaping @MainActor () -> Bool) async -> String {
         guard let image = UIImage(data: png) else { return "failed" }
-        let sheet = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        let items = Self.shareItems(image, includeWebsite: includeWebsite)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let anchor = sheet.popoverPresentationController {
             anchor.sourceView = source
             anchor.sourceRect = CGRect(x: source.bounds.midX, y: source.bounds.midY, width: 1, height: 1)
