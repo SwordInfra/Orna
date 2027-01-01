@@ -268,9 +268,17 @@ final class MobileService {
         let id = bytes.enumerated().map { index, byte in
             ([4, 6, 8, 10].contains(index) ? "-" : "") + String(format: "%02x", byte)
         }.joined()
+        return try shareKey(user: user, source: .local, identity: id)
+        #else
+        throw ServiceError("share_unavailable")
+        #endif
+    }
+
+    private static func shareKey(user: String, source: SharedItem.Source, identity: String) throws -> String {
+        #if canImport(CryptoKit)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        let identity = try encoder.encode(["orna-library-v1", user, "local_pdf", id])
+        let identity = try encoder.encode(["orna-library-v1", user, source.rawValue, identity])
         return Data(SHA256.hash(data: identity)).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
@@ -279,13 +287,71 @@ final class MobileService {
         #endif
     }
 
+    // Derive the same identities as the catalog. Do not send a URL, file
+    // name or document bytes when the user only opens the share sheet.
+    static func shareLookup(_ url: URL, user: String) throws -> [String: String] {
+        if url.isFileURL { return ["view": "share", "local_key": try localKey(file: url, user: user)] }
+        guard let safe = SharedItem.link(url.absoluteString),
+              var parts = URLComponents(url: safe, resolvingAgainstBaseURL: false)
+        else { throw ServiceError("invalid_link") }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.host = parts.host?.lowercased()
+        if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) {
+            parts.port = nil
+        }
+        if parts.path.isEmpty { parts.path = "/" }
+        guard let web = parts.string else { throw ServiceError("invalid_link") }
+        parts.fragment = nil
+        guard let pdf = parts.string else { throw ServiceError("invalid_link") }
+        return ["view": "share", "web_key": try shareKey(user: user, source: .web, identity: web),
+                "pdf_key": try shareKey(user: user, source: .online, identity: pdf)]
+    }
+
+    func shareCatalog(_ url: URL, user: String, token: String, reset: Int) async throws -> ShareCatalog {
+        let body = try Self.shareLookup(url, user: user)
+        let reply: ShareCatalog = try await call("library/list", token: token, version: reset,
+                                                  body: Wire.encode(body))
+        guard reply.resetVersion == reset else { throw ServiceError("reading_reset_required") }
+        guard !reply.shelves.isEmpty, reply.shelves[0].id == nil,
+              Set(reply.shelves.map(\.id)).count == reply.shelves.count,
+              reply.shelves.allSatisfy({ $0.count >= 0 && !$0.name.isEmpty }),
+              reply.existing.map({ body.values.contains($0.key) && $0.createdAt > 0 }) ?? true
+        else { throw ServiceError("invalid_request") }
+        return reply
+    }
+
+    // Only probe after confirmation. Do not forward Orna headers or cookies,
+    // follow redirects, or download a document just to classify a link.
+    func isPDFLink(_ url: URL) async -> Bool {
+        guard url.scheme?.lowercased() == "https" else { return false }
+        if url.pathExtension.lowercased() == "pdf" { return true }
+        guard url.pathExtension.isEmpty || !["html", "htm"].contains(url.pathExtension.lowercased()) else { return false }
+        var request = Self.externalRequest(url)
+        request.httpMethod = "HEAD"
+        request.setValue(nil, forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 3
+        guard let (_, response) = try? await api.data(for: request), let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else { return false }
+        return response.mimeType?.lowercased() == "application/pdf"
+    }
+
     static func shareRequest(_ item: SharedItem, token: String, reset: Int, localKey: String? = nil) throws -> URLRequest {
         var request: URLRequest
-        if item.source == .local {
+        let category: Any = item.selection?.id as Any? ?? NSNull()
+        if let original = item.moving {
+            guard let selection = item.selection, selection.id != original.categoryId else {
+                throw ServiceError("invalid_request")
+            }
+            let change: [String: Any] = ["key": original.key, "mutation_id": UUID().uuidString.lowercased(),
+                "from_category_id": original.categoryId as Any? ?? NSNull(), "category_id": category]
+            let body = try JSONSerialization.data(withJSONObject: ["changes": [change]])
+            request = try Self.request("library/push", token: token, version: reset, created: original.createdAt, body: body)
+        } else if item.source == .local {
             guard let key = localKey, key.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
             else { throw ServiceError("invalid_pdf") }
             request = try Self.request("pdf/\(key)", token: token, version: reset, created: item.sharedAt)
             request.httpMethod = "PUT"
+            request.setValue(item.selection?.id, forHTTPHeaderField: "X-Orna-Category-ID")
             request.setValue("application/pdf", forHTTPHeaderField: "Content-Type")
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
             request.setValue(item.title.addingPercentEncoding(withAllowedCharacters: allowed), forHTTPHeaderField: "X-Orna-Title")
@@ -295,17 +361,23 @@ final class MobileService {
             guard let address = link.url else { throw ServiceError("invalid_link") }
             let payload: [String: Any] = ["kind": "record", "source": link.source.rawValue,
                 "url": address, "title": link.title, "created_at": link.sharedAt, "reading_status": "unread",
-                "category_id": NSNull(), "local_id": NSNull(), "content_hash": NSNull()]
+                "category_id": category, "local_id": NSNull(), "content_hash": NSNull()]
             let change: [String: Any] = ["payload": payload, "mutation_id": UUID().uuidString.lowercased(), "base_revision": 0]
             let body = try JSONSerialization.data(withJSONObject: ["changes": [change]])
             request = try Self.request("library/push", token: token, version: reset, body: body)
         }
-        request.setValue("1", forHTTPHeaderField: "X-Orna-Create-Only")
+        if let name = item.selection?.name {
+            guard item.selection?.id != nil, !name.isEmpty, name.utf16.count <= 40,
+                  let encoded = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+            else { throw ServiceError("invalid_request") }
+            request.setValue(encoded, forHTTPHeaderField: "X-Orna-Category-Name")
+        }
+        if item.moving == nil { request.setValue("1", forHTTPHeaderField: "X-Orna-Create-Only") }
         return request
     }
 
     func share(_ item: SharedItem, file: URL?, user: String, token: String, reset: Int) async throws -> ShareReceipt {
-        if item.source == .local {
+        if item.needsUpload {
             guard let file else { throw ServiceError("invalid_pdf") }
             let key = try Self.localKey(file: file, user: user)
             // Recheck the live plan before any private file bytes leave the device.
@@ -331,6 +403,10 @@ final class MobileService {
         }
         let results = try Wire.decode(Push.self, data).results
         guard results.count == 1, let result = results.first, !result.key.isEmpty else { throw ServiceError("invalid_request") }
+        if let original = item.moving {
+            guard result.key == original.key, result.status == "applied" else { throw ServiceError("record_unavailable") }
+            return ShareReceipt(status: "moved", key: result.key, source: item.source)
+        }
         if result.status == "quota" { throw ServiceError("record_quota_exceeded") }
         guard ["applied", "conflict"].contains(result.status) else { throw ServiceError("invalid_request") }
         return ShareReceipt(status: result.status == "applied" ? "added" : "existing", key: result.key, source: item.source)

@@ -27,6 +27,9 @@ check_bundle() {
   local file
   test -s "$1/Orna"
   test -s "$1/PlugIns/OrnaShare.appex/OrnaShare"
+  for file in activity-covers.webp activity-landscape.webp icon-128.png; do
+    test -s "$1/PlugIns/OrnaShare.appex/$file"
+  done
   python3 - "$1" <<'PY'
 from pathlib import Path
 import plistlib, sys
@@ -127,6 +130,7 @@ os.kill(pid, 0)
 simctl("terminate", bundle, timeout=90)
 
 PYBOOT
+  bash ios/ShareProbe/install.sh "$device" "$work"
   # Native tests use Orna as their test host. Give UI automation its own
   # session first so it never has to take over a terminating WebKit host.
   for suite in OrnaUITests OrnaNativeTests; do
@@ -147,6 +151,12 @@ PYBOOT
     xcrun simctl ui "$device" appearance dark
     sleep 5
     xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family-Dark.png"
+    for style in dark light; do
+      xcrun simctl ui "$device" appearance "$style"
+      xcrun simctl launch --terminate-running-process "$device" dev.swordlab.orna -testShare "$style"
+      sleep 5
+      xcrun simctl io "$device" screenshot "$ORNA_PREVIEWS/$family-Share-$style.png"
+    done
   fi
   xcrun simctl shutdown "$device"
   xcrun simctl delete "$device"

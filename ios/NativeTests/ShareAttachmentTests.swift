@@ -19,7 +19,16 @@ final class ShareAttachmentTests: XCTestCase {
         let text = NSItemProvider(item: "Not the title" as NSString, typeIdentifier: UTType.text.identifier)
         let input = NSExtensionItem()
         input.attachments = [text]
-        XCTAssertFalse(try activates([input]))
+        XCTAssertTrue(try activates([input]))
+        do {
+            _ = try await ShareAttachment.load(items: [input])
+            XCTFail("Do not turn free text into a record")
+        } catch { XCTAssertEqual((error as? ServiceError)?.error, "invalid_link") }
+        input.attachments = [NSItemProvider(item: "https://example.org/text.pdf" as NSString,
+                                            typeIdentifier: UTType.plainText.identifier)]
+        XCTAssertTrue(try activates([input]))
+        let plain = try await ShareAttachment.load(items: [input])
+        XCTAssertTrue(plain.isOnlinePDF)
         input.attributedTitle = NSAttributedString(string: "  浏览器标题  ")
         for (address, automatic, asPDF, expected) in [
             ("https://example.org/article?ref=1#part", false, false, "https://example.org/article?ref=1#part"),

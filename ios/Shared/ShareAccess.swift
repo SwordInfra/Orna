@@ -26,6 +26,34 @@ struct ShareAccess: Codable, Equatable {
         return ShareInbox(root: root.appendingPathComponent("SharedBooks", isDirectory: true))
     }
 
+    // Keep only shelf names and counts for the deferred, expired-token path.
+    private struct CachedShelves: Codable {
+        let owner: ShareOwner
+        let rows: [ShareShelf]
+    }
+
+    private static var shelfCache: URL? { inbox?.root.appendingPathComponent("categories.json") }
+
+    func saveShelves(_ rows: [ShareShelf]) {
+        guard let path = Self.shelfCache, let data = try? JSONEncoder().encode(CachedShelves(owner: owner, rows: rows)),
+              Self.load()?.owner == owner else { return }
+        try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: path, options: [.atomic, .completeFileProtection])
+        var url = path
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    var cachedShelves: [ShareShelf] {
+        guard let path = Self.shelfCache, let data = try? Data(contentsOf: path),
+              let saved = try? JSONDecoder().decode(CachedShelves.self, from: data),
+              saved.owner == owner, !saved.rows.isEmpty else {
+            return [ShareShelf(id: nil, name: "未分类", count: 0)]
+        }
+        return saved.rows
+    }
+
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "dev.swordlab.orna.share",
@@ -56,6 +84,7 @@ struct ShareAccess: Codable, Equatable {
     static func clear() {
         SecItemDelete(query as CFDictionary)
         inbox?.clear()
+        if let cache = shelfCache { try? FileManager.default.removeItem(at: cache) }
     }
     #endif
 }

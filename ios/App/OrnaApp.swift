@@ -175,7 +175,9 @@ private struct ReaderSelectionFixture: ViewModifier {
     }()
 
     func body(content: Content) -> some View {
-        if ProcessInfo.processInfo.arguments.contains("-testReaderSelection") {
+        if ProcessInfo.processInfo.arguments.contains("-testShare") {
+            ShareFixture()
+        } else if ProcessInfo.processInfo.arguments.contains("-testReaderSelection") {
             if let file = Self.file {
                 ReaderView(file: file, title: "Selection", page: 1, onPage: { _ in }, onClose: { _ in })
             } else {
@@ -184,6 +186,28 @@ private struct ReaderSelectionFixture: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// The same SwiftUI view as the embedded extension. Never load Keychain data here.
+private struct ShareFixture: View {
+    private static let file = ProcessInfo.processInfo.arguments.contains("dark")
+    @State private var title = ShareFixture.file ? "瓦尔登湖" : "湖心亭看雪"
+    @State private var selection = ShareSelection(id: ShareFixture.file ? "2" : nil, name: nil)
+    @State private var message = ""
+
+    var body: some View {
+        let names = ["未分类", "文学随笔", "自然与地理", "Travel", "设计与艺术", "天文与物理", "计算机科学",
+                     "历史与社会", "传记", "古典文学", "建筑", "摄影"]
+        let counts = [8, 26, 14, 12, 21, 9, 35, 18, 6, 24, 5, 10]
+        let rows = names.indices.map { ShareShelf(id: $0 == 0 ? nil : String($0), name: names[$0], count: counts[$0]) }
+        if message.isEmpty {
+            ShareShelfView(email: "reader@example.com", fileBytes: Self.file ? 2_800_000 : nil,
+                url: URL(string: "https://zh.wikisource.org/wiki/Test")!, shelves: rows, existing: false,
+                originalID: nil, title: $title, selection: $selection, saving: false, transferring: false, error: nil,
+                cancel: { message = "Cancelled" }, submit: { message = selection.name ?? title })
+                .frame(maxWidth: 390, maxHeight: 584)
+        } else { Text(message).accessibilityIdentifier("share.result") }
     }
 }
 #endif

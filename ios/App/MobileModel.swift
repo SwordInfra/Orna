@@ -864,6 +864,14 @@ final class MobileModel: ObservableObject {
             }
             try installCatalog(results)
             categories = first.categories ?? []
+            #if os(iOS)
+            if let grant = publishedShare, grant.owner == ShareOwner(saved.credential) {
+                let categories = categories
+                Task.detached(priority: .utility) {
+                    grant.saveShelves(ShareShelf.rows(categories, books: results))
+                }
+            }
+            #endif
             checkpoint = ShelfCheckpoint(first, books: results)
             if checkpoint == nil && first.shelfVersion != nil { ShelfSnapshot.clear() }
             else if first.delta != true || first.catalogChanges != 0 || first.progressHints?.isEmpty != true {
