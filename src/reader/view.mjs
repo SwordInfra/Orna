@@ -11,7 +11,7 @@ const labels={original:'原色',warm:'米色',green:'护眼',night:'夜间'};
 export const READER_MAX_PAGES=20000;
 export function installReaderView({pdf,source,title,TextLayer,initialPalette='original',initialPage,savePalette=()=>{},
   onPage=()=>{},onFirstPaint=()=>{},onPresented=()=>{},onSearchHit,onFindChange,beforeJump,onError=()=>{},onPageError,
-  translate,openTranslationSettings,targetLanguage,chat,contentFit,canvasCache,retainNearby=false}){
+  translate,openTranslationSettings,targetLanguage,chat,contentFit,canvasCache,retainNearby=false,illustrationBudget}){
   const el=id=>document.getElementById(id);
   const root=document.documentElement, scroller=el('scroller'), pages=el('pages');
   const controller=new AbortController();
@@ -208,6 +208,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     state.canvas.remove();state.text.remove();active.delete(number);delete slots[number-1].node.dataset.rendered;delete slots[number-1].node.dataset.pending;delete slots[number-1].node.dataset.painted;
     // Pending renders are cancelled; never call cleanup while a render owns the page.
     if(state.done)state.page?.cleanup();
+    if(illustrationBudget&&state.page?.imageCoordinates)state.page.imageCoordinates=null;
   }
   // Never fetch a page just to fill this cache. Keep completed canvases and
   // their live text layers for short reversals, within the existing pixel cap.
@@ -272,6 +273,7 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
       const renderScale=measure?Math.min(8,slotScale(slot)*contentFit.maxZoom):slotScale(slot);
       if(retainNearby)trimNearby(maxPixels);
       let {viewport,cssWidth,cssHeight,outputScale}=await renderReaderPage(page,state.canvas,{scale:renderScale,...raster,maxPixels,signal:state.abort.signal,openingCache,
+        recordImages:!!illustrationBudget,
         pageColors:palette==='original'?undefined:{background:colors.paper,foreground:colors.pageInk}});
       if(state.abort.signal.aborted||version!==epoch)return;
       if(measure){
@@ -385,7 +387,11 @@ export function installReaderView({pdf,source,title,TextLayer,initialPalette='or
     for(const n of retainNearby?[current+1,current-1]:[current-1,current+1]){
       if(wanted.size<READER_MAX_ACTIVE_PAGES&&n>=1&&n<=slots.length)wanted.add(n);
     }
-    const maxPixels=Math.min(raster.maxPixels,Math.floor(raster.maxPixels*READER_MAX_ACTIVE_PAGES/wanted.size));
+    let budget=raster.maxPixels*READER_MAX_ACTIVE_PAGES;
+    if(illustrationBudget&&pages.classList.contains('reflow')){
+      budget=(budget-illustrationBudget.detailPixels)/(1+illustrationBudget.fraction);
+    }
+    const maxPixels=Math.min(raster.maxPixels,Math.floor(budget/wanted.size));
     // Reflow replaces page boxes with variable-height articles. Preserve
     // its original eviction window and scroll anchoring.
     const keepPaper=retainNearby&&!pages.classList.contains('reflow');

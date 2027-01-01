@@ -33,6 +33,45 @@ final class ReaderIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testReadingDefaultsApplyOnlyToNewBooksAndRespectExplicitOriginal() throws {
+        let suite = "ReaderTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "orna.reader.defaultReflow")
+        defaults.set(26, forKey: "orna.reader.defaultFontSize")
+        defaults.set("warm", forKey: "orna.reader.paper")
+        let book = try XCTUnwrap(ReaderView.Appearance(["me", "book", "1"], defaults: defaults))
+        XCTAssertTrue(book.reflow)
+        XCTAssertEqual(book.fontSize, 26)
+        XCTAssertEqual(book.paper, "warm")
+        book.rememberDefaults()
+        defaults.set(false, forKey: "orna.reader.defaultReflow")
+        defaults.set(23, forKey: "orna.reader.defaultFontSize")
+        defaults.set("green", forKey: "orna.reader.paper")
+        let other = try XCTUnwrap(ReaderView.Appearance(["me", "other", "1"], defaults: defaults))
+        XCTAssertFalse(other.reflow)
+        XCTAssertEqual(other.fontSize, 20)
+        XCTAssertEqual(other.paper, "green")
+        XCTAssertTrue(book.reflow)
+        XCTAssertEqual(book.fontSize, 26)
+        XCTAssertEqual(book.paper, "warm")
+        book.reflow = false
+        defaults.set(true, forKey: "orna.reader.defaultReflow")
+        XCTAssertFalse(book.reflow)
+        XCTAssertTrue(other.reflow)
+
+        let legacy = ["me", "legacy", "1"]
+        let old = try XCTUnwrap(ReaderView.Appearance(legacy, defaults: defaults))
+        old.palette = "night"
+        defaults.set(28, forKey: "orna.reader.defaultFontSize")
+        let reopened = try XCTUnwrap(ReaderView.Appearance(legacy, defaults: defaults))
+        reopened.rememberDefaults()
+        XCTAssertFalse(reopened.reflow)
+        XCTAssertEqual(reopened.fontSize, 20)
+        XCTAssertEqual(reopened.paper, "night")
+    }
+
+    @MainActor
     func testOnlyBodySelectionsSuppressTheReadersOwnContextMenu() {
         let web = ReaderWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let other = ReaderWebView(frame: .zero, configuration: WKWebViewConfiguration())

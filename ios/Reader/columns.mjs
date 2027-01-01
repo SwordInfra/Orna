@@ -92,11 +92,14 @@ export function articleColumns(lines,width,metadata,mid=width/2){
   const groups=before.length&&before[0].size>1.25*em?byAuthor(authors,em):[];
   const columns=[body.filter(l=>l.end<=mid),body.filter(l=>l.x>=mid)].map(col=>prose(col,em));
   if(columns.some(col=>!col))return [];
-  if([...left,...right].every(l=>l.rtl))columns.reverse();
-  const result=[before,...groups,...columns,after];
   // Never silently discard the very lines that established reading order.
   const retained=new Set(columns.flat());
   if([...left,...right].some(l=>!retained.has(l)))return [];
+  // Physical side stays fixed even when the reading order starts on the right.
+  metadata.gutter=mid;
+  for(const [side,col] of columns.entries())for(const line of col)line.side=side+1;
+  if([...left,...right].every(l=>l.rtl))columns.reverse();
+  const result=[before,...groups,...columns,after];
   const length=rows=>rows.reduce((n,l)=>n+l.text.replace(/\s/gu,'').length,0);
   if(length(result.flat())<length(lines))metadata.reason='partial';
   return result;
@@ -112,7 +115,7 @@ function byAuthor(lines,em){
     const col=i%count;
     if(line.size<.9*em||Math.abs(center(line)-center(lines[col]))>.5*em||
       Math.abs(line.y-lines[i-col].y)>.3*em)return [];
-    groups[col].push(line);
+    groups[col].push({...line,author:true});
   }
   return groups;
 }
@@ -124,7 +127,7 @@ function prose(lines,em){
   const references=lines.filter(l=>/^\[\d+\]\s/u.test(l.text)).length>=2;
   for(let i=0;i<lines.length;){
     const a=lines[i++];
-    if(a.size<.76*em)continue;
+    if(a.size<.76*em&&!caption.test(a.text))continue;
     const row=[a];
     while(i<lines.length&&lines[i].y-a.y<.8*Math.min(a.size,lines[i].size))row.push(lines[i++]);
     if(row.length===1){keep.push(a);continue;}
@@ -133,7 +136,7 @@ function prose(lines,em){
       row.slice(1).some(l=>previous.starts?.some(x=>Math.abs(x-l.x)<.2*em))){
       keep.pop();
     }
-    const full=row.filter(l=>Math.abs(l.size-em)<.1*em);
+    const full=row.filter(l=>Math.abs(l.size-em)<.1*em||caption.test(l.text));
     // Do not remove a body line if another run collides with it. A large
     // ambiguous block is different from a row of short table cells.
     if(full.some((l,j)=>j&&l.x<full[j-1].end))return null;
@@ -149,7 +152,13 @@ function prose(lines,em){
         Math.abs(lines[i+1].y-lines[i].y)<.3*em&&lines[i].end<=second.x&&
         pair.every((l,k)=>Math.abs(l.x-lines[i+k].x)<.3*em&&!caption.test(lines[i+k].text))){
         y=lines[i].y;
-        for(const l of pair)l.text+=(/[-‐]$/u.test(l.text)?'':' ')+lines[i++].text;
+        for(const l of pair){
+          const next=lines[i++];
+          l.text+=(/[-‐]$/u.test(l.text)?'':' ')+next.text;
+          l.x=Math.min(l.x,next.x);
+          l.end=Math.max(l.end,next.end);
+          l.lastY=next.y;
+        }
       }
       keep.push(...pair);
     }else if(row.length===2&&references&&second.x-first.end<1.5*em){

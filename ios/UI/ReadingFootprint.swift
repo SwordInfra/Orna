@@ -43,6 +43,7 @@ struct ReadingFootprintPage: View {
 struct HomeDetailPage<Content: View>: View {
     let title: String
     let backID: String
+    var backTitle = "首页"
     let close: () -> Void
     @ViewBuilder var content: (CGFloat, Bool) -> Content
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -59,14 +60,17 @@ struct HomeDetailPage<Content: View>: View {
                         Button(action: close) {
                             HStack(spacing: 3) {
                                 Image(systemName: "chevron.left").fontWeight(.semibold)
-                                Text("首页")
+                                if proxy.size.width > 350 || backTitle.count <= 2 {
+                                    Text(backTitle).lineLimit(1).minimumScaleFactor(0.75)
+                                }
                             }
                             .font(.callout)
                             .foregroundStyle(OrnaStyle.purple)
-                            .frame(minHeight: 44)
+                            .frame(minWidth: 44, maxWidth: max(44, proxy.size.width / 2 - 85), minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .padding(.leading, wide ? 27 : 14)
-                        .accessibilityLabel("首页")
+                        .accessibilityLabel(backTitle)
                         .accessibilityIdentifier(backID)
                     }
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

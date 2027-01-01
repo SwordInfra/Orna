@@ -218,3 +218,69 @@ test('a conflicting overprint or a large grid leaves the rest of the article rea
   }
   assert.deepEqual(reflowPage(grid,page),[]);
 });
+
+test('reflow retains typography, coordinates, run-in headings and the exact plain text',()=>{
+  const meta={};
+  const line=(text,y,width,size=10,fontName='body',x=50)=>({...run(text,x,y,width,size),fontName});
+  const items=[
+    line('A research paper',752,170,18,'display'),
+    line('ABSTRACT',720,75,12,'display'),
+    line('Figure 1 shows a trend which we can',700,235),
+    line('observe over time.',686,223),
+    line('Findings.',672,45,10,'emphasis'),line('No change in the controls.',672,177,10,'body',98),
+    line('Details',658,45,10,'emphasis'),
+    line('Another paragraph follows here.',644,230),
+    line('Figure 1: Changes in the experimental',608,231,10,'display'),
+    line('group over time.',594,110,10,'display'),
+    line('Back to the discussion.',580,172),
+    line('Note printed in smaller type.',567,90,8)
+  ];
+  const text=reflowPage(items,{viewBox:[10,20,610,820]},meta);
+  assert.deepEqual(text,meta.blocks.map(b=>b.text));
+  assert.deepEqual(meta.blocks.map(b=>b.kind),['title','heading','text','text','subhead','text','caption','text','small']);
+  assert.deepEqual(meta.blocks.map(b=>b.size),[18,12,10,10,10,10,10,10,8]);
+  assert.equal(meta.blocks[3].lead,'Findings.');
+  assert.equal(text[3],'Findings. No change in the controls.');
+  assert.equal(text[6],'Figure 1: Changes in the experimental group over time.');
+  assert.equal(meta.bodySize,10);
+  assert.deepEqual([meta.pageWidth,meta.pageHeight,meta.turn],[600,800,0]);
+  assert.deepEqual(meta.blocks[2],{
+    text:'Figure 1 shows a trend which we can observe over time.',x:40,end:275,top:111.5,bottom:136.3,
+    size:10,kind:'text',side:0
+  });
+});
+
+test('type changes inside body lines and mentions of figures do not create headings or captions',()=>{
+  const items=[
+    {...run('The first line introduces the next concept.',50,720,240),fontName:'body'},
+    {...run('emphasized across a complete line of text',50,706,240),fontName:'italic'},
+    {...run('Figure 2 shows the result.',50,692,184),fontName:'body'}
+  ];
+  const meta={};
+  assert.deepEqual(reflowPage(items,page,meta),[items.map(item=>item.str).join(' ')]);
+  assert.equal(meta.blocks[0].kind,'text');
+  assert.equal(meta.blocks[0].lead,undefined);
+});
+
+test('upright metadata follows physical text rotation and clears on unsupported pages',()=>{
+  const meta={};
+  const item={...run('章节',0,0,20),transform:[0,10,-10,0,60,80]};
+  assert.deepEqual(reflowPage([item],{viewBox:[20,40,600,800]},meta),['章节']);
+  assert.deepEqual([meta.pageWidth,meta.pageHeight,meta.turn],[760,580,1]);
+  assert.deepEqual([meta.blocks[0].x,meta.blocks[0].top,meta.blocks[0].bottom],[40,31.5,42.3]);
+  reflowPage([],page,meta);
+  assert.deepEqual(meta,{reason:'empty'});
+});
+
+test('years and italic journal names in hanging references stay with their entry',()=>{
+  const meta={};
+  const items=[
+    {...run('[5] The first set of authors and their work.',40,740,208),fontName:'body'},
+    {...run('2021. The rest of the work. Proc. VLDB',55,726,193),fontName:'body'},
+    {...run('Endow.',55,712,32),fontName:'italic'},
+    {...run('14, 11 (2021), 2216–2229.',89,712,135),fontName:'body'},
+    {...run('[6] The next entry starts here.',40,698,180),fontName:'body'}
+  ];
+  assert.deepEqual(reflowPage(items,page,meta),[items.slice(0,-1).map(i=>i.str).join(' '),items[4].str]);
+  assert.ok(meta.blocks.every(b=>!b.lead));
+});
