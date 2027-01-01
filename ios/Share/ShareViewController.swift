@@ -5,8 +5,8 @@ import SwiftUI
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
-        let content = ShareForm(providers: providers) { [weak self] saved in
+        let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
+        let content = ShareForm(items: items) { [weak self] saved in
             if saved {
                 self?.extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
             } else {
@@ -23,7 +23,7 @@ final class ShareViewController: UIViewController {
 }
 
 private struct ShareForm: View {
-    let providers: [NSItemProvider]
+    let items: [NSExtensionItem]
     let close: (Bool) -> Void
     @State private var account: ShareAccess?
     @State private var attachment: ShareAttachment?
@@ -106,7 +106,7 @@ private struct ShareForm: View {
             guard attachment == nil, result == nil else { return }
             do {
                 guard let current = ShareAccess.load() else { throw ServiceError("sign_in_required") }
-                let item = try await ShareAttachment.load(providers)
+                let item = try await ShareAttachment.load(items: items)
                 try Task.checkCancellation()
                 account = current
                 title = item.title

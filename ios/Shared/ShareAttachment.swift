@@ -38,22 +38,32 @@ final class ShareAttachment {
         }
     }
 
-    static func load(_ providers: [NSItemProvider]) async throws -> ShareAttachment {
+    static func load(items: [NSExtensionItem]) async throws -> ShareAttachment {
+        // Use only the title accompanying the URL, never an arbitrary text attachment.
+        let pageTitle = items.first { item in
+            item.attachments?.contains { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) } == true
+        }?.attributedTitle?.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await load(items.flatMap { $0.attachments ?? [] }, pageTitle: pageTitle)
+    }
+
+    static func load(_ providers: [NSItemProvider], pageTitle: String? = nil) async throws -> ShareAttachment {
         let matches = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) ||
             $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
         }
         guard matches.count == 1, let provider = matches.first else { throw ServiceError("single_share_only") }
-        // Browsers may add a page title as plain text. Never drop a second file
-        // or silently import one item from a mixed selection.
+        // Chrome can prepend public.text to a URL. Do not accept arbitrary
+        // rich text, multiple files or a text-only selection as a link.
         let browser = !provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
         if providers.count > 1 {
             guard browser, providers.allSatisfy({ other in
                 other === provider || (!other.registeredTypeIdentifiers.isEmpty &&
-                    other.registeredTypeIdentifiers.allSatisfy { UTType($0)?.conforms(to: .plainText) == true })
+                    other.registeredTypeIdentifiers.allSatisfy {
+                        $0 == UTType.text.identifier || UTType($0)?.conforms(to: .plainText) == true
+                    })
             }) else { throw ServiceError("single_share_only") }
         }
-        let name = provider.suggestedName
+        let name = provider.suggestedName.flatMap { $0.isEmpty ? nil : $0 }
         return try await withCheckedThrowingContinuation { continuation in
             if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
                 provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, error in
@@ -89,7 +99,8 @@ final class ShareAttachment {
                         guard let url = SharedItem.link(raw) else { throw ServiceError("invalid_link") }
                         let label = url.pathExtension.lowercased() == "pdf"
                             ? url.deletingPathExtension().lastPathComponent : url.host ?? "Orna"
-                        return ShareAttachment(url: url, title: name ?? label)
+                        let title = name ?? pageTitle.flatMap { $0.isEmpty ? nil : $0 } ?? label
+                        return ShareAttachment(url: url, title: String(title.prefix(180)))
                     })
                 }
                 if provider.canLoadObject(ofClass: NSURL.self) {
