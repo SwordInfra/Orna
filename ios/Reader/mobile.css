@@ -93,12 +93,28 @@ body:has(#zoom:not([hidden]) #fit[data-mode=manual]) #pages { width:max-content;
 .flowing > :is(canvas,.textLayer,.highlight-layer) { display:none; }
 .flow-text { font:var(--reading-size,20px)/1.84 "Songti SC","STSong",Georgia,serif; max-width:762px; padding:26px min(6%,36px);
   color:var(--panel-text); margin:auto; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text; }
-.flow-text h2 { font-size:1.24em; line-height:1.5; margin:.1em 0 .85em; font-weight:700; }
+.flow-text :is(h1,h2,h3) { font-weight:700; line-height:1.4; margin:1.15em 0 .65em; text-wrap:balance; }
+.flow-text h1 { text-align:center; margin:.45em 0 .65em; }
+.flow-text :is(h2,h3):first-child { margin-top:.1em; }
 .flow-text p { margin:0; }
 .flow-text p+p { margin-top:.9em; }
+.flow-text .flow-small { line-height:1.6; opacity:.86; }
+.flow-text .flow-caption { font-family:system-ui,sans-serif; line-height:1.55; opacity:.82; margin:.6em 0 1.45em; }
+.flow-text .flow-figure { width:100%; display:block; cursor:zoom-in; margin:1em auto .6em; -webkit-user-select:none; user-select:none; }
+.flow-text .flow-figure:first-child { margin-top:0; }
+.flow-text .flow-figure canvas { position:static; display:block; width:100%; height:auto; }
+#figure-viewer { margin:0; border:0; padding:0; width:100%; height:100%; max-width:none; max-height:none; color:#fff; background:#141318; }
+#figure-viewer[open] { display:grid; grid-template-rows:56px minmax(0,1fr) 74px; }
+#figure-viewer::backdrop { background:#141318; }
+#figure-viewer header,#figure-viewer footer { display:flex; align-items:center; justify-content:center; gap:25px; font-size:16px; }
+#figure-close { position:absolute; left:14px; font-size:27px; }
+#figure-viewer footer button { width:52px; border-radius:14px; }
+#figure-viewer [aria-pressed=true] { background:#51406e; }
+#figure-port { display:flex; overflow:auto; overscroll-behavior:contain; touch-action:pan-x pan-y; }
+#figure-port canvas { flex:none; margin:auto; height:auto; align-self:flex-start; }
 #palette-panel button[data-palette] { border:0; padding:5px 0; background:none; color:inherit; font-size:13px; }
 #palette-panel button[data-palette][aria-pressed=true] { border:0; padding:5px 0; color:var(--panel-accent); }
-#palette-panel .swatch { border:1px solid #8883; border-radius:50%; width:48px; height:48px; font-size:22px; background:var(--sample-paper); color:var(--sample-ink); }
+#palette-panel .swatch { border:1px solid #8883; border-radius:13px; width:48px; height:48px; font-size:22px; background:var(--sample-paper); color:var(--sample-ink); }
 #palette-panel button[aria-pressed=true] .swatch { outline:2px solid var(--brand); outline-offset:3px; }
 #zoom-label { min-width:0; }
 #palette-panel .panel-close,#search-panel .panel-close { min-height:32px; min-width:32px; border-radius:50%; background:var(--panel-hover); }

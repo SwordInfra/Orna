@@ -73,3 +73,40 @@ test('right-to-left prose starts in the right column with the same top-to-bottom
   const result=reflowPage(body.map(l=>({...l,dir:'rtl'})),page);
   assert.equal(result.join(' '),body.map(l=>l.str).join(' '));
 });
+
+test('blocks identify the physical column, including both lines of adjacent captions',()=>{
+  const items=[item('An article title',145,60,310,17),...shortText(100),
+    item('Figure 1. Snow',325,158,110),item('Figure 2. Rain',440,158,116),
+    item('on the path.',325,171,60),item('by the lake.',440,171,68)];
+  const meta={};
+  const text=reflowPage(items,page,meta);
+  assert.equal(meta.gutter,300);
+  assert.deepEqual(meta.blocks.map(b=>b.text),text);
+  assert.deepEqual(meta.blocks.map(b=>b.side),[0,1,2,2,2]);
+  for(const b of meta.blocks.slice(-2)){
+    assert.equal(b.kind,'caption');
+    assert.equal(b.bottom,173.3);
+  }
+  reflowPage([item('A different page.',40,145,73)],page,meta);
+  assert.equal(meta.gutter,undefined);
+  assert.equal(meta.blocks[0].side,0);
+});
+
+test('right-to-left reading order does not mirror physical column coordinates',()=>{
+  const meta={};
+  reflowPage(shortText(125).map(line=>({...line,dir:'rtl'})),page,meta);
+  assert.deepEqual(meta.blocks.map(b=>b.side),[2,1]);
+  assert.equal(meta.blocks[0].x,327);
+  assert.equal(meta.blocks[1].x,38);
+});
+
+test('small figure captions retain their bounds without rescuing adjacent axis labels',()=>{
+  const meta={};
+  const items=[...shortText(100),item('label',335,157,40,7),item('Figure 1: A result',330,181,131,7)];
+  const text=reflowPage(items,page,meta);
+  assert.equal(text.at(-1),'Figure 1: A result');
+  assert.equal(meta.blocks.at(-1).kind,'caption');
+  assert.equal(meta.blocks.at(-1).side,2);
+  assert.equal(meta.blocks.at(-1).size,7);
+  assert.ok(!text.includes('label'));
+});

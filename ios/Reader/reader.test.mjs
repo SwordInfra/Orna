@@ -17,7 +17,7 @@ function a4Content(label){
 }
 
 // A self-contained fixture with an internal outline.
-function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false,a4=false}={}) {
+function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false,extraPages=0,empty=false,broken=false,tall=false,a4=false,illustrated=false}={}) {
   const dimensions=ref=>a4?'595 842':tall?'400 1700':wide&&ref===9?'4960 1600':'400 830';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>',
@@ -30,7 +30,14 @@ function fixture({rotation=0,paragraph=false,wide=false,heavy=false,locked=false
       const lines=paragraph?Array.from({length:18},(_,row)=>
         'BT /F 16 Tf 60 '+(720-row*26)+' Td ('+label+' in a book with wide margins.) Tj ET').join('\n'):'';
       const edge=paragraph&&label==='Start'?'1 340 12 16 re f ':'';
-      const body=a4?a4Content(label):lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
+      const body=illustrated&&label==='River'?[
+        'BT /F 21 Tf 40 775 Td (Reading the landscape) Tj ET',
+        'BT /F 14 Tf 40 735 Td (A new chapter) Tj ET',
+        ...Array.from({length:8},(_,i)=>
+          'BT /F 10 Tf 40 '+(710-14*i)+' Td (The river winds past a quiet village on its way down to the sea.) Tj ET'),
+        'q 0.1 0.65 0.8 rg 45 475 220 90 re f Q',
+        'BT /F 8 Tf 42 455 Td (Figure 1: The estuary at high tide.) Tj ET'
+      ].join('\n'):a4?a4Content(label):lines?edge+lines:drawing+(tall?'BT /F 24 Tf 40 96 Td ('+label+') Tj 0 -44 Td (Delta) Tj ET':
         'BT /F 24 Tf 40 700 Td ('+label+') Tj ET');
       return '<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream';
     }),
@@ -140,6 +147,45 @@ test('iOS bundle reuses the shipped document and view without extension bootstra
     await page.waitForSelector('#navigation');
     assert.ok(await page.isVisible('#toolbar'));
   }
+
+  await t.test('illustrated reflow keeps the type hierarchy, caption and zoom local to the page',async t=>{
+    const {page,messages}=await open(t,{pdf:fixture({illustrated:true}),reflow:true,fontSize:20,dpr:2});
+    const article=page.locator('.flowing[data-page="2"] .flow-text');
+    const figure=article.locator('.flow-figure');
+    await figure.waitFor();
+    assert.match(await article.locator('.flow-figure + .flow-caption').innerText(),/^Figure 1/);
+    const sizes=await article.evaluate(el=>['.flow-title','.flow-heading','.flow-body','.flow-caption']
+      .map(selector=>parseFloat(getComputedStyle(el.querySelector(selector)).fontSize)));
+    assert.ok(sizes[0]>sizes[1]&&sizes[1]>sizes[2]&&sizes[2]===20&&sizes[2]>sizes[3],sizes.join(', '));
+    assert.ok(await figure.locator('canvas').evaluate(c=>{
+      const [r,g,b]=c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data;
+      return r<80&&g>120&&b>160;
+    }));
+    await page.waitForSelector('#status[hidden]',{state:'attached'});
+    // WebKit may still move the viewport as the adjacent page reflows and
+    // Playwright brings the button into view. Measure at the actual touch.
+    await figure.evaluate(el=>{
+      el.scrollIntoView({block:'center'});
+      el.addEventListener('pointerdown',()=>{
+        window.figureTop=el.getBoundingClientRect().top;
+      },{once:true,capture:true});
+    });
+    await figure.tap();
+    const before=await page.evaluate(()=>window.figureTop);
+    assert.ok(Number.isFinite(before));
+    const viewer=page.locator('#figure-viewer');
+    await viewer.waitFor();
+    await viewer.getByText('2×',{exact:true}).tap();
+    assert.equal(await viewer.locator('footer [aria-pressed=true]').innerText(),'2×');
+    assert.ok(await page.locator('#figure-port').evaluate(el=>el.scrollWidth>el.clientWidth));
+    await page.locator('#figure-close').tap();
+    await viewer.waitFor({state:'hidden'});
+    const after=await figure.evaluate(el=>el.getBoundingClientRect().top);
+    assert.ok(Math.abs(after-before)<2,'figure moved from '+before+' to '+after);
+    assert.equal(await viewer.locator('canvas').count(),0);
+    assert.ok(await page.isHidden('#toolbar'));
+    assert.deepEqual(await messages('reflow'),[]);
+  });
 
   for(const reflow of [false,true]){
     await t.test('the first readable frame hides both bars, including on restore in '+(reflow?'reflow':'PDF'),async t=>{

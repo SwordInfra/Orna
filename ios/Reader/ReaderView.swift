@@ -176,28 +176,33 @@ struct ReaderView: UIViewRepresentable {
     }
 
     @MainActor
-    // A new enrollment, even of the same URL, starts in the original layout.
+    // First use inherits device defaults. A later change only affects new books.
     // Preferences stay on this device. The key contains no readable account or URL.
     struct Appearance {
         private let key: String
         private let defaults: UserDefaults
+        private let inheritsDefaults: Bool
         init?(_ parts: [String]?, defaults: UserDefaults = .standard) {
             guard let parts, let data = try? JSONEncoder().encode(parts) else { return nil }
             self.defaults = defaults
-            key = "orna.reader.book." + Data(SHA256.hash(data: data)).base64EncodedString()
+            let prefix = "orna.reader.book." + Data(SHA256.hash(data: data)).base64EncodedString()
+            key = prefix
+            // Older builds removed the mode key for Original. A saved size or
+            // paper alone still identifies this enrollment as an existing book.
+            inheritsDefaults = [prefix, prefix + ".size", prefix + ".palette"].allSatisfy {
+                defaults.object(forKey: $0) == nil
+            }
         }
 
         var reflow: Bool {
-            get { defaults.bool(forKey: key) }
-            nonmutating set {
-                if newValue { defaults.set(true, forKey: key) }
-                else { defaults.removeObject(forKey: key) }
-            }
+            get { (defaults.object(forKey: key) as? Bool) ?? (inheritsDefaults && defaults.bool(forKey: "orna.reader.defaultReflow")) }
+            nonmutating set { defaults.set(newValue, forKey: key) }
         }
 
         var fontSize: Int {
             get {
-                let size = defaults.integer(forKey: key + ".size")
+                let size = (defaults.object(forKey: key + ".size") as? Int)
+                    ?? (inheritsDefaults ? defaults.integer(forKey: "orna.reader.defaultFontSize") : 20)
                 return (14...32).contains(size) && size.isMultiple(of: 2) ? size : 20
             }
             nonmutating set { defaults.set(newValue, forKey: key + ".size") }
@@ -206,6 +211,16 @@ struct ReaderView: UIViewRepresentable {
         var palette: String? {
             get { defaults.string(forKey: key + ".palette") }
             nonmutating set { defaults.set(newValue, forKey: key + ".palette") }
+        }
+
+        var paper: String {
+            palette ?? (inheritsDefaults ? defaults.string(forKey: "orna.reader.paper") : nil) ?? "original"
+        }
+
+        func rememberDefaults() {
+            if defaults.object(forKey: key) == nil { defaults.set(reflow, forKey: key) }
+            if defaults.object(forKey: key + ".size") == nil { defaults.set(fontSize, forKey: key + ".size") }
+            if palette == nil { palette = paper }
         }
     }
 
@@ -312,7 +327,7 @@ struct ReaderView: UIViewRepresentable {
                 bridgeAt = ContinuousClock.now
                 cancelHandshake()
                 reader.onReady()
-                let palette = appearance?.palette ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
+                let palette = appearance?.paper ?? UserDefaults.standard.string(forKey: "orna.reader.paper") ?? "original"
                 return (["title": reader.title, "page": reader.page, "palette": palette,
                          "length": length, "pages": reader.knownPages,
                          "reflow": appearance?.reflow ?? false, "fontSize": appearance?.fontSize ?? 20,
@@ -335,6 +350,7 @@ struct ReaderView: UIViewRepresentable {
             case "painted":
                 guard total > 0, let bridgeAt else { return (nil, "invalid paint") }
                 self.bridgeAt = nil
+                appearance?.rememberDefaults()
                 reader.onPainted()
                 // Fixed source labels only. Never log a title, URL, book or account ID.
                 if let timing = reader.timing {

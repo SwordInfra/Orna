@@ -94,7 +94,7 @@ final class ShelfInteractionTests: XCTestCase {
 
         let resume = app.buttons["shelf.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 15))
-        for (id, title) in [("shelf.account", "我的账号"), ("shelf.order", "书架排序")] {
+        for (id, title) in [("shelf.account", "个人中心"), ("shelf.order", "书架排序")] {
             if id == "shelf.order" { openShelf(app) }
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout: 5))
@@ -104,7 +104,7 @@ final class ShelfInteractionTests: XCTestCase {
             let heading = app.staticTexts[title]
             XCTAssertTrue(heading.waitForExistence(timeout: 5))
             XCTAssertFalse(app.alerts.firstMatch.exists)
-            app.buttons["关闭"].firstMatch.tap()
+            app.buttons[id == "shelf.account" ? "profile.back" : "关闭"].firstMatch.tap()
             XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
         }
         app.buttons["shelf.home"].tap()
@@ -112,6 +112,69 @@ final class ShelfInteractionTests: XCTestCase {
         // The illustrated part of the card must still be tappable.
         resume.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.45)).tap()
         XCTAssertTrue(app.alerts.staticTexts["打开示例书籍"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testProfileReadingPreferencesAndDeveloperInfo() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-testShelf")
+        app.launch()
+        defer { app.terminate() }
+
+        let avatar = app.buttons["shelf.account"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 15))
+        avatar.tap()
+        let back = app.buttons["profile.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.label, "首页")
+        XCTAssertFalse(app.buttons["shelf.resume"].exists)
+        XCTAssertTrue(app.staticTexts["test@example.invalid"].exists)
+        app.buttons["profile.cloud"].tap()
+        XCTAssertTrue(app.buttons["profile.sync"].waitForExistence(timeout: 5))
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["profile.sync"].waitForNonExistence(timeout: 5))
+
+        let mode = app.buttons["profile.mode"]
+        if !mode.isHittable { app.swipeUp() }
+        let wasReflow = (mode.value as? String) == "图文重排"
+        mode.tap()
+        let other = app.buttons[wasReflow ? "choice.mode.0" : "choice.mode.1"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        other.tap()
+        XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(mode.value as? String, wasReflow ? "原版自适应" : "图文重排")
+
+        let info = app.buttons["profile.about"]
+        if !info.isHittable { app.swipeUp() }
+        XCTAssertTrue(info.isHittable)
+        let infoValue = info.value as? String
+        let y = info.frame.midY
+        info.tap()
+        let profile = app.buttons["about.back"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 5))
+        let version = app.staticTexts["about.version"].label
+        XCTAssertTrue(version.hasPrefix("版本 "))
+        XCTAssertFalse(version.contains("构建"))
+        XCTAssertEqual(infoValue, String(version.dropFirst(3)) + " · SwordLab")
+        XCTAssertEqual(app.buttons["profile.developer"].value as? String, "SwordLab")
+        XCTAssertTrue(app.buttons["about.release"].exists)
+        XCTAssertTrue(app.buttons["profile.contact"].exists)
+        profile.tap()
+        XCTAssertTrue(info.waitForExistence(timeout: 5))
+        XCTAssertEqual(info.frame.midY, y, accuracy: 8)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(avatar.waitForExistence(timeout: 15))
+        avatar.tap()
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        XCTAssertEqual(mode.value as? String, wasReflow ? "原版自适应" : "图文重排")
+        if !mode.isHittable { app.swipeUp() }
+        mode.tap()
+        let restore = app.buttons[wasReflow ? "choice.mode.1" : "choice.mode.0"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        restore.tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
@@ -277,6 +340,14 @@ final class ShelfInteractionTests: XCTestCase {
         XCTAssertTrue(back.label.contains("分类书架"))
         XCTAssertTrue(app.buttons["shelf.book.extra14"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["shelf.home"].exists)
+        app.buttons["shelf.account"].tap()
+        let accountBack = app.buttons["profile.back"]
+        XCTAssertTrue(accountBack.waitForExistence(timeout: 5))
+        XCTAssertEqual(accountBack.label, "返回")
+        XCTAssertFalse(back.exists)
+        accountBack.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["shelf.book.extra14"].exists)
         back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 5))
         XCTAssertTrue(category.isHittable)

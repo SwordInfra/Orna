@@ -65,6 +65,11 @@
     <span id="bookmark-label">制作书签</span>
   </button>
 </div>
+<dialog id="figure-viewer" aria-labelledby="figure-title">
+  <header><button type="button" id="figure-close">×</button><strong id="figure-title"></strong></header>
+  <div id="figure-port"></div>
+  <footer><button type="button">1×</button><button type="button">2×</button><button type="button">3×</button></footer>
+</dialog>
 <dialog id="bookmark-editor" aria-labelledby="bookmark-heading">
   <header>
     <button id="bookmark-cancel">取消</button>
@@ -133,7 +138,7 @@
   <div class="panel-heading"><strong>阅读配色</strong><button id="palette-close" class="panel-close" aria-label="关闭">×</button></div>
   <div id="reading-layout" role="group">
     <button id="paper-mode" aria-pressed="true">原版</button>
-    <button id="text-mode" aria-pressed="false">文字重排</button>
+    <button id="text-mode" aria-pressed="false">图文重排</button>
   </div>
   <div id="flow-note" role="status" hidden></div>
   <div id="font-controls" hidden>

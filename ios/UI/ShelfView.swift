@@ -14,14 +14,16 @@ enum ShelfOrder: String, CaseIterable {
 }
 
 private enum ShelfPanel: Identifiable {
-    case account
+    case choice(AccountChoice)
+    case cloud
     case order
     case collections
     case blocked(Book)
 
     var id: String {
         switch self {
-        case .account: return "account"
+        case .choice(let choice): return "profile." + choice.id
+        case .cloud: return "cloud"
         case .order: return "order"
         case .collections: return "collections"
         case .blocked(let book): return "blocked-\(book.id)"
@@ -76,6 +78,7 @@ struct ShelfView: View {
     @State private var status: ReadingStatus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var homePage: HomePage?
+    @State private var showingAccount = false
     @State private var shelfHeight: CGFloat = 0
     @State private var detailHeight: CGFloat = 0
     @State private var activityPeriod = Calendar.Component.month
@@ -114,7 +117,7 @@ struct ShelfView: View {
 
     private var showingCategoryDetail: Bool { homePage == .categories && collection != nil }
 
-    private var pages: some View {
+    private var shelfPages: some View {
         // Each level keeps its own scroll container when the next page is pushed.
         ZStack {
             shelf(covered: homePage != nil, contentHeight: $shelfHeight)
@@ -152,6 +155,22 @@ struct ShelfView: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: homePage)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingCategoryDetail)
+    }
+
+    private var pages: some View {
+        ZStack {
+            shelfPages
+                .allowsHitTesting(!showingAccount)
+                .accessibilityHidden(showingAccount)
+            if showingAccount {
+                AccountPage(model: model, backTitle: collection == nil && term.isEmpty ? "首页" : "返回",
+                            choose: { panel = .choice($0) }, cloud: { panel = .cloud },
+                            close: { showingAccount = false })
+                    .accessibilityAddTraits(.isModal)
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showingAccount)
         .allowsHitTesting(opening == nil)
         .accessibilityHidden(opening != nil)
         .overlay {
@@ -179,7 +198,7 @@ struct ShelfView: View {
             ScrollView {
                 // A transparent background can still expose its buttons to
                 // VoiceOver. Preserve only its height and the scroll offset.
-                if covered || opening != nil || model.document != nil {
+                if covered || showingAccount || opening != nil || model.document != nil {
                     Color.clear.frame(height: contentHeight.wrappedValue).accessibilityHidden(true)
                 } else {
                     VStack(spacing: 0) {
@@ -225,8 +244,10 @@ struct ShelfView: View {
         .sheet(item: $panel, onDismiss: retryAfterDismissal) { item in
             ProtectedShelfPanel(model: model) {
                 switch item {
-                case .account:
-                    AccountSheet(model: model)
+                case .choice(let choice):
+                    AccountChoiceSheet(choice: choice)
+                case .cloud:
+                    CloudStatusSheet(model: model)
                 case .order:
                     OrderSheet(order: $order)
                 case .collections:
@@ -269,6 +290,7 @@ struct ShelfView: View {
                   book.alternateSource != nil else { return }
             panel = .blocked(book)
         }
+        .onChange(of: model.user?.id) { _, _ in showingAccount = false }
         .onChange(of: privacyLocked) { _, locked in
             guard locked else { return }
             // The app's reconnect controls must remain reachable after resuming.
@@ -320,8 +342,10 @@ struct ShelfView: View {
                     .accessibilityIdentifier("shelf.search")
                 }
                 Button {
+                    guard !privacyLocked, model.openingID == nil else { return }
+                    pendingSelection = nil
                     searchFocused = false
-                    panel = .account
+                    showingAccount = true
                 } label: {
                     OrnaAvatar(user: model.user, size: wide ? 38 : 33)
                         .overlay(alignment: .topTrailing) {
@@ -334,7 +358,7 @@ struct ShelfView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("shelf.account")
-                .accessibilityLabel(needsSync ? "账号与外观，有待同步的进度" : "账号与外观")
+                .accessibilityLabel(needsSync ? "个人中心，有待同步的进度" : "个人中心")
                 .disabled(model.openingID != nil || model.user == nil)
             }
         }

@@ -1,8 +1,10 @@
+import {figureViewer,flowArticle} from './flow-article.mjs';
 import {reflowPage} from './reflow.mjs';
 
 // Use the original PDF slots for both layouts. The renderer owns their
 // lifetime, page numbering, navigation and the bounded set of live pages.
-export function textMode({pdf,signal,changed}){
+export function textMode({pdf,signal,changed,locale}){
+  const viewer=figureViewer(locale,signal);
   const pages=document.getElementById('pages'),scroller=document.getElementById('scroller');
   const current=()=>pages.children[Number(document.getElementById('slider').value)-1];
   const active=new Map();
@@ -13,15 +15,21 @@ export function textMode({pdf,signal,changed}){
 
   // A neighboring page can change height above the viewport. Keep the same
   // place in the visible page even when no new navigation event was fired.
-  function adjust(change){
+  function adjust(change,keepBlock=false){
     const node=current();
     if(!node)return;
     const before=node.getBoundingClientRect();
-    const offset=scroller.getBoundingClientRect().top-before.top;
-    const fraction=Math.max(0,Math.min(1,offset/Math.max(1,before.height)));
+    const top=scroller.getBoundingClientRect().top;
+    // Pictures have a fixed aspect ratio. The portion above the same sentence
+    // therefore changes disproportionately when the font size changes.
+    const article=keepBlock&&active.get(node)?.article;
+    const block=article&&top>before.top&&Array.from(article.children).find(el=>el.getBoundingClientRect().bottom>top);
+    const start=block?block.getBoundingClientRect():before;
+    const fraction=Math.max(0,Math.min(1,(top-start.top)/Math.max(1,start.height)));
     change();
     const after=node.getBoundingClientRect();
-    scroller.scrollTop+=after.top-before.top+(after.height-before.height)*fraction;
+    const end=block?block.getBoundingClientRect():after;
+    scroller.scrollTop+=end.top-start.top+(end.height-start.height)*fraction;
     // PDF.js can resize or evict a wider neighbor while a scan is visible.
     // Keep the current page centered without undoing an intentional pan.
     if(node.classList.contains('flowing')||after.width!==before.width)
@@ -34,7 +42,7 @@ export function textMode({pdf,signal,changed}){
   const syncWidth=()=>{
     const width=Math.min(innerWidth,scroller.clientWidth);
     if(width>0&&pages.style.getPropertyValue('--reading-width')!==width+'px'){
-      adjust(()=>pages.style.setProperty('--reading-width',width+'px'));
+      adjust(()=>pages.style.setProperty('--reading-width',width+'px'),true);
     }
   };
   const sizeObserver=new ResizeObserver(syncWidth);
@@ -43,27 +51,22 @@ export function textMode({pdf,signal,changed}){
     if(active.has(node)||!node.dataset.rendered)return;
     const state={};
     active.set(node,state);
-    let blocks=[];
     try{
       const page=await pdf.getPage(Number(node.dataset.page));
       if(active.get(node)!==state)return;
       const {items}=await page.getTextContent();
-      blocks=reflowPage(items,page.getViewport({scale:1}),state);
-    }catch{state.reason='error';}
-    if(active.get(node)!==state)return;
-    if(blocks.length){
-      const article=document.createElement('article');
-      article.className='flow-text';
-      for(const text of blocks){
-        const heading=state.heading&&!article.childElementCount;
-        const paragraph=document.createElement(heading?'h2':'p');
-        paragraph.dir='auto';
-        paragraph.textContent=text;
-        article.append(paragraph);
-      }
-      state.article=article;
-      adjust(()=>{node.append(article);node.classList.add('flowing');});
-    }else state.unsupported=true;
+      if(active.get(node)!==state)return;
+      reflowPage(items,page.getViewport({scale:1}),state);
+      if(state.blocks?.length){
+        const article=flowArticle(node,page,state,viewer);
+        state.article=article;
+        adjust(()=>{node.append(article);node.classList.add('flowing');});
+      }else state.unsupported=true;
+    }catch{
+      if(active.get(node)!==state)return;
+      state.reason='error';
+      state.unsupported=true;
+    }
     // A short PDF placeholder can clamp the requested offset before a long
     // article has been rebuilt. Reapply it once, unless the user moved on.
     if(anchor?.node===node){
@@ -78,7 +81,11 @@ export function textMode({pdf,signal,changed}){
     const state=active.get(node);
     if(!state)return;
     active.delete(node);
-    state.article?.remove();
+    if(state.article){
+      viewer?.hide(state.article);
+      for(const canvas of state.article.querySelectorAll('canvas'))canvas.width=canvas.height=0;
+      state.article.remove();
+    }
     node.classList.remove('flowing');
   }
 
@@ -118,7 +125,7 @@ export function textMode({pdf,signal,changed}){
     },
     get unsupported(){return enabled&&active.get(current())?.unsupported===true;},
     get visible(){return enabled&&!!active.get(current())?.article;},
-    resize(value){adjust(()=>pages.style.setProperty('--reading-size',value+'px'));},
+    resize(value){adjust(()=>pages.style.setProperty('--reading-size',value+'px'),true);},
     set(value){
       if(value===enabled)return;
       if(!value)stop();

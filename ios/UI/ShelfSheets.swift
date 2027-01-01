@@ -60,98 +60,82 @@ private struct ShelfSheet<Content: View>: View {
 }
 
 @MainActor
-struct AccountSheet: View {
-    @ObservedObject var model: MobileModel
-    @AppStorage("appearance") private var appearance = 0
+struct AccountChoiceSheet: View {
+    let choice: AccountChoice
     @Environment(\.dismiss) private var dismiss
 
-    private var cloudStatus: String {
-        if model.busy { return "同步中…" }
-        if model.syncFailure != nil { return "进度未能同步" }
-        if model.syncPending { return "进度待同步" }
-        if model.errorMessage != nil { return "请重试同步" }
-        return "已同步"
-    }
-
-    private var cloudIcon: String {
-        if model.syncFailure != nil || model.errorMessage != nil { return "exclamationmark.icloud" }
-        return model.syncPending ? "icloud.and.arrow.up" : "checkmark.icloud"
+    private var paperSamples: [Color] {
+        [.white, Color(red: 1, green: 0.98, blue: 0.94),
+         Color(red: 0.90, green: 0.94, blue: 0.87), Color(red: 0.15, green: 0.15, blue: 0.17)]
     }
 
     var body: some View {
-        ShelfSheet(title: "我的账号", height: model.syncFailure == nil ? 390 : 458) {
-            if let user = model.user {
-                identity(user)
+        let height = 112 + 50 * choice.labels.count + (choice.readerDefault ? 62 : 0)
+        ShelfSheet(title: choice.title, height: CGFloat(height)) {
+            VStack(spacing: 0) {
+                ForEach(choice.labels.indices, id: \.self) { index in
+                    let selected = index == choice.current
+                    Button {
+                        choice.apply(index)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            if choice.id == "paper" {
+                                Circle().fill(paperSamples[index]).frame(width: 21, height: 21)
+                                    .overlay(Circle().strokeBorder(OrnaStyle.line))
+                            }
+                            Text(choice.labels[index])
+                            Spacer()
+                            if selected { Image(systemName: "checkmark") }
+                        }
+                        .foregroundStyle(selected ? OrnaStyle.purple : OrnaStyle.text)
+                        .frame(minHeight: 50)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("choice.\(choice.id).\(index)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
-            Divider()
+            if choice.readerDefault {
+                Text("适用于这台设备上还没有阅读设置的书。每本书会记住自己的设置。")
+                    .font(.footnote).foregroundStyle(OrnaStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+@MainActor
+struct CloudStatusSheet: View {
+    @ObservedObject var model: MobileModel
+
+    var body: some View {
+        ShelfSheet(title: "Orna Cloud", height: 266) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.shelfSyncStatus)
+                if let error = model.syncFailure ?? model.errorMessage {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 Task { await model.refresh() }
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: cloudIcon)
-                        .foregroundStyle(OrnaStyle.purple)
-                    Text("Orna Cloud")
-                    Spacer()
-                    if model.busy { ProgressView() }
-                    Text(cloudStatus).font(.footnote).foregroundStyle(OrnaStyle.muted)
-                }
-                .frame(minHeight: 38)
-                .contentShape(Rectangle())
+                Text("重新同步书架").frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(OrnaStyle.purple)
+                    .background(OrnaStyle.lavender, in: RoundedRectangle(cornerRadius: 14))
             }
             .disabled(model.busy)
-            .accessibilityHint("重新同步书架")
-            if let error = model.syncFailure ?? model.errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sun.max").foregroundStyle(OrnaStyle.purple)
-                    Text("应用外观")
-                }
-                Picker("应用外观", selection: $appearance) {
-                    Text("跟随系统").tag(0)
-                    Text("浅色").tag(1)
-                    Text("深色").tag(2)
-                }
-                .pickerStyle(.segmented)
-            }
-            Divider()
-            SignOutButton(model: model, beforeExit: { dismiss() })
-        }
-        .font(.subheadline)
-    }
-
-    private func identity(_ user: AccountUser) -> some View {
-        HStack(spacing: 15) {
-            OrnaAvatar(user: user, size: 52)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) {
-                    Text(user.name.isEmpty ? user.email : user.name)
-                        .font(.headline).lineLimit(1)
-                    Text(model.plan.capitalized)
-                        .font(.caption2.bold())
-                        .foregroundStyle(Color(red: 0.57, green: 0.31, blue: 0.04))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Color(red: 0.99, green: 0.92, blue: 0.79), in: RoundedRectangle(cornerRadius: 6))
-                }
-                if !user.name.isEmpty {
-                    Text(user.email).foregroundStyle(OrnaStyle.muted).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
+            .accessibilityIdentifier("profile.sync")
         }
     }
-
 }
 
 @MainActor
 struct SignOutButton: View {
     @ObservedObject var model: MobileModel
     var beforeExit: () -> Void = {}
+    var tint: Color = OrnaStyle.purple
     @State private var confirmSignOut = false
 
     var body: some View {
@@ -159,7 +143,7 @@ struct SignOutButton: View {
             if model.syncPending || model.syncFailure != nil { confirmSignOut = true } else { signOut() }
         }
         .frame(minHeight: 44)
-        .foregroundStyle(OrnaStyle.purple)
+        .foregroundStyle(tint)
         .disabled(model.busy)
         .confirmationDialog("退出会清除本机未同步的阅读进度，仍要退出吗？", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { signOut() }
